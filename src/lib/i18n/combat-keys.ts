@@ -9,6 +9,7 @@ import type {
   HudBadgeSpec,
   InstructionActionKind,
   SkillSlotKey,
+  StepDefenseSupportEvent,
 } from "#lib/domains/combat/api.gen";
 import {
   ACTION_KIND_FULL_LABELS,
@@ -22,6 +23,16 @@ function formatUnknownKeyFallback(key: string): string {
   if (!trimmed) return "";
   return trimmed.replace(/_/g, " ");
 }
+
+export const DEFENSE_EVENT_LABELS: Record<StepDefenseSupportEvent["kind"], string> = {
+  guarded: "格挡",
+  counter_triggered: "弹反成功",
+  evaded: "闪避",
+  shield_applied: "护盾",
+  healed: "治疗",
+  controller_damaged: "主控受伤",
+  enemy_telegraph: "敌方蓄力",
+};
 
 export const VARIANT_KEY_LABELS: Record<string, string> = {
   arcane_detonate: "引爆",
@@ -44,7 +55,7 @@ export const VARIANT_KEY_LABELS: Record<string, string> = {
   switch_controller: "切主控",
   hold_max_stacks: "憋满4层状态",
   hold_pool_settle: "等待真伤池结算",
-  hold_custom_duration: "主控持续平A",
+  hold_custom_duration: "持续平A",
 };
 
 interface ActionKeySpec {
@@ -61,14 +72,13 @@ const ACTION_KEY_SPECS: Record<string, ActionKeySpec> = {
   ult: { full: "终结技", short: "终结", skillSlot: "ultimate" },
   ultimate: { full: "终结技", short: "终结", skillSlot: "ultimate" },
   ult_sub: { full: "二段终结技", short: "二段", skillSlot: "ultimate" },
-  ultimate_p2: { full: "二段终结技", short: "二段", skillSlot: "ultimate" },
   plunge: { full: "下落攻击", short: "下落" },
   pickup: { full: "场地拾取", short: "拾取" },
   switch_controller: { full: "切换主控", short: "切主控" },
-  hold: { full: "战术停手", short: "停手" },
+  hold: { full: "暂缓按技", short: "暂缓按技" },
   hold_max_stacks: { full: "憋满4层状态", short: "等满层" },
   hold_pool_settle: { full: "等待真伤池结算", short: "等结算" },
-  hold_custom_duration: { full: "主控持续平A", short: "持续平A" },
+  hold_custom_duration: { full: "持续平A", short: "持续平A" },
   blocked: { full: "触发受阻", short: "受阻" },
   blocked_horizon: { full: "超出限时", short: "超时" },
   blocked_missing_operator: { full: "不在队伍中", short: "缺失" },
@@ -124,9 +134,9 @@ export function formatCueActionLabel(
     if (action === "combo") {
       return { actionLabel: op.skills.combo.name, shortLabel: varLabel ?? "连携" };
     }
-    if (action === "ultimate" || action === "ultimate_p2") {
+    if (action === "ultimate") {
       return {
-        actionLabel: action === "ultimate_p2" ? `${op.skills.ultimate.name} 二段` : op.skills.ultimate.name,
+        actionLabel: op.skills.ultimate.name,
         shortLabel: varLabel ?? ACTION_KIND_SHORT_LABELS[action],
       };
     }
@@ -234,9 +244,9 @@ export const CUE_HINT_LABELS: Record<string, string> = {
   high_crit_fire_burst: "高暴伤火爆发",
   high_cryst_slash: "高倍寒冷斩",
   high_mult_followup: "高倍追击",
-  hold: "战术停手",
-  hold_custom_duration: "主控持续平A",
-  hold_duration: "停手等待",
+  hold: "暂缓按技",
+  hold_custom_duration: "持续平A",
+  hold_duration: "暂缓按技",
   hold_max_stacks: "憋满4层状态",
   hold_pool_settle: "等待真伤池结算",
   hold_timeout: "等待超时",
@@ -354,7 +364,7 @@ export function formatCueHint(
     return "";
   }
   if (cueHintKey === "hold_duration" && cueHintSec !== undefined) {
-    return `${cueHintSec.toFixed(1)}s`;
+    return `${cueHintSec}s`;
   }
   return CUE_HINT_LABELS[cueHintKey] ?? formatUnknownKeyFallback(cueHintKey);
 }
@@ -643,7 +653,7 @@ export const BADGE_KEY_LABELS: Record<string, string> = {
   da_pan_prep: "备菜",
   fluorite_bomb: "黏弹",
   forced_controller_lock: "强制驻场",
-  hold: "战术停手",
+  hold: "暂缓按技",
   kay_ground_pickup: "地面掉落物",
   kay_held_weapon: "持有武器",
   kay_pickup: "武器或点心",
@@ -696,6 +706,8 @@ export const BADGE_KEY_LABELS: Record<string, string> = {
 export const FOLLOWUP_WINDOW_LABELS: Record<string, string> = {
   arcane_detonate: "囹圄引爆",
   arcane_ult_p2: "破晦诀明",
+  battle_consume: "追加射击",
+  battle_free: "免费战技",
   ardelia_pickup: "多利影子",
   argent_flow_benting: "殷雷奔霆",
   argent_flow_yinlei: "殷雷",

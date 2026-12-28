@@ -66,7 +66,7 @@ export type ControllerSpanReport = { slot: number, operatorId: string, kind: Con
 
 export type CoverageWarning = { "kind": "dropped_buffs", entries: Array<DroppedBuffEntry>, } | { "kind": "tight_slack", slack_ms: number, recommended_ms: number, tier: TierKey, };
 
-export type CueConditionKind = "on_ready" | "after_final_strike" | "at_inflict_stacks" | "at_break_stacks" | "inside_field" | "after_p2_open" | "immediate";
+export type CueConditionKind = "on_ready" | "after_final_strike" | "at_inflict_stacks" | "at_break_stacks" | "inside_field" | "immediate";
 
 export type CueInstructionReport = { 
 /**
@@ -76,7 +76,7 @@ programIndex: number,
 /**
  * 1-based player button number (`None` for semantic hold nodes)
  */
-pressNumber: number | null, slot: number, operatorId: string, action: InstructionActionKind, formId: string, actionKey: string, variantKey?: string, iconKind: string, cueHintKey: string, cueHintSec?: number, visualTag: string, elemHint?: Elem, section: SectionKind, loopRound: number, isOffField: boolean, comboSourceSlot?: number, isTailAdjustment: boolean, pressElapsedMs: number, releaseElapsedMs: number, pressCombatMs: number, releaseCombatMs: number, cinematicMs: number, spBefore: number, spAfter: number, spCost: number, spDelta: number, ultPctAfter: [number, number, number, number], directDamage: number, reactionDamage: number, followUpDamage: number, followUpOperatorId?: string, totalDamage: number, cumulativeDamage: number, slackMs: number | null, enemyBadges: Array<EnemyBadgeEntry>, coveredBuffs: Array<string>, blockedReason?: MoveBlockReason, coverageWarning?: CoverageWarning, primaryBreakdown?: DamageBreakdownReport, reactionBreakdown?: DamageBreakdownReport, waitBefore?: CueWaitReport, linkage?: CueLinkageKind, playerOp?: PlayerOperationKind, chargeUlt?: ChargeUltReport, grantsLink: boolean, consumedLinkStacks: number, controllerSlotAtPress: number, controllerSlotAfter: number, activeStanceOwnerSlot?: number, };
+pressNumber: number | null, slot: number, operatorId: string, action: InstructionActionKind, formId: string, actionKey: string, variantKey?: string, iconKind: string, cueHintKey: string, cueHintSec?: number, visualTag: string, elemHint?: Elem, section: SectionKind, loopRound: number, isOffField: boolean, comboSourceSlot?: number, isTailAdjustment: boolean, pressElapsedMs: number, releaseElapsedMs: number, pressCombatMs: number, releaseCombatMs: number, cinematicMs: number, spBefore: number, spAfter: number, spCost: number, spDelta: number, ultPctAfter: [number, number, number, number], directDamage: number, reactionDamage: number, followUpDamage: number, followUpOperatorId?: string, totalDamage: number, cumulativeDamage: number, slackMs: number | null, enemyBadges: Array<EnemyBadgeEntry>, coveredBuffs: Array<string>, blockedReason?: MoveBlockReason, coverageWarning?: CoverageWarning, primaryBreakdown?: DamageBreakdownReport, reactionBreakdown?: DamageBreakdownReport, waitBefore?: CueWaitReport, linkage?: CueLinkageKind, playerOp?: PlayerOperationKind, playerOps?: Array<PlayerOperationKind>, hudBadges?: Array<HudBadgeSpec>, defenseEvents?: Array<StepDefenseSupportEvent>, secondarySummary?: SecondaryTargetSummary, squadHealthShields?: [SlotHealthShieldSnap, SlotHealthShieldSnap, SlotHealthShieldSnap, SlotHealthShieldSnap], chargeUlt?: ChargeUltReport, grantsLink: boolean, consumedLinkStacks: number, controllerSlotAtPress: number, controllerSlotAfter: number, activeStanceOwnerSlot?: number, };
 
 export type CueLinkageKind = { "kind": "combo_from_trigger", trigger: ComboTriggerKind, sourceSlot?: number, sourceProgramIndex?: number, triggerEventSeq: number, } | { "kind": "derived_follow_up", parentProgramIndex?: number, windowKey: string, isPreciseTiming: boolean, windowRemainMs?: number, } | { "kind": "field_interaction", fieldKey: string, fieldOwnerSlot: number, fieldProgramIndex?: number, remainCombatMs: number, };
 
@@ -146,7 +146,7 @@ export type HudUltWindowSpec = { slot: number, operatorId: string, badgeKey: str
 
 export type InfeasibleReason = { "kind": "action_blocked", operator_id: string, reason: MoveBlockReason, } | { "kind": "charge_deficit", operator_id: string, required_eff: number, actual_eff: number, } | { "kind": "charge_unreachable", operator_id: string, } | { "kind": "primary_missing_ult" };
 
-export type InstructionActionKind = "battle" | "combo" | "ultimate" | "ultimate_p2" | "plunge" | "pickup" | "switch_controller" | "hold";
+export type InstructionActionKind = "battle" | "combo" | "ultimate" | "plunge" | "pickup" | "switch_controller" | "hold";
 
 export type LimitingCastKind = { "kind": "none" } | { "kind": "hot_start_first" } | { "kind": "first_cycle" } | { "kind": "nth_cast", cast_number: number, };
 
@@ -156,7 +156,7 @@ export type MasteryTier = "primary" | "secondary" | "optional" | "defer";
 
 export type ModifierSourceEntry = { key: string, value: number, stacks?: number, elem?: Elem, };
 
-export type MoveBlockReason = { "kind": "insufficient_sp", required: number, } | { "kind": "insufficient_energy", required: number, deficit: number, } | { "kind": "actor_busy", remain_ms: number, } | { "kind": "requires_on_field_controller" } | { "kind": "skill_on_cooldown", skill: SkillSlotKey, remain_ms: number, } | { "kind": "stance_switch_cooldown", remain_ms: number, } | { "kind": "missing_combo_prompt", trigger: ComboTriggerKind, } | { "kind": "needs_final_strikes", remaining: number, skill: SkillSlotKey, } | { "kind": "needs_target_state", state: TargetStateReq, min_stacks?: number, } | { "kind": "needs_field", key: string, } | { "kind": "needs_damage_pool" } | { "kind": "already_in_stance", key: string, } | { "kind": "needs_prior_state", key: string, } | { "kind": "dummy_unsupported_trigger", trigger: DummyTriggerKind, } | { "kind": "cue_wait_inflight_damage" } | { "kind": "cue_wait_ult_p2_open" } | { "kind": "cue_wait_final_strike" } | { "kind": "horizon_exceeded" } | { "kind": "operator_not_in_squad", operator_id: string, } | { "kind": "derived_unavailable" } | { "kind": "prerequisite_not_met" } | { "kind": "wait_timeout" } | { "kind": "hold_timeout", hold_kind: HoldKind, };
+export type MoveBlockReason = { "kind": "insufficient_sp", required: number, } | { "kind": "insufficient_energy", required: number, deficit: number, } | { "kind": "actor_busy", remain_ms: number, } | { "kind": "requires_on_field_controller" } | { "kind": "skill_on_cooldown", skill: SkillSlotKey, remain_ms: number, } | { "kind": "stance_switch_cooldown", remain_ms: number, } | { "kind": "missing_combo_prompt", trigger: ComboTriggerKind, } | { "kind": "needs_final_strikes", remaining: number, skill: SkillSlotKey, } | { "kind": "needs_target_state", state: TargetStateReq, min_stacks?: number, } | { "kind": "needs_field", key: string, } | { "kind": "needs_damage_pool" } | { "kind": "already_in_stance", key: string, } | { "kind": "needs_prior_state", key: string, } | { "kind": "dummy_unsupported_trigger", trigger: DummyTriggerKind, } | { "kind": "cue_wait_inflight_damage" } | { "kind": "cue_wait_final_strike" } | { "kind": "horizon_exceeded" } | { "kind": "operator_not_in_squad", operator_id: string, } | { "kind": "derived_unavailable" } | { "kind": "prerequisite_not_met" } | { "kind": "wait_timeout" } | { "kind": "hold_timeout", hold_kind: HoldKind, };
 
 export type MultiLaneReport = { totalElapsedMs: number, totalCombatMs: number, controllerChains: Array<ChainStageSpan>, actorSpans: Array<ActorActionSpan>, cinematicSpans: Array<CinematicSpan>, hits: Array<HitTickReport>, buffSpans: Array<BuffCoverageSpan>, hudKeyframes: Array<HudKeyframe>, controllerSpans: Array<ControllerSpanReport>, stanceSpans: Array<StanceWindowSpan>, };
 
@@ -196,6 +196,8 @@ export type RoleIntent = "auto" | "primary_core" | "sub_core" | "pure_support";
 
 export type ScenarioMode = "sustained" | "hot_burst" | "timed";
 
+export type SecondaryTargetSummary = { count: number, inflictions: Array<Elem>, burning: number, conduct: number, frozen: number, corrupt: number, };
+
 export type SectionKind = "opener" | "charge_loop" | "charge_tail" | "burst_payoff";
 
 export type SkillMasteryEntryReport = { skillSlot: SkillSlotKey, tier: MasteryTier, rank: number, casts: number, teamDpsGainPct: number, personalGainPct: number, isThresholdCritical: boolean, tightCdSavings: boolean, highlights: Array<MasteryHighlight>, };
@@ -206,6 +208,8 @@ export type SlotChargeReport = { slot: number, operatorId: string, status: Charg
 
 export type SlotGearChoice = { slot: number, operatorId: string, weaponId: string, equipIds: [string, string, string, string], tacticalItemId?: string, prebattlePotionId?: string, changedWeapon: boolean, changedEquips: boolean, };
 
+export type SlotHealthShieldSnap = { missingHp: number, shield: number, };
+
 export type SlotLoadoutInput = { operatorId: string, level: number, elite: number, potential: number, skillLevels: [number, number, number, number], weaponId: string, weaponLevel: number, weaponRanks: [number, number, number], equipIds: [string, string, string, string], equipForge: number, roleIntent: RoleIntent, weaponLocked: boolean, lockedSuitId?: string, tacticalItemId?: string, tacticalItemLocked: boolean, prebattlePotionId?: string, prebattlePotionLocked: boolean, equipLocked: [boolean, boolean, boolean, boolean], extraAtkPct: number, extraElemDmg: number, extraCritRate: number, extraCritDmg: number, extraUltCharge: number, extraArtsIntensity: number, };
 
 export type SlotRoleReport = { slot: number, operatorId: string, intent: RoleIntent, resolved: ResolvedRole, badge?: RoleBadgeKey, comboTrigger: ComboTriggerKind, };
@@ -215,6 +219,8 @@ export type StanceId = "default" | "wisd_dominant" | "will_dominant";
 export type StanceWindowKind = "enhanced_basic_stance" | "aerial_volley" | "channeled_cast";
 
 export type StanceWindowSpan = { slot: number, operatorId: string, kind: StanceWindowKind, stanceKey: string, takesForcedControl: boolean, sourceProgramIndex?: number, startElapsedMs: number, endElapsedMs: number, startCombatMs: number, endCombatMs: number, };
+
+export type StepDefenseSupportEvent = { slot: number, combatMs: number, elapsedMs: number, } & ({ "kind": "guarded", windowCombatMs: number, } | { "kind": "counter_triggered" } | { "kind": "evaded" } | { "kind": "shield_applied", targetSlot: number, amount: number, durMs: number, } | { "kind": "healed", targetSlot: number, amount: number, wasFull: boolean, } | { "kind": "controller_damaged", amount: number, } | { "kind": "enemy_telegraph" });
 
 export type SuitTableRowReport = { suitId?: string, equipIds: [string, string, string, string], chargePieces: number, panelAtk: number, ultChargeEff: number, personalDamage: number, teamElapsedDps: number, relPersonalPct: number, relTeamPct: number, meetsCharge: boolean, isCurrent: boolean, };
 

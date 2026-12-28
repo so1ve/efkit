@@ -177,6 +177,7 @@
 
     <RotationStepLedger
       cues={solution.cues}
+      squadOperatorIds={store.resolvedSquad.map((slot) => slot.operatorId)}
       selectedStepIndex={ui.selectedStepIndex}
       onSelectStep={(idx) => (ui.selectedStepIndex = idx)}
     />

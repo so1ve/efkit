@@ -1,4 +1,5 @@
 <script lang="ts">
+  import { ACTION_KIND_SHORT_LABELS } from "#lib/i18n/combat-core";
   import SegmentedControl from "#lib/components/ui/SegmentedControl.svelte";
   import type { BuffCategory, BuffCoverageSpan, CueInstructionReport } from "#lib/domains/combat/api.gen";
   import { formatBuffKey, formatCueActionLabel } from "#lib/i18n/combat-keys";
@@ -98,7 +99,7 @@
         </span>
         {#if inspectedCue}
           <span class="cml-insp tabular-nums">
-            <strong class="font-display-num">{inspectedCue.pressNumber != null ? `#${inspectedCue.pressNumber}` : "停手"}</strong>
+            <strong class="font-display-num">{inspectedCue.pressNumber != null ? `#${inspectedCue.pressNumber}` : ACTION_KIND_SHORT_LABELS[inspectedCue.action]}</strong>
             <span>{resolveOperatorName(inspectedCue.operatorId)} {formatCueActionLabel(inspectedCue.operatorId, inspectedCue.action, inspectedCue.actionKey, inspectedCue.variantKey).actionLabel}</span>
             <small>{(inspectedCue.pressElapsedMs / 1000).toFixed(2)}s{inspectedCue.totalDamage > 0 ? ` / ${formatWan(inspectedCue.totalDamage)}` : ""}</small>
           </span>

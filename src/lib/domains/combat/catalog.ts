@@ -14,7 +14,6 @@ import type {
   DerivedMovePolicyMode,
   EnemyTargetConfig,
   GearScope,
-  HoldKind,
   InstructionActionKind,
   ProgressionSource,
   ResolvedRole,
@@ -127,14 +126,7 @@ export const CUE_CONDITION_LABELS: Record<CueConditionKind, string> = {
   at_inflict_stacks: "叠够附着层数后按",
   at_break_stacks: "叠够破防层数后按",
   inside_field: "领域内按",
-  after_p2_open: "二段解锁后按",
   immediate: "立即衔接",
-};
-
-export const HOLD_KIND_LABELS: Record<HoldKind, string> = {
-  max_stacks: "等满层附着/破防",
-  pool_settle: "等笔意真伤结算",
-  custom_duration: "自定义停手等待",
 };
 
 export const RESISTANCE_GRADES: readonly {
@@ -561,7 +553,6 @@ export function resolveCueSkillIcon(
       case "ultimate":
         return op.skills.ultimate.icon;
       case "ult_sub":
-      case "ultimate_p2":
         return ultSubIcon();
     }
   }
@@ -572,9 +563,7 @@ export function resolveCueSkillIcon(
     case "combo":
       return op.skills.combo.icon;
     case "ultimate":
-      return op.skills.ultimate.icon;
-    case "ultimate_p2":
-      return ultSubIcon();
+      return formId === "ult_p2" ? ultSubIcon() : op.skills.ultimate.icon;
     case "pickup":
     case "switch_controller":
     case "hold":

@@ -4,7 +4,6 @@
   import OperatorAvatar from "#lib/components/game/OperatorAvatar.svelte";
   import EnhancedImg from "#lib/components/ui/EnhancedImg.svelte";
   import type {
-    ComboTriggerKind,
     CueInstructionReport,
   } from "#lib/domains/combat/api.gen";
   import {
@@ -12,10 +11,9 @@
     resolveCueSkillIcon,
     resolveInterpolatedTriggerHint,
   } from "#lib/domains/combat/catalog";
-  import { resolveCueStatusIcon } from "#lib/domains/combat/status-icons";
   import { resolveOperatorName } from "#lib/domains/operators/operators.gen";
-  import { COMBAT_TRACK_LABELS } from "#lib/i18n/combat-core";
-  import { formatCueActionLabel } from "#lib/i18n/combat-keys";
+  import { ACTION_KIND_SHORT_LABELS } from "#lib/i18n/combat-core";
+  import { formatCueActionLabel, formatCueHint, formatBuffKey } from "#lib/i18n/combat-keys";
   import {
     formatChargeUltSummary,
     formatCompactOpNote,
@@ -24,11 +22,11 @@
     formatOrbEffectiveNote,
     formatOrbTopTag,
     formatStanceCapsuleWing,
+    getCuePlayerOps,
     isStanceCapsuleOp,
   } from "#lib/i18n/combat-reports";
   import type { CueDropTarget } from "#lib/domains/combat/timeline-editor";
   import { getSkillPicture } from "#lib/utils/assets/skills";
-  import { getStatusPicture } from "#lib/utils/assets/status";
   import {
     computeHorizontalEdge,
     efDraggable,
@@ -41,7 +39,6 @@
     selected,
     rowKind = "charge",
     activeStance = null,
-    fallbackComboTrigger,
     simulGroupRole = null,
     isReactiveFollowup = false,
     collapsedRoundProgramIndices,
@@ -52,7 +49,6 @@
     selected: boolean;
     rowKind?: "opener" | "charge" | "burst";
     activeStance?: string | null;
-    fallbackComboTrigger?: ComboTriggerKind;
     simulGroupRole?: "start" | "mid" | "end" | null;
     isReactiveFollowup?: boolean;
     collapsedRoundProgramIndices?: readonly (readonly number[])[];
@@ -66,7 +62,7 @@
   let opTipOpen = $state(false);
 
   const formId = $derived(cue.formId || undefined);
-  const opLabel = $derived(resolveOperatorName(cue.operatorId));
+  const opLabel = $derived(cue.action === "hold" ? "" : resolveOperatorName(cue.operatorId));
   const isChargeRow = $derived(
     rowKind === "charge" || cue.section === "charge_loop" || cue.section === "charge_tail",
   );
@@ -90,9 +86,8 @@
   const coverageWarnText = $derived(
     cue.coverageWarning ? formatCoverageWarning(cue.coverageWarning, cue.operatorId) : null,
   );
-  const stanceOp = $derived(
-    !cue.blockedReason && isStanceCapsuleOp(cue.playerOp) ? cue.playerOp : null,
-  );
+  const ops = $derived(cue.blockedReason ? [] : getCuePlayerOps(cue));
+  const stanceOp = $derived(ops.find(isStanceCapsuleOp));
   const stanceWing = $derived(
     stanceOp ? formatStanceCapsuleWing(stanceOp, cue.controllerSlotAfter === cue.slot) : null,
   );
@@ -101,17 +96,16 @@
       ? formatChargeUltSummary(cue.chargeUlt)
       : null,
   );
-  const compactOpInfo = $derived(
-    !cue.blockedReason ? formatCompactOpNote(cue.playerOp) : null,
-  );
+  const compactOpInfo = $derived(ops.map(formatCompactOpNote).find(Boolean));
   const topTag = $derived(formatOrbTopTag(cue, isChargeRow));
   const effectiveNote = $derived(
-    formatOrbEffectiveNote(cue, { isChargeRow, fallbackComboTrigger }),
+    formatOrbEffectiveNote(cue, { isChargeRow }),
   );
-  const statusIconUrl = $derived(
-    resolveCueStatusIcon(cue.elemHint, cue.visualTag, cue.cueHintKey),
-  );
-  const statusPicture = $derived(getStatusPicture(statusIconUrl));
+  const effect = $derived(formatCueHint(cue.cueHintKey, cue.cueHintSec, {
+    operatorId: cue.operatorId,
+    action: cue.action,
+    formId: cue.formId,
+  }));
   const comboHint = $derived(
     cue.action === "combo"
       ? resolveInterpolatedTriggerHint(
@@ -123,7 +117,7 @@
   );
   const hasStanceRail = $derived(
     !cue.blockedReason &&
-      (cue.activeStanceOwnerSlot != null || cue.playerOp?.kind === "enhanced_basic_stance"),
+      (cue.activeStanceOwnerSlot != null || ops.some((op) => op.kind === "enhanced_basic_stance")),
   );
   const linkMicroTag = $derived.by((): { text: string; kind: "grant" | "consume" } | null => {
     if (cue.blockedReason) return null;
@@ -135,7 +129,7 @@
     if (cue.blockedReason) return "is-blocked";
     if (cue.coverageWarning) return "is-warn";
     if (chargeUltInfo) return "is-charge-ult";
-    if (cue.action === "ultimate" || cue.action === "ultimate_p2") return "is-ult";
+    if (cue.action === "ultimate") return "is-ult";
     if (cue.action === "combo") return "is-combo";
     if (cue.action === "switch_controller") return "is-switch";
     if (cue.action === "plunge" || cue.action === "pickup") return "is-spec";
@@ -149,8 +143,8 @@
     type="button"
     class={["coi-orb", ringClass, selected && "is-sel"]}
     aria-pressed={selected}
-    aria-label="{cue.pressNumber != null ? `#${cue.pressNumber} ` : '停手 '}{opLabel} {labels.actionLabel} ({(cue.pressElapsedMs / 1000).toFixed(2)}s){blockedText ? `，受阻：${blockedText}` : ''}"
-    title="{opLabel} {labels.actionLabel} ({(cue.pressElapsedMs / 1000).toFixed(2)}s){comboHint ? ` | 触发：${comboHint}` : ''}{effectiveNote ? ` | 作用：${effectiveNote}` : ''}{chargeUltInfo ? ` | ${chargeUltInfo.detail}` : ''}"
+    aria-label="{cue.pressNumber != null ? `#${cue.pressNumber} ` : cue.action === "hold" ? ACTION_KIND_SHORT_LABELS.hold : ""}{opLabel} {labels.actionLabel}{effectiveNote ? `，${effectiveNote}` : ""} ({(cue.pressElapsedMs / 1000).toFixed(2)}s){blockedText ? `，受阻：${blockedText}` : ''}"
+    title="{opLabel} {labels.actionLabel} ({(cue.pressElapsedMs / 1000).toFixed(2)}s){comboHint ? ` | 触发：${comboHint}` : ''}{effect ? ` | ${effect}` : ''}{effectiveNote && effectiveNote !== effect ? ` | ${effectiveNote}` : ''}{cue.coveredBuffs.length ? ` | ${cue.coveredBuffs.map((key) => formatBuffKey(key)).join("、")}` : ''}{chargeUltInfo ? ` | ${chargeUltInfo.detail}` : ''}"
     {@attach efDraggable({
       payload: () => ({
         channel: "combat-step",
@@ -226,8 +220,8 @@
         <div class="coi-top">
           {#if cue.pressNumber != null}
             <span class="font-display-num">#{cue.pressNumber}</span>
-          {:else}
-            <small>停手</small>
+          {:else if cue.action === "hold"}
+            <small>{ACTION_KIND_SHORT_LABELS.hold}</small>
           {/if}
           {#if chargeUltInfo}
             <em class="coi-tag is-charge">{chargeUltInfo.topBadge}</em>
@@ -278,8 +272,8 @@
     <div class="coi-top">
       {#if cue.pressNumber != null}
         <span class="font-display-num">#{cue.pressNumber}</span>
-      {:else}
-        <small>停手</small>
+      {:else if cue.action === "hold"}
+        <small>{ACTION_KIND_SHORT_LABELS.hold}</small>
       {/if}
       {#if topTag}
         <em class={["coi-tag", `is-${topTag.tone}`]}>{topTag.text}</em>
@@ -346,16 +340,9 @@
       </Tooltip.Provider>
     {:else if effectiveNote}
       <span class="coi-note">
-        {#if statusIconUrl && cue.action !== "pickup" && cue.action !== "switch_controller"}
-          <EnhancedImg picture={statusPicture} fallbackSrc={statusIconUrl} alt="" class="coi-note-ic" />
-        {/if}
-        <span class="ef-trunc">{effectiveNote}</span>
+        <span>{effectiveNote}</span>
       </span>
     {/if}
-  {/if}
-
-  {#if simulGroupRole === "start"}
-    <span class="coi-simul-lbl" aria-hidden="true">{COMBAT_TRACK_LABELS.simultaneousComboLabel}</span>
   {/if}
 </div>
 
@@ -411,14 +398,6 @@
   .coi-cell.is-simul-mid,
   .coi-cell.is-simul-end {
     border-bottom: 2px solid var(--ok);
-  }
-  .coi-simul-lbl {
-    margin-top: 1px;
-    font-size: 8.5px;
-    font-weight: 700;
-    line-height: 1.1;
-    color: var(--ok);
-    white-space: nowrap;
   }
   .coi-drop-bar {
     position: absolute;
@@ -580,7 +559,6 @@
     outline: 2px solid var(--accent);
     outline-offset: 1px;
   }
-  .coi-note :global(.coi-note-ic) { width: 10px; height: 10px; object-fit: contain; flex-shrink: 0; pointer-events: none; }
   .coi-note.is-danger { width: 100%; border-radius: 2px; background: var(--danger-bg); padding: 1px 3px; font-weight: 700; color: var(--danger); }
   .coi-note.is-warn { width: 100%; border-radius: 2px; background: var(--warn-bg); padding: 1px 3px; font-weight: 700; color: var(--warn); }
 

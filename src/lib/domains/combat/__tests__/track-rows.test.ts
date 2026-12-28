@@ -3,7 +3,7 @@ import type { CueSectionReport } from "#lib/domains/combat/api.gen";
 import { replayCombatSync } from "#lib/domains/combat/client";
 import { buildCombatReplayRequest, buildCombatSolveRequest } from "#lib/domains/combat/state";
 import { stateForPreset } from "./test-helpers";
-import { buildTrackRows } from "../../../../routes/combat/track/track-rows";
+import { buildCueDisplayRows, buildTrackRows } from "../../../../routes/combat/track/track-rows";
 
 describe("buildTrackRows", () => {
   it("flattens a varied charge loop and keeps each section's exact damage and time", () => {
@@ -47,6 +47,14 @@ describe("buildTrackRows", () => {
     ];
 
     const rows = buildTrackRows(sections, "timed");
+    expect(buildCueDisplayRows([sections[0]!], "timed")).toMatchObject([
+      { title: "充能", indices: [0, 1, 2, 3] },
+    ]);
+    for (const opts of [{}, { forceExpandAll: true }, { selectedStepIndex: 3 }]) {
+      expect(buildCueDisplayRows(sections, "timed", opts)).toEqual(
+        rows.map((row) => ({ ...row, sectionKey: row.key })),
+      );
+    }
     expect(rows).toEqual([
       {
         key: "charge_0", title: "充能", rowKind: "charge", indices: [0, 1, 2, 3],
@@ -128,8 +136,8 @@ describe("buildTrackRows", () => {
     const squad = buildCombatSolveRequest(state).squad;
     const result = replayCombatSync(buildCombatReplayRequest(state, {
       squad,
-      program: (["battle", "ultimate", "ultimate_p2"] as const).map((action, i) => ({
-        slot: 0, operatorId: squad[0].operatorId, action, section: "charge_loop",
+      program: (["battle", "ultimate", "ultimate"] as const).map((action, i) => ({
+        slot: 0, operatorId: squad[0].operatorId, action, formId: i === 2 ? "ult_p2" : undefined, section: "charge_loop",
         loopRound: i + 1, cue: "on_ready", cueValue: 0,
       })),
     }));

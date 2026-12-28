@@ -136,6 +136,7 @@ interface ParsedAtom {
 }
 
 function parseCueSuffix(suffix: string): Pick<ProgramInstruction, "cue" | "cueValue"> | null {
+  if (suffix === "二段解锁" || suffix === "after_p2_open") return { cue: "on_ready", cueValue: 0 };
   const stacks = /^(附着|破防)(\d+)层$/.exec(suffix);
   if (stacks && Number(stacks[2]) <= 255) {
     return {
@@ -202,6 +203,11 @@ function parseSingleToken(
 
   const bare = resolveActionSuffix(tok);
   if (bare?.action === "ignore_normal") return [];
+  if (bare?.action === "ultimate" && bare.formId === "ult_p2") {
+    return Array.from({ length: repeat }, () => ({
+      operatorId: OPERATOR_ID.arcane, action: "ultimate" as const, formId: bare.formId,
+    }));
+  }
   if (bare?.action === "plunge") {
     return Array.from({ length: repeat }, () => ({
       operatorId: defaultControlId,
@@ -301,7 +307,7 @@ function tryParseJsonProgram(
     }
     if (legacyEndTakeoverCount > 0) {
       warnings.push(
-        `检测到 ${legacyEndTakeoverCount} 处旧版「结束接管 (end_takeover)」停手步骤，已统一转换为 1.5s 自定义停手`,
+        `检测到 ${legacyEndTakeoverCount} 处旧版「结束接管 (end_takeover)」等待步骤，已统一转换为 1.5s 自定义等待`,
       );
     }
   }
@@ -542,7 +548,7 @@ export function parseRotationText(
         const matchedSlot = slotSource.indexOf(atom.operatorId);
         const slotIdx = matchedSlot >= 0 ? matchedSlot : 0;
         const section = currentSection ??
-          ((atom.action === "ultimate" || atom.action === "ultimate_p2") ? "burst_payoff" : "charge_loop");
+          (atom.action === "ultimate" ? "burst_payoff" : "charge_loop");
         const nextInst: ProgramInstruction = {
           slot: slotIdx,
           operatorId: atom.operatorId,

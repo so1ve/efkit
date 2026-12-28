@@ -241,7 +241,7 @@ export function renderStageVfx(stage: StageRenderContext): void {
       ctx.fillRect(0, 0, w, h);
       ctx.restore();
     }
-    if (frame.activeStep?.action === "ultimate_p2") {
+    if (frame.activeStep?.action === "ultimate" && frame.activeStep.formId === "ult_p2") {
       ctx.save();
       ctx.globalAlpha = fade;
       const beamGrad = ctx.createLinearGradient(activeCasterPos.x, activeCasterPos.y, bossX + 70, hitY);

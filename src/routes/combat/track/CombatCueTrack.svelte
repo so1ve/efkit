@@ -122,7 +122,6 @@
             {row}
             {cueByProgramIdx}
             {squadOperatorIds}
-            resolvedRoles={solution.resolvedRoles}
             panels={solution.panels}
             tailSpan={rowIdx === displayRows.length - 1 ? solution.tailSpan : undefined}
             selectedStepIndex={ui.selectedStepIndex}

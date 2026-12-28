@@ -83,7 +83,7 @@ export function resolveOrbGhostColors(
   action: InstructionActionKind,
   formId?: string,
 ): { bg: string; border: string; dashed?: boolean } {
-  if (action === "ultimate" || action === "ultimate_p2") {
+  if (action === "ultimate") {
     return { bg: "#1d2129", border: "#f2ca27" };
   }
   if (action === "combo") {

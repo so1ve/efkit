@@ -23,13 +23,13 @@ function formatActionToken(inst: ProgramInstruction): string {
     if (inst.holdKind === "pool_settle") return "等笔意结算";
     if (inst.holdKind === "max_stacks") return "等满层";
     const sec = (inst.holdMs ?? 1500) / 1000;
-    return `停手${sec}s`;
+    return `等待${sec}s`;
   }
   const opName = resolveOperatorName(inst.operatorId);
   if (inst.action === "switch_controller") return `${opName}切主控`;
   if (inst.action === "plunge") return `${opName}下落`;
   if (inst.action === "pickup") return `${opName}拾取`;
-  if (inst.action === "ultimate_p2") return `${opName}二段`;
+  if (inst.action === "ultimate" && inst.formId === "ult_p2") return `${opName}二段`;
   if (inst.action === "ultimate") return `${opName}终结`;
   if (inst.action === "combo") {
     if (inst.formId === "rossi_combo_p2") {

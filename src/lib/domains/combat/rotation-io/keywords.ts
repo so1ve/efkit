@@ -17,7 +17,6 @@ export const CUE_SUFFIXES = {
   on_ready: "就绪",
   after_final_strike: "重击后",
   inside_field: "领域内",
-  after_p2_open: "二段解锁",
   immediate: "立即",
 } satisfies Partial<Record<CueConditionKind, string>>;
 
@@ -47,7 +46,7 @@ interface OperatorVariantSpec {
 
 const OPERATOR_VARIANT_SPECS: readonly OperatorVariantSpec[] = [
   { operatorId: OPERATOR_ID.arcane, action: "battle", skillSlot: "battle", variantKey: "arcane_detonate", formId: "arcane_detonate" },
-  { operatorId: OPERATOR_ID.arcane, action: "ultimate_p2", skillSlot: "ultimate", variantKey: "arcane_ult_p2" },
+  { operatorId: OPERATOR_ID.arcane, action: "ultimate", formId: "ult_p2", skillSlot: "ultimate", variantKey: "arcane_ult_p2" },
   { operatorId: OPERATOR_ID.ardelia, action: "pickup", skillSlot: "battle", variantKey: "ardelia_pickup" },
   { operatorId: OPERATOR_ID.argent_flow, action: "battle", skillSlot: "battle", variantKey: "argent_flow_benting", formId: "argent_flow_benting" },
   { operatorId: OPERATOR_ID.camille, action: "battle", skillSlot: "battle", variantKey: "camille_hunt", formId: "camille_hunt" },
@@ -82,7 +81,7 @@ const COMMUNITY_SKILL_ALIASES: Readonly<
   >
 > = {
   [OPERATOR_ID.arcane]: [
-    { keyword: "诀明", action: "ultimate_p2" },
+    { keyword: "诀明", action: "ultimate", formId: "ult_p2" },
     { keyword: "拉球", action: "combo" },
   ],
   [OPERATOR_ID.ardelia]: [
@@ -334,7 +333,7 @@ export const ACTION_SUFFIX_PATTERNS: ReadonlyArray<{
   pattern: RegExp;
   match: ActionSuffixMatch;
 }> = [
-  { pattern: /^(二段终结技|二段终结|二段大招|二段大|二段|P2|p2)$/i, match: { action: "ultimate_p2" } },
+  { pattern: /^(二段终结技|二段终结|二段大招|二段大|二段|诀明|P2|ultimate_p2)$/i, match: { action: "ultimate", formId: "ult_p2" } },
   { pattern: /^(终结技|终结|大招|开大|大|ult|ULT|R|U)$/, match: { action: "ultimate" } },
   { pattern: /^(二段连携|二段连|燎影时刻\s*二段|终结追猎)$/, match: { action: "combo", formId: "rossi_combo_p2" } },
   { pattern: /^(连携技|连携|连|combo|Q|C)$/i, match: { action: "combo" } },

@@ -85,7 +85,6 @@ function shortActionLabel(cue: CueInstructionReport): string {
     case "combo":
       return "连携";
     case "ultimate":
-    case "ultimate_p2":
       return "终结";
     case "plunge":
       return "下落";

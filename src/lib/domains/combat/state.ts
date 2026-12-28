@@ -27,8 +27,8 @@ const TIERS = new Set<TierKey>(["easy", "standard", "limit"]);
 const SOURCES = new Set<ProgressionSource>(["roster", "benchmark_01", "benchmark_56", "custom"]);
 const SCOPES = new Set<GearScope>(["keep_weapons", "weapons_and_equips", "locked_only"]);
 const POLICIES = new Set<DerivedMovePolicyMode>(["auto", "prefer", "once_per_round", "forbid"]);
-const ACTIONS = new Set<InstructionActionKind>(["battle", "combo", "ultimate", "ultimate_p2", "plunge", "pickup", "switch_controller", "hold"]);
-const CUES = new Set<CueConditionKind>(["on_ready", "after_final_strike", "at_inflict_stacks", "at_break_stacks", "inside_field", "after_p2_open", "immediate"]);
+const ACTIONS = new Set<InstructionActionKind>(["battle", "combo", "ultimate", "plunge", "pickup", "switch_controller", "hold"]);
+const CUES = new Set<CueConditionKind>(["on_ready", "after_final_strike", "at_inflict_stacks", "at_break_stacks", "inside_field", "immediate"]);
 const HOLDS = new Set<HoldKind>(["max_stacks", "pool_settle", "custom_duration"]);
 const SECTIONS = new Set<SectionKind>(["opener", "charge_loop", "charge_tail", "burst_payoff"]);
 
@@ -249,12 +249,14 @@ export function sanitizeProgram(raw: unknown, squad: readonly Pick<SlotUserInput
   for (const item of raw) {
     if (!item || typeof item !== "object") continue;
     const r = item as Record<string, unknown>;
-    if (typeof r.action !== "string" || !ACTIONS.has(r.action as InstructionActionKind)) continue;
-    const action = r.action as InstructionActionKind;
+    const legacyUltimate = r.action === "ultimate_p2";
+    const rawAction = legacyUltimate ? "ultimate" : r.action;
+    if (typeof rawAction !== "string" || !ACTIONS.has(rawAction as InstructionActionKind)) continue;
+    const action = rawAction as InstructionActionKind;
     const opId = resolveOperatorId(optStr(r.operatorId));
     if (!opId) continue;
     const slot = squad.findIndex((s) => s.operatorId === opId);
-    const formId = optStr(r.formId) ?? undefined;
+    const formId = optStr(r.formId) ?? (legacyUltimate ? "ult_p2" : undefined);
     const rawHoldKind = typeof r.holdKind === "string" ? r.holdKind : undefined;
     const holdKind: HoldKind | undefined =
       action !== "hold"
@@ -272,7 +274,7 @@ export function sanitizeProgram(raw: unknown, squad: readonly Pick<SlotUserInput
       slot: slot >= 0 ? slot : clampInt(r.slot, 0, 3, 0),
       operatorId: opId,
       action, ...(formId ? { formId } : {}),
-      cue: inSet(CUES, r.cue, "on_ready"), cueValue: clampInt(r.cueValue, 0, 255, 0),
+      cue: r.cue === "after_p2_open" ? "on_ready" : inSet(CUES, r.cue, "on_ready"), cueValue: clampInt(r.cueValue, 0, 255, 0),
       ...(holdKind ? { holdKind } : {}), ...(holdMs !== undefined ? { holdMs } : {}),
       section: inSet(SECTIONS, r.section, "charge_loop"), loopRound: clampInt(r.loopRound, 0, 255, 0),
     });

@@ -9,6 +9,7 @@ import {
   resolveOperatorName,
 } from "./combat-core";
 import { formatCueActionLabel } from "./combat-keys";
+import { formatOrbEffectiveNote, getCuePlayerOps, isIsomorphicChargeLoop } from "./combat-reports";
 
 export interface PlaybookRuleItem {
   readonly key: "controller" | "sp" | "combo" | "burst";
@@ -53,16 +54,14 @@ function buildControllerRule(
   const takeoverNames: string[] = [];
   let mainHasEnhancedStance = false;
   for (const cue of executed) {
-    const op = cue.playerOp;
-    const isStance = op?.kind === "enhanced_basic_stance";
+    const stance = getCuePlayerOps(cue).find((op) => op.kind === "enhanced_basic_stance");
     if (cue.slot === solution.mainControlSlot) {
-      if (isStance) mainHasEnhancedStance = true;
+      if (stance) mainHasEnhancedStance = true;
       continue;
     }
     const switchesToSlot =
       cue.action === "switch_controller" ||
-      (op?.kind === "enhanced_basic_stance" &&
-        (op.takesForcedControl || cue.controllerSlotAfter === cue.slot));
+      (stance && (stance.takesForcedControl || cue.controllerSlotAfter === cue.slot));
     if (switchesToSlot) {
       const name = resolveOperatorName(cue.operatorId);
       if (name && !takeoverNames.includes(name)) takeoverNames.push(name);
@@ -104,144 +103,75 @@ function buildSpRule(
   scenario: ScenarioMode,
   executed: readonly CueInstructionReport[],
 ): string | null {
-  const occupiedSlots = solution.resolvedRoles;
-  if (occupiedSlots.length <= 1) {
-    return null;
-  }
-
-  const totalSpCastsBySlot = new Map<number, number>();
-  const totalSpSumBySlot = new Map<number, number>();
-  const openerSpCastsBySlot = new Map<number, number>();
-  const loopSpCastsBySlot = new Map<number, number>();
-  const loopSpSumBySlot = new Map<number, number>();
-  let totalPaidCasts = 0;
-
-  for (const cue of executed) {
-    if (cue.spCost <= 0.05) continue;
-    totalPaidCasts += 1;
-    totalSpCastsBySlot.set(cue.slot, (totalSpCastsBySlot.get(cue.slot) ?? 0) + 1);
-    totalSpSumBySlot.set(cue.slot, (totalSpSumBySlot.get(cue.slot) ?? 0) + cue.spCost);
-    if (cue.section === "opener") {
-      openerSpCastsBySlot.set(cue.slot, (openerSpCastsBySlot.get(cue.slot) ?? 0) + 1);
-    } else if (cue.section === "charge_loop" || cue.section === "charge_tail") {
-      loopSpCastsBySlot.set(cue.slot, (loopSpCastsBySlot.get(cue.slot) ?? 0) + 1);
-      loopSpSumBySlot.set(cue.slot, (loopSpSumBySlot.get(cue.slot) ?? 0) + cue.spCost);
-    }
-  }
-
-  const zeroSpNames = occupiedSlots
-    .filter((r) => (totalSpCastsBySlot.get(r.slot) ?? 0) === 0)
-    .map((r) => resolveOperatorName(r.operatorId))
-    .filter(Boolean);
-
-  if (scenario === "hot_burst") {
-    const burstSpenders = occupiedSlots
-      .filter((r) => (totalSpCastsBySlot.get(r.slot) ?? 0) > 0)
-      .sort((a, b) => (totalSpCastsBySlot.get(b.slot) ?? 0) - (totalSpCastsBySlot.get(a.slot) ?? 0))
-      .map((r) => resolveOperatorName(r.operatorId))
-      .filter(Boolean);
-    if (burstSpenders.length === 0) {
-      return "零耗技爆发，直接施放终结技与触发连携";
-    }
-    const base = `技力优先给 ${burstSpenders.join("、")}`;
-    return zeroSpNames.length > 0
-      ? `${base}；${zeroSpNames.join("、")} 省技力不按战技`
-      : base;
-  }
-
-  const hasAnyUlt = executed.some(
-    (c) => c.action === "ultimate" || c.action === "ultimate_p2",
-  );
-  const chargeSec = solution.sections.find((s) => s.kind === "charge_loop");
-  const isIsomorphicMultiRound =
-    Boolean(chargeSec) &&
-    (chargeSec?.repeatCount ?? 0) > 1 &&
-    !chargeSec?.hasTailVariation;
-  const templateSet = isIsomorphicMultiRound
-    ? new Set(chargeSec!.templateProgramIndices)
-    : null;
-  const perRoundCastsBySlot = new Map<number, number>();
-  if (templateSet) {
-    for (const cue of executed) {
-      if (cue.spCost > 0.05 && templateSet.has(cue.programIndex)) {
-        perRoundCastsBySlot.set(cue.slot, (perRoundCastsBySlot.get(cue.slot) ?? 0) + 1);
-      }
-    }
-  }
-
-  const isOneTimeOpenerSlot = (slot: number): boolean => {
-    const totalCasts = totalSpCastsBySlot.get(slot) ?? 0;
-    if (totalCasts === 0) return false;
-    const totalSum = totalSpSumBySlot.get(slot) ?? 0;
-    const openerCasts = openerSpCastsBySlot.get(slot) ?? 0;
-    const loopCasts = loopSpCastsBySlot.get(slot) ?? 0;
-    return (
-      (openerCasts > 0 && loopCasts === 0) ||
-      (totalCasts === 1 && totalSum <= 30.05 && totalPaidCasts >= 3)
-    );
-  };
+  if (solution.resolvedRoles.length <= 1) return null;
+  const paid = executed.filter((c) => c.spCost > 0.05);
+  if (!paid.length) return "本轴不消耗技力";
 
   const parts: string[] = [];
-  const openerOnlySlots = occupiedSlots.filter((r) => isOneTimeOpenerSlot(r.slot));
-  if (openerOnlySlots.length > 0) {
-    const singleOpenerNames: string[] = [];
-    for (const r of openerOnlySlots) {
-      const name = resolveOperatorName(r.operatorId);
-      if (!name) continue;
-      const cnt = totalSpCastsBySlot.get(r.slot) ?? 1;
-      if (cnt === 1) singleOpenerNames.push(name);
-      else parts.push(`${name}开局${cnt}次战技`);
-    }
-    if (singleOpenerNames.length > 0) {
-      parts.unshift(`${singleOpenerNames.join("、")}开局1次战技`);
-    }
+  function summarize(label: string, casts: CueInstructionReport[]) {
+    const counts = new Map<string, number>();
+    for (const cue of casts) counts.set(cue.operatorId, (counts.get(cue.operatorId) ?? 0) + 1);
+    const tokens = [...counts].sort((a, b) => b[1] - a[1])
+      .map(([id, count]) => `${resolveOperatorName(id)}(${count}次)`);
+    if (tokens.length) parts.push(`${label}耗技 ${tokens.join("、")}`);
   }
 
-  const activeLoopSlots = occupiedSlots
-    .filter((r) => (loopSpCastsBySlot.get(r.slot) ?? 0) > 0 && !isOneTimeOpenerSlot(r.slot))
-    .sort((a, b) => (loopSpSumBySlot.get(b.slot) ?? 0) - (loopSpSumBySlot.get(a.slot) ?? 0));
-
-  if (activeLoopSlots.length > 0) {
-    const spenderTokens = activeLoopSlots.map((r) => {
-      const name = resolveOperatorName(r.operatorId);
-      const perRound = perRoundCastsBySlot.get(r.slot) ?? 0;
-      return perRound > 1 ? `${name}(每轮${perRound}次)` : name;
-    });
-    const verb = hasAnyUlt ? "主耗技回能" : "主耗技输出";
-    parts.push(`${spenderTokens.join("、")} ${verb}`);
+  const charge = solution.sections.find(isIsomorphicChargeLoop);
+  const inCharge = paid.filter((c) => c.section === "charge_loop" || c.section === "charge_tail");
+  summarize("起手", paid.filter((c) => c.section === "opener"));
+  if (charge && inCharge.every((c) => charge.roundProgramIndices.some((r) => r.includes(c.programIndex))) &&
+      !solution.cues.some((c) => c.section === "charge_loop" && c.blockedReason)) {
+    summarize("充能每轮", inCharge.filter((c) => charge.templateProgramIndices.includes(c.programIndex)));
   } else {
-    const fallbackSpenders = occupiedSlots
-      .filter(
-        (r) =>
-          (totalSpCastsBySlot.get(r.slot) ?? 0) > 0 && !isOneTimeOpenerSlot(r.slot),
-      )
-      .map((r) => resolveOperatorName(r.operatorId))
-      .filter(Boolean);
-    if (fallbackSpenders.length > 0) {
-      parts.push(`技力留给 ${fallbackSpenders.join("、")}`);
-    }
+    summarize(scenario === "timed" ? "限时" : "充能", inCharge);
   }
-
-  if (zeroSpNames.length > 0) {
-    parts.push(`${zeroSpNames.join("、")} 省技力不按战技`);
-  }
-
-  return parts.join("；") || "按轴顺序消耗共享技力";
+  summarize("爆发", paid.filter((c) => c.section === "burst_payoff"));
+  const skipped = solution.resolvedRoles
+    .filter((r) => !executed.some((c) => c.slot === r.slot && (c.action === "battle" || c.spCost > 0.05)))
+    .map((r) => resolveOperatorName(r.operatorId));
+  if (skipped.length) parts.push(`${skipped.join("、")} 不按战技`);
+  return parts.join("；");
 }
 
 function buildComboRule(
   solution: TierSolutionReport,
   executed: readonly CueInstructionReport[],
 ): string | null {
-  const comboCues = executed.filter((c) => c.action === "combo");
-  if (comboCues.length === 0 && solution.resolvedRoles.length <= 1) {
-    return null;
-  }
-  if (comboCues.length === 0) {
-    return "本轴无需等待连携触发，按序施放主动技能即可";
-  }
+  if (!executed.some((cue) => cue.action === "combo")) return null;
 
-  const notes: string[] = ["连携亮E即点"];
+  const notes: string[] = [];
+  const delayed: string[] = [];
+  for (const [index, cue] of executed.entries()) {
+    if (cue.action !== "combo") continue;
+    const inst = solution.program[cue.programIndex];
+    const prev = executed[index - 1];
+    const reason = cue.waitBefore?.reason;
+    const name = resolveOperatorName(cue.operatorId);
+    const label = cue.pressNumber != null ? `#${cue.pressNumber}` : name;
+    if (cue.linkage?.kind === "derived_follow_up" && cue.linkage.isPreciseTiming) {
+      notes.push(`${label} 等精准窗口再按`);
+    } else if (inst?.cue === "after_final_strike") {
+      notes.push(`${label} 等${inst.cueValue || 1}次重击后按`);
+    } else if (reason?.kind === "final_strike_unlock") {
+      notes.push(`${label} 等${reason.requiredStrikes}次重击后按`);
+    } else if (inst?.cue === "at_inflict_stacks" || inst?.cue === "at_break_stacks") {
+      notes.push(`${label} 等${inst.cueValue}层${inst.cue === "at_break_stacks" ? "破防" : "附着"}后按`);
+    } else if (inst?.cue === "inside_field") {
+      notes.push(`${label} 在领域内按`);
+    } else if (prev?.action === "hold" || reason?.kind === "explicit_hold") {
+      notes.push(`${label} 等待结束后按`);
+    } else if (prev && !(prev.linkage?.kind === "combo_from_trigger" &&
+        cue.linkage?.kind === "combo_from_trigger" &&
+        prev.linkage.triggerEventSeq === cue.linkage.triggerEventSeq) &&
+        solution.multiLane.hudKeyframes.some((frame) =>
+          frame.elapsedMs < prev.pressElapsedMs && frame.comboCdRemainSec[cue.slot] === 0 &&
+          frame.prompts.some((p) =>
+            p.slot === cue.slot && frame.combatMs + p.remainSec * 1000 >= cue.pressCombatMs))) {
+      delayed.push(label);
+    }
+  }
+  if (delayed.length) notes.push(`${delayed.join("、")} 按轴顺序接连携`);
+  if (!notes.length) notes.push("连携亮E即点");
 
   // Detect consistent simultaneous combo ordering (`triggerEventSeq` shared by adjacent combos)
   const pairCounts = new Map<string, { first: string; second: string; count: number }>();
@@ -289,7 +219,6 @@ function buildComboRule(
     if (
       curr.spCost <= 0.05 &&
       curr.action !== "ultimate" &&
-      curr.action !== "ultimate_p2" &&
       curr.linkage?.kind === "derived_follow_up"
     ) {
       const parentIdx = curr.linkage.parentProgramIndex;
@@ -338,130 +267,17 @@ function buildBurstRule(
   solution: TierSolutionReport,
   executed: readonly CueInstructionReport[],
 ): string | null {
-  let burstCues = executed.filter((c) => c.section === "burst_payoff");
-  if (burstCues.length === 0) {
-    const firstUltIdx = executed.findIndex((c) => c.action === "ultimate");
-    if (firstUltIdx >= 0) {
-      burstCues = executed.slice(firstUltIdx);
-    }
-  }
+  const burstCues = executed.filter((c) => c.section === "burst_payoff");
   if (burstCues.length === 0) return null;
 
-  const primarySlots = new Set(
-    solution.resolvedRoles
-      .filter((r) => r.resolved === "primary_core")
-      .map((r) => r.slot),
-  );
-  const hasAnyUlt = burstCues.some(
-    (c) => c.action === "ultimate" || c.action === "ultimate_p2",
-  );
-
-  // Consolidate enhanced-stance Battles of each carry into one tutorial-grade token
-  const stanceBattleIndicesBySlot = new Map<number, number[]>();
-  for (let idx = 0; idx < burstCues.length; idx++) {
-    const cue = burstCues[idx]!;
-    if (isStanceWindowBattle(cue)) {
-      const list = stanceBattleIndicesBySlot.get(cue.slot);
-      if (list) list.push(idx);
-      else stanceBattleIndicesBySlot.set(cue.slot, [idx]);
-    }
-  }
-
-  const firstTrailingP2Idx = (() => {
-    let p2Idx = -1;
-    for (let idx = burstCues.length - 1; idx >= 0; idx--) {
-      const act = burstCues[idx]!.action;
-      if (act === "ultimate_p2") {
-        p2Idx = idx;
-      } else if (act === "ultimate") {
-        break;
-      }
-    }
-    return p2Idx;
-  })();
-
-  const stanceEmitIdxBySlot = new Map<number, number>();
-  for (const [slot, indices] of stanceBattleIndicesBySlot) {
-    const beforeTrailingP2 =
-      firstTrailingP2Idx >= 0
-        ? indices.filter((i) => i < firstTrailingP2Idx)
-        : indices;
-    const anchorIdx =
-      beforeTrailingP2.length > 0
-        ? beforeTrailingP2[beforeTrailingP2.length - 1]!
-        : indices[indices.length - 1]!;
-    stanceEmitIdxBySlot.set(slot, anchorIdx);
-  }
-
-  const rawTokens: string[] = [];
-  let seenAnyUlt = false;
-
-  for (let idx = 0; idx < burstCues.length; idx++) {
-    const cue = burstCues[idx]!;
+  // Keep the order of actual presses. Only adjacent repeats can be combined.
+  const rawTokens = burstCues.map((cue) => {
     const op = resolveOperatorName(cue.operatorId);
-    if (cue.action === "ultimate") {
-      seenAnyUlt = true;
-      rawTokens.push(`${op}终结`);
-    } else if (cue.action === "ultimate_p2") {
-      seenAnyUlt = true;
-      rawTokens.push(`${op}二段`);
-    } else if (cue.action === "plunge") {
-      rawTokens.push(`${op}下落`);
-    } else if (cue.action === "switch_controller") {
-      rawTokens.push(`切${op}`);
-    } else if (cue.action === "battle") {
-      if (hasAnyUlt && MICRO_TOGGLE_FORMS.has(cue.formId)) {
-        continue;
-      }
-      if (stanceBattleIndicesBySlot.has(cue.slot) && isStanceWindowBattle(cue)) {
-        if (stanceEmitIdxBySlot.get(cue.slot) === idx) {
-          const count = stanceBattleIndicesBySlot.get(cue.slot)!.length;
-          rawTokens.push(
-            count > 1 ? `${op}强化战技×${count}` : `${op}强化战技`,
-          );
-        }
-        continue;
-      }
-      const isDerivedBattle =
-        Boolean(cue.variantKey) ||
-        Boolean(cue.formId && cue.formId !== "battle") ||
-        cue.linkage?.kind === "derived_follow_up";
-      if (isDerivedBattle) {
-        if (
-          !hasAnyUlt ||
-          primarySlots.has(cue.slot) ||
-          stanceBattleIndicesBySlot.size === 0 ||
-          (solution.burstDamage > 0 && cue.totalDamage >= solution.burstDamage * 0.12)
-        ) {
-          rawTokens.push(`${op}${shortMoveLabel(cue)}`);
-        }
-      } else if (
-        !hasAnyUlt ||
-        (seenAnyUlt &&
-          !stanceBattleIndicesBySlot.has(cue.slot) &&
-          (primarySlots.has(cue.slot) ||
-            cue.consumedLinkStacks > 0 ||
-            (solution.burstDamage > 0 && cue.totalDamage >= solution.burstDamage * 0.18)))
-      ) {
-        rawTokens.push(`${op}${shortMoveLabel(cue)}`);
-      }
-    } else if (cue.action === "combo") {
-      const isDerivedCombo =
-        cue.linkage?.kind === "derived_follow_up" ||
-        Boolean(cue.formId && cue.formId !== "combo");
-      if (!isDerivedCombo && stanceBattleIndicesBySlot.has(cue.slot)) {
-        continue;
-      }
-      if (
-        isDerivedCombo ||
-        (primarySlots.has(cue.slot) &&
-          solution.burstDamage > 0 &&
-          cue.totalDamage >= solution.burstDamage * 0.25)
-      ) {
-        rawTokens.push(`${op}${shortMoveLabel(cue)}`);
-      }
-    }
-  }
+    if (cue.action === "switch_controller") return `切${op}`;
+    if (cue.action === "hold") return `${shortMoveLabel(cue)} ${formatOrbEffectiveNote(cue)}`.trim();
+    if (cue.action === "ultimate") return `${op}${cue.formId === "ult_p2" ? "二段" : "终结"}`;
+    return `${op}${isStanceWindowBattle(cue) ? "强化战技" : shortMoveLabel(cue)}`;
+  });
 
   // Collapse consecutive identical tokens
   const collapsed: string[] = [];
@@ -487,7 +303,7 @@ function buildBurstRule(
   if (
     solution.tailSpan &&
     solution.tailSpan.enhancedAttacks > 0 &&
-    !stanceBattleIndicesBySlot.has(solution.tailSpan.controllerSlot)
+    !burstCues.some((cue) => cue.slot === solution.tailSpan?.controllerSlot && isStanceWindowBattle(cue))
   ) {
     const tailOp = resolveOperatorName(solution.tailSpan.controllerOperatorId);
     if (tailOp) {

@@ -112,7 +112,7 @@ export function cueToSimulatedStep(
   const startSec = cue.pressElapsedMs / 1000;
   const cinematicSec = cue.cinematicMs / 1000;
   const minDur =
-    cue.action === "ultimate" || cue.action === "ultimate_p2"
+    cue.action === "ultimate"
       ? Math.max(0.6, cinematicSec)
       : 0.45;
   const endSec = Math.max(startSec + minDur, cue.releaseElapsedMs / 1000);

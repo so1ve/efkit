@@ -12,23 +12,26 @@
     CUE_CONDITION_LABELS,
     formatSpBars,
     getCombatOperator,
-    HOLD_KIND_LABELS,
     resolveCueSkillIcon,
     resolveInterpolatedTriggerHint,
     SECTION_KIND_LABELS,
   } from "#lib/domains/combat/catalog";
   import { resolveOperatorName } from "#lib/domains/operators/operators.gen";
-  import { ROLE_BADGE_LABELS } from "#lib/i18n/combat-core";
-  import { formatBuffKey, formatCueActionLabel, formatCueHint } from "#lib/i18n/combat-keys";
+  import { ACTION_KIND_SHORT_LABELS, COMBAT_TRACK_LABELS, HOLD_KIND_LABELS, ROLE_BADGE_LABELS } from "#lib/i18n/combat-core";
+  import { formatBadgeLabel, formatBadgeValue, formatBuffKey, formatCueActionLabel, formatCueHint } from "#lib/i18n/combat-keys";
   import {
     formatCoverageWarning,
+    formatDefenseEvent,
     formatEnemyBadge,
+    formatHealthShield,
+    formatSecondarySummary,
     formatInspectorHandsOnGuide,
     formatInspectorPreLinkage,
     formatMoveBlockReason,
     formatOrbEffectiveNote,
     formatOrbTopTag,
     formatSpDeltaNote,
+    getCuePlayerOps,
   } from "#lib/i18n/combat-reports";
   import { getSkillPicture } from "#lib/utils/assets/skills";
   import { formatWan } from "#lib/utils/format";
@@ -36,7 +39,7 @@
   import StepDamageBreakdown from "./StepDamageBreakdown.svelte";
 
   const CUE_OPTIONS: readonly { value: CueConditionKind; label: string }[] = (
-    ["on_ready", "after_final_strike", "at_inflict_stacks", "at_break_stacks", "inside_field", "after_p2_open", "immediate"] as const
+    ["on_ready", "after_final_strike", "at_inflict_stacks", "at_break_stacks", "inside_field", "immediate"] as const
   ).map((value) => ({ value, label: CUE_CONDITION_LABELS[value] }));
 
   const HOLD_OPTIONS: readonly { value: HoldKind; label: string }[] = (
@@ -54,6 +57,16 @@
       ? (solution.cues.find((c) => c.programIndex === ui.selectedStepIndex) ?? null)
       : null,
   );
+  const hasGuardGuide = $derived(cue && getCuePlayerOps(cue).some((op) => op.kind === "guard_counter_window"));
+  const defenseChips = $derived.by(() => {
+    const counts = new Map<string, number>();
+    for (const event of cue?.defenseEvents ?? []) {
+      if (hasGuardGuide && event.kind === "guarded") continue;
+      const label = formatDefenseEvent(event);
+      counts.set(label, (counts.get(label) ?? 0) + 1);
+    }
+    return Array.from(counts, ([label, count]) => count > 1 ? `${label} ×${count}` : label);
+  });
   const editableProgram = $derived<readonly ProgramInstruction[]>(
     store.state.customProgram ?? store.activeAutoSolution?.program ?? [],
   );
@@ -111,20 +124,17 @@
   });
   const topModeTag = $derived(cue ? formatOrbTopTag(cue) : null);
   const cueHintText = $derived.by(() => {
-    if (!cue) return "";
-    return (
-      formatOrbEffectiveNote(cue) ||
-      formatCueHint(cue.cueHintKey, cue.cueHintSec, {
-        operatorId: cue.operatorId,
-        action: cue.action,
-        formId: cue.formId,
-      })
-    );
+    if (!cue || hasGuardGuide || cue.action === "hold") return "";
+    return formatCueHint(cue.cueHintKey, cue.cueHintSec, {
+      operatorId: cue.operatorId,
+      action: cue.action,
+      formId: cue.formId,
+    }) || formatOrbEffectiveNote(cue);
   });
   const preLinkageText = $derived(
     cue
       ? formatInspectorPreLinkage(cue, {
-          targetOperatorId: cue.operatorId,
+          targetCue: cue,
           squadOperatorIds,
           cueByProgramIdx,
         })
@@ -145,7 +155,7 @@
     if (cue.action === "combo") {
       return resolveInterpolatedTriggerHint(getCombatOperator(cue.operatorId), undefined, activeStance);
     }
-    if (cue.action === "ultimate_p2") return "二段终结技窗口解锁后触发";
+    if (cue.action === "ultimate" && cue.formId === "ult_p2") return "二段终结技窗口解锁后触发";
     if (cue.action === "plunge") return "场内特殊领域存在期间触发";
     return null;
   });
@@ -172,7 +182,7 @@
           <button type="button" disabled={cue.programIndex <= 0} aria-label="检视上一步" onclick={() => (ui.selectedStepIndex = Math.max(0, cue.programIndex - 1))}><ChevronLeft size={14} /></button>
           <button type="button" disabled={cue.programIndex >= totalCues - 1} aria-label="检视下一步" onclick={() => (ui.selectedStepIndex = Math.min(totalCues - 1, cue.programIndex + 1))}><ChevronRight size={14} /></button>
         </div>
-        <span class="csi-step-num font-display-num">{cue.pressNumber != null ? `#${cue.pressNumber}` : "停手"}</span>
+        <span class="csi-step-num font-display-num">{cue.pressNumber != null ? `#${cue.pressNumber}` : ACTION_KIND_SHORT_LABELS[cue.action]}</span>
         {#if cue.action !== "hold"}
           <button type="button" class="csi-op-btn" onclick={() => ui.openInspector(cue.slot)}>
             <OperatorAvatar name={cue.operatorId} size="xs" />
@@ -186,10 +196,7 @@
             <span class="csi-title">{cueOperatorLabel} {cueActionLabels?.actionLabel ?? ""}</span>
           </button>
         {:else}
-          <span class="csi-op-btn is-static">
-            <OperatorAvatar name={cue.operatorId} size="xs" />
-            <span class="csi-title">{cueOperatorLabel} {cueActionLabels?.actionLabel ?? ""}</span>
-          </span>
+          <span class="csi-title">{cueActionLabels?.actionLabel ?? ""}</span>
         {/if}
         <span class="ef-badge">{SECTION_KIND_LABELS[cue.section]}</span>
         {#if topModeTag}
@@ -254,6 +261,10 @@
           <span class="csi-ult-chip">
             <OperatorAvatar name={s.operatorId} size="xs" />
             <span class="font-display-num">{Math.round(cue.ultPctAfter[idx] ?? 0)}%</span>
+            {#if cue.squadHealthShields?.[idx]}
+              {const health = $derived(formatHealthShield(cue.squadHealthShields[idx]))}
+              {#if health}<span>{health}</span>{/if}
+            {/if}
           </span>
         {/each}
       </div>
@@ -263,6 +274,15 @@
       <div class="csi-badges">
         {#if triggerRuleText}<span class="csi-tag is-ok"><em>触发条件</em>{triggerRuleText}</span>{/if}
         {#if !cue.blockedReason && cueHintText}<span class="csi-tag"><em>本步作用</em>{cueHintText}</span>{/if}
+        {#each cue.hudBadges ?? [] as badge, i (i)}
+          <span class="ef-badge tabular-nums">{formatBadgeLabel(badge.badgeKey)} {formatBadgeValue(badge)}</span>
+        {/each}
+        {#each defenseChips as chip (chip)}
+          <span class="csi-tag tabular-nums">{chip}</span>
+        {/each}
+        {#if cue.secondarySummary}
+          <span class="csi-tag tabular-nums">{formatSecondarySummary(cue.secondarySummary)}</span>
+        {/if}
         {#each cue.enemyBadges as b, bIdx (`eb-${bIdx}`)}<span class="ef-badge">{formatEnemyBadge(b)}</span>{/each}
         {#if cue.coveredBuffs.length}<span class="csi-buff-label">施放时生效增益</span>{/if}
         {#each cue.coveredBuffs as bf, bfIdx (`cb-${bfIdx}`)}<span class="csi-tag is-accent">{formatBuffKey(bf)}</span>{/each}
@@ -272,7 +292,7 @@
       {#if instruction}
         <div class={["csi-edit", isEditLocked && "is-locked"]}>
           {#if instruction.action === "hold"}
-            <SelectMenu value={instruction.holdKind ?? "custom_duration"} options={HOLD_OPTIONS} ariaLabel="停手等待类型" surface="subtle" onchange={(holdKind) => {
+            <SelectMenu value={instruction.holdKind ?? "custom_duration"} options={HOLD_OPTIONS} ariaLabel={COMBAT_TRACK_LABELS.waitType} surface="subtle" onchange={(holdKind) => {
               if (isEditLocked) return;
               store.patchInstruction(
                 cue.programIndex,
@@ -288,7 +308,7 @@
                   max="20"
                   step="0.1"
                   disabled={isEditLocked}
-                  aria-label="停手等待秒数"
+                  aria-label={COMBAT_TRACK_LABELS.waitSeconds}
                   value={holdDraft}
                   onfocus={() => (isEditingHold = true)}
                   oninput={(e) => {
@@ -352,7 +372,7 @@
   .csi-nav-pair button:disabled { opacity: 0.35; }
   .csi-step-num { border-radius: 3px; background: var(--ink); padding: 2px 6px; font-size: 0.75rem; font-weight: 700; color: var(--surface); }
   .csi-op-btn { display: inline-flex; align-items: center; gap: 0.35rem; border: 0; border-radius: 4px; background: transparent; padding: 0 3px; color: var(--ink); }
-  .csi-op-btn:not(.is-static):hover { background: var(--surface-subtle); }
+  .csi-op-btn:hover { background: var(--surface-subtle); }
   .csi-op-btn :global(.csi-sk-ic) { width: 1.25rem; height: 1.25rem; border-radius: 999px; background: #252830; padding: 2px; object-fit: contain; }
   .csi-act-ic { display: inline-flex; width: 1.25rem; height: 1.25rem; flex-shrink: 0; align-items: center; justify-content: center; border-radius: 999px; background: #242119; color: var(--accent-bright); }
   .csi-act-ic.is-spec { background: #281e19; color: #fdba74; }
@@ -414,6 +434,7 @@
   .csi-tags-row { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 0.5rem; border-top: 1px solid var(--border-subtle); padding-top: 0.45rem; font-size: 0.6875rem; }
   .csi-badges, .csi-edit { display: flex; flex-wrap: wrap; align-items: center; gap: 0.3rem; }
   .csi-edit.is-locked { opacity: 0.55; pointer-events: none; }
+  .csi-badges, .csi-tag { max-width: 100%; overflow-wrap: anywhere; }
   .csi-tag { display: inline-flex; align-items: center; gap: 0.25rem; border-radius: 3px; background: var(--surface-subtle); padding: 2px 5px; font-size: 0.656rem; font-weight: 600; color: var(--ink); }
   .csi-tag em { font-style: normal; color: var(--ink-muted); }
   .csi-tag.is-ok { border: 1px solid color-mix(in srgb, var(--ok) 35%, transparent); background: var(--ok-bg); }

@@ -1,3 +1,4 @@
+import { COMBAT_TRACK_LABELS } from "#lib/i18n/combat-core";
 import {
   OPERATOR_META,
   resolveOperatorId,
@@ -148,8 +149,7 @@ export function insertProgramInstruction(
   let insertAt = list.length;
   let section: SectionKind =
     opts.scenario === "hot_burst" ||
-    opts.action === "ultimate" ||
-    opts.action === "ultimate_p2"
+    opts.action === "ultimate"
       ? "burst_payoff"
       : "charge_loop";
   let loopRound = section === "charge_loop" ? 1 : 0;
@@ -186,7 +186,7 @@ export function insertProgramInstruction(
     program: list,
     label:
       opts.action === "hold"
-        ? "插入战术停手等待"
+        ? COMBAT_TRACK_LABELS.insertWait
         : `插入「${OPERATOR_META[targetOp.operatorId].name}」动作`,
     nextSelectedIndex: insertAt,
   };

@@ -78,7 +78,7 @@
   }
 
   function actionColor(action: InstructionActionKind): string {
-    if (action === "ultimate" || action === "ultimate_p2") return "is-ult";
+    if (action === "ultimate") return "is-ult";
     if (action === "combo") return "is-combo";
     if (action === "switch_controller") return "is-switch";
     if (action === "plunge" || action === "pickup") return "is-spec";
@@ -212,7 +212,7 @@
             {const cue = $derived(sp.programIndex != null ? cueByIdx.get(sp.programIndex) : undefined)}
             {const l = $derived(pctOfMs(sp.startElapsedMs))}
             {const w = $derived(Math.max(0.8, pctOfMs(sp.endElapsedMs) - l))}
-            {const isBar = $derived(sp.action === "ultimate" || sp.action === "ultimate_p2" || (!sp.isOffField && sp.endCombatMs - sp.startCombatMs >= 1450))}
+            {const isBar = $derived(sp.action === "ultimate" || (!sp.isOffField && sp.endCombatMs - sp.startCombatMs >= 1450))}
             {const spLabels = $derived(formatCueActionLabel(slot.operatorId, sp.action, sp.actionKey, cue?.variantKey))}
             {const iconPic = $derived(getSkillPicture(resolveCueSkillIcon(slot.operatorId, sp.action, cue?.formId, cue?.iconKind, cue?.visualTag)))}
             <button

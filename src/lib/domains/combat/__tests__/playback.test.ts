@@ -14,6 +14,19 @@ function setup() {
 }
 
 describe("combat playback", () => {
+  it("uses one tap and no hold for an ultimate follow-up", () => {
+    const { squad, solution, frameAt } = setup();
+    solution.cues = [makeCueReport({
+      programIndex: 0, slot: 1, operatorId: squad[1].operatorId,
+      action: "ultimate", formId: "ult_p2", actionKey: "arcane_ult_p2",
+      pressElapsedMs: 0, releaseElapsedMs: 1000,
+    })];
+    const frame = frameAt(0.1);
+    expect(frame.operation?.beats.map((beat) => beat.motion)).toEqual(["ult_burst"]);
+    expect(frame.recentKeys).toMatchObject([{ key: "2", actionTag: "二段" }]);
+    expect(frame.ultHoldProgress).toBe(0);
+  });
+
   it("tracks a takeover and the return to the original controller", () => {
     const { squad, solution, frameAt } = setup();
     solution.multiLane.hudKeyframes = [
@@ -26,10 +39,10 @@ describe("combat playback", () => {
     expect(frameAt(1.6).operation?.isOnFieldMain).toBe(false);
   });
 
-  it.each(["combo", "ultimate", "ultimate_p2", "battle"] as const)("keeps a blocked %s inspectable without a cast", (action) => {
+  it.each([["combo", "combo"], ["ultimate", "ult"], ["ultimate", "ult_p2"], ["battle", "battle"]] as const)("keeps a blocked %s (%s) inspectable without a cast", (action, formId) => {
     const { squad, solution, frameAt } = setup();
     solution.cues = [makeCueReport({
-      programIndex: 0, slot: 1, operatorId: squad[1].operatorId, action,
+      programIndex: 0, slot: 1, operatorId: squad[1].operatorId, action, formId,
       blockedReason: { kind: "horizon_exceeded" }, isOffField: true,
       pressElapsedMs: 0, releaseElapsedMs: 0,
     })];
@@ -95,6 +108,18 @@ describe("combat playback", () => {
     expect(gap.activeStep).toBeNull();
     expect(gap.prevStep?.programIndex).toBe(2);
     expect(gap.nextStep?.programIndex).toBe(3);
+  });
+
+  it("expires a combo prompt between recorded keyframes", () => {
+    const { squad, solution, frameAt } = setup();
+    solution.multiLane.hudKeyframes = [
+      makeHudKeyframe(500, {
+        prompts: [{ slot: 1, operatorId: squad[1].operatorId, remainSec: 0.5, trigger: "arts_inflict_applied" }],
+      }),
+      makeHudKeyframe(1500),
+    ];
+    expect(frameAt(0.99).litComboPrompts).toHaveLength(1);
+    expect(frameAt(1).litComboPrompts).toHaveLength(0);
   });
 
   it("uses null stepIndex for unscheduled lit combo prompts instead of falling back backwards", () => {

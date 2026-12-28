@@ -1,3 +1,4 @@
+import { ACTION_KIND_SHORT_LABELS } from "#lib/i18n/combat-core";
 import type { OperatorId } from "#lib/domains/operators/operators.gen";
 import { getSkillImageUrl } from "#lib/utils/assets/urls";
 import { clamp } from "#lib/utils/math";
@@ -124,6 +125,9 @@ export function buildStepOperationGuide(
     case "combo":
       return { ...base, beats: [makeBeat({ label: "连携", keyToken: "E", impactFrac: 0.3, motion: "qte_dash", isHeavyFinal: true, poiseHit: 10 })] };
     case "ultimate":
+      if (step.formId === "ult_p2") {
+        return { ...base, beats: [makeBeat({ label: "二段", keyToken: String(slotNumber), impactFrac: 0.35, motion: "ult_burst", isHeavyFinal: true, poiseHit: 20 })] };
+      }
       return {
         ...base,
         beats: [
@@ -131,8 +135,6 @@ export function buildStepOperationGuide(
           makeBeat({ index: 1, label: "终结技", keyToken: "", startFrac: 0.26, impactFrac: 0.42, motion: "ult_burst", isHeavyFinal: true, poiseHit: 22 }),
         ],
       };
-    case "ultimate_p2":
-      return { ...base, beats: [makeBeat({ label: "二段", keyToken: String(slotNumber), impactFrac: 0.35, motion: "ult_burst", isHeavyFinal: true, poiseHit: 20 })] };
     case "switch_controller":
       return {
         ...base,
@@ -162,7 +164,7 @@ export function buildStepOperationGuide(
         beats: [
           makeBeat({
             subHitCount: 0,
-            label: step.action === "pickup" ? "拾取" : "停手等待",
+            label: step.action === "pickup" ? "拾取" : ACTION_KIND_SHORT_LABELS.hold,
             keyToken: step.action === "pickup" ? "拾取" : "等待",
             impactFrac: 0.5,
             motion: "footwork_wait",
@@ -227,11 +229,13 @@ function resolveCueKeyToken(
   action: InstructionActionKind,
   slotNumber: number,
   actionLabel: string,
+  formId?: string,
 ): { key: string; category: KeyTokenCategory; actionTag: string } {
   switch (action) {
     case "combo": return { key: "E", category: "combo", actionTag: "连携" };
-    case "ultimate": return { key: `长按${slotNumber}`, category: "ult", actionTag: "终结" };
-    case "ultimate_p2": return { key: String(slotNumber), category: "ult", actionTag: "二段" };
+    case "ultimate": return formId === "ult_p2"
+      ? { key: String(slotNumber), category: "ult", actionTag: "二段" }
+      : { key: `长按${slotNumber}`, category: "ult", actionTag: "终结" };
     case "plunge": return { key: "下落", category: "heavy", actionTag: "下落" };
     case "hold": return { key: "等", category: "wait", actionTag: actionLabel };
     case "pickup": return { key: "拾取", category: "move", actionTag: "拾取" };
@@ -274,7 +278,7 @@ export function buildRecentKeyTokens(
     if (step.blockedReason || timeSec - step.timeStart > 12) continue;
     const sNum = step.slot + 1;
     tokens.push({
-      ...resolveCueKeyToken(step.action, sNum, step.actionLabel),
+      ...resolveCueKeyToken(step.action, sNum, step.actionLabel, step.formId),
       operatorId: step.operatorId,
       slotNumber: sNum,
       timeSec: step.timeStart,
@@ -296,6 +300,7 @@ export function buildLitComboPrompts(
   window: PlaybackWindow,
   squad: readonly OperatorCombatLoadout[],
   timeSec: number,
+  combatSecSinceFrame: number,
 ): LitComboPrompt[] {
   if (activeStep?.action === "combo" && !activeStep.blockedReason) {
     const op = getCombatOperator(activeStep.operatorId);
@@ -316,7 +321,7 @@ export function buildLitComboPrompts(
     }];
   }
   if (!kf) return [];
-  return kf.prompts.map((p, pIdx) => {
+  return kf.prompts.filter((p) => p.remainSec > combatSecSinceFrame).map((p, pIdx) => {
     const op = getCombatOperator(p.operatorId);
     const nextCombo = window.steps.find(
       (s) => !s.blockedReason && s.timeStart >= timeSec - 0.05 && s.action === "combo" && s.operatorId === p.operatorId,
@@ -331,7 +336,7 @@ export function buildLitComboPrompts(
       element: op?.element ?? "Physical",
       triggerSource: p.reason,
       state: "ready",
-      progress: clamp(p.remainSec / 4.0, 0.15, 1),
+      progress: clamp((p.remainSec - combatSecSinceFrame) / 4.0, 0.15, 1),
       isPrimaryNextE: pIdx === 0,
     };
   });

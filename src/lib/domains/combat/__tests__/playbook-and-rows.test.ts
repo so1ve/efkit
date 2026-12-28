@@ -14,7 +14,8 @@ import {
   buildCausalBeats,
   buildCueDisplayRows,
 } from "../../../../routes/combat/track/track-rows";
-import { makeCueReport, makeSyntheticSolution, stateForPreset } from "./test-helpers";
+import { buildTheorycraftMarkdown } from "../../../../routes/combat/sheets/markdown-export";
+import { makeCueReport, makeHudKeyframe, makeSyntheticSolution, stateForPreset } from "./test-helpers";
 
 describe("deriveCombatPlaybook", () => {
   it("returns empty rules when all cues are blocked or empty", () => {
@@ -150,9 +151,9 @@ describe("deriveCombatPlaybook", () => {
     const arName = OPERATOR_META[OPERATOR_ID.arcane].name;
 
     expect(byKey.get("controller")).toContain(`${lrName} 驻场普攻打重击`);
-    expect(byKey.get("sp")).toContain(`${ttName}(每轮2次)`);
+    expect(byKey.get("sp")).toContain(`充能每轮耗技 ${ttName}(2次)、${OPERATOR_META[OPERATOR_ID.si].name}(1次)`);
     expect(byKey.get("sp")).toContain(`${arName}`);
-    expect(byKey.get("sp")).toContain("省技力不按战技");
+    expect(byKey.get("sp")).toContain("不按战技");
     expect(byKey.get("combo")).toContain(`同亮先${arName}后${ttName}`);
     expect(byKey.get("burst")).toBe(
       `${arName}终结 → ${ttName}终结 → ${lrName}终结 → ${lrName}下落`,
@@ -174,6 +175,14 @@ describe("deriveCombatPlaybook", () => {
     expect(blueprint).not.toContain("充能第 2 轮:");
     expect(blueprint).toContain("# 驻场主控:");
     expect(blueprint).toContain("# 爆发序列:");
+    const markdown = () => buildTheorycraftMarkdown({ focusSlot: squad[0]!, squad, solution: sol, tables: null });
+    expect(markdown()).toContain("**充能小循环 ×2**");
+    sol.sections[0]!.hasTailVariation = true;
+    const varied = markdown();
+    expect(varied).toContain("**充能**");
+    expect(varied).not.toContain("充能第");
+    expect(varied.match(new RegExp(`${ttName}战技`, "g"))).toHaveLength(4);
+    sol.sections[0]!.hasTailVariation = false;
     const parsed = parseRotationText(blueprint, squad);
     expect(parsed.unparsedTokens).toEqual([]);
     expect(parsed.program).toEqual(sol.program);
@@ -229,7 +238,33 @@ describe("deriveCombatPlaybook", () => {
     expect(parseRotationText(bpVaried3, squad).program).toEqual(varied3Prog);
   });
 
-  it("consolidates interleaved enhanced-stance carry Battles into a concise tutorial burst sequence", () => {
+  it("distinguishes prompt waits from postponed, manually gated and precise combos", () => {
+    const squad = resolveSquadLoadout(stateForPreset("hybrid_rossi_dual_combo").squad);
+    const sol = makeSyntheticSolution(squad);
+    const operatorId = OPERATOR_ID.rossi;
+    const combo = makeCueReport({
+      programIndex: 1, slot: 0, operatorId, action: "combo", pressElapsedMs: 2000, pressCombatMs: 2000,
+      linkage: { kind: "combo_from_trigger", trigger: "target_armor_break", triggerEventSeq: 1 },
+    });
+    sol.cues = [makeCueReport({ programIndex: 0, slot: 1, operatorId: squad[1]!.operatorId, action: "battle" }), combo];
+    const rule = () => deriveCombatPlaybook(sol, "sustained").find((r) => r.key === "combo")!.summary;
+    expect(rule()).toBe("连携亮E即点");
+    sol.multiLane.hudKeyframes = [makeHudKeyframe(500, {
+      prompts: [{ slot: 0, operatorId, remainSec: 3, trigger: "target_armor_break" }],
+    })];
+    expect(rule()).toBe("#2 按轴顺序接连携");
+    sol.program[1] = { slot: 0, operatorId, action: "combo", cue: "after_final_strike", cueValue: 2, section: "charge_loop", loopRound: 1 };
+    expect(rule()).toBe("#2 等2次重击后按");
+    sol.program[1].cue = "on_ready";
+    combo.linkage = { kind: "derived_follow_up", windowKey: "rossi_combo_p2", isPreciseTiming: true };
+    expect(rule()).toContain("等精准窗口再按");
+    expect(rule()).not.toContain("即点");
+    sol.cues[0]!.action = "hold";
+    combo.linkage = undefined;
+    expect(rule()).toBe("#2 等待结束后按");
+  });
+
+  it("preserves interleaved actions and only groups consecutive enhanced Battles", () => {
     const squad = resolveSquadLoadout(stateForPreset("pulse_zhuang_fangyi_conduct").squad);
     const sol = makeSyntheticSolution(squad);
     sol.mainControlSlot = 0;
@@ -250,16 +285,19 @@ describe("deriveCombatPlaybook", () => {
         operatorId: OPERATOR_ID.zhuang_fangyi,
         action: "ultimate",
         section: "burst_payoff",
-        playerOp: {
-          kind: "enhanced_basic_stance",
-          stanceKey: "zhuang_fangyi_ult_stance",
-          durationCombatMs: 18_000,
-          actualDurationCombatMs: 18_000,
-          takesForcedControl: true,
-          chainsCompleted: 4,
-          enhancedStages: 16,
-          hasAutoFinisher: true,
-        },
+        playerOps: [
+          { kind: "channeled_cast", durationCombatMs: 900, grantsTransientLink: false },
+          {
+            kind: "enhanced_basic_stance",
+            stanceKey: "zhuang_fangyi_ult_stance",
+            durationCombatMs: 18_000,
+            actualDurationCombatMs: 18_000,
+            takesForcedControl: true,
+            chainsCompleted: 4,
+            enhancedStages: 16,
+            hasAutoFinisher: true,
+          },
+        ],
       }),
       makeCueReport({ programIndex: 2, slot: 2, operatorId: OPERATOR_ID.arcane, action: "ultimate", section: "burst_payoff", activeStanceOwnerSlot: 0 }),
       makeCueReport({ programIndex: 3, slot: 1, operatorId: OPERATOR_ID.perlica, action: "ultimate", section: "burst_payoff", activeStanceOwnerSlot: 0 }),
@@ -272,16 +310,18 @@ describe("deriveCombatPlaybook", () => {
       makeCueReport({ programIndex: 10, slot: 0, operatorId: OPERATOR_ID.zhuang_fangyi, action: "battle", actionKey: "zhuang_fangyi_battle_ult", spCost: 100, totalDamage: 180_000, section: "burst_payoff", activeStanceOwnerSlot: 0 }),
       makeCueReport({ programIndex: 11, slot: 0, operatorId: OPERATOR_ID.zhuang_fangyi, action: "combo", spCost: 0, totalDamage: 260_000, section: "burst_payoff", activeStanceOwnerSlot: 0 }),
       makeCueReport({ programIndex: 12, slot: 0, operatorId: OPERATOR_ID.zhuang_fangyi, action: "battle", actionKey: "zhuang_fangyi_battle_ult", spCost: 100, totalDamage: 180_000, section: "burst_payoff", activeStanceOwnerSlot: 0 }),
-      makeCueReport({ programIndex: 13, slot: 2, operatorId: OPERATOR_ID.arcane, action: "ultimate_p2", actionKey: "arcane_ult_p2", section: "burst_payoff" }),
+      makeCueReport({ programIndex: 13, slot: 2, operatorId: OPERATOR_ID.arcane, action: "ultimate", formId: "ult_p2", actionKey: "arcane_ult_p2", section: "burst_payoff" }),
     ];
 
-    const burstSummary = deriveCombatPlaybook(sol, "sustained").find((r) => r.key === "burst")?.summary;
+    const rules = deriveCombatPlaybook(sol, "sustained");
+    expect(rules.find((r) => r.key === "controller")?.summary).toContain("打满强化攻击");
+    const burstSummary = rules.find((r) => r.key === "burst")?.summary;
     const zfy = OPERATOR_META[OPERATOR_ID.zhuang_fangyi].name;
     const ar = OPERATOR_META[OPERATOR_ID.arcane].name;
     const per = OPERATOR_META[OPERATOR_ID.perlica].name;
     const li = OPERATOR_META[OPERATOR_ID.liino].name;
     expect(burstSummary).toBe(
-      `${zfy}终结 → ${ar}终结 → ${per}终结 → ${li}终结 → ${zfy}强化战技×5 → ${ar}二段`,
+      `${zfy}战技 → ${zfy}终结 → ${ar}终结 → ${per}终结 → ${zfy}强化战技×2 → ${zfy}连携 → ${zfy}强化战技 → ${li}终结 → ${ar}连携 → ${zfy}强化战技 → ${zfy}连携 → ${zfy}强化战技 → ${ar}二段`,
     );
 
     expect(COMBAT_TRACK_LABELS.perRoundSteps(6, 18)).toBe("每轮6步 / 共18步");
@@ -354,18 +394,17 @@ describe("deriveCombatPlaybook", () => {
     const siName = OPERATOR_META[OPERATOR_ID.si].name;
     const camilleName = OPERATOR_META[OPERATOR_ID.camille].name;
 
-    expect(byKey.get("sp")).toContain(`${liinoName}开局1次战技`);
-    expect(byKey.get("sp")).not.toContain(`${liinoName} 主耗技`);
+    expect(byKey.get("sp")).toContain(`${liinoName}(1次)`);
+    expect(byKey.get("sp")).toContain(`${siName}(2次)`);
     // Rejects both false parent `祀连携接收笔` and non-combo `卡缪终结接追猎`
     expect(byKey.get("combo")).toBe("连携亮E即点");
     expect(byKey.get("combo")).not.toContain(siName);
     expect(byKey.get("combo")).not.toContain(camilleName);
 
-    // 0-Ultimate Timed rotation uses "主耗技输出" rather than "主耗技回能"
     sol.cues = sol.cues.slice(0, 6);
     const timedRules = deriveCombatPlaybook(sol, "timed");
     const timedSp = timedRules.find((r) => r.key === "sp")?.summary ?? "";
-    expect(timedSp).toContain("主耗技输出");
+    expect(timedSp).toContain(`限时耗技 ${siName}(2次)`);
     expect(timedSp).not.toContain("主耗技回能");
 
     // 1-operator solo squad omits redundant SP allocation and empty combo rule
@@ -455,7 +494,7 @@ describe("buildCueDisplayRows & buildCausalBeats", () => {
       "充能第 3 轮",
     ]);
 
-    // Varied multi-round loop splits into separate round rows by default
+    // Variations flow across round boundaries without a template toggle.
     const variedLoop: CueSectionReport = {
       ...isoLoop,
       hasTailVariation: true,
@@ -468,9 +507,7 @@ describe("buildCueDisplayRows & buildCausalBeats", () => {
     };
     const variedRows = buildCueDisplayRows([variedLoop], "multi_charge_burst");
     expect(variedRows.map((r) => [r.title, r.indices])).toEqual([
-      ["充能第 1 轮", [1, 2]],
-      ["充能第 2 轮", [3, 4, 5]],
-      ["充能第 3 轮", [6]],
+      ["充能", [1, 2, 3, 4, 5, 6]],
     ]);
   });
 
@@ -683,7 +720,7 @@ describe("buildCueDisplayRows & buildCausalBeats", () => {
     ]);
   });
 
-  it("never misattributes micro pool closers as Combo follow-ups and renders UltimateP2 in burst playbook", () => {
+  it("never misattributes micro pool closers as Combo follow-ups and renders the ultimate follow-up in burst playbook", () => {
     const squad = resolveSquadLoadout(stateForPreset("cryst_si_tangtang_carry").squad);
     const sol = makeSyntheticSolution(squad);
     sol.mainControlSlot = 1;
@@ -728,7 +765,7 @@ describe("buildCueDisplayRows & buildCausalBeats", () => {
         programIndex: 7,
         slot: 2,
         operatorId: OPERATOR_ID.arcane,
-        action: "ultimate_p2",
+        action: "ultimate",
         actionKey: "arcane_ult_p2",
         formId: "ult_p2",
         spCost: 0,
@@ -745,5 +782,73 @@ describe("buildCueDisplayRows & buildCausalBeats", () => {
     expect(byKey.get("combo") ?? "").not.toContain(`${siName}连携接收笔`);
     expect(byKey.get("burst")).toContain(`${arName}终结`);
     expect(byKey.get("burst")).toContain(`${arName}二段`);
+  });
+
+  it("keeps simultaneous combos inside one causal beat even with an incidental input-lock final strike and never dangles simul connectors across beat borders", () => {
+    const c5 = makeCueReport({
+      programIndex: 5,
+      pressNumber: 5,
+      slot: 2,
+      operatorId: OPERATOR_ID.arcane,
+      action: "battle",
+      formId: "battle",
+    });
+    const c6 = makeCueReport({
+      programIndex: 6,
+      pressNumber: 6,
+      slot: 3,
+      operatorId: OPERATOR_ID.liino,
+      action: "combo",
+      formId: "combo",
+      linkage: {
+        kind: "combo_from_trigger",
+        sourceSlot: 2,
+        sourceProgramIndex: 5,
+        trigger: "arts_anomaly_or_consume_while_singing",
+        triggerEventSeq: 42,
+      },
+    });
+    const c7 = makeCueReport({
+      programIndex: 7,
+      pressNumber: 7,
+      slot: 0,
+      operatorId: OPERATOR_ID.si,
+      action: "combo",
+      formId: "combo",
+      linkage: {
+        kind: "combo_from_trigger",
+        sourceSlot: 2,
+        sourceProgramIndex: 5,
+        trigger: "cryst_or_fire_inflict_consumed",
+        triggerEventSeq: 42,
+      },
+      waitBefore: {
+        waitCombatMs: 170,
+        waitElapsedMs: 170,
+        controllerSlot: 1,
+        basicStages: 1,
+        finalStrikes: 1,
+        enhancedAttacks: 0,
+        aerialAttacks: 0,
+        hadFinisher: false,
+        reason: { kind: "global_input_lock" },
+      },
+    });
+    const byIdx = new Map([c5, c6, c7].map((c) => [c.programIndex, c]));
+    const beats = buildCausalBeats([5, 6, 7], byIdx);
+
+    expect(beats).toHaveLength(1);
+    expect(beats[0]!.lead.pIdx).toBe(5);
+    expect(beats[0]!.followups.map((f) => f.pIdx)).toEqual([6, 7]);
+    expect(beats[0]!.followups[0]!.simulRole).toBe("start");
+    expect(beats[0]!.followups[0]!.simulNext).toBe(true);
+    expect(beats[0]!.followups[1]!.simulRole).toBe("end");
+    expect(beats[0]!.followups[1]!.simulNext).toBe(false);
+
+    // Every finalized beat must never emit simulNext on its last element.
+    for (const beat of beats) {
+      const last = beat.followups.at(-1) ?? beat.lead;
+      expect(last.simulNext).toBe(false);
+    }
   });
 });

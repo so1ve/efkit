@@ -1,10 +1,12 @@
 import { describe, expect, it } from "vitest";
+import type { ComboTriggerKind, CueWaitReport } from "#lib/domains/combat/api.gen";
 import { resolveSquadLoadout } from "#lib/domains/combat/loadout";
 import { OPERATOR_ID, OPERATOR_META } from "#lib/domains/operators/operators.gen";
 import {
   ALREADY_IN_STANCE_LABELS,
   formatBadgeLabel,
   formatBuffKey,
+  formatCueActionLabel,
   formatCueHint,
   formatFieldKey,
   formatFollowUpWindowLabel,
@@ -19,6 +21,10 @@ import {
   formatCueWaitDetail,
   formatCueWaitPill,
   formatDamageDelta,
+  formatDefenseEvent,
+  formatHealthShield,
+  formatSecondarySummary,
+  getCuePlayerOps,
   formatInspectorHandsOnGuide,
   formatInspectorPreLinkage,
   formatMoveBlockReason,
@@ -35,6 +41,31 @@ import { buildTheorycraftMarkdown } from "../../../../routes/combat/sheets/markd
 import { makeCueReport, makeSyntheticSolution, stateForPreset } from "./test-helpers";
 
 describe("combat report labels", () => {
+  it("shows every operation once and supports older single-operation reports", () => {
+    const guard = { kind: "guard_counter_window", windowCombatMs: 1200, triggeredCounter: true } as const;
+    const cue = makeCueReport({
+      programIndex: 0, slot: 0, operatorId: OPERATOR_ID.purrchena, action: "battle",
+      playerOp: guard,
+      playerOps: [guard, { kind: "channeled_cast", durationCombatMs: 1200, grantsTransientLink: false }],
+    });
+    const guide = formatInspectorHandsOnGuide(cue, [cue.operatorId]);
+    expect(guide.match(/触发弹反/g)).toHaveLength(1);
+    expect(guide).toContain("持续引导");
+    expect(getCuePlayerOps({ ...cue, playerOps: [] })).toEqual([guard]);
+    expect(getCuePlayerOps({ ...cue, playerOps: undefined, playerOp: undefined })).toEqual([]);
+  });
+
+  it("formats active defenses, squad health and secondary auras compactly", () => {
+    const timing = { slot: 1, combatMs: 3000, elapsedMs: 3000 };
+    expect(formatDefenseEvent({ ...timing, kind: "counter_triggered" })).toBe("弹反成功");
+    expect(formatDefenseEvent({ ...timing, kind: "shield_applied", targetSlot: 0, amount: 543.8, durMs: 4000 })).toBe("1号位 护盾 +544");
+    expect(formatDefenseEvent({ ...timing, kind: "healed", targetSlot: 2, amount: 72, wasFull: false })).toBe("3号位 治疗 +72");
+    expect(formatHealthShield({ missingHp: 0, shield: 0 })).toBe("");
+    expect(formatHealthShield({ missingHp: 53.1, shield: 200 })).toBe("缺血 54 / 护盾 200");
+    expect(formatSecondarySummary({ count: 2, inflictions: ["Pulse"], conduct: 1, burning: 0, frozen: 0, corrupt: 0 }))
+      .toBe("副目标 ×2 / 电磁附着 ×1 / 导电 ×1");
+  });
+
   it("uses the actual SP change, including refunds", () => {
     expect(formatSpDeltaNote(200, 100)).toBe("-1格");
     expect(formatSpDeltaNote(200, 150)).toBe("-0.5格");
@@ -95,7 +126,7 @@ describe("combat report labels", () => {
     expect(shouldShowCueWaitPill(fireComboCue)).toBe(true);
     expect(formatCueWaitPill(fireComboCue.waitBefore!)).toEqual({
       top: "重击×1",
-      bottom: "+2.0s吞火亮E",
+      bottom: "+2.0s 等吞灼热",
       isCausal: true,
     });
 
@@ -117,7 +148,7 @@ describe("combat report labels", () => {
     expect(shouldShowCueWaitPill(drainCue)).toBe(true);
     expect(formatCueWaitPill(drainCue.waitBefore!)).toMatchObject({
       top: "等命中",
-      bottom: "+0.5s吃满收笔",
+      bottom: "+0.5s 等命中再收笔",
     });
 
     // Pure sp_regen below 1800ms is hidden; >= 1800ms is shown with enhanced volley / heavy strike count
@@ -148,7 +179,7 @@ describe("combat report labels", () => {
     expect(shouldShowCueWaitPill(volleySpCue)).toBe(true);
     expect(formatCueWaitPill(volleySpCue.waitBefore!)).toEqual({
       top: "连射×13",
-      bottom: "+2.6s回技",
+      bottom: "+2.6s 回技",
       isCausal: false,
     });
 
@@ -198,7 +229,7 @@ describe("combat report labels", () => {
     expect(shouldShowCueWaitPill(inflightEnergyCue)).toBe(true);
     expect(formatCueWaitPill(inflightEnergyCue.waitBefore!)).toEqual({
       top: "等回能",
-      bottom: "+0.5s在途回能",
+      bottom: "+0.5s 在途回能",
       isCausal: true,
     });
     const inflightDetail = formatCueWaitDetail(inflightEnergyCue.waitBefore!, {
@@ -208,6 +239,74 @@ describe("combat report labels", () => {
     expect(inflightDetail.reasonLine).toBe(
       `等待在途技能命中或耗技转化补足 ${OPERATOR_META[OPERATOR_ID.perlica].name} 终结技能量`,
     );
+  });
+
+  it("uses squad elements and the upcoming action to explain waits", () => {
+    const base = {
+      waitCombatMs: 2600, waitElapsedMs: 2600, controllerSlot: 0,
+      basicStages: 0, finalStrikes: 0, enhancedAttacks: 0, aerialAttacks: 0, hadFinisher: false,
+    };
+    const cold = OPERATOR_ID.last_rite;
+    const fire = OPERATOR_ID.laevatain;
+    const natural = OPERATOR_ID.kay;
+    const cases: [ComboTriggerKind, string[], string][] = [
+      ["cryst_or_fire_inflict_consumed", [cold], "等吞寒冷"],
+      ["cryst_or_fire_inflict_consumed", [fire], "等吞灼热"],
+      ["cryst_or_fire_inflict_consumed", [cold, fire], "等吞寒/火"],
+      ["target_cryst_or_natural_two_stacks", [cold], "等2层寒冷"],
+      ["target_cryst_or_natural_two_stacks", [natural], "等2层自然"],
+      ["target_cryst_or_natural_two_stacks", [cold, natural], "等2层寒/自然"],
+      ["natural_or_two_arts_inflict", [natural], "等挂自然"],
+      ["natural_or_two_arts_inflict", [cold], "等2层附着"],
+      ["target_burning_or_corrupt", [fire], "等燃烧"],
+      ["target_burning_or_corrupt", [natural], "等腐蚀"],
+      ["target_burning_or_corrupt", [natural, fire], "等燃烧或腐蚀"],
+      ["target_cryst_three_stacks", [cold], "等3层寒冷"],
+    ];
+    for (const [trigger, squadOperatorIds, label] of cases) {
+      const wait: CueWaitReport = { ...base, reason: { kind: "combo_trigger", trigger } };
+      expect(formatCueWaitPill(wait, { squadOperatorIds }).bottom).toBe(`+2.6s ${label}`);
+    }
+    const targetCue = makeCueReport({
+      programIndex: 2, slot: 1, operatorId: OPERATOR_ID.arcane, action: "ultimate", formId: "ult_p2",
+    });
+    const unlock: CueWaitReport = {
+      ...base, finalStrikes: 2, reason: { kind: "final_strike_unlock", requiredStrikes: 2 },
+    };
+    expect(formatCueWaitPill(unlock, { targetCue })).toMatchObject({ top: "重击×2", bottom: "+2.6s 解锁二段" });
+    expect(formatCueWaitPill(unlock).bottom).toBe("+2.6s 解锁技能");
+    const recovery: CueWaitReport = { ...base, reason: { kind: "actor_animation_lock" } };
+    const plunge = makeCueReport({ programIndex: 3, slot: 0, operatorId: cold, action: "plunge" });
+    expect(formatCueWaitPill(recovery).bottom).toBe("+2.6s 等收招");
+    expect(formatCueWaitPill(recovery, { targetCue: plunge }).bottom).toBe("+2.6s 等落位跳劈");
+    expect(formatCueWaitDetail(recovery, { targetCue: plunge, squadOperatorIds: [cold] }).reasonLine)
+      .toContain(`驻场主控 ${OPERATOR_META[cold].name} 完成当前技能动作`);
+  });
+
+  it("keeps only execution instructions below orbs, including the duration of manual waits", () => {
+    const base = { programIndex: 1, slot: 0, operatorId: OPERATOR_ID.si };
+    for (const action of ["battle", "combo", "ultimate", "plunge"] as const) {
+      expect(formatOrbEffectiveNote(makeCueReport({ ...base, action }))).toBe("");
+    }
+    const cue = makeCueReport({ ...base, action: "battle", actionKey: "si_ink_close", formId: "si_ink_close" });
+    expect(formatOrbEffectiveNote(cue)).toBe("");
+    expect(formatOrbEffectiveNote({ ...cue, action: "ultimate", formId: "ult_p2", actionKey: "arcane_ult_p2" })).toBe("");
+    expect(formatOrbEffectiveNote({ ...cue, playerOp: {
+      kind: "final_strike_counter_window", requiredFinalStrikes: 2, windowCombatMs: 7000, windowKey: "ult_p2",
+    } })).toBe("需2重击解二段");
+    expect(formatOrbEffectiveNote({ ...cue, playerOp: {
+      kind: "plunge_field_window", fieldKey: "water_field", windowCombatMs: 4000,
+    } })).toBe("铺水阵待跳劈");
+    for (const triggeredCounter of [false, true]) {
+      expect(formatOrbEffectiveNote({ ...cue, playerOp: {
+        kind: "guard_counter_window", triggeredCounter, windowCombatMs: 1200,
+      } })).toBe(triggeredCounter ? "成功弹反" : "立盾待受击");
+    }
+    const hold = makeCueReport({ ...base, action: "hold", actionKey: "hold_custom_duration", cueHintSec: 1.5 });
+    expect(formatCueActionLabel(hold.operatorId, hold.action, hold.actionKey).actionLabel).toBe("持续平A");
+    expect(formatOrbEffectiveNote(hold)).toBe("1.5s");
+    expect(formatInspectorHandsOnGuide({ ...hold, controllerSlotAtPress: 1 }, [hold.operatorId, OPERATOR_ID.last_rite]))
+      .toBe(`暂缓按技，${OPERATOR_META[OPERATOR_ID.last_rite].name}持续平A 1.5s`);
   });
 
   it("formats stance capsules, ground pickup, plunge, switch_controller, charge ults, and tail span cleanly", () => {
@@ -231,7 +330,7 @@ describe("combat report labels", () => {
       playerOp: { kind: "manual_controller_switch", fromSlot: 0, toSlot: 1 },
     });
     expect(formatOrbTopTag(switchCue)).toEqual({ text: "切主控", tone: "switch" });
-    expect(formatOrbEffectiveNote(switchCue)).toBe("接管驻场普攻");
+    expect(formatOrbEffectiveNote(switchCue)).toBe("接管主控");
 
     const plungeCue = makeCueReport({
       programIndex: 3,
@@ -242,7 +341,6 @@ describe("combat report labels", () => {
     });
     expect(formatOrbTopTag(plungeCue)).toEqual({ text: "主控跳劈", tone: "plunge" });
 
-    // Generic combo "on_prompt" is replaced by 4-5 char trigger short label
     const comboCue = makeCueReport({
       programIndex: 4,
       slot: 1,
@@ -251,7 +349,7 @@ describe("combat report labels", () => {
       cueHintKey: "on_prompt",
       linkage: { kind: "combo_from_trigger", trigger: "final_strike_deplete_crystal", triggerEventSeq: 2 },
     });
-    expect(formatOrbEffectiveNote(comboCue)).toBe("耗晶亮E");
+    expect(formatOrbEffectiveNote(comboCue)).toBe("");
 
     // Empty cueHintKey Ultimates resolve cleanly
     for (const opId of [
@@ -335,7 +433,7 @@ describe("combat report labels", () => {
     };
     expect(isStanceCapsuleOp(partialAerial)).toBe(false);
     expect(formatCompactOpNote(partialAerial)).toEqual({
-      note: "浮空点射2/5发",
+      note: "点射2发",
       detailLines: [
         "浮空连射窗口 0.80s",
         "实测发射 2/5 发猎矢",
@@ -349,7 +447,7 @@ describe("combat report labels", () => {
       cueHintKey: "armed_five_shot",
       playerOp: partialAerial,
     });
-    expect(formatOrbEffectiveNote(partialAerialCue)).toBe("浮空点射2/5发");
+    expect(formatOrbEffectiveNote(partialAerialCue)).toBe("点射2发");
     expect(
       formatInspectorHandsOnGuide(partialAerialCue, [
         OPERATOR_ID.typhoeus,
@@ -357,7 +455,7 @@ describe("combat report labels", () => {
         OPERATOR_ID.arcane,
         OPERATOR_ID.liino,
       ]),
-    ).toContain("浮空点射2/5发");
+    ).toContain("点射2发");
 
     const fullHeavyAerial = {
       kind: "aerial_volley_window" as const,
@@ -369,7 +467,7 @@ describe("combat report labels", () => {
     };
     expect(isStanceCapsuleOp(fullHeavyAerial)).toBe(false);
     expect(formatCompactOpNote(fullHeavyAerial)).toEqual({
-      note: "浮空5射(尾重)",
+      note: "点射5发",
       detailLines: [
         "浮空连射窗口 1.92s",
         "实测发射 5/5 发猎矢（第5箭化为主控重击回技）",
@@ -383,7 +481,7 @@ describe("combat report labels", () => {
       cueHintKey: "armed_five_shot",
       playerOp: fullHeavyAerial,
     });
-    expect(formatOrbEffectiveNote(fullHeavyCue)).toBe("浮空5射(尾重)");
+    expect(formatOrbEffectiveNote(fullHeavyCue)).toBe("点射5发");
 
     // Charge-accelerating support ultimate
     const chargeSummary = formatChargeUltSummary({
@@ -393,7 +491,7 @@ describe("combat report labels", () => {
       comboCdReducedMs: 0,
     });
     expect(chargeSummary.topBadge).toBe("+回技");
-    expect(chargeSummary.note).toBe("回0.8格促充能");
+    expect(chargeSummary.note).toBe("回0.8格技力");
     expect(chargeSummary.detail).toContain("回技 0.8格");
     expect(chargeSummary.detail).toContain("+5.2");
 
@@ -437,7 +535,7 @@ describe("combat report labels", () => {
     };
     expect(formatCueWaitPill(revWithAerial)).toEqual({
       top: "空射×2",
-      bottom: "+1.0s满8启示",
+      bottom: "+1.0s 等8层启示",
       isCausal: true,
     });
     expect(
@@ -453,7 +551,7 @@ describe("combat report labels", () => {
     };
     expect(formatCueWaitPill(revIdle)).toEqual({
       top: "等启示",
-      bottom: "+1.0s满8启示",
+      bottom: "+1.0s 等8层启示",
       isCausal: true,
     });
 
@@ -468,56 +566,56 @@ describe("combat report labels", () => {
         stanceKey: "camille_ult_hunt",
         waitMs: 600,
         targetOperatorId: OPERATOR_ID.camille,
-        expectedBottom: "+0.6s等追猎",
+        expectedBottom: "+0.6s 等追猎",
         expectedReason: "等待终结技开启追猎窗口",
       },
       {
         stanceKey: "si_ink_pool",
         waitMs: 1200,
         targetOperatorId: OPERATOR_ID.si,
-        expectedBottom: "+1.2s笔意未结",
+        expectedBottom: "+1.2s 笔意未结",
         expectedReason: `等待 ${OPERATOR_META[OPERATOR_ID.si].name} 笔意录伤池结算结束`,
       },
       {
         stanceKey: "ult_p2",
         waitMs: 800,
         targetOperatorId: OPERATOR_ID.arcane,
-        expectedBottom: "+0.8s等二段",
+        expectedBottom: "+0.8s 等二段",
         expectedReason: "等待重击集束解锁二段终结技",
       },
       {
         stanceKey: "arcane_ult_p2",
         waitMs: 800,
         targetOperatorId: OPERATOR_ID.arcane,
-        expectedBottom: "+0.8s等二段",
+        expectedBottom: "+0.8s 等二段",
         expectedReason: "等待重击集束解锁二段终结技",
       },
       {
         stanceKey: "yvonne_ult",
         waitMs: 2400,
         targetOperatorId: OPERATOR_ID.yvonne,
-        expectedBottom: "+2.4s连射期",
+        expectedBottom: "+2.4s 连射期",
         expectedReason: `等待 ${OPERATOR_META[OPERATOR_ID.yvonne].name} 冷冻射手连射状态结束`,
       },
       {
         stanceKey: "typhoeus_aerial",
         waitMs: 1200,
         targetOperatorId: OPERATOR_ID.typhoeus,
-        expectedBottom: "+1.2s浮空期",
+        expectedBottom: "+1.2s 浮空期",
         expectedReason: `等待 ${OPERATOR_META[OPERATOR_ID.typhoeus].name} 浮空连射状态结束`,
       },
       {
         stanceKey: "forced_controller_lock",
         waitMs: 1500,
         targetOperatorId: OPERATOR_ID.zhuang_fangyi,
-        expectedBottom: "+1.5s等驻场锁",
+        expectedBottom: "+1.5s 等接管结束",
         expectedReason: "等待当前干员强制驻场姿态结束后接管主控",
       },
       {
         stanceKey: "other_future_key",
         waitMs: 1500,
         targetOperatorId: OPERATOR_ID.laevatain,
-        expectedBottom: "+1.5s等状态",
+        expectedBottom: "+1.5s 等状态",
         expectedReason: "等待前置状态就绪后解锁技能",
       },
     ];

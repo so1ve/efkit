@@ -6,6 +6,7 @@ import type {
 import { COMBAT_TRACK_LABELS } from "#lib/i18n/combat-core";
 import {
   formatPhaseTitle,
+  isIsomorphicChargeLoop,
   shouldShowCueWaitPill,
 } from "#lib/i18n/combat-reports";
 
@@ -98,65 +99,22 @@ export function buildCueDisplayRows(
   cycleKind?: CycleSummaryKind,
   opts?: CueDisplayRowOptions,
 ): CueDisplayRow[] {
-  const totalBursts = sections.filter((s) => s.kind === "burst_payoff").length;
-  const totalChargeSections = sections.filter((s) => s.kind === "charge_loop").length;
-  let burstNo = 0;
+  const tracks = buildTrackRows(sections, cycleKind);
   const rows: CueDisplayRow[] = [];
 
-  for (const sec of sections) {
-    const isBurst = sec.kind === "burst_payoff";
-    const isChargeLoop = sec.kind === "charge_loop";
-    const isTimedOutput =
-      cycleKind === "timed" &&
-      ((isChargeLoop && totalBursts === 0) ||
-        (isBurst && totalChargeSections === 0 && totalBursts === 1));
+  for (const [idx, sec] of sections.entries()) {
+    const track = tracks[idx]!;
+    if (sec.kind === "opener" && track.indices.length === 0 &&
+        sec.rounds.every((r) => r.programIndices.length === 0)) continue;
 
-    if (sec.kind === "opener") {
-      if (
-        sec.templateProgramIndices.length === 0 &&
-        sec.rounds.every((r) => r.programIndices.length === 0)
-      ) {
+    if (sec.kind === "charge_loop" && sec.rounds.length > 1) {
+      if (!isIsomorphicChargeLoop(sec)) {
+        rows.push({ ...track, sectionKey: sec.key, title: COMBAT_TRACK_LABELS.chargePhase });
         continue;
       }
-      rows.push({
-        key: sec.key,
-        sectionKey: sec.key,
-        title: formatPhaseTitle(sec),
-        rowKind: "opener",
-        startElapsedMs: sec.startElapsedMs,
-        endElapsedMs: sec.endElapsedMs,
-        totalDamage: sec.totalDamage,
-        indices: sec.templateProgramIndices,
-      });
-      continue;
-    }
-
-    if (isTimedOutput) {
-      rows.push({
-        key: sec.key,
-        sectionKey: sec.key,
-        title: COMBAT_TRACK_LABELS.timedOutput,
-        rowKind: "charge",
-        startElapsedMs: sec.startElapsedMs,
-        endElapsedMs: sec.endElapsedMs,
-        totalDamage: sec.totalDamage,
-        indices: isChargeLoop
-          ? sec.rounds.flatMap((r) => r.programIndices)
-          : sec.templateProgramIndices,
-      });
-      continue;
-    }
-
-    if (isChargeLoop && sec.rounds.length > 1) {
-      const isIsomorphic =
-        sec.repeatCount > 1 &&
-        !sec.hasTailVariation &&
-        sec.rounds.length === sec.repeatCount &&
-        sec.templateProgramIndices.length > 0;
       const selectedIdx = opts?.selectedStepIndex;
       const selectedInLaterRound =
         selectedIdx != null &&
-        isIsomorphic &&
         !sec.templateProgramIndices.includes(selectedIdx) &&
         sec.rounds.some((r, rIdx) => rIdx > 0 && r.programIndices.includes(selectedIdx));
       const isExpanded = Boolean(
@@ -165,7 +123,7 @@ export function buildCueDisplayRows(
           opts?.expandedSectionKeys?.has(sec.key),
       );
 
-      if (isIsomorphic && !isExpanded) {
+      if (!isExpanded) {
         const r0 = sec.rounds[0];
         rows.push({
           key: `${sec.key}_tmpl`,
@@ -190,10 +148,9 @@ export function buildCueDisplayRows(
             sectionKey: sec.key,
             title: COMBAT_TRACK_LABELS.chargeRound(round.roundIndex + 1),
             rowKind: "charge",
-            repeatCount: isIsomorphic ? sec.repeatCount : undefined,
+            repeatCount: sec.repeatCount,
             isCollapsedLoop: false,
             canToggleLoop:
-              isIsomorphic &&
               rIdx === 0 &&
               !opts?.forceExpandAll &&
               !selectedInLaterRound,
@@ -207,27 +164,7 @@ export function buildCueDisplayRows(
       continue;
     }
 
-    let title = formatPhaseTitle(sec);
-    let rowKind: TrackRow["rowKind"] = "opener";
-    if (isBurst) {
-      rowKind = "burst";
-      if (totalBursts > 1) title += ` ${++burstNo}`;
-    } else if (isChargeLoop || sec.kind === "charge_tail") {
-      rowKind = "charge";
-    }
-
-    rows.push({
-      key: sec.key,
-      sectionKey: sec.key,
-      title,
-      rowKind,
-      startElapsedMs: sec.startElapsedMs,
-      endElapsedMs: sec.endElapsedMs,
-      totalDamage: sec.totalDamage,
-      indices: isChargeLoop
-        ? sec.rounds.flatMap((r) => r.programIndices)
-        : sec.templateProgramIndices,
-    });
+    rows.push({ ...track, sectionKey: sec.key });
   }
 
   return rows;
@@ -276,20 +213,21 @@ function canAttachToCausalBeat(
   currCue: CueInstructionReport,
   currShowGap: boolean,
 ): boolean {
-  const currentBeatLen = 1 + beat.followups.length;
-  if (currShowGap || currentBeatLen >= 5) return false;
   if (beat.lead.cue.blockedReason || prevStep.cue.blockedReason || currCue.blockedReason) {
     return false;
   }
   if (beat.lead.cue.action === "hold" || beat.lead.cue.action === "switch_controller") {
     return false;
   }
-  if ((currCue.waitBefore?.finalStrikes ?? 0) > 0 || currCue.waitBefore?.hadFinisher) {
-    return false;
-  }
 
   if (areSimultaneousCombos(prevStep.cue, currCue)) {
-    return true;
+    return !currShowGap;
+  }
+
+  const currentBeatLen = 1 + beat.followups.length;
+  if (currShowGap || currentBeatLen >= 5) return false;
+  if ((currCue.waitBefore?.finalStrikes ?? 0) > 0 || currCue.waitBefore?.hadFinisher) {
+    return false;
   }
 
   const beatPIdxs = [beat.lead.pIdx, ...beat.followups.map((f) => f.pIdx)];
@@ -297,7 +235,6 @@ function canAttachToCausalBeat(
   if (
     currCue.spCost <= 0.05 &&
     currCue.action !== "ultimate" &&
-    currCue.action !== "ultimate_p2" &&
     currCue.linkage?.kind === "derived_follow_up"
   ) {
     const parentPIdx = currCue.linkage.parentProgramIndex;
@@ -350,28 +287,16 @@ export function buildCausalBeats(
     const cue = cueByProgramIdx.get(pIdx);
     if (!cue) continue;
     const prevPIdx = i > 0 ? indices[i - 1] : undefined;
-    const nextPIdx = i + 1 < indices.length ? indices[i + 1] : undefined;
     const prevCue = prevPIdx != null ? cueByProgramIdx.get(prevPIdx) : undefined;
-    const nextCue = nextPIdx != null ? cueByProgramIdx.get(nextPIdx) : undefined;
     const showGap = shouldShowCueWaitPill(cue);
-    const simulPrev = areSimultaneousCombos(prevCue, cue);
-    const simulNext = areSimultaneousCombos(cue, nextCue);
-    const simulRole: "start" | "mid" | "end" | null =
-      !simulPrev && simulNext
-        ? "start"
-        : simulPrev && simulNext
-          ? "mid"
-          : simulPrev && !simulNext
-            ? "end"
-            : null;
     const directPrev = isDirectLinkFromPrev(prevPIdx, prevCue, cue);
     rawSteps.push({
       pIdx,
       cue,
       showGap,
       isReactive: false,
-      simulRole,
-      simulNext,
+      simulRole: null,
+      simulNext: false,
       directPrev,
     });
   }
@@ -398,6 +323,26 @@ export function buildCausalBeats(
         hasComboFollowup: false,
         causeKind: null,
       });
+    }
+  }
+
+  for (const beat of beats) {
+    const steps = [beat.lead, ...beat.followups];
+    for (let i = 0; i < steps.length; i++) {
+      const curr = steps[i]!;
+      const prev = i > 0 ? steps[i - 1] : undefined;
+      const next = i + 1 < steps.length ? steps[i + 1] : undefined;
+      const simulPrev = areSimultaneousCombos(prev?.cue, curr.cue);
+      const simulNext = areSimultaneousCombos(curr.cue, next?.cue);
+      curr.simulNext = simulNext;
+      curr.simulRole =
+        !simulPrev && simulNext
+          ? "start"
+          : simulPrev && simulNext
+            ? "mid"
+            : simulPrev && !simulNext
+              ? "end"
+              : null;
     }
   }
 

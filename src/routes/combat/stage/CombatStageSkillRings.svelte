@@ -32,8 +32,8 @@
     {const elemCol = $derived(ELEM_PALETTES[opMeta?.element ?? "Physical"].mid)}
     {const ultPct = $derived(clamp(frame.liveUltPctByOp[opId] ?? 0, 0, 100))}
     {const isActing = $derived(activeStep != null && activeStep.action !== "hold" && activeStep.operatorId === opId)}
-    {const isCastingUlt = $derived(isActing && (activeStep?.action === "ultimate" || activeStep?.action === "ultimate_p2"))}
-    {const isHoldingUltKey = $derived(isCastingUlt && activeStep?.action === "ultimate" && frame.ultHoldProgress > 0)}
+    {const isCastingUlt = $derived(isActing && activeStep?.action === "ultimate")}
+    {const isHoldingUltKey = $derived(isCastingUlt && frame.ultHoldProgress > 0)}
     {const isReleasingUlt = $derived(isCastingUlt && !isHoldingUltKey)}
     {const isCastingBattle = $derived(isActing && activeStep?.action === "battle")}
     {const p2State = $derived(!isCastingUlt && frame.liveHud.ultP2BySlot[sIdx]?.active ? frame.liveHud.ultP2BySlot[sIdx] : undefined)}
@@ -55,7 +55,8 @@
       getSkillPicture(
         resolveCueSkillIcon(
           opId,
-          (activeStep?.action === "ultimate_p2" && isActing) || p2State ? "ultimate_p2" : "ultimate",
+          "ultimate",
+          (isCastingUlt && activeStep?.formId === "ult_p2") || p2State ? "ult_p2" : undefined,
         ),
       ),
     )}

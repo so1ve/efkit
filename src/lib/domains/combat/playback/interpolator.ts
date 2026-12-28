@@ -333,7 +333,7 @@ export function interpolatePlaybackFrame(
   return {
     timeSec, combatTimeSec: kf ? kf.combatMs / 1000 : timeSec, progressPct,
     activeStep, prevStep, nextStep, activeChainStage, operation, activeBeat, activeBeatLocalProgress,
-    litComboPrompts: buildLitComboPrompts(activeStep, stepProgress, kf, window, squad, timeSec),
+    litComboPrompts: buildLitComboPrompts(activeStep, stepProgress, kf, window, squad, timeSec, dtFromKfSec),
     recentKeys: buildRecentKeyTokens(window, timeMs),
     ...metrics,
     consumedStacksFlash: null, stepProgress, stepRemainingSec, liveSp, liveUltPctByOp,

@@ -1,4 +1,5 @@
 <script lang="ts">
+  import { ACTION_KIND_SHORT_LABELS } from "#lib/i18n/combat-core";
   import { clamp } from "#lib/utils/math";
   import { ChevronLeft, ChevronRight, Eye, Pause, Play, Repeat, RotateCcw } from "@lucide/svelte";
   import OperatorAvatar from "#lib/components/game/OperatorAvatar.svelte";
@@ -172,7 +173,7 @@
       <button type="button" aria-pressed={loop} aria-label="循环播放" title="循环播放" class={["ef-btn ef-btn--sm", loop && "is-on"]} onclick={onToggleLoop}><Repeat size={12} /><span class="hide-sm">循环</span></button>
       <button type="button" aria-pressed={followInspect} aria-label="跟随检视当前步骤" title="跟随检视当前步骤" class={["ef-btn ef-btn--sm", followInspect && "is-on"]} onclick={onToggleFollowInspect}><Eye size={12} /><span>跟随</span></button>
       {#if activeStep && !followInspect}
-        <button type="button" class={["ef-btn ef-btn--sm", isInspectingActiveStep && "is-on"]} onclick={onInspectActiveStep}>{activeStep.pressNumber != null ? `#${activeStep.pressNumber}` : "停手"}</button>
+        <button type="button" class={["ef-btn ef-btn--sm", isInspectingActiveStep && "is-on"]} onclick={onInspectActiveStep}>{activeStep.pressNumber != null ? `#${activeStep.pressNumber}` : ACTION_KIND_SHORT_LABELS[activeStep.action]}</button>
       {/if}
     </div>
   </div>

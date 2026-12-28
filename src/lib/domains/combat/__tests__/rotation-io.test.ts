@@ -2,9 +2,11 @@ import { describe, expect, it } from "vitest";
 import type { ProgramInstruction } from "#lib/domains/combat/api.gen";
 import {
   buildCombatSolveRequest,
+  sanitizeProgram,
   solveContextSignature,
 } from "#lib/domains/combat/state";
 import {
+  formatInstructionToken,
   formatProgramBlueprint,
   formatProgramJson,
 } from "#lib/domains/combat/rotation-io/formatter";
@@ -28,19 +30,39 @@ const program: ProgramInstruction[] = [
   { ...base, cue: "after_final_strike" },
   { ...base, action: "ultimate", cue: "at_inflict_stacks", cueValue: 4 },
   { ...base, loopRound: 2, cue: "at_break_stacks", cueValue: 3 },
-  { ...base, loopRound: 2, action: "ultimate_p2", cue: "after_p2_open" },
+  { ...base, loopRound: 2, action: "ultimate", formId: "ult_p2" },
   { ...base, section: "charge_tail", loopRound: 2, formId: "arcane_detonate", cue: "inside_field" },
   { ...base, section: "burst_payoff", loopRound: 0, action: "hold", cue: "immediate", holdKind: "custom_duration", holdMs: 18345 },
   { ...base, section: "burst_payoff", loopRound: 0, action: "ultimate" },
 ];
 
 describe("rotation exchange", () => {
+  it("normalizes legacy storage and JSON imports, preserving explicit forms", () => {
+    const legacy = { ...base, action: "ultimate_p2", cue: "after_p2_open" };
+    const inputs = [legacy, { ...legacy, formId: null }, { ...legacy, formId: "ult_p2" }, { ...legacy, formId: "custom" }];
+    const expected = ["ult_p2", "ult_p2", "ult_p2", "custom"].map((formId) => ({ ...base, action: "ultimate", formId }));
+    expect(sanitizeProgram(inputs, squad)).toEqual(expected);
+    expect(parseRotationText(JSON.stringify({ program: inputs }), squad).program).toEqual(expected);
+  });
+
+  it("imports legacy blueprint aliases and exports a single canonical follow-up", () => {
+    const name = OPERATOR_META[main].name;
+    for (const token of ["二段", "诀明", "二段终结", "ultimate_p2", "二段@二段解锁", "ultimate_p2@after_p2_open"]) {
+      for (const prefix of ["", name]) {
+        const parsed = parseRotationText(prefix + token, squad);
+        expect(parsed.unparsedTokens).toEqual([]);
+        expect(parsed.program).toMatchObject([{ operatorId: main, action: "ultimate", formId: "ult_p2", cue: "on_ready" }]);
+        expect(formatInstructionToken(parsed.program[0])).toBe(`${name}二段`);
+      }
+    }
+  });
+
   it("retains one-based rounds, explicit ultimate phases and cue conditions in text", () => {
     const text = formatProgramBlueprint(program, squad, main, "timed");
     expect(text).toContain("充能第 1 轮:");
     expect(text).toContain("充能第 2 轮:");
     expect(text).not.toContain("第 3 轮");
-    for (const suffix of ["重击后", "附着4层", "破防3层", "领域内", "二段解锁", "立即"]) {
+    for (const suffix of ["重击后", "附着4层", "破防3层", "领域内", "立即"]) {
       expect(text).toContain(`@${suffix}`);
     }
     const parsed = parseRotationText(text, squad);
@@ -173,7 +195,7 @@ describe("rotation exchange", () => {
       holdMs: 1500,
     });
     const reExported = formatProgramBlueprint(parsed.program, squad, OPERATOR_ID.si, "sustained");
-    expect(reExported).toContain("停手1.5s");
+    expect(reExported).toContain("等待1.5s");
     const roundTripped = parseRotationText(reExported, squad);
     expect(roundTripped.program[0]).toMatchObject({
       action: "hold",

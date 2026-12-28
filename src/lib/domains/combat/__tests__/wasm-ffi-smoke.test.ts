@@ -25,6 +25,43 @@ import { solve_json } from "#lib/wasm/endfield_solver.js";
 import { stateForPreset } from "./test-helpers";
 
 describe("WASM FFI contract smoke", () => {
+  it("attributes a non-damaging parry and reports secondary targets and incoming damage", () => {
+    const state = stateForPreset("cryst_si_last_rite");
+    state.scenario = "timed";
+    state.timedSeconds = 7;
+    state.target.conditions.enemyAttacks = true;
+    state.target.targetCount = 3;
+    const operatorId = OPERATOR_ID.purrchena;
+    const step = { slot: 0, operatorId, cue: "on_ready", cueValue: 0, section: "burst_payoff", loopRound: 0 } as const;
+    const squad = [toSolverSlotInput(createSlotUserInput(operatorId))];
+    const result = replayCombatSync(buildCombatReplayRequest(state, {
+      squad,
+      mainControlOperatorId: operatorId,
+      program: [
+        { ...step, action: "hold", holdKind: "custom_duration", holdMs: 2500 },
+        { ...step, action: "battle" },
+        { ...step, action: "hold", holdKind: "custom_duration", holdMs: 4400 },
+      ],
+    }));
+    expect(result.ok, formatCombatError(result.error)).toBe(true);
+    const [before, guard] = result.report!.cues;
+    expect(before.squadHealthShields).toBeUndefined();
+    expect(guard.secondarySummary?.count).toBe(2);
+    expect(guard.directDamage).toBe(0);
+    expect(guard.playerOps?.[0]).toEqual(guard.playerOp);
+    expect(guard.playerOp).toMatchObject({ kind: "guard_counter_window", triggeredCounter: true });
+    expect(guard.defenseEvents).toContainEqual(expect.objectContaining({ kind: "counter_triggered", combatMs: 3000 }));
+    const unguarded = replayCombatSync(buildCombatReplayRequest(state, {
+      squad,
+      mainControlOperatorId: operatorId,
+      program: [{ ...step, action: "hold", holdKind: "custom_duration", holdMs: 6500 }],
+    }));
+    expect(unguarded.ok, formatCombatError(unguarded.error)).toBe(true);
+    const [hold] = unguarded.report!.cues;
+    expect(hold.defenseEvents).toContainEqual(expect.objectContaining({ kind: "controller_damaged", combatMs: 3000 }));
+    expect(hold.squadHealthShields?.[0].missingHp).toBeGreaterThan(0);
+  });
+
   it("applies prebattle potions and reports tactical energy from a real replay", () => {
     const state = stateForPreset("cryst_si_last_rite");
     state.scenario = "timed";
@@ -256,11 +293,15 @@ describe("WASM FFI contract smoke", () => {
     const pickupCue = rep.cues[1]!;
     expect(pickupCue.blockedReason).toBeUndefined();
     expect(pickupCue.isOffField).toBe(false);
+    expect(pickupCue.playerOps).toEqual([pickupCue.playerOp]);
     expect(pickupCue.playerOp).toMatchObject({ kind: "controller_ground_pickup", footworkMs: 650 });
     expect(formatOrbTopTag(pickupCue)?.text).toBe("主控走位");
     expect(formatOrbEffectiveNote(pickupCue)).toBe("拾取 +0.7s");
 
     const ultCue = rep.cues[2]!;
+    expect(ultCue.hudBadges).toEqual(expect.arrayContaining([
+      expect.objectContaining({ slot: 1, badgeKey: "zhuang_fangyi_ult" }),
+    ]));
     expect(isStanceCapsuleOp(ultCue.playerOp)).toBe(true);
     if (isStanceCapsuleOp(ultCue.playerOp)) {
       expect(formatStanceCapsuleWing(ultCue.playerOp).badge).toContain("驻场");

@@ -11,6 +11,7 @@
     formatOrbEffectiveNote,
     formatOrbTopTag,
     formatStanceCapsuleWing,
+    getCuePlayerOps,
     isStanceCapsuleOp,
     shouldShowCueWaitPill,
   } from "#lib/i18n/combat-reports";
@@ -18,17 +19,20 @@
 
   let {
     cues,
+    squadOperatorIds,
     selectedStepIndex,
     onSelectStep,
   }: {
     cues: readonly CueInstructionReport[];
+    squadOperatorIds: readonly string[];
     selectedStepIndex: number | null;
     onSelectStep: (programIndex: number) => void;
   } = $props();
 
   function formatLedgerNote(c: CueInstructionReport): string {
-    if (isStanceCapsuleOp(c.playerOp)) {
-      const wing = formatStanceCapsuleWing(c.playerOp);
+    const stance = getCuePlayerOps(c).find(isStanceCapsuleOp);
+    if (stance) {
+      const wing = formatStanceCapsuleWing(stance);
       return `[${wing.badge}] ${wing.directive}`;
     }
     return formatOrbEffectiveNote(c);
@@ -42,7 +46,7 @@
       {const actLabel = $derived(formatCueActionLabel(c.operatorId, c.action, c.actionKey, c.variantKey).actionLabel)}
       {const hintText = $derived(formatLedgerNote(c))}
       {const topTag = $derived(formatOrbTopTag(c))}
-      {const waitPill = $derived(shouldShowCueWaitPill(c) && c.waitBefore ? formatCueWaitPill(c.waitBefore) : null)}
+      {const waitPill = $derived(shouldShowCueWaitPill(c) && c.waitBefore ? formatCueWaitPill(c.waitBefore, { squadOperatorIds, targetCue: c }) : null)}
       <button type="button" class={["rsl-mcard", isSel && "is-sel"]} onclick={() => onSelectStep(c.programIndex)}>
         <div class="rsl-mtop">
           <div class="rsl-mid">
@@ -98,7 +102,7 @@
           {const actLabel = $derived(formatCueActionLabel(c.operatorId, c.action, c.actionKey, c.variantKey).actionLabel)}
           {const hintText = $derived(formatLedgerNote(c))}
           {const topTag = $derived(formatOrbTopTag(c))}
-          {const waitPill = $derived(shouldShowCueWaitPill(c) && c.waitBefore ? formatCueWaitPill(c.waitBefore) : null)}
+          {const waitPill = $derived(shouldShowCueWaitPill(c) && c.waitBefore ? formatCueWaitPill(c.waitBefore, { squadOperatorIds, targetCue: c }) : null)}
           <tr class={["rsl-tr", isSel && "is-cur"]} onclick={() => onSelectStep(c.programIndex)}>
             <td class="rsl-no-td font-display-num">{c.pressNumber != null ? `#${c.pressNumber}` : "等"}</td>
             <td class="rsl-muted">{SECTION_KIND_LABELS[c.section]}</td>

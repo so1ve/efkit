@@ -81,7 +81,7 @@
   const activeStep = $derived(frame.activeStep);
   const showCutInBanner = $derived(
     activeStep != null && !activeStep.blockedReason &&
-      (activeStep.action === "combo" || activeStep.action === "ultimate" || activeStep.action === "ultimate_p2") &&
+      (activeStep.action === "combo" || activeStep.action === "ultimate") &&
       frame.stepProgress <= 0.78,
   );
   const cutInAccent = $derived(

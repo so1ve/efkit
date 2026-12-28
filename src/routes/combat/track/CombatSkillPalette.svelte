@@ -1,4 +1,5 @@
 <script lang="ts">
+  import { COMBAT_TRACK_LABELS } from "#lib/i18n/combat-core";
   import { ArrowLeftRight, Clock, Layers, Package } from "@lucide/svelte";
   import OperatorAvatar from "#lib/components/game/OperatorAvatar.svelte";
   import EnhancedImg from "#lib/components/ui/EnhancedImg.svelte";
@@ -44,7 +45,7 @@
   const isEditLocked = $derived(store.isCustomReplayStale);
 
   function chipTone(action: InstructionActionKind, formId?: string): string {
-    if (action === "ultimate" || action === "ultimate_p2") return "is-ult";
+    if (action === "ultimate") return "is-ult";
     if (action === "combo") return "is-combo";
     if (action === "switch_controller") return "is-switch";
     if (action === "plunge" || action === "pickup" || (formId && SPEC_FORM_IDS.has(formId))) {
@@ -152,10 +153,10 @@
       type="button"
       disabled={isEditLocked}
       class="csp-hold-btn"
-      title="插入自定义停手等待节点"
+      title={COMBAT_TRACK_LABELS.insertWait}
       onclick={() => insertHold("custom_duration", 1500)}
     >
-      <Clock size={12} /><span>自定义停手</span>
+      <Clock size={12} /><span>{COMBAT_TRACK_LABELS.customWait}</span>
     </button>
   </div>
 </div>

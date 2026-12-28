@@ -1,6 +1,8 @@
 import type { CombatTablesResponse, TierSolutionReport } from "#lib/domains/combat/api.gen";
+import { formatInstructionToken } from "#lib/domains/combat/rotation-io/formatter";
+import { buildCueDisplayRows } from "../track/track-rows";
 import { deriveCombatPlaybook } from "#lib/domains/combat/playbook";
-import { RESOLVED_ROLE_LABELS, ROLE_BADGE_LABELS, SKILL_SLOT_LABELS, TIER_LABELS } from "#lib/i18n/combat-core";
+import { COMBAT_TRACK_LABELS, RESOLVED_ROLE_LABELS, ROLE_BADGE_LABELS, SKILL_SLOT_LABELS, TIER_LABELS } from "#lib/i18n/combat-core";
 import { formatChargeStatus, formatMasteryExpression, formatSkillMasteryNote, formatWeaponDisplayName } from "#lib/i18n/combat-reports";
 import type { ResolvedSlotLoadout } from "#lib/domains/combat/types";
 import { OPERATOR_META, resolveOperatorName } from "#lib/domains/operators/operators.gen";
@@ -29,6 +31,16 @@ export function buildTheorycraftMarkdown(opts: {
     lines.push("### 实战打法要点");
     for (const item of playbook) {
       lines.push(`- **${item.label}**：${item.summary}`);
+    }
+    lines.push("");
+  }
+  const rows = buildCueDisplayRows(solution.sections, solution.cycleKind);
+  if (solution.program.length && rows.length) {
+    lines.push(`### ${COMBAT_TRACK_LABELS.rotation}`);
+    for (const row of rows) {
+      const repeat = row.isCollapsedLoop ? ` ×${row.repeatCount}` : "";
+      const tokens = row.indices.map((idx) => formatInstructionToken(solution.program[idx]!));
+      lines.push(`- **${row.title}${repeat}** ${tokens.join(" → ")}`);
     }
     lines.push("");
   }

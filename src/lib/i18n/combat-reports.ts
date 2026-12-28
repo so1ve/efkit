@@ -1,6 +1,7 @@
 import {
   formatSpBars,
   getCombatCatalog,
+  getCombatOperator,
   getEquipById,
   isCombatCatalogLoaded,
 } from "#lib/domains/combat/catalog";
@@ -24,6 +25,9 @@ import type {
   ModifierSourceEntry,
   MoveBlockReason,
   PlayerOperationKind,
+  SecondaryTargetSummary,
+  SlotHealthShieldSnap,
+  StepDefenseSupportEvent,
   SkillMasteryEntryReport,
   SkillSlotKey,
   SlotChargeReport,
@@ -45,12 +49,12 @@ import {
 import {
   ALREADY_IN_STANCE_LABELS,
   BADGE_KEY_LABELS,
+  DEFENSE_EVENT_LABELS,
   formatActionKeyShort,
   formatAttachmentKey,
   formatBadgeLabel,
   formatBuffKey,
   formatCueActionLabel,
-  formatCueHint,
   formatDamagePoolKey,
   formatFieldKey,
   formatFollowUpWindowLabel,
@@ -110,8 +114,6 @@ export function formatMoveBlockReason(reason: MoveBlockReason): string {
       return `标准木桩不会触发该被动连携（需${DUMMY_TRIGGER_LABELS[reason.trigger]}）`;
     case "cue_wait_inflight_damage":
       return "等待在途多段伤害全部命中后再收笔结算";
-    case "cue_wait_ult_p2_open":
-      return "等待二段终结技窗口解锁";
     case "cue_wait_final_strike":
       return "等待主控重击命中";
     case "horizon_exceeded":
@@ -329,6 +331,11 @@ export function formatCycleBadge(
 export function formatTimingNote(elapsedMs: number, combatMs: number): string {
   const cinSec = Math.max(0, elapsedMs - combatMs) / 1000;
   return `实机总长 ${(elapsedMs / 1000).toFixed(1)}s (停表计时 ${(combatMs / 1000).toFixed(1)}s + 大招动画 ${cinSec.toFixed(1)}s)`;
+}
+
+export function isIsomorphicChargeLoop(section: CueSectionReport): boolean {
+  return section.kind === "charge_loop" && section.repeatCount > 1 && !section.hasTailVariation &&
+    section.rounds.length === section.repeatCount && section.templateProgramIndices.length > 0;
 }
 
 export function formatPhaseTitle(section: CueSectionReport): string {
@@ -578,7 +585,7 @@ export const SP_REGEN_WAIT_MIN_COMBAT_MS = 1800;
 function formatStanceLockoutShort(stanceKey: string): string {
   switch (stanceKey) {
     case "typhoeus_revelation_8":
-      return "满8启示";
+      return COMBO_TRIGGER_SHORT_LABELS.revelation_eight_stacks;
     case "camille_ult_hunt":
       return "等追猎";
     case "si_ink_pool":
@@ -591,7 +598,7 @@ function formatStanceLockoutShort(stanceKey: string): string {
     case "typhoeus_aerial":
       return "浮空期";
     case "forced_controller_lock":
-      return "等驻场锁";
+      return "等接管结束";
     case "active_controller":
       return "已主控";
     case "switch_controller":
@@ -695,7 +702,30 @@ export function shouldShowCueWaitPill(cue: CueInstructionReport): boolean {
   }
 }
 
-export function formatCueWaitPill(wait: CueWaitReport): {
+function comboWaitLabel(trigger: ComboTriggerKind, squad: readonly string[] = []): string {
+  const elements = new Set(squad.map((id) => getCombatOperator(id)?.element));
+  const cold = elements.has("Cryst");
+  const fire = elements.has("Fire");
+  const natural = elements.has("Natural");
+  switch (trigger) {
+    case "cryst_or_fire_inflict_consumed":
+      if (cold !== fire) return cold ? "等吞寒冷" : "等吞灼热";
+      break;
+    case "target_cryst_or_natural_two_stacks":
+      if (cold !== natural) return cold ? "等2层寒冷" : "等2层自然";
+      break;
+    case "natural_or_two_arts_inflict":
+      if (natural) return "等挂自然";
+      if (elements.size && !elements.has(undefined)) return "等2层附着";
+      break;
+    case "target_burning_or_corrupt":
+      if (fire !== natural) return fire ? "等燃烧" : "等腐蚀";
+      break;
+  }
+  return COMBO_TRIGGER_SHORT_LABELS[trigger];
+}
+
+export function formatCueWaitPill(wait: CueWaitReport, ctx: CueWaitDetailContext = {}): {
   top: string;
   bottom: string;
   isCausal: boolean;
@@ -746,7 +776,7 @@ export function formatCueWaitPill(wait: CueWaitReport): {
       isCausal = false;
       break;
     case "combo_trigger":
-      reasonShort = COMBO_TRIGGER_SHORT_LABELS[wait.reason.trigger];
+      reasonShort = comboWaitLabel(wait.reason.trigger, ctx.squadOperatorIds);
       break;
     case "skill_cooldown":
       reasonShort = `${SKILL_SLOT_LABELS[wait.reason.skill]}CD`;
@@ -755,7 +785,8 @@ export function formatCueWaitPill(wait: CueWaitReport): {
       reasonShort = formatStanceLockoutShort(wait.reason.stanceKey);
       break;
     case "final_strike_unlock":
-      reasonShort = `满${wait.reason.requiredStrikes}重击`;
+      reasonShort = ctx.targetCue?.action === "ultimate" && ctx.targetCue.formId === "ult_p2"
+        ? "解锁二段" : "解锁技能";
       break;
     case "field_window":
       reasonShort = `等${formatFieldKey(wait.reason.fieldKey)}`;
@@ -764,19 +795,19 @@ export function formatCueWaitPill(wait: CueWaitReport): {
       reasonShort = `叠${wait.reason.targetStacks}层`;
       break;
     case "tactical_energy":
-      reasonShort = "道具能";
+      reasonShort = "等道具回能";
       break;
     case "inflight_energy":
       reasonShort = "在途回能";
       break;
     case "inflight_damage_drain":
-      reasonShort = "吃满收笔";
+      reasonShort = "等命中再收笔";
       break;
     case "enemy_reaction_window":
       reasonShort = "等敌攻";
       break;
     case "actor_animation_lock":
-      reasonShort = "等后摇";
+      reasonShort = ctx.targetCue?.action === "plunge" ? "等落位跳劈" : "等收招";
       break;
     case "explicit_hold":
       reasonShort = HOLD_KIND_SHORT_LABELS[wait.reason.holdKind];
@@ -785,12 +816,13 @@ export function formatCueWaitPill(wait: CueWaitReport): {
 
   return {
     top,
-    bottom: `+${sec}s${reasonShort}`,
+    bottom: `+${sec}s ${reasonShort}`,
     isCausal,
   };
 }
 
 export interface CueWaitDetailContext {
+  targetCue?: CueInstructionReport;
   targetOperatorId?: string;
   squadOperatorIds?: readonly string[];
   cueByProgramIdx?: ReadonlyMap<number, CueInstructionReport>;
@@ -850,7 +882,7 @@ export function formatCueWaitDetail(
   const ctrlOpId = ctx.squadOperatorIds?.[wait.controllerSlot];
   const ctrlName =
     resolveOperatorName(ctrlOpId) || `${wait.controllerSlot + 1}号位主控`;
-  const targetName = resolveOperatorName(ctx.targetOperatorId);
+  const targetName = resolveOperatorName(ctx.targetCue?.operatorId ?? ctx.targetOperatorId);
 
   let reasonLine: string;
   switch (wait.reason.kind) {
@@ -861,9 +893,9 @@ export function formatCueWaitDetail(
       reasonLine = "等待前一步全局按键衔接窗口完成";
       break;
     case "actor_animation_lock":
-      reasonLine = targetName
-        ? `等待 ${targetName} 前一技能动作后摇结束`
-        : "等待干员前一技能动作后摇结束";
+      reasonLine = ctx.targetCue?.isOffField
+        ? `等 ${targetName} 完成当前技能动作后再施放下一招`
+        : `等驻场主控 ${ctrlName} 完成当前技能动作后${ctx.targetCue?.action === "plunge" ? "再起跳下劈" : "再接下一招"}`;
       break;
     case "combo_trigger": {
       const srcRef = describeStepRef(
@@ -913,7 +945,8 @@ export function formatCueWaitDetail(
       reasonLine = "等待敌方蓄力或攻击命中主控触发被动反击窗口";
       break;
     case "explicit_hold":
-      reasonLine = `执行战术停手等待（${HOLD_KIND_SHORT_LABELS[wait.reason.holdKind]}）`;
+      reasonLine = wait.reason.holdKind === "custom_duration"
+        ? "暂缓按技，主控持续平A" : HOLD_KIND_SHORT_LABELS[wait.reason.holdKind];
       break;
   }
 
@@ -923,6 +956,50 @@ export function formatCueWaitDetail(
     controllerLine: `驻场主控：${ctrlName}`,
     attackLine: formatWaitAttackBreakdown(wait),
   };
+}
+
+export function getCuePlayerOps(cue: CueInstructionReport): readonly PlayerOperationKind[] {
+  return cue.playerOps?.length ? cue.playerOps : cue.playerOp ? [cue.playerOp] : [];
+}
+
+export function formatDefenseEvent(event: StepDefenseSupportEvent): string {
+  const label = DEFENSE_EVENT_LABELS[event.kind];
+  switch (event.kind) {
+    case "shield_applied":
+      return `${event.targetSlot + 1}号位 ${label} +${Math.round(event.amount)}`;
+    case "healed":
+      return event.wasFull
+        ? `${event.targetSlot + 1}号位 满血治疗`
+        : `${event.targetSlot + 1}号位 ${label} +${Math.round(event.amount)}`;
+    case "controller_damaged":
+      return `${label} −${Math.round(event.amount)}`;
+    case "guarded":
+      return `${label} ${(event.windowCombatMs / 1000).toFixed(1)}s`;
+    default:
+      return label;
+  }
+}
+
+export function formatHealthShield(snap: SlotHealthShieldSnap): string {
+  return [
+    snap.missingHp > 0 && `缺血 ${Math.ceil(snap.missingHp)}`,
+    snap.shield > 0 && `护盾 ${Math.round(snap.shield)}`,
+  ].filter(Boolean).join(" / ");
+}
+
+export function formatSecondarySummary(summary: SecondaryTargetSummary): string {
+  const parts = [`副目标 ×${summary.count}`];
+  for (const elem of new Set(summary.inflictions)) {
+    const count = summary.inflictions.filter((e) => e === elem).length;
+    parts.push(`${ELEM_LABELS[elem]}附着 ×${count}`);
+  }
+  for (const [label, count] of [
+    ["燃烧", summary.burning], ["导电", summary.conduct],
+    ["冻结", summary.frozen], ["腐蚀", summary.corrupt],
+  ] as const) {
+    if (count) parts.push(`${label} ×${count}`);
+  }
+  return parts.join(" / ");
 }
 
 export type StanceCapsuleOperation =
@@ -998,10 +1075,7 @@ export function formatCompactOpNote(
   if (!op || isStanceCapsuleOp(op)) return null;
   if (op.kind === "aerial_volley_window") {
     if (op.shotsFired <= 0) return null;
-    const note =
-      op.shotsFired === op.maxShots && op.endedWithControllerHeavy
-        ? `浮空${op.shotsFired}射(尾重)`
-        : `浮空点射${op.shotsFired}/${op.maxShots}发`;
+    const note = `点射${op.shotsFired}发`;
     return {
       note,
       detailLines: [
@@ -1036,7 +1110,7 @@ export function formatChargeUltSummary(cu: ChargeUltReport): {
 
   let note: string;
   if (cu.spRecovered >= 5) {
-    note = `回${formatSpBars(cu.spRecovered)}促充能`;
+    note = `回${(cu.spRecovered / 100).toFixed(1)}格技力`;
   } else if (cu.comboCdReducedMs > 0) {
     note = `减${Math.round(cu.comboCdReducedMs / 1000)}s连携CD`;
   } else {
@@ -1079,7 +1153,7 @@ export function formatOrbTopTag(
   }
   if (
     cue.action === "pickup" ||
-    cue.playerOp?.kind === "controller_ground_pickup"
+    getCuePlayerOps(cue).some((op) => op.kind === "controller_ground_pickup")
   ) {
     return { text: "主控走位", tone: "footwork" };
   }
@@ -1088,7 +1162,7 @@ export function formatOrbTopTag(
   }
   if (
     cue.action === "switch_controller" ||
-    cue.playerOp?.kind === "manual_controller_switch"
+    getCuePlayerOps(cue).some((op) => op.kind === "manual_controller_switch")
   ) {
     return { text: "切主控", tone: "switch" };
   }
@@ -1100,7 +1174,7 @@ export function formatOrbTopTag(
 
 export function formatOrbEffectiveNote(
   cue: CueInstructionReport,
-  opts: { isChargeRow?: boolean; fallbackComboTrigger?: ComboTriggerKind } = {},
+  opts: { isChargeRow?: boolean } = {},
 ): string {
   if (
     cue.action === "ultimate" &&
@@ -1109,13 +1183,11 @@ export function formatOrbEffectiveNote(
   ) {
     return formatChargeUltSummary(cue.chargeUlt).note;
   }
-  const compactOp = formatCompactOpNote(cue.playerOp);
-  if (compactOp) {
-    return compactOp.note;
-  }
-  if (cue.playerOp?.kind === "controller_ground_pickup") {
-    return `拾取 +${(cue.playerOp.footworkMs / 1000).toFixed(1)}s`;
-  }
+  const ops = getCuePlayerOps(cue);
+  const compactOp = ops.map(formatCompactOpNote).find(Boolean);
+  if (compactOp) return compactOp.note;
+  const pickup = ops.find((op) => op.kind === "controller_ground_pickup");
+  if (pickup) return `拾取 +${(pickup.footworkMs / 1000).toFixed(1)}s`;
   if (cue.action === "pickup") {
     const durMs = Math.max(0, cue.releaseCombatMs - cue.pressCombatMs);
     return durMs > 0
@@ -1124,46 +1196,26 @@ export function formatOrbEffectiveNote(
   }
   if (
     cue.action === "switch_controller" ||
-    cue.playerOp?.kind === "manual_controller_switch"
+    ops.some((op) => op.kind === "manual_controller_switch")
   ) {
-    return "接管驻场普攻";
+    return "接管主控";
   }
-  if (cue.playerOp?.kind === "plunge_field_window") {
-    return `铺${Math.round(cue.playerOp.windowCombatMs / 1000)}s${formatFieldKey(cue.playerOp.fieldKey)}待下落`;
-  }
-  if (cue.playerOp?.kind === "final_strike_counter_window") {
-    return `${formatBadgeLabel(cue.playerOp.windowKey)}需${cue.playerOp.requiredFinalStrikes}重击`;
-  }
-  if (cue.playerOp?.kind === "guard_counter_window") {
-    return cue.playerOp.triggeredCounter
-      ? "立盾成功弹反"
-      : `立盾${(cue.playerOp.windowCombatMs / 1000).toFixed(1)}s待受击`;
-  }
-
-  const baseHint = formatCueHint(cue.cueHintKey, cue.cueHintSec, {
-    operatorId: cue.operatorId,
-    action: cue.action,
-    formId: cue.formId,
-  });
-
-  if (cue.action === "combo") {
-    const isGeneric =
-      !cue.cueHintKey ||
-      cue.cueHintKey === "on_prompt" ||
-      cue.cueHintKey === "combo_ready" ||
-      baseHint === "亮起即按";
-    if (isGeneric) {
-      const trigger =
-        cue.linkage?.kind === "combo_from_trigger"
-          ? cue.linkage.trigger
-          : opts.fallbackComboTrigger;
-      if (trigger) {
-        return COMBO_TRIGGER_SHORT_LABELS[trigger];
-      }
+  for (const op of ops) {
+    switch (op.kind) {
+      case "plunge_field_window":
+        return `铺${formatFieldKey(op.fieldKey)}待跳劈`;
+      case "final_strike_counter_window":
+        return `需${op.requiredFinalStrikes}重击解二段`;
+      case "guard_counter_window":
+        return op.triggeredCounter ? "成功弹反" : "立盾待受击";
     }
   }
 
-  return baseHint;
+  if (cue.action === "hold") {
+    const seconds = cue.cueHintSec ?? (cue.releaseCombatMs - cue.pressCombatMs) / 1000;
+    return seconds > 0 ? `${seconds}s` : "";
+  }
+  return "";
 }
 
 export function formatTailSpanCard(tail: TailExecutionReport): {
@@ -1267,7 +1319,7 @@ export function formatInspectorPreLinkage(
   if (cue.waitBefore && cue.waitBefore.waitCombatMs >= 100) {
     const wd = formatCueWaitDetail(cue.waitBefore, {
       ...ctx,
-      targetOperatorId: cue.operatorId,
+      targetCue: cue,
     });
     if (parts.length === 0) {
       parts.push(`${wd.reasonLine}（${wd.timingLine}，${wd.attackLine}）`);
@@ -1290,11 +1342,14 @@ export function formatInspectorHandsOnGuide(
   cue: CueInstructionReport,
   squadOperatorIds: readonly string[],
 ): string {
+  if (cue.action === "hold") {
+    const controller = resolveOperatorName(squadOperatorIds[cue.controllerSlotAtPress]) || "主控";
+    return `暂缓按技，${controller}持续平A ${formatOrbEffectiveNote(cue)}`.trim();
+  }
   const opName = resolveOperatorName(cue.operatorId);
   const notes: string[] = [];
 
-  if (cue.playerOp) {
-    const op = cue.playerOp;
+  for (const op of getCuePlayerOps(cue)) {
     if (isStanceCapsuleOp(op)) {
       const wing = formatStanceCapsuleWing(op, cue.controllerSlotAfter === cue.slot);
       notes.push(`[${wing.badge}] ${wing.directive}（${wing.detailLines[2] ?? wing.detailLines[1] ?? ""}）`);
@@ -1344,30 +1399,33 @@ export function formatInspectorHandsOnGuide(
           break;
         case "guard_counter_window":
           notes.push(
-            op.triggeredCounter
+            op.triggeredCounter && !cue.defenseEvents?.some((event) => event.kind === "counter_triggered")
               ? `举盾 ${(op.windowCombatMs / 1000).toFixed(2)}s 拦截敌方攻击并触发弹反`
-              : `展开 ${(op.windowCombatMs / 1000).toFixed(2)}s 立盾防御窗口`,
+              : `在敌方攻击前 ${(op.windowCombatMs / 1000).toFixed(2)}s 内举盾`,
           );
           break;
       }
     }
-  } else if (cue.action === "plunge") {
-    notes.push("保持当前驻场主控在领域内起跳并按下普攻施放下落攻击");
-  } else if (cue.action === "pickup") {
-    const ctrl =
-      resolveOperatorName(squadOperatorIds[cue.controllerSlotAtPress]) || "当前主控";
-    const dur = Math.max(0, cue.releaseCombatMs - cue.pressCombatMs);
-    notes.push(
-      `由驻场主控 ${ctrl} 走位拾取地面掉落物${dur > 0 ? `（耗时 ${(dur / 1000).toFixed(2)}s）` : ""}`,
-    );
-  } else if (cue.action === "switch_controller") {
-    notes.push(`切换 ${opName} 为驻场主控接管后续普攻`);
-  } else if (cue.isOffField && !cue.blockedReason) {
-    const ctrl =
-      resolveOperatorName(squadOperatorIds[cue.controllerSlotAtPress]) || "当前主控";
-    notes.push(`后台脱手施放，不打断驻场主控 ${ctrl} 的当前普攻段数`);
-  } else {
-    notes.push(`${opName} 驻场施放技能`);
+  }
+  if (!notes.length) {
+    if (cue.action === "plunge") {
+      notes.push("保持当前驻场主控在领域内起跳并按下普攻施放下落攻击");
+    } else if (cue.action === "pickup") {
+      const ctrl =
+        resolveOperatorName(squadOperatorIds[cue.controllerSlotAtPress]) || "当前主控";
+      const dur = Math.max(0, cue.releaseCombatMs - cue.pressCombatMs);
+      notes.push(
+        `由驻场主控 ${ctrl} 走位拾取地面掉落物${dur > 0 ? `（耗时 ${(dur / 1000).toFixed(2)}s）` : ""}`,
+      );
+    } else if (cue.action === "switch_controller") {
+      notes.push(`切换 ${opName} 为驻场主控接管后续普攻`);
+    } else if (cue.isOffField && !cue.blockedReason) {
+      const ctrl =
+        resolveOperatorName(squadOperatorIds[cue.controllerSlotAtPress]) || "当前主控";
+      notes.push(`后台脱手施放，不打断驻场主控 ${ctrl} 的当前普攻段数`);
+    } else {
+      notes.push(`${opName} 驻场施放技能`);
+    }
   }
 
   if (

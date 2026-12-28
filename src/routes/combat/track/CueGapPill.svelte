@@ -11,13 +11,13 @@
 
   let {
     wait,
-    targetOperatorId,
+    targetCue,
     squadOperatorIds,
     cueByProgramIdx,
     hasStanceRail = false,
   }: {
     wait: CueWaitReport;
-    targetOperatorId: string;
+    targetCue: CueInstructionReport;
     squadOperatorIds: readonly string[];
     cueByProgramIdx: ReadonlyMap<number, CueInstructionReport>;
     hasStanceRail?: boolean;
@@ -25,14 +25,9 @@
 
   let open = $state(false);
 
-  const pill = $derived(formatCueWaitPill(wait));
-  const detail = $derived(
-    formatCueWaitDetail(wait, {
-      targetOperatorId,
-      squadOperatorIds,
-      cueByProgramIdx,
-    }),
-  );
+  const context = $derived({ targetCue, squadOperatorIds, cueByProgramIdx });
+  const pill = $derived(formatCueWaitPill(wait, context));
+  const detail = $derived(formatCueWaitDetail(wait, context));
 </script>
 
 <Tooltip.Provider>
@@ -117,8 +112,9 @@
     border-top-color: color-mix(in srgb, var(--accent) 70%, var(--border-strong));
   }
   :global(.cgp-root) small {
-    font-size: 9.5px;
+    font-size: 0.625rem;
     font-weight: 600;
+    word-spacing: 0.15em;
     color: var(--ink-muted);
     white-space: nowrap;
   }

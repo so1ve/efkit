@@ -2,10 +2,8 @@
   import { Tooltip } from "bits-ui";
   import { ChevronDown, ChevronUp, Flag, Flame, Repeat, Zap } from "@lucide/svelte";
   import type {
-    ComboTriggerKind,
     CueInstructionReport,
     OperatorPanelReport,
-    SlotRoleReport,
     TailExecutionReport,
   } from "#lib/domains/combat/api.gen";
   import type { CueDropTarget } from "#lib/domains/combat/timeline-editor";
@@ -25,7 +23,6 @@
     row,
     cueByProgramIdx,
     squadOperatorIds,
-    resolvedRoles,
     panels,
     tailSpan,
     selectedStepIndex,
@@ -36,7 +33,6 @@
     row: CueDisplayRow;
     cueByProgramIdx: ReadonlyMap<number, CueInstructionReport>;
     squadOperatorIds: readonly string[];
-    resolvedRoles: readonly SlotRoleReport[];
     panels: readonly OperatorPanelReport[];
     tailSpan?: TailExecutionReport;
     selectedStepIndex: number | null;
@@ -52,12 +48,6 @@
     for (const p of panels) {
       map.set(p.operatorId, p.stanceBadge ? ROLE_BADGE_LABELS[p.stanceBadge] : null);
     }
-    return map;
-  });
-
-  const comboTriggerBySlot = $derived.by(() => {
-    const map = new Map<number, ComboTriggerKind>();
-    for (const r of resolvedRoles) map.set(r.slot, r.comboTrigger);
     return map;
   });
 
@@ -99,7 +89,7 @@
     {#if showInlineGap && item.showGap && item.cue.waitBefore}
       <CueGapPill
         wait={item.cue.waitBefore}
-        targetOperatorId={item.cue.operatorId}
+        targetCue={item.cue}
         {squadOperatorIds}
         {cueByProgramIdx}
         hasStanceRail={item.cue.activeStanceOwnerSlot != null}
@@ -115,7 +105,6 @@
       selected={selectedStepIndex === item.pIdx}
       rowKind={row.rowKind}
       activeStance={stanceByOp.get(item.cue.operatorId) ?? null}
-      fallbackComboTrigger={comboTriggerBySlot.get(item.cue.slot)}
       simulGroupRole={item.simulRole}
       isReactiveFollowup={reactive}
       collapsedRoundProgramIndices={row.isCollapsedLoop ? row.collapsedRoundProgramIndices : undefined}
@@ -183,7 +172,7 @@
           <div class="crr-step-wrap">
             <CueGapPill
               wait={beat.lead.cue.waitBefore}
-              targetOperatorId={beat.lead.cue.operatorId}
+              targetCue={beat.lead.cue}
               {squadOperatorIds}
               {cueByProgramIdx}
               hasStanceRail={beat.lead.cue.activeStanceOwnerSlot != null}
