@@ -9,9 +9,13 @@
     Sliders,
     Sparkles,
   } from "@lucide/svelte";
+  import OperatorAvatar from "#lib/components/game/OperatorAvatar.svelte";
+  import ResponsivePopover from "#lib/components/ui/ResponsivePopover.svelte";
+  import SegmentedControl from "#lib/components/ui/SegmentedControl.svelte";
   import TabsBar, { type TabItem } from "#lib/components/ui/TabsBar.svelte";
-  import type { TierKey } from "#lib/domains/combat/api.gen";
-  import { TIER_LABELS } from "#lib/domains/combat/catalog";
+  import type { DerivedMovePolicyMode, TierKey } from "#lib/domains/combat/api.gen";
+  import { DERIVED_POLICY_MODE_LABELS, TIER_LABELS } from "#lib/domains/combat/catalog";
+  import { formatDerivedPolicyMeta } from "#lib/i18n/combat-core";
   import { formatCycleBadge } from "#lib/i18n/combat-reports";
   import { formatWan } from "#lib/utils/format";
   import { useCombatUi } from "../context";
@@ -19,10 +23,16 @@
 
   type TierTabValue = TierKey | "custom";
 
-  let { showPolicyPopover = $bindable(false) }: { showPolicyPopover?: boolean } = $props();
+  const POLICY_OPTIONS: readonly { value: DerivedMovePolicyMode; label: string }[] = [
+    { value: "auto", label: DERIVED_POLICY_MODE_LABELS.auto },
+    { value: "prefer", label: DERIVED_POLICY_MODE_LABELS.prefer },
+    { value: "once_per_round", label: DERIVED_POLICY_MODE_LABELS.once_per_round },
+    { value: "forbid", label: DERIVED_POLICY_MODE_LABELS.forbid },
+  ];
 
   const ui = useCombatUi();
   const store = ui.store;
+  let policyOpen = $state(false);
 
   const solution = $derived(store.activeSolution);
   const tiers = $derived(store.solveResponse?.tiers ?? []);
@@ -174,9 +184,53 @@
       </button>
     {/if}
     {#if store.derivedPolicyMetas.length > 0}
-      <button type="button" aria-expanded={showPolicyPopover} class={["cth-tool-btn", (showPolicyPopover || activePolicyCount > 0) && "is-accent"]} onclick={() => (showPolicyPopover = !showPolicyPopover)}>
-        <Sliders size={12} /><span>高级约束{activePolicyCount > 0 ? ` (${activePolicyCount})` : ""}</span><ChevronDown size={12} />
-      </button>
+      {#snippet policyFooter()}
+        <span class="cth-pol-count">已调整 {activePolicyCount} 项</span>
+        <button
+          type="button"
+          class="ef-btn ef-btn--xs"
+          onclick={() => store.clearDerivedPolicies()}
+        >
+          全部重置
+        </button>
+      {/snippet}
+      <ResponsivePopover
+        bind:open={policyOpen}
+        title="当前编队派生动作策略"
+        showDesktopHeader
+        align="end"
+        panelClass="cth-policy-panel"
+        footer={activePolicyCount > 0 ? policyFooter : undefined}
+      >
+        {#snippet trigger({ props })}
+          <button
+            {...props}
+            type="button"
+            class={["cth-tool-btn", (policyOpen || activePolicyCount > 0) && "is-accent"]}
+          >
+            <Sliders size={12} /><span>高级约束{activePolicyCount > 0 ? ` (${activePolicyCount})` : ""}</span><ChevronDown size={12} class={policyOpen ? "cth-chev is-open" : "cth-chev"} />
+          </button>
+        {/snippet}
+        <div class="cth-pol-list">
+          {#each store.derivedPolicyMetas as meta (meta.key)}
+            {const copy = $derived(formatDerivedPolicyMeta(meta))}
+            <div class="cth-pol-item">
+              <div class="cth-pol-title">
+                <OperatorAvatar name={meta.operatorId} size="xs" />
+                <strong>{copy.title}</strong>
+              </div>
+              <p>{copy.detail}</p>
+              <SegmentedControl
+                value={store.state.derivedPolicies[meta.key] ?? "auto"}
+                options={POLICY_OPTIONS}
+                fullWidth
+                ariaLabel={copy.title}
+                onchange={(m) => store.setDerivedPolicy(meta.key, m)}
+              />
+            </div>
+          {/each}
+        </div>
+      </ResponsivePopover>
     {/if}
     <button type="button" class="cth-tool-btn" onclick={() => ui.openImportModal()}>
       <ClipboardPaste size={14} /><span>轴文本导入</span>
@@ -236,4 +290,13 @@
   .cth-tool-btn:hover { background: var(--surface-subtle); color: var(--ink); }
   .cth-tool-btn.is-on { background: var(--ink); color: var(--surface); font-weight: 600; }
   .cth-tool-btn.is-accent { background: var(--accent-bg); color: var(--ink); font-weight: 600; }
+  .cth-tool-btn :global(.cth-chev) { transition: transform 0.15s ease; }
+  .cth-tool-btn :global(.cth-chev.is-open) { transform: rotate(180deg); }
+  :global(.cth-policy-panel) { width: min(26rem, calc(100vw - 1rem)); max-height: min(28rem, calc(100dvh - 6rem)); }
+  .cth-pol-list { display: flex; flex-direction: column; }
+  .cth-pol-item { display: flex; flex-direction: column; gap: 0.35rem; padding: 0.45rem 0.25rem; font-size: 0.72rem; }
+  .cth-pol-item + .cth-pol-item { border-top: 1px solid var(--border-subtle); }
+  .cth-pol-title { display: flex; align-items: center; gap: 0.375rem; color: var(--ink); }
+  .cth-pol-item p { margin: 0; font-size: 0.6875rem; line-height: 1.45; color: var(--ink-muted); }
+  .cth-pol-count { font-size: 0.6875rem; color: var(--ink-muted); }
 </style>

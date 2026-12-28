@@ -4,6 +4,7 @@
   import OperatorAvatar from "#lib/components/game/OperatorAvatar.svelte";
   import EnhancedImg from "#lib/components/ui/EnhancedImg.svelte";
   import type {
+    BuffCoverageSpan,
     CueInstructionReport,
   } from "#lib/domains/combat/api.gen";
   import {
@@ -22,6 +23,7 @@
     formatOrbEffectiveNote,
     formatOrbTopTag,
     formatStanceCapsuleWing,
+    formatUltBuffDurationNote,
     getCuePlayerOps,
     isStanceCapsuleOp,
   } from "#lib/i18n/combat-reports";
@@ -37,6 +39,8 @@
   let {
     cue,
     selected,
+    buffCovered = false,
+    buffSpans,
     rowKind = "charge",
     activeStance = null,
     simulGroupRole = null,
@@ -47,6 +51,8 @@
   }: {
     cue: CueInstructionReport;
     selected: boolean;
+    buffCovered?: boolean;
+    buffSpans?: readonly BuffCoverageSpan[];
     rowKind?: "opener" | "charge" | "burst";
     activeStance?: string | null;
     simulGroupRole?: "start" | "mid" | "end" | null;
@@ -101,6 +107,10 @@
   const effectiveNote = $derived(
     formatOrbEffectiveNote(cue, { isChargeRow }),
   );
+  const ultBuffNote = $derived(
+    !effectiveNote && !isChargeRow ? formatUltBuffDurationNote(cue, buffSpans) : "",
+  );
+  const displayNote = $derived(effectiveNote || ultBuffNote);
   const effect = $derived(formatCueHint(cue.cueHintKey, cue.cueHintSec, {
     operatorId: cue.operatorId,
     action: cue.action,
@@ -141,10 +151,10 @@
 {#snippet orbButton()}
   <button
     type="button"
-    class={["coi-orb", ringClass, selected && "is-sel"]}
+    class={["coi-orb", ringClass, selected && "is-sel", buffCovered && !selected && "is-buff-covered"]}
     aria-pressed={selected}
-    aria-label="{cue.pressNumber != null ? `#${cue.pressNumber} ` : cue.action === "hold" ? ACTION_KIND_SHORT_LABELS.hold : ""}{opLabel} {labels.actionLabel}{effectiveNote ? `，${effectiveNote}` : ""} ({(cue.pressElapsedMs / 1000).toFixed(2)}s){blockedText ? `，受阻：${blockedText}` : ''}"
-    title="{opLabel} {labels.actionLabel} ({(cue.pressElapsedMs / 1000).toFixed(2)}s){comboHint ? ` | 触发：${comboHint}` : ''}{effect ? ` | ${effect}` : ''}{effectiveNote && effectiveNote !== effect ? ` | ${effectiveNote}` : ''}{cue.coveredBuffs.length ? ` | ${cue.coveredBuffs.map((key) => formatBuffKey(key)).join("、")}` : ''}{chargeUltInfo ? ` | ${chargeUltInfo.detail}` : ''}"
+    aria-label="{cue.pressNumber != null ? `#${cue.pressNumber} ` : cue.action === "hold" ? ACTION_KIND_SHORT_LABELS.hold : ""}{opLabel} {labels.actionLabel}{displayNote ? `，${displayNote}` : ""} ({(cue.pressElapsedMs / 1000).toFixed(2)}s){blockedText ? `，受阻：${blockedText}` : ''}"
+    title="{opLabel} {labels.actionLabel} ({(cue.pressElapsedMs / 1000).toFixed(2)}s){comboHint ? ` | 触发：${comboHint}` : ''}{effect ? ` | ${effect}` : ''}{displayNote && displayNote !== effect ? ` | ${displayNote}` : ''}{cue.coveredBuffs.length ? ` | ${cue.coveredBuffs.map((key) => formatBuffKey(key)).join("、")}` : ''}{chargeUltInfo ? ` | ${chargeUltInfo.detail}` : ''}"
     {@attach efDraggable({
       payload: () => ({
         channel: "combat-step",
@@ -240,6 +250,7 @@
               "coi-wing",
               stanceOp.kind === "enhanced_basic_stance" && stanceOp.takesForcedControl && "is-takeover",
               selected && "is-sel",
+              buffCovered && !selected && "is-buff-covered",
             ]}
             onclick={() => {
               wingTipOpen = !wingTipOpen;
@@ -341,6 +352,10 @@
     {:else if effectiveNote}
       <span class="coi-note">
         <span>{effectiveNote}</span>
+      </span>
+    {:else if ultBuffNote}
+      <span class="coi-note is-buff-dur">
+        <span>{ultBuffNote}</span>
       </span>
     {/if}
   {/if}
@@ -484,6 +499,11 @@
   .coi-orb.is-blocked { border-color: var(--danger); background: #261417; color: #fca5a5; }
   .coi-orb.is-warn { border-color: var(--warn); background: #261d12; color: #fde68a; }
   .coi-orb.is-sel { box-shadow: 0 0 0 2.5px var(--accent-bright); transform: scale(1.06); }
+  .coi-orb.is-buff-covered {
+    box-shadow:
+      0 0 0 2px color-mix(in srgb, var(--accent) 72%, transparent),
+      0 0 10px color-mix(in srgb, var(--accent) 26%, transparent);
+  }
   .coi-orb :global(.coi-sk-img) { width: 1.5rem; height: 1.5rem; object-fit: contain; pointer-events: none; }
   .coi-av { position: absolute; top: -5px; left: -5px; display: inline-flex; border-radius: 999px; box-shadow: 0 0 0 1px #14171d; }
   .coi-flag { position: absolute; top: -4px; right: -4px; display: inline-flex; width: 16px; height: 16px; align-items: center; justify-content: center; border-radius: 999px; color: #fff; }
@@ -561,6 +581,7 @@
   }
   .coi-note.is-danger { width: 100%; border-radius: 2px; background: var(--danger-bg); padding: 1px 3px; font-weight: 700; color: var(--danger); }
   .coi-note.is-warn { width: 100%; border-radius: 2px; background: var(--warn-bg); padding: 1px 3px; font-weight: 700; color: var(--warn); }
+  .coi-note.is-buff-dur { font-weight: 600; color: var(--accent-text); }
 
   /* 158px (9.875rem) wrap-safe composite stance capsule */
   .coi-stance-body {
@@ -602,6 +623,10 @@
   :global(.coi-wing:focus-visible) {
     outline: 2px solid var(--accent-bright);
     outline-offset: 1px;
+  }
+  :global(.coi-wing.is-buff-covered) {
+    border-color: var(--accent);
+    box-shadow: 0 0 0 1px color-mix(in srgb, var(--accent) 50%, transparent);
   }
   .coi-wing-badge {
     display: inline-flex;

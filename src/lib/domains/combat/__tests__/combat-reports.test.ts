@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import type { ComboTriggerKind, CueWaitReport } from "#lib/domains/combat/api.gen";
+import type { BuffCoverageSpan, ComboTriggerKind, CueWaitReport } from "#lib/domains/combat/api.gen";
 import { resolveSquadLoadout } from "#lib/domains/combat/loadout";
 import { OPERATOR_ID, OPERATOR_META } from "#lib/domains/operators/operators.gen";
 import {
@@ -14,6 +14,7 @@ import {
   NEEDS_PRIOR_STATE_LABELS,
 } from "#lib/i18n/combat-keys";
 import {
+  computeCueBuffCoverage,
   formatAuditIssue,
   formatChargeStatus,
   formatChargeUltSummary,
@@ -33,9 +34,13 @@ import {
   formatSpDeltaNote,
   formatStanceCapsuleWing,
   formatTailSpanCard,
+  formatUltBuffDurationNote,
   isStanceCapsuleOp,
+  resolveBuffRemainingCombatMs,
+  resolveStepSkillOverview,
   shouldShowCueWaitPill,
 } from "#lib/i18n/combat-reports";
+import { ensureAtlasCatalog } from "#lib/domains/operators/atlas";
 import { EMPTY_CELL } from "#lib/utils/format";
 import { buildTheorycraftMarkdown } from "../../../../routes/combat/sheets/markdown-export";
 import { makeCueReport, makeSyntheticSolution, stateForPreset } from "./test-helpers";
@@ -146,9 +151,10 @@ describe("combat report labels", () => {
       },
     });
     expect(shouldShowCueWaitPill(drainCue)).toBe(true);
-    expect(formatCueWaitPill(drainCue.waitBefore!)).toMatchObject({
-      top: "等命中",
-      bottom: "+0.5s 等命中再收笔",
+    expect(formatCueWaitPill(drainCue.waitBefore!)).toEqual({
+      top: "等命中再收笔",
+      bottom: "+0.5s",
+      isCausal: true,
     });
 
     // Pure sp_regen below 1800ms is hidden; >= 1800ms is shown with enhanced volley / heavy strike count
@@ -228,8 +234,8 @@ describe("combat report labels", () => {
     });
     expect(shouldShowCueWaitPill(inflightEnergyCue)).toBe(true);
     expect(formatCueWaitPill(inflightEnergyCue.waitBefore!)).toEqual({
-      top: "等回能",
-      bottom: "+0.5s 在途回能",
+      top: "等在途回能",
+      bottom: "+0.5s",
       isCausal: true,
     });
     const inflightDetail = formatCueWaitDetail(inflightEnergyCue.waitBefore!, {
@@ -265,7 +271,11 @@ describe("combat report labels", () => {
     ];
     for (const [trigger, squadOperatorIds, label] of cases) {
       const wait: CueWaitReport = { ...base, reason: { kind: "combo_trigger", trigger } };
-      expect(formatCueWaitPill(wait, { squadOperatorIds }).bottom).toBe(`+2.6s ${label}`);
+      expect(formatCueWaitPill(wait, { squadOperatorIds })).toEqual({
+        top: label,
+        bottom: "+2.6s",
+        isCausal: true,
+      });
     }
     const targetCue = makeCueReport({
       programIndex: 2, slot: 1, operatorId: OPERATOR_ID.arcane, action: "ultimate", formId: "ult_p2",
@@ -277,10 +287,158 @@ describe("combat report labels", () => {
     expect(formatCueWaitPill(unlock).bottom).toBe("+2.6s 解锁技能");
     const recovery: CueWaitReport = { ...base, reason: { kind: "actor_animation_lock" } };
     const plunge = makeCueReport({ programIndex: 3, slot: 0, operatorId: cold, action: "plunge" });
-    expect(formatCueWaitPill(recovery).bottom).toBe("+2.6s 等收招");
-    expect(formatCueWaitPill(recovery, { targetCue: plunge }).bottom).toBe("+2.6s 等落位跳劈");
+    expect(formatCueWaitPill(recovery)).toEqual({ top: "等收招", bottom: "+2.6s", isCausal: true });
+    expect(formatCueWaitPill(recovery, { targetCue: plunge })).toEqual({
+      top: "等落位跳劈",
+      bottom: "+2.6s",
+      isCausal: true,
+    });
     expect(formatCueWaitDetail(recovery, { targetCue: plunge, squadOperatorIds: [cold] }).reasonLine)
       .toContain(`驻场主控 ${OPERATOR_META[cold].name} 完成当前技能动作`);
+
+    const basicSpWait: CueWaitReport = {
+      ...base,
+      waitCombatMs: 2480,
+      waitElapsedMs: 2480,
+      basicStages: 3,
+      finalStrikes: 0,
+      reason: { kind: "sp_regen" },
+    };
+    expect(formatCueWaitPill(basicSpWait)).toEqual({
+      top: "等回技",
+      bottom: "+2.5s",
+      isCausal: false,
+    });
+    const prevSpCue = makeCueReport({
+      programIndex: 4,
+      slot: 1,
+      operatorId: OPERATOR_ID.tangtang,
+      action: "combo",
+      spAfter: 80,
+    });
+    const nextSpCue = makeCueReport({
+      programIndex: 5,
+      slot: 2,
+      operatorId: OPERATOR_ID.arcane,
+      action: "battle",
+      spBefore: 100,
+      spCost: 100,
+    });
+    const spMap = new Map([
+      [4, prevSpCue],
+      [5, nextSpCue],
+    ]);
+    expect(formatCueWaitPill(basicSpWait, { targetCue: nextSpCue })).toEqual({
+      top: "回至1格",
+      bottom: "+2.5s",
+      isCausal: false,
+    });
+    expect(
+      formatCueWaitPill(
+        { ...basicSpWait, waitCombatMs: 5700, finalStrikes: 2 },
+        { targetCue: { ...nextSpCue, spBefore: 112 } },
+      ),
+    ).toEqual({
+      top: "重击×2",
+      bottom: "+5.7s 回至1格",
+      isCausal: false,
+    });
+    expect(
+      formatCueWaitPill(basicSpWait, { targetCue: { ...nextSpCue, spBefore: 180, spCost: 100 } }),
+    ).toEqual({
+      top: "回至1.8格",
+      bottom: "+2.5s",
+      isCausal: false,
+    });
+    expect(
+      formatCueWaitDetail(basicSpWait, {
+        targetCue: nextSpCue,
+        cueByProgramIdx: spMap,
+        squadOperatorIds: [cold],
+      }).reasonLine,
+    ).toBe("等待队伍技力自然恢复至 1格（0.8格 → 1格）");
+    expect(
+      formatCueWaitDetail(
+        { ...basicSpWait, finalStrikes: 1 },
+        {
+          targetCue: { ...nextSpCue, spBefore: 110 },
+          cueByProgramIdx: spMap,
+          squadOperatorIds: [cold],
+        },
+      ).reasonLine,
+    ).toBe("通过重击与自然恢复补足队伍技力至 1格（0.8格 → 1.1格）");
+
+    const comboCdWait: CueWaitReport = {
+      ...base,
+      waitCombatMs: 800,
+      waitElapsedMs: 800,
+      basicStages: 1,
+      finalStrikes: 0,
+      reason: { kind: "skill_cooldown", skill: "combo" },
+    };
+    expect(formatCueWaitPill(comboCdWait)).toEqual({
+      top: "等连携CD",
+      bottom: "+0.8s",
+      isCausal: true,
+    });
+  });
+
+  it("resolves official skill descriptions, sub-form paragraphs, and non-skill action overviews", async () => {
+    const atlas = await ensureAtlasCatalog();
+    const tangtang = atlas.operators[OPERATOR_ID.tangtang];
+    const arcane = atlas.operators[OPERATOR_ID.arcane];
+    const si = atlas.operators[OPERATOR_ID.si];
+
+    const ttUlt = resolveStepSkillOverview(
+      tangtang,
+      makeCueReport({ programIndex: 0, slot: 0, operatorId: OPERATOR_ID.tangtang, action: "ultimate", formId: "ult" }),
+    );
+    expect(ttUlt?.name).toBe("大当家盯着呢！");
+    expect(ttUlt?.description).toContain("古老图形");
+    expect(ttUlt?.description).toContain("下落攻击");
+
+    const arcaneP2 = resolveStepSkillOverview(
+      arcane,
+      makeCueReport({
+        programIndex: 1,
+        slot: 1,
+        operatorId: OPERATOR_ID.arcane,
+        action: "ultimate",
+        actionKey: "arcane_ult_p2",
+        variantKey: "arcane_ult_p2",
+        formId: "ult_p2",
+      }),
+    );
+    expect(arcaneP2?.name).toContain("破晦诀明");
+    expect(arcaneP2?.description).toContain("自然伤害");
+    expect(arcaneP2?.description).not.toContain("最多发动2次");
+
+    const siClose = resolveStepSkillOverview(
+      si,
+      makeCueReport({
+        programIndex: 2,
+        slot: 2,
+        operatorId: OPERATOR_ID.si,
+        action: "battle",
+        actionKey: "si_ink_close",
+        formId: "si_ink_close",
+      }),
+    );
+    expect(siClose?.name).toContain("收笔");
+    expect(siClose?.description).toContain("墨魂");
+
+    const plungeOverview = resolveStepSkillOverview(
+      tangtang,
+      makeCueReport({
+        programIndex: 3,
+        slot: 0,
+        operatorId: OPERATOR_ID.tangtang,
+        action: "plunge",
+        linkage: { kind: "field_interaction", fieldKey: "water_field", fieldOwnerSlot: 1, remainCombatMs: 2000 },
+      }),
+    );
+    expect(plungeOverview?.name).toBe("下落攻击");
+    expect(plungeOverview?.description).toContain("水阵");
   });
 
   it("keeps only execution instructions below orbs, including the duration of manual waits", () => {
@@ -550,8 +708,8 @@ describe("combat report labels", () => {
       reason: { kind: "stance_lockout" as const, stanceKey: "typhoeus_revelation_8" },
     };
     expect(formatCueWaitPill(revIdle)).toEqual({
-      top: "等启示",
-      bottom: "+1.0s 等8层启示",
+      top: "等8层启示",
+      bottom: "+1.0s",
       isCausal: true,
     });
 
@@ -559,6 +717,7 @@ describe("combat report labels", () => {
       stanceKey: string;
       waitMs: number;
       targetOperatorId: string;
+      expectedTop: string;
       expectedBottom: string;
       expectedReason: string;
     }> = [
@@ -566,56 +725,64 @@ describe("combat report labels", () => {
         stanceKey: "camille_ult_hunt",
         waitMs: 600,
         targetOperatorId: OPERATOR_ID.camille,
-        expectedBottom: "+0.6s 等追猎",
+        expectedTop: "等追猎",
+        expectedBottom: "+0.6s",
         expectedReason: "等待终结技开启追猎窗口",
       },
       {
         stanceKey: "si_ink_pool",
         waitMs: 1200,
         targetOperatorId: OPERATOR_ID.si,
-        expectedBottom: "+1.2s 笔意未结",
+        expectedTop: "笔意未结",
+        expectedBottom: "+1.2s",
         expectedReason: `等待 ${OPERATOR_META[OPERATOR_ID.si].name} 笔意录伤池结算结束`,
       },
       {
         stanceKey: "ult_p2",
         waitMs: 800,
         targetOperatorId: OPERATOR_ID.arcane,
-        expectedBottom: "+0.8s 等二段",
+        expectedTop: "等二段",
+        expectedBottom: "+0.8s",
         expectedReason: "等待重击集束解锁二段终结技",
       },
       {
         stanceKey: "arcane_ult_p2",
         waitMs: 800,
         targetOperatorId: OPERATOR_ID.arcane,
-        expectedBottom: "+0.8s 等二段",
+        expectedTop: "等二段",
+        expectedBottom: "+0.8s",
         expectedReason: "等待重击集束解锁二段终结技",
       },
       {
         stanceKey: "yvonne_ult",
         waitMs: 2400,
         targetOperatorId: OPERATOR_ID.yvonne,
-        expectedBottom: "+2.4s 连射期",
+        expectedTop: "连射期",
+        expectedBottom: "+2.4s",
         expectedReason: `等待 ${OPERATOR_META[OPERATOR_ID.yvonne].name} 冷冻射手连射状态结束`,
       },
       {
         stanceKey: "typhoeus_aerial",
         waitMs: 1200,
         targetOperatorId: OPERATOR_ID.typhoeus,
-        expectedBottom: "+1.2s 浮空期",
+        expectedTop: "浮空期",
+        expectedBottom: "+1.2s",
         expectedReason: `等待 ${OPERATOR_META[OPERATOR_ID.typhoeus].name} 浮空连射状态结束`,
       },
       {
         stanceKey: "forced_controller_lock",
         waitMs: 1500,
         targetOperatorId: OPERATOR_ID.zhuang_fangyi,
-        expectedBottom: "+1.5s 等接管结束",
+        expectedTop: "等接管结束",
+        expectedBottom: "+1.5s",
         expectedReason: "等待当前干员强制驻场姿态结束后接管主控",
       },
       {
         stanceKey: "other_future_key",
         waitMs: 1500,
         targetOperatorId: OPERATOR_ID.laevatain,
-        expectedBottom: "+1.5s 等状态",
+        expectedTop: "等状态",
+        expectedBottom: "+1.5s",
         expectedReason: "等待前置状态就绪后解锁技能",
       },
     ];
@@ -628,6 +795,7 @@ describe("combat report labels", () => {
         reason: { kind: "stance_lockout" as const, stanceKey: c.stanceKey },
       };
       const pill = formatCueWaitPill(wait);
+      expect(pill.top).toBe(c.expectedTop);
       expect(pill.bottom).toBe(c.expectedBottom);
       expect(pill.top).not.toContain("姿态锁");
       expect(pill.bottom).not.toContain("姿态锁");
@@ -854,5 +1022,167 @@ describe("combat report labels", () => {
     expect(md).toContain("| 干员 | 定位 | 大招能量 | 战技回能 | 连携回能 | 耗技转化 | 固定返能 | 战术道具回能 | 所需充能 | 当前充能 | 状态 |");
     expect(md).toContain("| +18.0 | +30.0 |");
     expect(md).toContain(`| 0.0 | ${EMPTY_CELL} |`);
+  });
+
+  it("distinguishes xaihi_crystal from arcane_matrix on final_strike_counter_window notes and guides", () => {
+    const xaihiBattle = makeCueReport({
+      programIndex: 9,
+      slot: 2,
+      operatorId: OPERATOR_ID.xaihi,
+      action: "battle",
+      playerOp: {
+        kind: "final_strike_counter_window",
+        windowKey: "xaihi_crystal",
+        requiredFinalStrikes: 2,
+        windowCombatMs: 15_000,
+      },
+    });
+    expect(formatOrbEffectiveNote(xaihiBattle)).toBe("需2重击亮连携");
+    expect(
+      formatInspectorHandsOnGuide(xaihiBattle, [OPERATOR_ID.yvonne, OPERATOR_ID.tangtang, OPERATOR_ID.xaihi, OPERATOR_ID.arcane]),
+    ).toContain("消耗晶球触发连携");
+
+    const arcaneUlt = makeCueReport({
+      programIndex: 19,
+      slot: 3,
+      operatorId: OPERATOR_ID.arcane,
+      action: "ultimate",
+      playerOp: {
+        kind: "final_strike_counter_window",
+        windowKey: "arcane_matrix",
+        requiredFinalStrikes: 2,
+        windowCombatMs: 20_000,
+      },
+    });
+    expect(formatOrbEffectiveNote(arcaneUlt)).toBe("需2重击解二段");
+    expect(
+      formatInspectorHandsOnGuide(arcaneUlt, [OPERATOR_ID.yvonne, OPERATOR_ID.tangtang, OPERATOR_ID.xaihi, OPERATOR_ID.arcane]),
+    ).toContain("解锁二段终结技");
+
+    const unknownWindow = makeCueReport({
+      programIndex: 0,
+      slot: 0,
+      operatorId: OPERATOR_ID.yvonne,
+      action: "battle",
+      playerOp: {
+        kind: "final_strike_counter_window",
+        windowKey: "future_counter",
+        requiredFinalStrikes: 3,
+        windowCombatMs: 10_000,
+      },
+    });
+    expect(formatOrbEffectiveNote(unknownWindow)).toBe("需3重击触发");
+  });
+
+  it("formats offensive ult buff duration and computes per-cast buff coverage and remaining time", () => {
+    const spans: BuffCoverageSpan[] = [
+      {
+        key: "xaihi_cryst",
+        buffKey: "xaihi_ult_cryst_amp",
+        category: "amp",
+        scope: "team",
+        stat: "amp",
+        ownerSlot: 2,
+        element: "Cryst",
+        elemFilter: { exact: "Cryst" },
+        target: "all_allies",
+        damageWindowEnd: null,
+        value: 0.36,
+        startElapsedMs: 44_460,
+        endElapsedMs: 60_060,
+        startCombatMs: 42_010,
+        endCombatMs: 54_010,
+      },
+      {
+        key: "xaihi_nat",
+        buffKey: "xaihi_ult_nat_amp",
+        category: "amp",
+        scope: "team",
+        stat: "amp",
+        ownerSlot: 2,
+        element: "Natural",
+        elemFilter: { exact: "Natural" },
+        target: "all_allies",
+        damageWindowEnd: null,
+        value: 0.36,
+        startElapsedMs: 44_460,
+        endElapsedMs: 60_060,
+        startCombatMs: 42_010,
+        endCombatMs: 54_010,
+      },
+      {
+        key: "wpn_long",
+        buffKey: "wpn_jade_vessel_vuln",
+        category: "vuln",
+        scope: "enemy",
+        stat: "vuln",
+        ownerSlot: 2,
+        element: null,
+        elemFilter: "all",
+        target: "enemy",
+        damageWindowEnd: null,
+        value: 0.1,
+        startElapsedMs: 44_460,
+        endElapsedMs: 90_000,
+        startCombatMs: 42_010,
+        endCombatMs: 85_000,
+      },
+    ];
+    const xaihiUlt = makeCueReport({
+      programIndex: 18,
+      pressNumber: 19,
+      slot: 2,
+      operatorId: OPERATOR_ID.xaihi,
+      action: "ultimate",
+      pressCombatMs: 41_810,
+      releaseCombatMs: 42_450,
+    });
+    const yvonnePlunge = makeCueReport({
+      programIndex: 21,
+      pressNumber: 22,
+      slot: 0,
+      operatorId: OPERATOR_ID.yvonne,
+      action: "plunge",
+      pressCombatMs: 42_680,
+      coveredBuffs: ["xaihi_ult_cryst_amp", "wpn_jade_vessel_vuln"],
+    });
+    const yvonneUlt = makeCueReport({
+      programIndex: 22,
+      pressNumber: 23,
+      slot: 0,
+      operatorId: OPERATOR_ID.yvonne,
+      action: "ultimate",
+      pressCombatMs: 43_500,
+      coveredBuffs: ["xaihi_ult_cryst_amp", "wpn_jade_vessel_vuln"],
+    });
+    const arcaneP2 = makeCueReport({
+      programIndex: 28,
+      pressNumber: 29,
+      slot: 3,
+      operatorId: OPERATOR_ID.arcane,
+      action: "ultimate",
+      pressCombatMs: 53_230,
+      coveredBuffs: ["xaihi_ult_nat_amp"],
+    });
+
+    expect(formatUltBuffDurationNote(xaihiUlt, spans)).toBe("增幅 12s");
+    expect(formatUltBuffDurationNote({ ...xaihiUlt, action: "battle" }, spans)).toBe("");
+
+    const cov = computeCueBuffCoverage(
+      xaihiUlt,
+      [xaihiUlt, yvonnePlunge, yvonneUlt, arcaneP2],
+      spans,
+    );
+    expect(cov.groups).toHaveLength(1);
+    expect(cov.groups[0]).toMatchObject({
+      durationCombatMs: 12_000,
+      firstPressNumber: 22,
+      lastPressNumber: 29,
+      coveredProgramIndices: [21, 22, 28],
+    });
+    expect([...cov.coveredProgramIndices]).toEqual([21, 22, 28]);
+
+    expect(resolveBuffRemainingCombatMs("xaihi_ult_cryst_amp", yvonneUlt, spans)).toBe(10_510);
+    expect(resolveBuffRemainingCombatMs("wpn_jade_vessel_vuln", yvonneUlt, spans)).toBeNull();
   });
 });

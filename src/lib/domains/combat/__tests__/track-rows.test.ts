@@ -58,11 +58,11 @@ describe("buildTrackRows", () => {
     expect(rows).toEqual([
       {
         key: "charge_0", title: "充能", rowKind: "charge", indices: [0, 1, 2, 3],
-        startElapsedMs: 0, endElapsedMs: 20_150, totalDamage: 75_000,
+        startElapsedMs: 0, endElapsedMs: 20_150, startCombatMs: 0, endCombatMs: 19_520, totalDamage: 75_000,
       },
       {
         key: "burst_1", title: "爆发", rowKind: "burst", indices: [4],
-        startElapsedMs: 20_150, endElapsedMs: 29_900, totalDamage: 180_000,
+        startElapsedMs: 20_150, endElapsedMs: 29_900, startCombatMs: 19_520, endCombatMs: 24_500, totalDamage: 180_000,
       },
     ]);
   });

@@ -2,6 +2,7 @@
   import { Tooltip } from "bits-ui";
   import { ChevronDown, ChevronUp, Flag, Flame, Repeat, Zap } from "@lucide/svelte";
   import type {
+    BuffCoverageSpan,
     CueInstructionReport,
     OperatorPanelReport,
     TailExecutionReport,
@@ -24,6 +25,8 @@
     cueByProgramIdx,
     squadOperatorIds,
     panels,
+    buffSpans,
+    coveredStepIndices,
     tailSpan,
     selectedStepIndex,
     onSelectStep,
@@ -34,6 +37,8 @@
     cueByProgramIdx: ReadonlyMap<number, CueInstructionReport>;
     squadOperatorIds: readonly string[];
     panels: readonly OperatorPanelReport[];
+    buffSpans?: readonly BuffCoverageSpan[];
+    coveredStepIndices?: ReadonlySet<number>;
     tailSpan?: TailExecutionReport;
     selectedStepIndex: number | null;
     onSelectStep: (programIndex: number) => void;
@@ -56,6 +61,15 @@
   );
 
   const causalBeats = $derived(buildCausalBeats(row.indices, cueByProgramIdx));
+
+  const burstTimeStopMeta = $derived.by(() => {
+    if (row.rowKind !== "burst") return null;
+    const elapsedDur = Math.max(0, row.endElapsedMs - row.startElapsedMs);
+    const combatDur = Math.max(0, row.endCombatMs - row.startCombatMs);
+    const frozenMs = elapsedDur - combatDur;
+    if (combatDur <= 0 || frozenMs < 1000) return null;
+    return { combatDur, frozenMs };
+  });
 
   const collapsedLoopMeta = $derived.by(() => {
     if (!row.isCollapsedLoop || !row.repeatCount) return null;
@@ -103,6 +117,8 @@
     <CueOrbItem
       cue={item.cue}
       selected={selectedStepIndex === item.pIdx}
+      buffCovered={coveredStepIndices?.has(item.pIdx) ?? false}
+      {buffSpans}
       rowKind={row.rowKind}
       activeStance={stanceByOp.get(item.cue.operatorId) ?? null}
       simulGroupRole={item.simulRole}
@@ -146,6 +162,11 @@
         {/if}
       {:else}
         <span>{(row.startElapsedMs / 1000).toFixed(1)}s - {(row.endElapsedMs / 1000).toFixed(1)}s</span>
+        {#if burstTimeStopMeta}
+          <span class="crr-cb-note" title="终结技播片期间停表，增益倒计时冻结">
+            停表 {(burstTimeStopMeta.combatDur / 1000).toFixed(1)}s (时停 {(burstTimeStopMeta.frozenMs / 1000).toFixed(1)}s)
+          </span>
+        {/if}
         <b>{row.indices.length}步{row.totalDamage > 0 ? ` / ${formatWan(row.totalDamage)}` : ""}</b>
       {/if}
       {#if row.canToggleLoop && onToggleLoop && row.repeatCount}
@@ -337,6 +358,7 @@
     }
   }
   .crr-meta b { font-weight: 600; color: var(--ink-secondary); }
+  .crr-cb-note { font-size: 0.625rem; color: var(--accent-text); }
   .crr-loop-btn {
     display: inline-flex;
     align-items: center;

@@ -121,12 +121,12 @@ export const SECTION_KIND_LABELS: Record<SectionKind, string> = {
 };
 
 export const CUE_CONDITION_LABELS: Record<CueConditionKind, string> = {
-  on_ready: "亮起即按",
-  after_final_strike: "重击后按",
-  at_inflict_stacks: "叠够附着层数后按",
-  at_break_stacks: "叠够破防层数后按",
-  inside_field: "领域内按",
-  immediate: "立即衔接",
+  on_ready: "就绪即按",
+  after_final_strike: "打完重击后按",
+  at_inflict_stacks: "等附着叠满后按",
+  at_break_stacks: "等破防叠满后按",
+  inside_field: "等水阵/领域生效",
+  immediate: "不等待直接按",
 };
 
 export const RESISTANCE_GRADES: readonly {

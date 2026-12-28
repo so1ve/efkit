@@ -4,7 +4,9 @@ import {
   getCombatOperator,
   getEquipById,
   isCombatCatalogLoaded,
+  stripTriggerSentenceFromDesc,
 } from "#lib/domains/combat/catalog";
+import type { AtlasOperator } from "#lib/domains/operators/atlas";
 import type {
   AuditIssueReport,
   BuffCoverageSpan,
@@ -725,54 +727,60 @@ function comboWaitLabel(trigger: ComboTriggerKind, squad: readonly string[] = []
   return COMBO_TRIGGER_SHORT_LABELS[trigger];
 }
 
+function resolveSpRegenTarget(ctx: CueWaitDetailContext): {
+  targetText: string;
+  rangeText: string | null;
+} | null {
+  const cue = ctx.targetCue;
+  if (!cue) return null;
+  const spBefore = Math.max(0, cue.spBefore);
+  const spCost = Math.max(0, cue.spCost);
+  const threshold =
+    spCost > 0 && spBefore <= spCost + 25 ? spCost : Math.max(spCost, spBefore);
+  if (threshold <= 0) return null;
+  const targetText = formatSpBars(threshold);
+  const prev =
+    cue.programIndex > 0 ? ctx.cueByProgramIdx?.get(cue.programIndex - 1) : undefined;
+  const rangeText =
+    prev && spBefore > prev.spAfter + 1
+      ? `${formatSpBars(prev.spAfter)} → ${formatSpBars(spBefore)}`
+      : null;
+  return { targetText, rangeText };
+}
+
 export function formatCueWaitPill(wait: CueWaitReport, ctx: CueWaitDetailContext = {}): {
   top: string;
   bottom: string;
   isCausal: boolean;
 } {
-  let top: string;
+  let actionTop: string | null = null;
   if (wait.aerialAttacks > 0) {
-    top = `空射×${wait.aerialAttacks}`;
+    actionTop = `空射×${wait.aerialAttacks}`;
   } else if (wait.enhancedAttacks > 0 && wait.finalStrikes === 0) {
-    top = `连射×${wait.enhancedAttacks}`;
+    actionTop = `连射×${wait.enhancedAttacks}`;
   } else if (wait.hadFinisher && wait.finalStrikes === 0) {
-    top = "处决";
+    actionTop = "处决";
   } else if (wait.finalStrikes > 0) {
-    top = `重击×${wait.finalStrikes}`;
+    actionTop = `重击×${wait.finalStrikes}`;
   } else if (wait.enhancedAttacks > 0) {
-    top = `强普×${wait.enhancedAttacks}`;
-  } else if (wait.basicStages > 0) {
-    top = `普攻×${wait.basicStages}`;
-  } else if (
-    wait.reason.kind === "combo_trigger" ||
-    wait.reason.kind === "inflight_damage_drain"
-  ) {
-    top = "等命中";
-  } else if (wait.reason.kind === "tactical_energy") {
-    top = "等道具";
-  } else if (wait.reason.kind === "inflight_energy") {
-    top = "等回能";
-  } else if (wait.reason.kind === "enemy_reaction_window") {
-    top = "等敌攻";
-  } else if (
-    wait.reason.kind === "stance_lockout" &&
-    wait.reason.stanceKey === "typhoeus_revelation_8"
-  ) {
-    top = "等启示";
-  } else {
-    top = "驻场";
+    actionTop = `强普×${wait.enhancedAttacks}`;
   }
 
   const sec = (wait.waitCombatMs / 1000).toFixed(1);
   let reasonShort: string;
+  let reasonTop: string | null = null;
   let isCausal = true;
   switch (wait.reason.kind) {
-    case "sp_regen":
-      reasonShort = "回技";
+    case "sp_regen": {
+      const sp = resolveSpRegenTarget(ctx);
+      reasonShort = sp ? `回至${sp.targetText}` : "回技";
+      reasonTop = sp ? `回至${sp.targetText}` : "等回技";
       isCausal = false;
       break;
+    }
     case "global_input_lock":
       reasonShort = "衔接";
+      reasonTop = "等衔接";
       isCausal = false;
       break;
     case "combo_trigger":
@@ -780,6 +788,7 @@ export function formatCueWaitPill(wait: CueWaitReport, ctx: CueWaitDetailContext
       break;
     case "skill_cooldown":
       reasonShort = `${SKILL_SLOT_LABELS[wait.reason.skill]}CD`;
+      reasonTop = `等${SKILL_SLOT_LABELS[wait.reason.skill]}CD`;
       break;
     case "stance_lockout":
       reasonShort = formatStanceLockoutShort(wait.reason.stanceKey);
@@ -793,12 +802,14 @@ export function formatCueWaitPill(wait: CueWaitReport, ctx: CueWaitDetailContext
       break;
     case "target_stacks":
       reasonShort = `叠${wait.reason.targetStacks}层`;
+      reasonTop = `等叠${wait.reason.targetStacks}层`;
       break;
     case "tactical_energy":
       reasonShort = "等道具回能";
       break;
     case "inflight_energy":
       reasonShort = "在途回能";
+      reasonTop = "等在途回能";
       break;
     case "inflight_damage_drain":
       reasonShort = "等命中再收笔";
@@ -814,9 +825,16 @@ export function formatCueWaitPill(wait: CueWaitReport, ctx: CueWaitDetailContext
       break;
   }
 
+  if (actionTop) {
+    return {
+      top: actionTop,
+      bottom: `+${sec}s ${reasonShort}`,
+      isCausal,
+    };
+  }
   return {
-    top,
-    bottom: `+${sec}s ${reasonShort}`,
+    top: reasonTop ?? reasonShort,
+    bottom: `+${sec}s`,
     isCausal,
   };
 }
@@ -886,9 +904,16 @@ export function formatCueWaitDetail(
 
   let reasonLine: string;
   switch (wait.reason.kind) {
-    case "sp_regen":
-      reasonLine = "驻场普攻与重击自然恢复队伍技力";
+    case "sp_regen": {
+      const sp = resolveSpRegenTarget(ctx);
+      const targetSuffix = sp ? `至 ${sp.targetText}` : "";
+      const rangeSuffix = sp?.rangeText ? `（${sp.rangeText}）` : "";
+      reasonLine =
+        wait.finalStrikes > 0
+          ? `通过重击与自然恢复补足队伍技力${targetSuffix}${rangeSuffix}`
+          : `等待队伍技力自然恢复${targetSuffix}${rangeSuffix}`;
       break;
+    }
     case "global_input_lock":
       reasonLine = "等待前一步全局按键衔接窗口完成";
       break;
@@ -1205,7 +1230,13 @@ export function formatOrbEffectiveNote(
       case "plunge_field_window":
         return `铺${formatFieldKey(op.fieldKey)}待跳劈`;
       case "final_strike_counter_window":
-        return `需${op.requiredFinalStrikes}重击解二段`;
+        if (op.windowKey === "arcane_matrix" || op.windowKey === "ult_p2") {
+          return `需${op.requiredFinalStrikes}重击解二段`;
+        }
+        if (op.windowKey === "xaihi_crystal") {
+          return `需${op.requiredFinalStrikes}重击亮连携`;
+        }
+        return `需${op.requiredFinalStrikes}重击触发`;
       case "guard_counter_window":
         return op.triggeredCounter ? "成功弹反" : "立盾待受击";
     }
@@ -1239,11 +1270,9 @@ export function formatTailSpanCard(tail: TailExecutionReport): {
   } else if (tail.hasAutoFinisher) {
     summary = `${op}等待自动终结重击`;
   } else if (tail.finalStrikes > 0) {
-    summary = `${op}驻场普攻(重击×${tail.finalStrikes})`;
-  } else if (tail.basicStages > 0) {
-    summary = `${op}驻场普攻×${tail.basicStages}`;
+    summary = `${op}打出重击×${tail.finalStrikes}`;
   } else {
-    summary = `${op}驻场等待伤害结算`;
+    summary = `${op}等待伤害结算`;
   }
 
   const stanceText = tail.activeStanceKey
@@ -1393,9 +1422,19 @@ export function formatInspectorHandsOnGuide(
           );
           break;
         case "final_strike_counter_window":
-          notes.push(
-            `开启 ${(op.windowCombatMs / 1000).toFixed(1)}s ${formatBadgeLabel(op.windowKey)}计数窗口，需驻场主控打出 ${op.requiredFinalStrikes} 次重击触发后续联动`,
-          );
+          if (op.windowKey === "arcane_matrix" || op.windowKey === "ult_p2") {
+            notes.push(
+              `开启 ${(op.windowCombatMs / 1000).toFixed(1)}s ${formatBadgeLabel(op.windowKey)}，需驻场主控打出 ${op.requiredFinalStrikes} 次重击解锁二段终结技`,
+            );
+          } else if (op.windowKey === "xaihi_crystal") {
+            notes.push(
+              `召唤 ${(op.windowCombatMs / 1000).toFixed(1)}s 辅晶，需驻场主控打出 ${op.requiredFinalStrikes} 次重击消耗晶球触发连携`,
+            );
+          } else {
+            notes.push(
+              `开启 ${(op.windowCombatMs / 1000).toFixed(1)}s ${formatBadgeLabel(op.windowKey)}计数窗口，需驻场主控打出 ${op.requiredFinalStrikes} 次重击触发后续联动`,
+            );
+          }
           break;
         case "guard_counter_window":
           notes.push(
@@ -1443,4 +1482,326 @@ export function formatInspectorHandsOnGuide(
   }
 
   return notes.join("；");
+}
+
+export interface StepSkillOverview {
+  name: string;
+  description: string;
+}
+
+function extractNamedSubParagraph(desc: string, candidates: readonly string[]): {
+  matchedName: string;
+  body: string;
+} | null {
+  const lines = desc
+    .split(/\r?\n/)
+    .map((line) => line.trim())
+    .filter(Boolean);
+  for (const candidate of candidates) {
+    const clean = candidate.trim();
+    if (clean.length < 2) continue;
+    const prefixFull = `${clean}：`;
+    const prefixAscii = `${clean}:`;
+    for (let i = 0; i < lines.length; i++) {
+      const line = lines[i]!;
+      if (line === prefixFull || line === prefixAscii) {
+        const next = lines[i + 1];
+        if (next) return { matchedName: clean, body: next };
+      } else if (line.startsWith(prefixFull) || line.startsWith(prefixAscii)) {
+        const body = line.slice(clean.length + 1).trim();
+        if (body) return { matchedName: clean, body };
+      }
+    }
+  }
+  return null;
+}
+
+export function resolveStepSkillOverview(
+  atlasOp: Pick<AtlasOperator, "skills"> | null | undefined,
+  cue: Pick<CueInstructionReport, "operatorId" | "action" | "actionKey" | "variantKey" | "formId" | "linkage">,
+  activeStance?: string | null,
+): StepSkillOverview | null {
+  if (cue.action === "hold") {
+    return {
+      name: "自定义等待",
+      description: "暂缓施放主动技能，期间主控维持常规普攻，待设定条件达成或时长结束后再执行下一步。",
+    };
+  }
+  if (cue.action === "switch_controller") {
+    return {
+      name: "切换主控",
+      description: "将当前场上驻场主控切换为该干员，由其接管后续普攻、重击与走位操作。",
+    };
+  }
+  if (cue.action === "pickup") {
+    return {
+      name: "走位拾取",
+      description: "控制当前主控走位拾取场上掉落物，触发对应干员的拾取增益或技力回复效果。",
+    };
+  }
+  if (cue.action === "plunge") {
+    const attackDesc = atlasOp?.skills.attack.desc ?? "";
+    const plungePara = extractNamedSubParagraph(attackDesc, ["下落攻击"]);
+    const baseDesc =
+      plungePara?.body ?? "处于空中或水阵/领域内使用普通攻击，下落并攻击附近敌人。";
+    const fieldNote =
+      cue.linkage?.kind === "field_interaction"
+        ? ` 当前在${formatFieldKey(cue.linkage.fieldKey)}内施放，可提前触发水阵强化巨浪。`
+        : "";
+    return {
+      name: "下落攻击",
+      description: `${baseDesc}${fieldNote}`,
+    };
+  }
+
+  const skill =
+    cue.action === "battle"
+      ? atlasOp?.skills.battle
+      : cue.action === "combo"
+        ? atlasOp?.skills.combo
+        : cue.action === "ultimate"
+          ? atlasOp?.skills.ultimate
+          : undefined;
+  if (!skill) return null;
+
+  let rawDesc = skill.desc;
+  let skillName = skill.name;
+  if (activeStance && skill.dualForms?.length) {
+    const matched = skill.dualForms.find((f) => f.name === activeStance);
+    if (matched?.desc) {
+      rawDesc = matched.desc;
+      skillName = `${skill.name}（${matched.name}）`;
+    }
+  }
+
+  const cleanedDesc =
+    cue.action === "combo" && skill.triggerHint
+      ? stripTriggerSentenceFromDesc(rawDesc, skill.triggerHint)
+      : rawDesc.trim();
+
+  const labels = formatCueActionLabel(
+    cue.operatorId,
+    cue.action,
+    cue.actionKey,
+    cue.variantKey,
+  );
+  const isNamedSubForm = Boolean(
+    cue.variantKey ||
+      (cue.formId && !["battle", "combo", "ult", "ultimate"].includes(cue.formId)),
+  );
+  if (isNamedSubForm) {
+    const subCandidates = [
+      labels.shortLabel,
+      labels.actionLabel,
+      ...labels.actionLabel.split(/\s+/).filter((t) => t.length >= 2),
+    ];
+    const sub = extractNamedSubParagraph(cleanedDesc, subCandidates);
+    if (sub) {
+      return {
+        name: sub.matchedName === skillName ? skillName : `${skillName} / ${sub.matchedName}`,
+        description: sub.body,
+      };
+    }
+  }
+
+  return {
+    name: skillName,
+    description: cleanedDesc,
+  };
+}
+
+const NON_OFFENSIVE_BUFF_STATS = new Set<BuffCoverageSpan["stat"]>([
+  "dmg_reduction",
+  "defense_pct",
+  "heal_output",
+  "damage_pool",
+  "field",
+  "link",
+]);
+
+function isOffensiveTeamSkillBuff(span: BuffCoverageSpan): boolean {
+  if (span.scope === "self") return false;
+  if (span.category === "pool" || span.category === "field") return false;
+  if (NON_OFFENSIVE_BUFF_STATS.has(span.stat)) return false;
+  if (
+    span.buffKey.startsWith("wpn_") ||
+    span.buffKey.startsWith("suit_") ||
+    span.buffKey === "link"
+  ) {
+    return false;
+  }
+  return span.endCombatMs > span.startCombatMs + 500;
+}
+
+function findCueGrantedSkillBuffSpans(
+  cue: Pick<CueInstructionReport, "slot" | "pressCombatMs" | "releaseCombatMs" | "blockedReason">,
+  buffSpans: readonly BuffCoverageSpan[] | undefined,
+): BuffCoverageSpan[] {
+  if (cue.blockedReason || !buffSpans?.length) return [];
+  const winStart = cue.pressCombatMs - 60;
+  const winEnd = Math.max(cue.releaseCombatMs + 300, cue.pressCombatMs + 900);
+  return buffSpans.filter(
+    (sp) =>
+      sp.ownerSlot === cue.slot &&
+      isOffensiveTeamSkillBuff(sp) &&
+      sp.startCombatMs >= winStart &&
+      sp.startCombatMs <= winEnd,
+  );
+}
+
+function formatCompactDurationSec(ms: number): string {
+  const sec = Math.round(ms / 100) / 10;
+  return Number.isInteger(sec) ? `${sec}s` : `${sec.toFixed(1)}s`;
+}
+
+function buffCategoryPriority(cat: BuffCoverageSpan["category"]): number {
+  if (cat === "amp") return 4;
+  if (cat === "vuln") return 3;
+  if (cat === "shred") return 2;
+  return 1;
+}
+
+function buffCategoryShortLabel(cat: BuffCoverageSpan["category"]): string {
+  if (cat === "amp") return "增幅";
+  if (cat === "vuln") return "脆弱";
+  if (cat === "shred") return "减抗";
+  return "增益";
+}
+
+export function formatUltBuffDurationNote(
+  cue: Pick<
+    CueInstructionReport,
+    "action" | "slot" | "pressCombatMs" | "releaseCombatMs" | "blockedReason"
+  >,
+  buffSpans: readonly BuffCoverageSpan[] | undefined,
+): string {
+  if (cue.blockedReason || cue.action !== "ultimate") return "";
+  const granted = findCueGrantedSkillBuffSpans(cue, buffSpans);
+  if (!granted.length) return "";
+  const best = [...granted].sort((a, b) => {
+    const prio = buffCategoryPriority(b.category) - buffCategoryPriority(a.category);
+    if (prio !== 0) return prio;
+    return (a.endCombatMs - a.startCombatMs) - (b.endCombatMs - b.startCombatMs);
+  })[0]!;
+  const durMs = best.endCombatMs - best.startCombatMs;
+  return `${buffCategoryShortLabel(best.category)} ${formatCompactDurationSec(durMs)}`;
+}
+
+export interface CueBuffCoverageGroup {
+  readonly keys: readonly string[];
+  readonly labels: readonly string[];
+  readonly category: BuffCoverageSpan["category"];
+  readonly startCombatMs: number;
+  readonly endCombatMs: number;
+  readonly durationCombatMs: number;
+  readonly coveredProgramIndices: readonly number[];
+  readonly firstPressNumber: number | null;
+  readonly lastPressNumber: number | null;
+}
+
+export interface CueBuffCoverageSummary {
+  readonly groups: readonly CueBuffCoverageGroup[];
+  readonly coveredProgramIndices: ReadonlySet<number>;
+}
+
+export function computeCueBuffCoverage(
+  cue: Pick<
+    CueInstructionReport,
+    "programIndex" | "slot" | "pressCombatMs" | "releaseCombatMs" | "blockedReason"
+  >,
+  cues: readonly CueInstructionReport[],
+  buffSpans: readonly BuffCoverageSpan[] | undefined,
+): CueBuffCoverageSummary {
+  const granted = findCueGrantedSkillBuffSpans(cue, buffSpans);
+  if (!granted.length) {
+    return { groups: [], coveredProgramIndices: new Set<number>() };
+  }
+
+  const buckets = new Map<
+    string,
+    {
+      keys: Set<string>;
+      labels: Set<string>;
+      category: BuffCoverageSpan["category"];
+      startCombatMs: number;
+      endCombatMs: number;
+    }
+  >();
+
+  for (const sp of granted) {
+    const bucketKey = `${sp.category}|${Math.round(sp.startCombatMs / 150)}|${Math.round(sp.endCombatMs / 150)}`;
+    const existing = buckets.get(bucketKey);
+    if (existing) {
+      existing.keys.add(sp.buffKey);
+      existing.labels.add(formatBuffKey(sp.buffKey));
+      existing.startCombatMs = Math.min(existing.startCombatMs, sp.startCombatMs);
+      existing.endCombatMs = Math.max(existing.endCombatMs, sp.endCombatMs);
+    } else {
+      buckets.set(bucketKey, {
+        keys: new Set([sp.buffKey]),
+        labels: new Set([formatBuffKey(sp.buffKey)]),
+        category: sp.category,
+        startCombatMs: sp.startCombatMs,
+        endCombatMs: sp.endCombatMs,
+      });
+    }
+  }
+
+  const allCovered = new Set<number>();
+  const groups: CueBuffCoverageGroup[] = [];
+
+  for (const bucket of [...buckets.values()].sort(
+    (a, b) => buffCategoryPriority(b.category) - buffCategoryPriority(a.category),
+  )) {
+    const coveredIndices: number[] = [];
+    let firstPress: number | null = null;
+    let lastPress: number | null = null;
+    for (const other of cues) {
+      if (other.programIndex === cue.programIndex || other.blockedReason) continue;
+      if (
+        other.pressCombatMs < bucket.startCombatMs - 200 ||
+        other.pressCombatMs > bucket.endCombatMs + 250
+      ) {
+        continue;
+      }
+      if (!other.coveredBuffs.some((k) => bucket.keys.has(k))) continue;
+      coveredIndices.push(other.programIndex);
+      allCovered.add(other.programIndex);
+      if (other.pressNumber != null) {
+        if (firstPress == null) firstPress = other.pressNumber;
+        lastPress = other.pressNumber;
+      }
+    }
+    groups.push({
+      keys: [...bucket.keys],
+      labels: [...bucket.labels],
+      category: bucket.category,
+      startCombatMs: bucket.startCombatMs,
+      endCombatMs: bucket.endCombatMs,
+      durationCombatMs: Math.max(0, bucket.endCombatMs - bucket.startCombatMs),
+      coveredProgramIndices: coveredIndices,
+      firstPressNumber: firstPress,
+      lastPressNumber: lastPress,
+    });
+  }
+
+  return { groups, coveredProgramIndices: allCovered };
+}
+
+export function resolveBuffRemainingCombatMs(
+  buffKey: string,
+  cue: Pick<CueInstructionReport, "pressCombatMs">,
+  buffSpans: readonly BuffCoverageSpan[] | undefined,
+): number | null {
+  if (!buffSpans?.length) return null;
+  let bestRemain: number | null = null;
+  for (const sp of buffSpans) {
+    if (sp.buffKey !== buffKey) continue;
+    if (sp.startCombatMs > cue.pressCombatMs + 350) continue;
+    const remain = sp.endCombatMs - cue.pressCombatMs;
+    if (remain < 100) continue;
+    if (sp.endCombatMs - sp.startCombatMs > 30_500) continue;
+    if (bestRemain == null || remain > bestRemain) bestRemain = remain;
+  }
+  return bestRemain;
 }

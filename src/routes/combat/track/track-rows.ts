@@ -16,6 +16,8 @@ export interface TrackRow {
   rowKind: "opener" | "charge" | "burst";
   startElapsedMs: number;
   endElapsedMs: number;
+  startCombatMs: number;
+  endCombatMs: number;
   totalDamage: number;
   indices: readonly number[];
 }
@@ -86,6 +88,8 @@ export function buildTrackRows(
       rowKind,
       startElapsedMs: sec.startElapsedMs,
       endElapsedMs: sec.endElapsedMs,
+      startCombatMs: sec.startCombatMs,
+      endCombatMs: sec.endCombatMs,
       totalDamage: sec.totalDamage,
       indices: isChargeLoop
         ? sec.rounds.flatMap((r) => r.programIndices)
@@ -137,6 +141,8 @@ export function buildCueDisplayRows(
           collapsedRoundProgramIndices: sec.roundProgramIndices,
           startElapsedMs: sec.startElapsedMs,
           endElapsedMs: sec.endElapsedMs,
+          startCombatMs: sec.startCombatMs,
+          endCombatMs: sec.endCombatMs,
           totalDamage: sec.totalDamage,
           indices: sec.templateProgramIndices,
         });
@@ -156,6 +162,8 @@ export function buildCueDisplayRows(
               !selectedInLaterRound,
             startElapsedMs: round.startElapsedMs,
             endElapsedMs: round.endElapsedMs,
+            startCombatMs: round.startElapsedMs,
+            endCombatMs: round.endElapsedMs,
             totalDamage: round.totalDamage,
             indices: round.programIndices,
           });

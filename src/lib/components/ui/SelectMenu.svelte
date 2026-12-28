@@ -11,6 +11,7 @@
     value: V;
     label: string;
     triggerLabel?: string;
+    description?: string;
     icon?: string;
     picture?: Picture;
   }
@@ -85,7 +86,7 @@
           type="button"
           role="option"
           aria-selected={active}
-          class={["ef-menu-item", active && "is-selected"]}
+          class={["ef-menu-item", active && "is-selected", opt.description && "sel-item-desc"]}
           onclick={() => {
             onchange(opt.value);
             sheetOpen = false;
@@ -95,7 +96,14 @@
             {#if opt.picture || opt.icon}
               <EnhancedImg picture={opt.picture} fallbackSrc={opt.icon} alt="" class="sel-opt-icon" />
             {/if}
-            <span class="ef-trunc">{opt.label}</span>
+            {#if opt.description}
+              <span class="sel-opt-text">
+                <span class="ef-trunc">{opt.label}</span>
+                <small class="sel-opt-desc">{opt.description}</small>
+              </span>
+            {:else}
+              <span class="ef-trunc">{opt.label}</span>
+            {/if}
           </span>
           {#if active}
             <Check size={14} />
@@ -129,13 +137,24 @@
         <ScrollArea class="sel-scroll" contentClass="sel-vp-pad">
           <Select.Viewport>
             {#each options as opt (String(opt.value))}
-              <Select.Item value={String(opt.value)} label={opt.label} class="ef-menu-item tabular-nums">
+              <Select.Item
+                value={String(opt.value)}
+                label={opt.label}
+                class="ef-menu-item tabular-nums {opt.description ? 'sel-item-desc' : ''}"
+              >
                 {#snippet children({ selected })}
                   <span class="sel-opt-label">
                     {#if opt.picture || opt.icon}
                       <EnhancedImg picture={opt.picture} fallbackSrc={opt.icon} alt="" class="sel-opt-icon" />
                     {/if}
-                    <span class="ef-trunc">{opt.label}</span>
+                    {#if opt.description}
+                      <span class="sel-opt-text">
+                        <span class="ef-trunc">{opt.label}</span>
+                        <small class="sel-opt-desc">{opt.description}</small>
+                      </span>
+                    {:else}
+                      <span class="ef-trunc">{opt.label}</span>
+                    {/if}
                   </span>
                   {#if selected}
                     <Check size={14} />
@@ -226,6 +245,31 @@
     align-items: center;
     gap: 0.5rem;
     min-width: 0;
+  }
+  .sel-opt-text {
+    display: flex;
+    flex-direction: column;
+    gap: 1px;
+    min-width: 0;
+    text-align: left;
+  }
+  .sel-opt-desc {
+    font-size: 0.656rem;
+    font-weight: 400;
+    line-height: 1.35;
+    color: var(--ink-muted);
+    white-space: normal;
+  }
+  :global(.sel-item-desc) {
+    height: auto !important;
+    min-height: 2.35rem;
+    align-items: flex-start !important;
+    padding-block: 0.35rem !important;
+    max-width: min(20rem, calc(100vw - 2rem));
+  }
+  :global(.sel-item-desc svg) {
+    margin-top: 2px;
+    flex-shrink: 0;
   }
   :global(.sel-opt-icon) {
     width: 1.25rem;
