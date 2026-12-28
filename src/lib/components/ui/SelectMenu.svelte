@@ -5,7 +5,7 @@
   import { viewport } from "#lib/stores/viewport.svelte";
   import BottomSheet from "./BottomSheet.svelte";
   import EnhancedImg from "./EnhancedImg.svelte";
-  import ScrollArea from "./ScrollArea.svelte";
+  import ScrollArea, { scrollTargetIntoScrollArea } from "./ScrollArea.svelte";
 
   export interface SelectOption<V extends string | number = string> {
     value: V;
@@ -44,6 +44,29 @@
 
   let sheetOpen = $state(false);
   let popOpen = $state(false);
+  let sheetListEl = $state<HTMLDivElement | null>(null);
+  let popContentEl = $state<HTMLElement | null>(null);
+
+  $effect(() => {
+    const root = sheetOpen ? sheetListEl : popOpen ? popContentEl : null;
+    if (!root) return;
+    void strValue;
+    let raf2 = 0;
+    const scrollSelected = () => {
+      const target = root.querySelector<HTMLElement>(
+        '[aria-selected="true"], [data-selected]',
+      );
+      scrollTargetIntoScrollArea(root, target, "center");
+    };
+    const raf1 = requestAnimationFrame(() => {
+      scrollSelected();
+      raf2 = requestAnimationFrame(scrollSelected);
+    });
+    return () => {
+      cancelAnimationFrame(raf1);
+      if (raf2) cancelAnimationFrame(raf2);
+    };
+  });
 
   const strValue = $derived(String(value));
   const current = $derived(
@@ -79,7 +102,7 @@
     <span class={["sel-chev", sheetOpen && "is-open"]}><ChevronDown size={14} /></span>
   </button>
   <BottomSheet bind:open={sheetOpen} title={ariaLabel}>
-    <div class="sel-sheet-list" role="listbox" aria-label={ariaLabel}>
+    <div bind:this={sheetListEl} class="sel-sheet-list" role="listbox" aria-label={ariaLabel}>
       {#each options as opt (String(opt.value))}
         {const active = $derived(String(opt.value) === strValue)}
         <button
@@ -133,7 +156,7 @@
       <span class={["sel-chev", popOpen && "is-open"]}><ChevronDown size={14} /></span>
     </Select.Trigger>
     <Select.Portal>
-      <Select.Content {align} sideOffset={4} collisionPadding={8} class="ef-select-content">
+      <Select.Content bind:ref={popContentEl} {align} sideOffset={4} collisionPadding={8} class="ef-select-content">
         <ScrollArea class="sel-scroll" contentClass="sel-vp-pad">
           <Select.Viewport>
             {#each options as opt (String(opt.value))}

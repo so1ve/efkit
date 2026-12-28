@@ -25,6 +25,45 @@
       clickScroll: true,
     },
   };
+
+  /**
+   * Scrolls `target` into view inside the enclosing `ScrollArea` viewport
+   * without scrolling the outer document window.
+   */
+  export function scrollTargetIntoScrollArea(
+    root: HTMLElement | null,
+    target: HTMLElement | null,
+    block: "center" | "nearest" = "center",
+  ): void {
+    if (!root || !target) return;
+    const viewport =
+      root.querySelector<HTMLElement>("[data-overlayscrollbars-viewport]") ??
+      root.closest<HTMLElement>("[data-overlayscrollbars-viewport]") ??
+      root.querySelector<HTMLElement>("[data-overlayscrollbars-contents]") ??
+      root.closest<HTMLElement>("[data-overlayscrollbars-contents]") ??
+      (root.scrollHeight > root.clientHeight ? root : null);
+    if (!viewport) {
+      if (typeof target.scrollIntoView === "function") {
+        target.scrollIntoView({ block });
+      }
+      return;
+    }
+    const vpRect = viewport.getBoundingClientRect();
+    const tRect = target.getBoundingClientRect();
+    if (vpRect.height <= 0 || tRect.height <= 0) return;
+    const relTop = tRect.top - vpRect.top + viewport.scrollTop;
+    const relBottom = relTop + tRect.height;
+    let nextTop = viewport.scrollTop;
+    if (block === "center") {
+      nextTop = relTop - (vpRect.height - tRect.height) / 2;
+    } else if (relTop < viewport.scrollTop) {
+      nextTop = relTop - 6;
+    } else if (relBottom > viewport.scrollTop + vpRect.height) {
+      nextTop = relBottom - vpRect.height + 6;
+    }
+    const maxTop = Math.max(0, viewport.scrollHeight - viewport.clientHeight);
+    viewport.scrollTop = Math.max(0, Math.min(maxTop, Math.round(nextTop)));
+  }
 </script>
 
 <script lang="ts">

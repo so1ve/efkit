@@ -72,7 +72,12 @@
   });
 
   const selectedKey = $derived(
-    !hasAnyOverride && isAutoScope ? "__auto__" : (lockedSuitId ?? currentSuitId),
+    lockedSuitId ??
+      (currentSuitId !== "__custom__"
+        ? currentSuitId
+        : isAutoScope
+          ? "__auto__"
+          : ""),
   );
 </script>
 

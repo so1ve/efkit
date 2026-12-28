@@ -1,10 +1,10 @@
 <script lang="ts" generics="TItem, TFilter extends string = string">
   import { Combobox } from "bits-ui";
   import { Search, X } from "@lucide/svelte";
-  import type { Snippet } from "svelte";
+  import { untrack, type Snippet } from "svelte";
   import FilterChipBar, { type FilterChipOption } from "./FilterChipBar.svelte";
   import ResponsivePopover from "./ResponsivePopover.svelte";
-  import ScrollArea from "./ScrollArea.svelte";
+  import ScrollArea, { scrollTargetIntoScrollArea } from "./ScrollArea.svelte";
 
   let {
     open = $bindable(false),
@@ -57,14 +57,48 @@
   let comboboxValue = $state("");
   let contentEl = $state<HTMLElement | null>(null);
 
+  function dispatchHighlight(target: HTMLElement) {
+    const ev =
+      typeof PointerEvent !== "undefined"
+        ? new PointerEvent("pointermove", { bubbles: true, pointerType: "mouse" })
+        : new Event("pointermove", { bubbles: true });
+    target.dispatchEvent(ev);
+  }
+
   function scrollHighlightedIntoView() {
     queueMicrotask(() => {
       const highlighted = contentEl?.querySelector<HTMLElement>("[data-highlighted]");
-      if (highlighted && typeof highlighted.scrollIntoView === "function") {
-        highlighted.scrollIntoView({ block: "nearest" });
-      }
+      scrollTargetIntoScrollArea(contentEl, highlighted ?? null, "nearest");
     });
   }
+
+  function focusSelectedItem() {
+    if (!contentEl || !selectedKey || query.trim()) return;
+    const selectedEl = contentEl.querySelector<HTMLElement>('[data-picker-selected="true"]');
+    if (!selectedEl) return;
+    scrollTargetIntoScrollArea(contentEl, selectedEl, "center");
+    dispatchHighlight(selectedEl);
+  }
+
+  $effect(() => {
+    const isOpen = open;
+    const el = contentEl;
+    const key = selectedKey;
+    void anchorEl;
+    if (!isOpen || !el || !key) return;
+    if (untrack(() => query).trim()) return;
+    let raf2 = 0;
+    const raf1 = requestAnimationFrame(() => {
+      focusSelectedItem();
+      raf2 = requestAnimationFrame(() => {
+        focusSelectedItem();
+      });
+    });
+    return () => {
+      cancelAnimationFrame(raf1);
+      if (raf2) cancelAnimationFrame(raf2);
+    };
+  });
 
   function highlightEdgeCandidate(edge: "first" | "last") {
     const candidates = contentEl?.querySelectorAll<HTMLElement>(
@@ -73,14 +107,8 @@
     if (!candidates || candidates.length === 0) return false;
     const target = edge === "first" ? candidates[0] : candidates[candidates.length - 1];
     if (!target) return false;
-    const ev =
-      typeof PointerEvent !== "undefined"
-        ? new PointerEvent("pointermove", { bubbles: false, pointerType: "mouse" })
-        : new Event("pointermove", { bubbles: false });
-    target.dispatchEvent(ev);
-    if (typeof target.scrollIntoView === "function") {
-      target.scrollIntoView({ block: "nearest" });
-    }
+    dispatchHighlight(target);
+    scrollTargetIntoScrollArea(contentEl, target, "nearest");
     return true;
   }
 
@@ -193,6 +221,7 @@
             <Combobox.Item
               value={key}
               label={getLabel(entry)}
+              data-picker-selected={active ? "true" : undefined}
               class="sp-item-reset"
             >
               {@render item({ item: entry, active })}
