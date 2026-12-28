@@ -28,19 +28,19 @@
 
 ## 本地开发
 
-devenv 通过 `so1ve/js-toolchain-overlay` 使用 Node.js 26，并通过 `rust-toolchain.toml` 固定 Rust nightly（含 `wasm32-unknown-unknown` 目标与 `rust-src` 组件），同时内置 `wasm-bindgen` 与 `binaryen`（`wasm-opt`）工具链并已配置 direnv：
+devenv 通过 `so1ve/js-toolchain-overlay` 使用 Node.js 26 与 pnpm 12，并通过 `rust-toolchain.toml` 固定 Rust nightly（含 `wasm32-unknown-unknown` 目标与 `rust-src` 组件），同时内置 `wasm-bindgen` 与 `binaryen`（`wasm-opt`）工具链并已配置 direnv：
 
 ```bash
 direnv allow
 # 或手动进入开发环境
 devenv shell
 
-npm install
+pnpm install
 just build-wasm
 just dev
 ```
 
-若未使用 Nix / devenv，请准备 Node.js 26+、`just`、`rust-toolchain.toml` 中固定版本的 Rust nightly（含 `wasm32-unknown-unknown` 目标与 `rust-src` 组件，用于 `-Z build-std=panic_abort,std` 与 `wasm-bindgen-rayon` 多线程 WASM 编译）、可选 `binaryen`（`wasm-opt`）以及与 根 `Cargo.toml` 一致的 `wasm-bindgen` CLI（当前为 `0.2.130`）。
+若未使用 Nix / devenv，请准备 Node.js 26+、`pnpm`、`just`、`rust-toolchain.toml` 中固定版本的 Rust nightly（含 `wasm32-unknown-unknown` 目标与 `rust-src` 组件，用于 `-Z build-std=panic_abort,std` 与 `wasm-bindgen-rayon` 多线程 WASM 编译）、可选 `binaryen`（`wasm-opt`）以及与 根 `Cargo.toml` 一致的 `wasm-bindgen` CLI（当前为 `0.2.130`）。
 
 > 战斗求解器在浏览器中通过 COOP/COEP（`Cross-Origin-Opener-Policy: same-origin` 与 `Cross-Origin-Embedder-Policy: require-corp`）启用 `SharedArrayBuffer` 与 `wasm-bindgen-rayon` 线程池加速。`localhost` / `127.0.0.1` 与 HTTPS 部署环境会自动满足 `crossOriginIsolated`；若通过局域网手机真机调试，请使用 HTTPS、`adb reverse` 端口转发或 Cloudflare Preview URL，否则明文 HTTP 局域网地址无法启用 `SharedArrayBuffer`。
 
@@ -65,7 +65,7 @@ just ci                   # 本地一键运行全套 CI 检查与部署干跑
 
 ## 部署（Cloudflare Workers Static Assets）
 
-项目通过 GitHub Actions（[.github/workflows/deploy.yml](./.github/workflows/deploy.yml)）从源码编译 Rust WASM 并执行 `npm run build` 生成静态产物 `dist/`，再使用 Cloudflare CLI（`cf deploy ./dist` / `cf previews deploy ./dist`）将静态资源发布到 Cloudflare Workers（配置见 [cloudflare.config.ts](./cloudflare.config.ts) 与 [static/_headers](./static/_headers)，自定义域名 `ef.so1ve.dev`）。
+项目通过 GitHub Actions（[.github/workflows/deploy.yml](./.github/workflows/deploy.yml)）从源码编译 Rust WASM 并执行 `pnpm run build` 生成静态产物 `dist/`，再使用 Cloudflare CLI（`cf deploy ./dist` / `cf previews deploy ./dist`）将静态资源发布到 Cloudflare Workers（配置见 [cloudflare.config.ts](./cloudflare.config.ts) 与 [static/_headers](./static/_headers)，自定义域名 `ef.so1ve.dev`）。
 
 GitHub 仓库需在 **Settings → Secrets and variables → Actions** 中配置：
 

@@ -22,34 +22,37 @@ jobs:
       - name: Checkout
         uses: actions/checkout@v7
 
+      - name: Setup pnpm
+        uses: pnpm/action-setup@v6
+
       - name: Setup Node.js
         uses: actions/setup-node@v7
         with:
           node-version: 26
-          cache: npm
+          cache: pnpm
 
       - name: Install dependencies
-        run: npm ci
+        run: pnpm install --frozen-lockfile
 
       - name: Build WASM
         uses: ./.github/actions/build-wasm
 
       - name: Build efkit
-        run: npm run build
+        run: pnpm run build
 
       - name: Validate Cloudflare deployment (dry run)
-        run: npx cf deploy ./dist --dry-run
+        run: pnpm exec cf deploy ./dist --dry-run
 
       - name: Deploy preview to Cloudflare Workers
         if: github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name == github.repository
-        run: npx cf previews deploy ./dist
+        run: pnpm exec cf previews deploy ./dist
         env:
           CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
           CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
 
       - name: Deploy production to Cloudflare Workers
         if: github.event_name == 'push' || github.event_name == 'workflow_dispatch'
-        run: npx cf deploy ./dist
+        run: pnpm exec cf deploy ./dist
         env:
           CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
           CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}

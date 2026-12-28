@@ -72,7 +72,7 @@ build / plan / report                          <-- general optimization driven b
   4. `just check-ts-bindings`
   5. `just test-rust` (`cargo test --workspace --exclude xtask --release`)
   6. `just build-wasm` (builds MT `src/lib/wasm/combat/` + ST `src/lib/wasm/dijiang/`)
-  7. `just test-ts` (`npx vitest run`)
+  7. `just test-ts` (`pnpm exec vitest run`)
   8. `just build` (`svelte-check` + `vite build`)
 - **Snapshot discipline**:
   - For **pure architectural refactors**, ALL `insta` snapshots MUST pass unchanged under `INSTA_UPDATE=no`.

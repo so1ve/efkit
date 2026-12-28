@@ -6,11 +6,11 @@ default:
 
 # Start SvelteKit dev server
 dev:
-    npx vite dev --host 127.0.0.1 --port 5180
+    pnpm exec vite dev --host 127.0.0.1 --port 5180
 
 # Preview production build
 preview:
-    npx vite preview --host 127.0.0.1 --port 5180
+    pnpm exec vite preview --host 127.0.0.1 --port 5180
 
 # Sync game data from TableCfg and regenerate operator registries
 sync-data target="all":
@@ -38,7 +38,7 @@ build-wasm:
 
 # Run SvelteKit sync and typecheck
 typecheck:
-    npx svelte-kit sync && npx svelte-check --tsconfig ./tsconfig.json
+    pnpm exec svelte-kit sync && pnpm exec svelte-check --tsconfig ./tsconfig.json
 
 # Format Rust workspace
 fmt:
@@ -51,11 +51,11 @@ lint-rust:
 
 # Run TypeScript unit tests
 test-ts:
-    npx vitest run
+    pnpm exec vitest run
 
 # Run TypeScript unit tests in watch mode
 test-ts-watch:
-    npx vitest
+    pnpm exec vitest
 
 # Run Rust workspace release tests
 test-rust:
@@ -66,7 +66,7 @@ test: check-operators check-ts-bindings test-ts test-rust
 
 # Typecheck and build production static bundle
 build: typecheck
-    npx vite build
+    pnpm exec vite build
 
 # Rebuild everything from scratch (codegen -> bindings -> wasm -> web)
 build-all: codegen ts-bindings build-wasm build
@@ -76,12 +76,12 @@ ci: lint-rust check-operators check-ts-bindings build-wasm test-ts test-rust bui
 
 # Validate Cloudflare Workers static assets deployment
 deploy-dry-run:
-    npx cf deploy ./dist --dry-run
+    pnpm exec cf deploy ./dist --dry-run
 
 # Deploy preview to Cloudflare Workers
 deploy-preview:
-    npx cf previews deploy ./dist
+    pnpm exec cf previews deploy ./dist
 
 # Deploy production to Cloudflare Workers
 deploy:
-    npx cf deploy ./dist
+    pnpm exec cf deploy ./dist

@@ -7,7 +7,10 @@
     javascript = {
       enable = true;
       package = pkgs.node-bin.majors."26";
-      npm.enable = true;
+      pnpm = {
+        enable = true;
+        package = pkgs.pnpm-bin.majors."12";
+      };
       lsp.package = pkgs.vtsls;
     };
 
