@@ -157,7 +157,6 @@ impl OperatorKit for Kit {
     ) -> MovePresentation {
         match form {
             FormId::BATTLE => MovePresentation {
-                visual_tag: "break",
                 elem_hint: Some(Elem::Physical),
                 ..MovePresentation::battle(if view.target_break_stacks <= self.vuln_max_break {
                     "apply_phys_vuln_break"
@@ -167,7 +166,6 @@ impl OperatorKit for Kit {
             },
             FormId::COMBO => MovePresentation::combo("followup_gain_link"),
             FormId::ULTIMATE => MovePresentation {
-                visual_tag: "break",
                 elem_hint: Some(Elem::Physical),
                 ..MovePresentation::ultimate("link_stack_2_break")
             },
@@ -323,15 +321,11 @@ impl OperatorKit for Kit {
         if view.link_stacks > 0 {
             out.push(HudBadgeSpec {
                 slot: view.my_slot,
-                operator_id: Self::OP.as_char_id().to_string(),
-                element: Elem::Physical,
                 badge_key: "lifeng_link".to_string(),
-                icon_slot: "combo".to_string(),
                 stacks: Some(view.link_stacks),
                 max_stacks: Some(4),
                 secondary_stacks: None,
                 remain_sec: None,
-                total_sec: None,
                 value: None,
             });
         }

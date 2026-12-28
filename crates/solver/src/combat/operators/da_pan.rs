@@ -180,17 +180,14 @@ impl OperatorKit for Kit {
     ) -> MovePresentation {
         match form {
             FormId::BATTLE => MovePresentation {
-                visual_tag: "airborne",
                 elem_hint: Some(Elem::Physical),
                 ..MovePresentation::battle("launch_stack_break")
             },
             FormId::COMBO => MovePresentation {
-                visual_tag: "crush",
                 elem_hint: Some(Elem::Physical),
                 ..MovePresentation::combo("crush_consume_break")
             },
             FormId::ULTIMATE => MovePresentation {
-                visual_tag: "break",
                 elem_hint: Some(Elem::Physical),
                 ..MovePresentation::ultimate("stack_2_break")
             },
@@ -355,15 +352,11 @@ impl OperatorKit for Kit {
             let rem = (state.prep_expires_ms - view.combat_ms) as f64 / 1000.0;
             out.push(HudBadgeSpec {
                 slot: view.my_slot,
-                operator_id: Self::OP.as_char_id().to_string(),
-                element: Elem::Physical,
                 badge_key: "da_pan_prep".to_string(),
-                icon_slot: "ultimate".to_string(),
                 stacks: Some(state.prep_charges),
                 max_stacks: Some(self.prep_max_charges.max(1)),
                 secondary_stacks: None,
                 remain_sec: Some(rem),
-                total_sec: Some(self.prep_dur_ms as f64 / 1000.0),
                 value: None,
             });
         }

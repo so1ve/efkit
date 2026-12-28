@@ -226,7 +226,6 @@ impl OperatorKit for Kit {
         };
         match form {
             FormId::BATTLE => MovePresentation {
-                visual_tag: "inflict",
                 elem_hint: Some(mark_elem),
                 ..MovePresentation::battle(if mark_elem == Elem::Fire {
                     "open_ink_pool_fire"
@@ -398,20 +397,16 @@ impl OperatorKit for Kit {
         if view.target_damage_pool_remain_ms > 0 {
             out.push(HudBadgeSpec {
                 slot: view.my_slot,
-                operator_id: Self::OP.as_char_id().to_string(),
-                element: Elem::Cryst,
                 badge_key: if state.stage == 2 {
                     "si_ink_soul"
                 } else {
                     "si_ink_pool"
                 }
                 .to_string(),
-                icon_slot: "battle".to_string(),
                 stacks: None,
                 max_stacks: None,
                 secondary_stacks: None,
                 remain_sec: Some(view.target_damage_pool_remain_ms as f64 / 1000.0),
-                total_sec: Some(self.ink_dur_ms as f64 / 1000.0),
                 value: None,
             });
         }

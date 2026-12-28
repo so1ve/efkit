@@ -163,10 +163,12 @@ function buildComboRule(
     } else if (prev && !(prev.linkage?.kind === "combo_from_trigger" &&
         cue.linkage?.kind === "combo_from_trigger" &&
         prev.linkage.triggerEventSeq === cue.linkage.triggerEventSeq) &&
-        solution.multiLane.hudKeyframes.some((frame) =>
-          frame.elapsedMs < prev.pressElapsedMs && frame.comboCdRemainSec[cue.slot] === 0 &&
-          frame.prompts.some((p) =>
-            p.slot === cue.slot && frame.combatMs + p.remainSec * 1000 >= cue.pressCombatMs))) {
+        solution.multiLane.comboPromptSpans.some((p) =>
+          p.slot === cue.slot &&
+          p.openedElapsedMs < prev.pressElapsedMs &&
+          p.readyCombatMs < p.expiresCombatMs &&
+          (p.readyCombatMs === p.openedCombatMs || p.readyCombatMs < prev.pressCombatMs) &&
+          p.expiresCombatMs >= cue.pressCombatMs)) {
       delayed.push(label);
     }
   }

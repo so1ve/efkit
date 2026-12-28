@@ -276,14 +276,6 @@ impl WorldState {
         })
     }
 
-    #[inline]
-    pub fn has_conduct_omni(&self) -> bool {
-        let now = self.clock.combat_ms;
-        self.buffs
-            .iter()
-            .any(|b| b.expires_combat_ms > now && b.stat == BuffStat::ConductOmni)
-    }
-
     /// A shared aura retains each owner's lifetime. Only the strongest live
     /// source applying to this recipient contributes, with ties by squad slot.
     pub fn effective_buffs(&self, slot: u8) -> impl Iterator<Item = &BuffEntry> {

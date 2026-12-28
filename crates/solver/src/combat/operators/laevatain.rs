@@ -562,15 +562,11 @@ impl OperatorKit for Kit {
         if state.molten > 0 {
             out.push(HudBadgeSpec {
                 slot: view.my_slot,
-                operator_id: Self::OP.as_char_id().to_string(),
-                element: Elem::Fire,
                 badge_key: "laevatain_molten".to_string(),
-                icon_slot: "battle".to_string(),
                 stacks: Some(state.molten),
                 max_stacks: Some(4),
                 secondary_stacks: None,
                 remain_sec: None,
-                total_sec: None,
                 value: None,
             });
         }
@@ -578,15 +574,11 @@ impl OperatorKit for Kit {
             let rem = (state.twilight_expires_ms - view.combat_ms) as f64 / 1000.0;
             out.push(HudBadgeSpec {
                 slot: view.my_slot,
-                operator_id: Self::OP.as_char_id().to_string(),
-                element: Elem::Fire,
                 badge_key: "laevatain_twilight".to_string(),
-                icon_slot: "ultimate".to_string(),
                 stacks: None,
                 max_stacks: None,
                 secondary_stacks: None,
                 remain_sec: Some(rem),
-                total_sec: Some(self.ult_dur_ms as f64 / 1000.0),
                 value: None,
             });
         }

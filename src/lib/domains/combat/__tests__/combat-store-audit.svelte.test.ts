@@ -21,9 +21,8 @@ import type { CombatSolveStats } from "../combat-worker-client";
 import { getActiveT4Suits } from "../catalog";
 import { pickRecommendedEquipSetForSuit, resolveSquadLoadout } from "../loadout";
 import { buildTheorycraftMarkdown } from "../../../../routes/combat/sheets/markdown-export";
-import { createCombatPlayback } from "../../../../routes/combat/stage/playback.svelte";
 import { OPERATOR_ID } from "#lib/domains/operators/operators.gen";
-import { makeCueReport, makeSyntheticSolution, stateForPreset } from "./test-helpers";
+import { makeSyntheticSolution, stateForPreset } from "./test-helpers";
 
 type SolveOutcome = { response: CombatSolveResponse; stats: CombatSolveStats } | null;
 
@@ -603,66 +602,5 @@ describe("CombatStore audit regression suite", () => {
     expect(workerMocks.replayCombatAsync).toHaveBeenCalledTimes(1);
     const replayReq = workerMocks.replayCombatAsync.mock.calls[0]![0];
     expect(replayReq.benchmarkProgram).toBeUndefined();
-  });
-
-  it("P2 playback controller: paused step cursor steps cleanly across same-timestamp steps and gaps", () => {
-    const squad = resolveSquadLoadout(stateForPreset("cryst_si_last_rite").squad);
-    const solution = makeSyntheticSolution(squad, {
-      elapsedMs: 8000,
-      cues: [
-        makeCueReport({ programIndex: 0, slot: 0, operatorId: squad[0].operatorId, action: "battle", pressElapsedMs: 500, releaseElapsedMs: 900 }),
-        makeCueReport({ programIndex: 1, slot: 1, operatorId: squad[1].operatorId, action: "combo", pressElapsedMs: 1757, releaseElapsedMs: 1757, blockedReason: { kind: "missing_combo_prompt", trigger: "arts_inflict_applied" } }),
-        makeCueReport({ programIndex: 2, slot: 2, operatorId: squad[2].operatorId, action: "battle", pressElapsedMs: 1757, releaseElapsedMs: 2200 }),
-        makeCueReport({ programIndex: 3, slot: 3, operatorId: squad[3].operatorId, action: "battle", pressElapsedMs: 5000, releaseElapsedMs: 5600 }),
-      ],
-    });
-
-    let selected: number | null = 2;
-    const dispose = $effect.root(() => {
-      const ctrl = createCombatPlayback({
-        getSolution: () => solution,
-        getSquad: () => squad,
-        getMainControlOperatorId: () => squad[0].operatorId,
-        getSelectedStepIndex: () => selected,
-        onSelectStepIndex: (idx) => {
-          selected = idx;
-        },
-      });
-      flushSync();
-
-      ctrl.seekToStep(2);
-      flushSync();
-      expect(ctrl.playbackFrame.activeStep?.programIndex).toBe(2);
-
-      // Stepping back lands on blocked step 1 at identical 1.757s without jamming back to step 2
-      ctrl.stepJump(-1);
-      flushSync();
-      expect(ctrl.playbackFrame.activeStep?.programIndex).toBe(1);
-      expect(ctrl.playbackFrame.prevStep?.programIndex).toBe(0);
-      expect(ctrl.playbackFrame.nextStep?.programIndex).toBe(2);
-
-      // Stepping back again reaches step 0
-      ctrl.stepJump(-1);
-      flushSync();
-      expect(ctrl.playbackFrame.activeStep?.programIndex).toBe(0);
-
-      // Gap at 3.5s allows stepping both forward to step 3 and backward to step 2
-      ctrl.seekTime(3.5);
-      flushSync();
-      expect(ctrl.playbackFrame.activeStep).toBeNull();
-      expect(ctrl.playbackFrame.prevStep?.programIndex).toBe(2);
-      expect(ctrl.playbackFrame.nextStep?.programIndex).toBe(3);
-
-      ctrl.stepJump(1);
-      flushSync();
-      expect(ctrl.playbackFrame.activeStep?.programIndex).toBe(3);
-
-      ctrl.seekTime(3.5);
-      flushSync();
-      ctrl.stepJump(-1);
-      flushSync();
-      expect(ctrl.playbackFrame.activeStep?.programIndex).toBe(2);
-    });
-    dispose();
   });
 });

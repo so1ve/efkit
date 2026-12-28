@@ -240,13 +240,13 @@ impl<'a> SimStepper<'a> {
                 active_stance_owner_slot: active_stance_owner,
                 blocked_reason,
                 covered_buffs: Vec::new(),
-                enemy_badges: if sink.wants_hud_snapshots() {
+                enemy_badges: if sink.wants_step_details() {
                     snapshot_enemy_badges(&self.world)
                 } else {
                     Vec::new()
                 },
             })));
-            self.world.emit_snapshot(squad, sink, Some(prog_idx));
+            self.world.emit_step_snapshot(squad, sink, prog_idx);
         }
         satisfied
     }

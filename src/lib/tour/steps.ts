@@ -220,9 +220,9 @@ export function buildTourSteps(
           element: () =>
             findVisibleElement('[data-tour="combat-horizontal-axis"]'),
           popover: {
-            title: "第三步：三档排轴与实机播放",
+            title: "第三步：三档排轴与多轨时间轴",
             description:
-              "同时生成「省心循环 / 进阶标准 / 极限上限」三档方案，按轮次分行展示关键操作（主控普攻与重击会自动补齐），支持展开多轨时间轴和实机动画播放。",
+              "同时生成「省心循环 / 进阶标准 / 极限上限」三档方案，按阶段分行展示关键操作（主控普攻与重击会自动补齐），支持展开多轨时间轴核对增益覆盖与技能时序。",
             side: "bottom",
             align: "start",
           },

@@ -317,18 +317,14 @@ impl OperatorKit for Kit {
                 ..MovePresentation::new("arcane_detonate", "battle_sub1", "detonate_prison_sp")
             },
             FormId::BATTLE => MovePresentation {
-                visual_tag: "inflict",
                 elem_hint: Some(Elem::Natural),
                 ..MovePresentation::battle("inflict_natural")
             },
-            FormId::COMBO => MovePresentation {
-                visual_tag: "vuln",
-                ..MovePresentation::combo(if self.is_wisd_stance {
+            FormId::COMBO => MovePresentation::combo(if self.is_wisd_stance {
                     "open_prison_vuln"
                 } else {
                     "copy_vuln"
-                })
-            },
+                }),
             FormId::ULTIMATE => MovePresentation {
                 opens_final_strike_window_meta: Some((
                     "arcane_matrix",
@@ -455,7 +451,6 @@ impl OperatorKit for Kit {
                 });
                 fx.emit(WorldEffect::OpenField {
                     key: "arcane_matrix",
-                    visual_tag: "arcane_matrix",
                     dur_combat_ms: self.array_dur_ms,
                     consume_on_plunge: false,
                     plunge_policy_key: None,
@@ -614,30 +609,22 @@ impl OperatorKit for Kit {
             let rem = state.p2.remain_ms(view.combat_ms) as f64 / 1000.0;
             out.push(HudBadgeSpec {
                 slot: view.my_slot,
-                operator_id: Self::OP.as_char_id().to_string(),
-                element: Elem::Natural,
                 badge_key: "arcane_ult_p2".to_string(),
-                icon_slot: "ultimate".to_string(),
                 stacks: Some(2),
                 max_stacks: Some(2),
                 secondary_stacks: None,
                 remain_sec: Some(rem),
-                total_sec: Some(15.0),
                 value: None,
             });
         } else if state.array.window.is_active(view.combat_ms) {
             let rem = state.array.window.remain_ms(view.combat_ms) as f64 / 1000.0;
             out.push(HudBadgeSpec {
                 slot: view.my_slot,
-                operator_id: Self::OP.as_char_id().to_string(),
-                element: Elem::Natural,
                 badge_key: "arcane_matrix".to_string(),
-                icon_slot: "ultimate".to_string(),
                 stacks: Some(state.array.current),
                 max_stacks: Some(2),
                 secondary_stacks: None,
                 remain_sec: Some(rem),
-                total_sec: Some(self.array_dur_ms as f64 / 1000.0),
                 value: None,
             });
         }

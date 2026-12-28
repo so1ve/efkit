@@ -15,7 +15,7 @@ import {
   buildCueDisplayRows,
 } from "../../../../routes/combat/track/track-rows";
 import { buildTheorycraftMarkdown } from "../../../../routes/combat/sheets/markdown-export";
-import { makeCueReport, makeHudKeyframe, makeSyntheticSolution, stateForPreset } from "./test-helpers";
+import { makeCueReport, makeSyntheticSolution, stateForPreset } from "./test-helpers";
 
 describe("deriveCombatPlaybook", () => {
   it("returns empty rules when all cues are blocked or empty", () => {
@@ -249,9 +249,17 @@ describe("deriveCombatPlaybook", () => {
     sol.cues = [makeCueReport({ programIndex: 0, slot: 1, operatorId: squad[1]!.operatorId, action: "battle" }), combo];
     const rule = () => deriveCombatPlaybook(sol, "sustained").find((r) => r.key === "combo")!.summary;
     expect(rule()).toBe("连携亮E即点");
-    sol.multiLane.hudKeyframes = [makeHudKeyframe(500, {
-      prompts: [{ slot: 0, operatorId, remainSec: 3, trigger: "target_armor_break" }],
-    })];
+    sol.multiLane.comboPromptSpans = [
+      {
+        slot: 0,
+        trigger: "target_armor_break",
+        controllerSlot: 0,
+        openedElapsedMs: 500,
+        openedCombatMs: 500,
+        readyCombatMs: 500,
+        expiresCombatMs: 3500,
+      },
+    ];
     expect(rule()).toBe("#2 按轴顺序接连携");
     sol.program[1] = { slot: 0, operatorId, action: "combo", cue: "after_final_strike", cueValue: 2, section: "charge_loop", loopRound: 1 };
     expect(rule()).toBe("#2 等2次重击后按");

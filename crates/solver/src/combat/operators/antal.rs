@@ -148,12 +148,8 @@ impl OperatorKit for Kit {
         form: FormId,
     ) -> MovePresentation {
         match form {
-            FormId::BATTLE => MovePresentation {
-                visual_tag: "vuln",
-                ..MovePresentation::battle("apply_pulse_fire_vuln")
-            },
+            FormId::BATTLE => MovePresentation::battle("apply_pulse_fire_vuln"),
             FormId::COMBO => MovePresentation {
-                visual_tag: "inflict",
                 elem_hint: if let Some(Echo::Arts(e)) = state.echo {
                     Some(e)
                 } else {
@@ -161,10 +157,7 @@ impl OperatorKit for Kit {
                 },
                 ..MovePresentation::combo("copy_inflict")
             },
-            FormId::ULTIMATE => MovePresentation {
-                visual_tag: "amp",
-                ..MovePresentation::ultimate("apply_pulse_fire_amp")
-            },
+            FormId::ULTIMATE => MovePresentation::ultimate("apply_pulse_fire_amp"),
             _ => unreachable!("unknown move form"),
         }
     }

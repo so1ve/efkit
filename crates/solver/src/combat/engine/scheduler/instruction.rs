@@ -1032,13 +1032,13 @@ impl<'a> SimStepper<'a> {
             }),
             blocked_reason: blocked.reason,
             covered_buffs: Vec::new(),
-            enemy_badges: if sink.wants_hud_snapshots() {
+            enemy_badges: if sink.wants_step_details() {
                 snapshot_enemy_badges(&self.world)
             } else {
                 Vec::new()
             },
         })));
-        self.world.emit_snapshot(squad, sink, Some(prog_idx));
+        self.world.emit_step_snapshot(squad, sink, prog_idx);
     }
 
     fn execute_resolved_move<S: SimSink>(
@@ -1240,7 +1240,16 @@ impl<'a> SimStepper<'a> {
         }
 
         self.ctx.check_tactical_items(&mut self.world);
-        self.world.apply_cinematic_stop(u32::from(mv.cinematic_ms));
+        if self
+            .world
+            .apply_cinematic_stop(u32::from(mv.cinematic_ms))
+            .is_some()
+            && S::ENABLED
+        {
+            for i in 0..squad.len() {
+                self.world.emit_combo_prompt_ready_update(squad, i, sink);
+            }
+        }
 
         if mv.tags.contains(StateTags::GUARDING) {
             sink.defense(
@@ -1367,7 +1376,7 @@ impl<'a> SimStepper<'a> {
                 let win_rem = display.window_remain_ms;
                 Some(CueLinkageKind::DerivedFollowUp {
                     parent_program_index: None,
-                    window_key: if sink.wants_hud_snapshots() {
+                    window_key: if sink.wants_step_details() {
                         display
                             .followup_window_key
                             .unwrap_or_else(|| move_key(&squad[slot_idx], &mv))
@@ -1395,7 +1404,7 @@ impl<'a> SimStepper<'a> {
                     kind,
                 });
             }
-            let details = sink.wants_hud_snapshots();
+            let details = sink.wants_step_details();
             sink.emit(SimEvent::StepFinished(Box::new(StepEnd {
                 program_index: prog_idx,
                 release: DualClock {
@@ -1423,7 +1432,7 @@ impl<'a> SimStepper<'a> {
                     Vec::new()
                 },
             })));
-            self.world.emit_snapshot(squad, sink, Some(prog_idx));
+            self.world.emit_step_snapshot(squad, sink, prog_idx);
         }
     }
 }

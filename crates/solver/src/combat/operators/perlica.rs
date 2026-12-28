@@ -121,12 +121,10 @@ impl OperatorKit for Kit {
     ) -> MovePresentation {
         match form {
             FormId::BATTLE => MovePresentation {
-                visual_tag: "inflict",
                 elem_hint: Some(Elem::Pulse),
                 ..MovePresentation::battle("inflict_pulse")
             },
             FormId::COMBO => MovePresentation {
-                visual_tag: "conduct",
                 elem_hint: Some(Elem::Pulse),
                 ..MovePresentation::combo("force_conduct")
             },

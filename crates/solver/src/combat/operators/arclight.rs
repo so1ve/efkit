@@ -150,7 +150,6 @@ impl OperatorKit for Kit {
             FormId::BATTLE => {
                 if view.target_conduct_level > 0 {
                     MovePresentation {
-                        visual_tag: "conduct",
                         elem_hint: Some(Elem::Pulse),
                         ..MovePresentation::battle("consume_conduct_sp")
                     }
@@ -160,7 +159,6 @@ impl OperatorKit for Kit {
             }
             FormId::COMBO => MovePresentation::combo("pulse_sp_gain"),
             FormId::ULTIMATE => MovePresentation {
-                visual_tag: "conduct",
                 elem_hint: Some(Elem::Pulse),
                 ..MovePresentation::ultimate("reapply_conduct")
             },

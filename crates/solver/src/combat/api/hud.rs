@@ -125,15 +125,12 @@ pub struct BuffCoverageSpan {
     pub end_combat_ms: u64,
 }
 
-#[derive(Clone, Debug, Serialize, Deserialize)]
+#[derive(Clone, Debug, Default, Serialize, Deserialize)]
 #[cfg_attr(feature = "ts-export", derive(ts_rs::TS))]
 #[serde(rename_all = "camelCase")]
 pub struct HudBadgeSpec {
     pub slot: u8,
-    pub operator_id: String,
-    pub element: Elem,
     pub badge_key: String,
-    pub icon_slot: String,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     #[cfg_attr(feature = "ts-export", ts(optional))]
     pub stacks: Option<u8>,
@@ -148,120 +145,24 @@ pub struct HudBadgeSpec {
     pub remain_sec: Option<f64>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     #[cfg_attr(feature = "ts-export", ts(optional))]
-    pub total_sec: Option<f64>,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    #[cfg_attr(feature = "ts-export", ts(optional))]
     pub value: Option<f64>,
 }
 
 #[derive(Clone, Debug, Serialize, Deserialize)]
 #[cfg_attr(feature = "ts-export", derive(ts_rs::TS))]
 #[serde(rename_all = "camelCase")]
-pub struct HudPromptSpec {
+pub struct ComboPromptSpan {
     pub slot: u8,
-    pub operator_id: String,
-    pub remain_sec: f64,
     pub trigger: ComboTriggerKind,
-}
-
-#[derive(Clone, Debug, Serialize, Deserialize)]
-#[cfg_attr(feature = "ts-export", derive(ts_rs::TS))]
-#[serde(rename_all = "camelCase")]
-pub struct HudUltWindowSpec {
-    pub slot: u8,
-    pub operator_id: String,
-    pub badge_key: String,
-    pub remain_sec: f64,
-    pub total_sec: f64,
-}
-
-#[derive(Clone, Debug, Serialize, Deserialize)]
-#[cfg_attr(feature = "ts-export", derive(ts_rs::TS))]
-#[serde(rename_all = "camelCase")]
-pub struct HudSkillReadySpec {
-    pub slot: u8,
-    pub battle_form_id: String,
-    pub battle_action_key: String,
-    pub battle_sp_cost: f64,
-    pub battle_ready: bool,
-    pub p2_active: bool,
-    pub p2_ready: bool,
-    pub p2_progress_hits: u8,
-    pub p2_remain_sec: f64,
-    pub p2_total_sec: f64,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    #[cfg_attr(feature = "ts-export", ts(optional))]
-    pub ult_p2_key: Option<String>,
-}
-
-#[derive(Clone, Debug, Serialize, Deserialize)]
-#[cfg_attr(feature = "ts-export", derive(ts_rs::TS))]
-#[serde(rename_all = "camelCase")]
-pub struct HudEnemyMarker {
-    pub key: String,
-    pub visual_tag: String,
-    pub owner_slot: u8,
-}
-
-#[derive(Clone, Debug, Serialize, Deserialize)]
-#[cfg_attr(feature = "ts-export", derive(ts_rs::TS))]
-#[serde(rename_all = "camelCase")]
-pub struct HudFieldOverlay {
-    pub key: String,
-    pub visual_tag: String,
-    pub owner_slot: u8,
-    pub remain_sec: f64,
-}
-
-#[derive(Clone, Debug, Serialize, Deserialize)]
-#[cfg_attr(feature = "ts-export", derive(ts_rs::TS))]
-#[serde(rename_all = "camelCase")]
-pub struct HudEnemySnap {
-    pub inflict_elem: Option<Elem>,
-    pub inflict_stacks: u8,
-    pub armor_break_stacks: u8,
-    pub poise_ratio: f64,
-    pub stagger_remain_sec: f64,
-    pub burning_remain_sec: f64,
-    pub conduct_remain_sec: f64,
-    pub conduct_level: u8,
-    #[serde(default)]
-    pub conduct_is_omni: bool,
-    pub frozen_remain_sec: f64,
-    pub corrupt_remain_sec: f64,
-    #[serde(default)]
-    pub corrupt_shred: f64,
-    pub fracture_remain_sec: f64,
-    #[serde(default)]
-    pub fracture_vuln: f64,
-    pub damage_pool_amount: f64,
-    pub damage_pool_remain_sec: f64,
-    #[serde(default)]
-    pub attachments: Vec<HudEnemyMarker>,
-    #[serde(default)]
-    pub fields: Vec<HudFieldOverlay>,
-}
-
-#[derive(Clone, Debug, Serialize, Deserialize)]
-#[cfg_attr(feature = "ts-export", derive(ts_rs::TS))]
-#[serde(rename_all = "camelCase")]
-pub struct HudKeyframe {
-    #[cfg_attr(feature = "ts-export", ts(type = "number"))]
-    pub elapsed_ms: u64,
-    #[cfg_attr(feature = "ts-export", ts(type = "number"))]
-    pub combat_ms: u64,
     pub controller_slot: u8,
-    pub sp: f64,
-    pub ult_energy: [f64; 4],
-    pub ult_max: [f64; 4],
-    pub combo_cd_remain_sec: [f64; 4],
-    pub prompts: Vec<HudPromptSpec>,
-    pub medallions: Vec<HudBadgeSpec>,
-    #[serde(default)]
-    pub ult_windows: Vec<HudUltWindowSpec>,
-    #[serde(default)]
-    pub skill_states: Vec<HudSkillReadySpec>,
-    pub enemy: HudEnemySnap,
+    #[cfg_attr(feature = "ts-export", ts(type = "number"))]
+    pub opened_elapsed_ms: u64,
+    #[cfg_attr(feature = "ts-export", ts(type = "number"))]
+    pub opened_combat_ms: u64,
+    #[cfg_attr(feature = "ts-export", ts(type = "number"))]
+    pub ready_combat_ms: u64,
+    #[cfg_attr(feature = "ts-export", ts(type = "number"))]
+    pub expires_combat_ms: u64,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, Serialize, Deserialize)]
@@ -337,7 +238,8 @@ pub struct MultiLaneReport {
     pub cinematic_spans: Vec<CinematicSpan>,
     pub hits: Vec<HitTickReport>,
     pub buff_spans: Vec<BuffCoverageSpan>,
-    pub hud_keyframes: Vec<HudKeyframe>,
+    #[serde(default)]
+    pub combo_prompt_spans: Vec<ComboPromptSpan>,
     #[serde(default)]
     pub controller_spans: Vec<ControllerSpanReport>,
     #[serde(default)]

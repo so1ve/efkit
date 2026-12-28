@@ -232,7 +232,6 @@ impl OperatorKit for Kit {
     ) -> MovePresentation {
         match form {
             FormId::BATTLE => MovePresentation {
-                visual_tag: "break",
                 elem_hint: Some(Elem::Physical),
                 ..MovePresentation::battle(if view.target_break_stacks > 0 {
                     "break_apply_scar"
@@ -244,7 +243,6 @@ impl OperatorKit for Kit {
             FORM_COMBO_P2 => MovePresentation {
                 variant_key: Some("rossi_combo_p2"),
                 followup_parent_action: Some(InstructionActionKind::Combo),
-                visual_tag: "break",
                 elem_hint: Some(Elem::Physical),
                 window_remain_ms: Some((state.combo2.window.remain_ms(view.combat_ms)).min(u64::from(u32::MAX)) as u32),
                 followup_window_key: Some("rossi_combo_p2"),
@@ -484,15 +482,11 @@ impl OperatorKit for Kit {
             let rem = state.combo2.window.remain_ms(view.combat_ms) as f64 / 1000.0;
             out.push(HudBadgeSpec {
                 slot: view.my_slot,
-                operator_id: Self::OP.as_char_id().to_string(),
-                element: Elem::Fire,
                 badge_key: "rossi_combo_p2".to_string(),
-                icon_slot: "combo".to_string(),
                 stacks: Some(1),
                 max_stacks: Some(1),
                 secondary_stacks: None,
                 remain_sec: Some(rem),
-                total_sec: Some(4.5),
                 value: None,
             });
         }

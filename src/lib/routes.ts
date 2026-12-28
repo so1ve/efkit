@@ -34,7 +34,7 @@ export const ROUTES: readonly RouteMeta[] = [
     shortLabel: "排轴",
     group: "tools",
     title: "连携排轴与伤害计算 | efkit",
-    description: "三档自动排轴、装备与充能优化、多轨时间轴与实机播放",
+    description: "三档自动排轴、装备与充能优化、充能拉表与多轨时间轴",
     hasTour: true,
   },
   {

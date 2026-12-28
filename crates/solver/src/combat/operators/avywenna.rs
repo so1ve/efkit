@@ -146,7 +146,6 @@ impl OperatorKit for Kit {
             }
             FormId::COMBO => MovePresentation::combo("deploy_spears"),
             FormId::ULTIMATE => MovePresentation {
-                visual_tag: "shred",
                 elem_hint: Some(Elem::Pulse),
                 ..MovePresentation::ultimate("drop_spear_shred")
             },
@@ -286,15 +285,11 @@ impl OperatorKit for Kit {
         if total > 0 {
             out.push(HudBadgeSpec {
                 slot: view.my_slot,
-                operator_id: Self::OP.as_char_id().to_string(),
-                element: Elem::Pulse,
                 badge_key: "avywenna_spears".to_string(),
-                icon_slot: "combo".to_string(),
                 stacks: Some(total),
                 max_stacks: Some(7),
                 secondary_stacks: None,
                 remain_sec: None,
-                total_sec: None,
                 value: None,
             });
         }

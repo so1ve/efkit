@@ -158,7 +158,6 @@ impl OperatorKit for Kit {
             FormId::BATTLE => {
                 if has_cryst {
                     MovePresentation {
-                        visual_tag: "frozen",
                         elem_hint: Some(Elem::Cryst),
                         ..MovePresentation::battle("consume_cryst_freeze_sp")
                     }
@@ -168,7 +167,6 @@ impl OperatorKit for Kit {
             }
             FormId::COMBO => MovePresentation::combo("followup_sp_gain"),
             FormId::ULTIMATE => MovePresentation {
-                visual_tag: "inflict",
                 elem_hint: Some(Elem::Cryst),
                 ..MovePresentation::ultimate("inflict_cryst_sp")
             },

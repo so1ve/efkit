@@ -261,7 +261,6 @@ impl OperatorKit for Kit {
             FormId::BATTLE => {
                 if can_freeze {
                     MovePresentation {
-                        visual_tag: "frozen",
                         elem_hint: Some(Elem::Cryst),
                         ..MovePresentation::battle("consume_cryst_freeze_energy")
                     }
@@ -270,7 +269,6 @@ impl OperatorKit for Kit {
                 }
             }
             FormId::COMBO => MovePresentation {
-                visual_tag: "frozen",
                 elem_hint: Some(Elem::Cryst),
                 ..MovePresentation::combo("gather_freeze_energy")
             },
@@ -520,29 +518,21 @@ impl OperatorKit for Kit {
             let rem = (state.shooter_expires_ms - view.combat_ms) as f64 / 1000.0;
             out.push(HudBadgeSpec {
                 slot: view.my_slot,
-                operator_id: Self::OP.as_char_id().to_string(),
-                element: Elem::Cryst,
                 badge_key: "yvonne_rapid".to_string(),
-                icon_slot: "ultimate".to_string(),
                 stacks: Some(state.shooter_stacks),
                 max_stacks: Some(10),
                 secondary_stacks: None,
                 remain_sec: Some(rem),
-                total_sec: Some(self.ult_dur_ms as f64 / 1000.0),
                 value: None,
             });
         } else if state.instant_heavy_armed {
             out.push(HudBadgeSpec {
                 slot: view.my_slot,
-                operator_id: Self::OP.as_char_id().to_string(),
-                element: Elem::Cryst,
                 badge_key: "yvonne_instant_heavy".to_string(),
-                icon_slot: "attack".to_string(),
                 stacks: Some(1),
                 max_stacks: Some(1),
                 secondary_stacks: None,
                 remain_sec: None,
-                total_sec: None,
                 value: None,
             });
         }

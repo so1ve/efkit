@@ -79,7 +79,6 @@
         cue.action,
         formId,
         cue.iconKind,
-        cue.visualTag,
       ),
     ),
   );
@@ -196,7 +195,6 @@
 {/snippet}
 
 <div
-  data-playback-orb={cue.programIndex}
   class={[
     "coi-cell",
     stanceWing && "coi-cell--stance",

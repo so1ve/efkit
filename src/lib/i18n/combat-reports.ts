@@ -330,11 +330,6 @@ export function formatCycleBadge(
   }
 }
 
-export function formatTimingNote(elapsedMs: number, combatMs: number): string {
-  const cinSec = Math.max(0, elapsedMs - combatMs) / 1000;
-  return `实机总长 ${(elapsedMs / 1000).toFixed(1)}s (停表计时 ${(combatMs / 1000).toFixed(1)}s + 大招动画 ${cinSec.toFixed(1)}s)`;
-}
-
 export function isIsomorphicChargeLoop(section: CueSectionReport): boolean {
   return section.kind === "charge_loop" && section.repeatCount > 1 && !section.hasTailVariation &&
     section.rounds.length === section.repeatCount && section.templateProgramIndices.length > 0;

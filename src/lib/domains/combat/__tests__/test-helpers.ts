@@ -1,8 +1,6 @@
 import { expect } from "vitest";
 import type {
   CueInstructionReport,
-  HudEnemySnap,
-  HudKeyframe,
   TierSolutionReport,
 } from "#lib/domains/combat/api.gen";
 import { getCombatPresetById } from "#lib/domains/combat/presets";
@@ -22,30 +20,6 @@ export function stateForPreset(presetId: string): CombatPlannerState {
   };
 }
 
-export function makeEmptyEnemySnap(overrides: Partial<HudEnemySnap> = {}): HudEnemySnap {
-  return {
-    inflictElem: null,
-    inflictStacks: 0,
-    armorBreakStacks: 0,
-    poiseRatio: 0,
-    staggerRemainSec: 0,
-    burningRemainSec: 0,
-    conductRemainSec: 0,
-    conductLevel: 0,
-    conductIsOmni: false,
-    frozenRemainSec: 0,
-    corruptRemainSec: 0,
-    corruptShred: 0,
-    fractureRemainSec: 0,
-    fractureVuln: 0,
-    damagePoolAmount: 0,
-    damagePoolRemainSec: 0,
-    attachments: [],
-    fields: [],
-    ...overrides,
-  };
-}
-
 export function makeCueReport(
   overrides: Partial<CueInstructionReport> &
     Pick<CueInstructionReport, "programIndex" | "slot" | "operatorId" | "action">,
@@ -56,7 +30,6 @@ export function makeCueReport(
     actionKey: overrides.action,
     iconKind: overrides.action,
     cueHintKey: overrides.action === "combo" ? "on_prompt" : overrides.action === "ultimate" ? "burst_window" : "spend_1_sp",
-    visualTag: overrides.action,
     section: "charge_loop",
     loopRound: 0,
     isOffField: overrides.slot !== 0,
@@ -86,27 +59,6 @@ export function makeCueReport(
     consumedLinkStacks: 0,
     controllerSlotAtPress: 0,
     controllerSlotAfter: 0,
-    ...overrides,
-  };
-}
-
-export function makeHudKeyframe(
-  elapsedMs: number,
-  overrides: Partial<HudKeyframe> = {},
-): HudKeyframe {
-  return {
-    elapsedMs,
-    combatMs: elapsedMs,
-    controllerSlot: 0,
-    sp: 200,
-    ultEnergy: [40, 40, 40, 40],
-    ultMax: [80, 80, 80, 80],
-    comboCdRemainSec: [0, 0, 0, 0],
-    prompts: [],
-    medallions: [],
-    ultWindows: [],
-    skillStates: [],
-    enemy: makeEmptyEnemySnap(),
     ...overrides,
   };
 }
@@ -211,7 +163,7 @@ export function makeSyntheticSolution(
       cinematicSpans: [],
       hits: [],
       buffSpans: [],
-      hudKeyframes: [],
+      comboPromptSpans: [],
       controllerSpans: [],
       stanceSpans: [],
     },

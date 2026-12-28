@@ -201,7 +201,6 @@ impl OperatorKit for Kit {
                 ..MovePresentation::new("purrchena_headbutt", "battle_sub1", "free_followup")
             },
             FormId::COMBO => MovePresentation {
-                visual_tag: "break",
                 elem_hint: Some(Elem::Physical),
                 ..MovePresentation::combo("counter_stack_break")
             },

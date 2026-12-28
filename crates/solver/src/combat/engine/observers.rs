@@ -15,7 +15,7 @@ pub trait SimSink {
     const SENSITIVITY: bool = false;
     fn on_cast(&mut self, _tags_at_press: StateTags, _combo_source: Option<usize>) {}
     fn emit(&mut self, _event: SimEvent) {}
-    fn wants_hud_snapshots(&self) -> bool {
+    fn wants_step_details(&self) -> bool {
         false
     }
     fn sensitivity_mut(&mut self) -> Option<&mut [SlotDamageSensitivity; 4]> {
@@ -76,15 +76,15 @@ impl SimSink for SensitivitySink<'_> {
 pub struct EventLogSink {
     pub events: Vec<SimEvent>,
     pub breakdowns: Vec<DamageBreakdownReport>,
-    pub include_hud_snapshots: bool,
+    pub include_step_details: bool,
     source: Source,
     burning_program_index: Option<usize>,
 }
 
 impl EventLogSink {
-    pub fn new(include_hud_snapshots: bool) -> Self {
+    pub fn new(include_step_details: bool) -> Self {
         Self {
-            include_hud_snapshots,
+            include_step_details,
             ..Self::default()
         }
     }
@@ -95,8 +95,8 @@ impl SimSink for EventLogSink {
     fn emit(&mut self, event: SimEvent) {
         self.events.push(event);
     }
-    fn wants_hud_snapshots(&self) -> bool {
-        self.include_hud_snapshots
+    fn wants_step_details(&self) -> bool {
+        self.include_step_details
     }
     fn source(&self) -> Source {
         self.source
@@ -268,22 +268,27 @@ pub enum SimEvent {
         clock: DualClock,
         forced_until_ms: Option<u64>,
     },
-    StepStateSnapshot(Box<StateSnapshot>),
+    ComboPromptOpened {
+        slot: u8,
+        trigger: ComboTriggerKind,
+        controller_slot: u8,
+        clock: DualClock,
+        ready_combat_ms: u64,
+        expires_combat_ms: u64,
+    },
+    ComboPromptReadyUpdated {
+        slot: u8,
+        ready_combat_ms: u64,
+    },
+    ComboPromptClosed {
+        slot: u8,
+    },
+    StepStateSnapshot(Box<StepSnapshot>),
 }
 
-pub struct StateSnapshot {
-    pub program_index: Option<usize>,
-    pub clock: DualClock,
-    pub controller_slot: u8,
-    pub sp: f64,
-    pub ult_energy: [f64; 4],
-    pub ult_max: [f64; 4],
-    pub combo_cd_remain_sec: [f64; 4],
-    pub prompts: Vec<HudPromptSpec>,
+pub struct StepSnapshot {
+    pub program_index: usize,
     pub badges: Vec<HudBadgeSpec>,
-    pub ult_windows: Vec<HudUltWindowSpec>,
-    pub skill_states: Vec<HudSkillReadySpec>,
-    pub enemy_primary: HudEnemySnap,
     pub secondary_summary: Option<SecondaryTargetSummary>,
     pub squad_health_shields: Option<[SlotHealthShieldSnap; 4]>,
 }

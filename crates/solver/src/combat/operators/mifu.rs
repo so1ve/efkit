@@ -278,7 +278,6 @@ impl OperatorKit for Kit {
             FORM_S2 => MovePresentation {
                 variant_key: Some("mifu_s2"),
                 followup_parent_action: Some(InstructionActionKind::Battle),
-                visual_tag: "crush",
                 elem_hint: Some(Elem::Physical),
                 window_remain_ms: Some((state.stage_expires_ms.saturating_sub(view.combat_ms)).min(u64::from(u32::MAX)) as u32),
                 followup_window_key: Some("mifu_s2"),
@@ -301,12 +300,10 @@ impl OperatorKit for Kit {
                 ..MovePresentation::new("mifu_s3", "battle_sub2", "half_sp_s3_slash")
             },
             FormId::COMBO => MovePresentation {
-                visual_tag: "vuln",
                 elem_hint: Some(Elem::Physical),
                 ..MovePresentation::combo("apply_phys_vuln_window")
             },
             FormId::ULTIMATE => MovePresentation {
-                visual_tag: "break",
                 elem_hint: Some(Elem::Physical),
                 ..MovePresentation::ultimate("break_open_s2")
             },
@@ -470,20 +467,16 @@ impl OperatorKit for Kit {
             let rem = (state.stage_expires_ms - view.combat_ms) as f64 / 1000.0;
             out.push(HudBadgeSpec {
                 slot: view.my_slot,
-                operator_id: Self::OP.as_char_id().to_string(),
-                element: Elem::Physical,
                 badge_key: if state.stage == 3 {
                     "mifu_s3"
                 } else {
                     "mifu_s2"
                 }
                 .to_string(),
-                icon_slot: "battle".to_string(),
                 stacks: Some(state.stage),
                 max_stacks: Some(3),
                 secondary_stacks: None,
                 remain_sec: Some(rem),
-                total_sec: Some(12.0),
                 value: None,
             });
         }

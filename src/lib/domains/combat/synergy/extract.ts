@@ -17,7 +17,7 @@ import {
 import { formatBuffCoverageValue } from "#lib/i18n/combat-reports";
 import type {
   BuffCoverageSpan,
-  ComboTriggerKind,
+  ComboPromptSpan,
   CueInstructionReport,
   OperatorPanelReport,
   SlotRoleReport,
@@ -37,13 +37,6 @@ import type {
   SynergyTriggerEdge,
   SynergyUnmetTrigger,
 } from "./types";
-
-interface PromptOpening {
-  slot: number;
-  trigger: ComboTriggerKind;
-  openedElapsedMs: number;
-  controllerSlot: number;
-}
 
 function resolveSlotOperatorId(
   squad: readonly OperatorCombatLoadout[],
@@ -111,45 +104,9 @@ function isTeamSynergyBuffSpan(
   return sp.scope === "team" || sp.scope === "enemy";
 }
 
-function extractPromptOpenings(solution: TierSolutionReport): PromptOpening[] {
-  const openings: PromptOpening[] = [];
-  const prevBySlot = new Map<
-    number,
-    { remainSec: number; trigger: ComboTriggerKind }
-  >();
-
-  for (const kf of solution.multiLane.hudKeyframes) {
-    const curSlots = new Set<number>();
-    for (const p of kf.prompts) {
-      curSlots.add(p.slot);
-      const prev = prevBySlot.get(p.slot);
-      const isFresh =
-        !prev ||
-        prev.trigger !== p.trigger ||
-        p.remainSec > prev.remainSec + 0.18;
-      if (isFresh) {
-        openings.push({
-          slot: p.slot,
-          trigger: p.trigger,
-          openedElapsedMs: kf.elapsedMs,
-          controllerSlot: kf.controllerSlot,
-        });
-      }
-      prevBySlot.set(p.slot, { remainSec: p.remainSec, trigger: p.trigger });
-    }
-    for (const slot of [...prevBySlot.keys()]) {
-      if (!curSlots.has(slot)) {
-        prevBySlot.delete(slot);
-      }
-    }
-  }
-
-  return openings;
-}
-
 function resolveTriggerSource(
   comboCue: CueInstructionReport,
-  opening: PromptOpening | undefined,
+  opening: ComboPromptSpan | undefined,
   squad: readonly OperatorCombatLoadout[],
   solution: TierSolutionReport,
   roleBySlot: ReadonlyMap<number, SlotRoleReport>,
@@ -296,7 +253,7 @@ function resolveTriggerSource(
 function buildTriggerEdges(
   squad: readonly OperatorCombatLoadout[],
   solution: TierSolutionReport,
-  openings: readonly PromptOpening[],
+  openings: readonly ComboPromptSpan[],
   roleBySlot: ReadonlyMap<number, SlotRoleReport>,
   panelBySlot: ReadonlyMap<number, OperatorPanelReport>,
 ): SynergyTriggerEdge[] {
@@ -307,7 +264,7 @@ function buildTriggerEdges(
 
   for (const cue of solution.cues) {
     if (cue.action !== "combo" || cue.blockedReason) continue;
-    let matchedOpening: PromptOpening | undefined;
+    let matchedOpening: ComboPromptSpan | undefined;
     for (let i = openings.length - 1; i >= 0; i -= 1) {
       const cand = openings[i];
       if (
@@ -432,7 +389,7 @@ export function extractSquadSynergyFacts(
   squad: readonly OperatorCombatLoadout[],
   solution: TierSolutionReport,
 ): SquadSynergyFacts {
-  const openings = extractPromptOpenings(solution);
+  const openings = solution.multiLane.comboPromptSpans;
   const openingCountBySlot = new Map<number, number>();
   for (const op of openings) {
     openingCountBySlot.set(op.slot, (openingCountBySlot.get(op.slot) ?? 0) + 1);

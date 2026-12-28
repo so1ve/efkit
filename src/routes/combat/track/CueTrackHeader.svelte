@@ -4,7 +4,6 @@
     ClipboardPaste,
     GanttChartSquare,
     Lock,
-    Play,
     Plus,
     Sliders,
     Sparkles,
@@ -143,14 +142,6 @@
         ariaLabel="排轴难度档位"
         onchange={handleSelectTier}
       />
-      <button
-        type="button"
-        disabled={!solution}
-        class={["cth-play-btn", ui.showStageModal && "is-open"]}
-        onclick={() => (ui.showStageModal = true)}
-      >
-        <Play size={14} /><span>实机播放</span>
-      </button>
     </div>
   </div>
 {/if}
@@ -277,12 +268,6 @@
     .cth-hero-r :global(.cth-tier-tabs .ef-tabs-trigger) { flex-direction: column; justify-content: center; height: auto; padding: 0.3rem 0.25rem; gap: 1px; line-height: 1.15; }
     .cth-hero-r :global(.cth-tier-tabs .ef-tabs-badge) { font-size: 0.625rem; }
   }
-  .cth-play-btn {
-    display: inline-flex; height: 2.125rem; flex-shrink: 0; align-items: center; justify-content: center; gap: 0.375rem;
-    border: 0; border-radius: 6px; background: var(--accent-bright); color: var(--accent-ink); padding: 0 0.875rem; font-size: 0.75rem; font-weight: 800; white-space: nowrap;
-  }
-  .cth-play-btn:disabled { opacity: 0.45; cursor: not-allowed; }
-  .cth-play-btn.is-open { background: var(--ink); color: var(--surface); }
   .cth-util { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 0.5rem; border-bottom: 1px solid var(--border-subtle); padding: 0.5rem 1rem; font-size: 0.75rem; }
   .cth-util-l, .cth-util-r { display: flex; flex-wrap: wrap; align-items: center; gap: 0.35rem; }
   .cth-meta-txt { font-size: 0.72rem; color: var(--ink-secondary); }

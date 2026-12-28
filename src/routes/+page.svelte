@@ -63,7 +63,7 @@
       id: "combat",
       href: "/combat",
       label: "连携排轴与伤害计算",
-      description: "三档自动排轴、武器与装备寻优、充能阈值拉表、多轨时间轴与实机播放。",
+      description: "三档自动排轴、武器与装备寻优、充能阈值拉表与多轨时间轴。",
       summary:
         currentSquadNames.length === 4
           ? `当前编队：${currentSquadNames.join(" / ")}`

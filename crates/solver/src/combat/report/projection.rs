@@ -65,6 +65,7 @@ pub struct StepDamageBucket {
 pub struct ProjectedTrace {
     last_ult_program_index_by_slot: [Option<usize>; 4],
     last_field_program_index: Vec<(&'static str, usize)>,
+    active_prompt_span: [Option<usize>; 4],
     pub cue_records: Vec<ExecutedCueRecord>,
     pub step_buckets: Vec<StepDamageBucket>,
     pub controller_chains: Vec<ChainStageSpan>,
@@ -73,7 +74,7 @@ pub struct ProjectedTrace {
     pub cinematic_spans: Vec<CinematicSpan>,
     pub hits: Vec<HitTickReport>,
     pub buff_spans: Vec<BuffCoverageSpan>,
-    pub hud_keyframes: Vec<HudKeyframe>,
+    pub combo_prompt_spans: Vec<ComboPromptSpan>,
     pub tactical_item_events: Vec<TacticalItemTriggerReport>,
     pub controller_spans: Vec<ControllerSpanReport>,
     pub stance_spans: Vec<StanceWindowSpan>,
@@ -583,6 +584,9 @@ impl ProjectedTrace {
                 );
             }
         }
+        if start.action == InstructionActionKind::Combo && end.blocked_reason.is_none() {
+            self.combo_prompt_closed(slot);
+        }
         let combo_source_slot = match &linkage {
             Some(CueLinkageKind::ComboFromTrigger { source_slot, .. }) => *source_slot,
             _ => None,
@@ -627,10 +631,9 @@ impl ProjectedTrace {
         });
     }
 
-    fn snapshot(&mut self, s: &StateSnapshot, current: Option<usize>) {
-        if let Some(i) = s.program_index.or(current)
-            && let Some(rec) = self.cue_records.get(i)
-        {
+    fn snapshot(&mut self, s: &StepSnapshot) {
+        let i = s.program_index;
+        if let Some(rec) = self.cue_records.get(i) {
             let b = &mut self.step_buckets[i];
             b.hud_badges = s
                 .badges
@@ -641,27 +644,59 @@ impl ProjectedTrace {
             b.secondary_summary = s.secondary_summary.clone();
             b.squad_health_shields = s.squad_health_shields;
         }
-        if self
-            .hud_keyframes
-            .last()
-            .is_some_and(|h| h.combat_ms == s.clock.combat_ms && h.elapsed_ms == s.clock.elapsed_ms)
+    }
+
+    fn combo_prompt_opened(
+        &mut self,
+        slot: u8,
+        trigger: ComboTriggerKind,
+        controller_slot: u8,
+        clock: DualClock,
+        ready_combat_ms: u64,
+        expires_combat_ms: u64,
+    ) {
+        let idx = usize::from(slot);
+        if let Some(active_idx) = self.active_prompt_span.get(idx).copied().flatten()
+            && let Some(last) = self.combo_prompt_spans.get_mut(active_idx)
+            && last.expires_combat_ms > clock.combat_ms
+            && last.trigger == trigger
+            && expires_combat_ms <= last.expires_combat_ms.saturating_add(180)
         {
-            self.hud_keyframes.pop();
+            last.expires_combat_ms = last.expires_combat_ms.max(expires_combat_ms);
+            last.ready_combat_ms = last.ready_combat_ms.min(ready_combat_ms);
+            return;
         }
-        self.hud_keyframes.push(HudKeyframe {
-            elapsed_ms: s.clock.elapsed_ms,
-            combat_ms: s.clock.combat_ms,
-            controller_slot: s.controller_slot,
-            sp: s.sp,
-            ult_energy: s.ult_energy,
-            ult_max: s.ult_max,
-            combo_cd_remain_sec: s.combo_cd_remain_sec,
-            prompts: s.prompts.clone(),
-            medallions: s.badges.clone(),
-            ult_windows: s.ult_windows.clone(),
-            skill_states: s.skill_states.clone(),
-            enemy: s.enemy_primary.clone(),
+        let next_idx = self.combo_prompt_spans.len();
+        self.combo_prompt_spans.push(ComboPromptSpan {
+            slot,
+            trigger,
+            controller_slot,
+            opened_elapsed_ms: clock.elapsed_ms,
+            opened_combat_ms: clock.combat_ms,
+            ready_combat_ms,
+            expires_combat_ms,
         });
+        if let Some(slot_ref) = self.active_prompt_span.get_mut(idx) {
+            *slot_ref = Some(next_idx);
+        }
+    }
+
+    fn combo_prompt_ready_updated(&mut self, slot: u8, ready_combat_ms: u64) {
+        if let Some(active_idx) = self
+            .active_prompt_span
+            .get(usize::from(slot))
+            .copied()
+            .flatten()
+            && let Some(last) = self.combo_prompt_spans.get_mut(active_idx)
+        {
+            last.ready_combat_ms = last.ready_combat_ms.min(ready_combat_ms);
+        }
+    }
+
+    fn combo_prompt_closed(&mut self, slot: u8) {
+        if let Some(slot_ref) = self.active_prompt_span.get_mut(usize::from(slot)) {
+            *slot_ref = None;
+        }
     }
 }
 
@@ -696,7 +731,7 @@ pub fn project_events(
                     finish,
                     squad,
                     linkage.take(),
-                    log.include_hud_snapshots,
+                    log.include_step_details,
                 );
             }
             SimEvent::CausalLinkRecorded {
@@ -707,14 +742,34 @@ pub fn project_events(
                 debug_assert_eq!(start.program_index, consumer_program_index);
                 linkage = Some(trace.resolve_link(start, kind.clone()));
             }
-            SimEvent::StepStateSnapshot(ref snapshot) => trace.snapshot(snapshot, current),
+            SimEvent::ComboPromptOpened {
+                slot,
+                trigger,
+                controller_slot,
+                clock,
+                ready_combat_ms,
+                expires_combat_ms,
+            } => trace.combo_prompt_opened(
+                slot,
+                trigger,
+                controller_slot,
+                clock,
+                ready_combat_ms,
+                expires_combat_ms,
+            ),
+            SimEvent::ComboPromptReadyUpdated {
+                slot,
+                ready_combat_ms,
+            } => trace.combo_prompt_ready_updated(slot, ready_combat_ms),
+            SimEvent::ComboPromptClosed { slot } => trace.combo_prompt_closed(slot),
+            SimEvent::StepStateSnapshot(ref snapshot) => trace.snapshot(snapshot),
             SimEvent::DefenseAndSupport {
                 program_index,
                 slot,
                 clock,
                 kind,
             } => {
-                if (log.include_hud_snapshots
+                if (log.include_step_details
                     || matches!(kind, DefenseSupportKind::CounterTriggered))
                     && let Some(i) = program_index.or(current)
                 {
@@ -886,6 +941,9 @@ pub fn project_events(
         }
     }
     trace.finalize_controller_spans(end);
+    trace
+        .combo_prompt_spans
+        .retain(|s| s.ready_combat_ms < s.expires_combat_ms);
     for sp in &mut trace.stance_spans {
         if sp.end_combat_ms > end.combat_ms {
             sp.end_combat_ms = end.combat_ms;

@@ -116,7 +116,6 @@ impl OperatorKit for Kit {
         let has_crystal = view.has_target_attachment("originium_crystal");
         match form {
             FormId::BATTLE => MovePresentation {
-                visual_tag: "crush",
                 elem_hint: Some(Elem::Physical),
                 ..MovePresentation::battle(if has_crystal {
                     "shatter_crystal_crush"
@@ -169,7 +168,6 @@ impl OperatorKit for Kit {
             Cue::ComboCrystal => {
                 fx.emit(WorldEffect::AttachToTarget {
                     key: "originium_crystal",
-                    visual_tag: "originium_crystal",
                     consume_on: AttachmentConsumeOn::PhysAnomaly,
                     dur_combat_ms: self.crystal_duration_ms,
                     status_taken: Some((
@@ -265,15 +263,11 @@ impl OperatorKit for Kit {
         if view.has_target_attachment("originium_crystal") {
             out.push(HudBadgeSpec {
                 slot: view.my_slot,
-                operator_id: Self::OP.as_char_id().to_string(),
-                element: Elem::Physical,
                 badge_key: "originium_crystal".to_string(),
-                icon_slot: "combo".to_string(),
                 stacks: Some(1),
                 max_stacks: Some(1),
                 secondary_stacks: None,
                 remain_sec: None,
-                total_sec: None,
                 value: Some(self.crystal_taken),
             });
         }

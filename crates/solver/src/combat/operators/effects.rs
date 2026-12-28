@@ -364,7 +364,6 @@ pub enum WorldEffect {
     },
     OpenField {
         key: &'static str,
-        visual_tag: &'static str,
         dur_combat_ms: u64,
         consume_on_plunge: bool,
         plunge_policy_key: Option<&'static str>,
@@ -374,7 +373,6 @@ pub enum WorldEffect {
     },
     AttachToTarget {
         key: &'static str,
-        visual_tag: &'static str,
         consume_on: AttachmentConsumeOn,
         dur_combat_ms: u64,
         status_taken: Option<(ElemFilter, f64)>,

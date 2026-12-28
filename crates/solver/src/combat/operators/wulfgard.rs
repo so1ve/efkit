@@ -139,17 +139,14 @@ impl OperatorKit for Kit {
         match form {
             FORM_CONSUME => MovePresentation::battle("consume_anomaly_burst"),
             FormId::BATTLE => MovePresentation {
-                visual_tag: "inflict",
                 elem_hint: Some(Elem::Fire),
                 ..MovePresentation::battle("inflict_fire")
             },
             FormId::COMBO => MovePresentation {
-                visual_tag: "inflict",
                 elem_hint: Some(Elem::Fire),
                 ..MovePresentation::combo("followup_inflict_fire")
             },
             FormId::ULTIMATE => MovePresentation {
-                visual_tag: "burning",
                 elem_hint: Some(Elem::Fire),
                 ..MovePresentation::ultimate("force_burning")
             },

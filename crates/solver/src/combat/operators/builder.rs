@@ -172,7 +172,6 @@ pub struct MovePresentation {
     pub variant_key: Option<&'static str>,
     pub icon_kind: &'static str,
     pub cue_hint_key: &'static str,
-    pub visual_tag: &'static str,
     pub elem_hint: Option<Elem>,
     pub followup_parent_action: Option<InstructionActionKind>,
     pub followup_parent_form: Option<&'static str>,

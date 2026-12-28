@@ -642,6 +642,7 @@ impl<'a> SchedulerCtx<'a> {
                     let sw = &mut world.active_slots_mut()[slot_idx];
                     sw.combo_cd_work_remain_x100 =
                         sw.combo_cd_work_remain_x100.saturating_sub(amount_ms * 100);
+                    world.emit_combo_prompt_ready_update(self.squad, slot_idx, sink);
                 }
                 WorldEffect::Weaken { rate, duration_ms } => {
                     world.target.weaken_rate = rate;
@@ -869,7 +870,6 @@ impl<'a> SchedulerCtx<'a> {
                 }
                 WorldEffect::OpenField {
                     key,
-                    visual_tag,
                     dur_combat_ms,
                     consume_on_plunge,
                     plunge_policy_key,
@@ -879,7 +879,6 @@ impl<'a> SchedulerCtx<'a> {
                     world.active_fields.push(ActiveFieldInstance {
                         owner_slot: slot_idx as u8,
                         key,
-                        visual_tag,
                         consume_on_plunge,
                         plunge_policy_key,
                         cast_kind: origin.cast.kind,
@@ -921,7 +920,6 @@ impl<'a> SchedulerCtx<'a> {
                 }
                 WorldEffect::AttachToTarget {
                     key,
-                    visual_tag,
                     consume_on,
                     dur_combat_ms,
                     status_taken,
@@ -938,7 +936,6 @@ impl<'a> SchedulerCtx<'a> {
                     world.target.attachments.retain(|a| a.key != key);
                     world.target.attachments.push(TargetAttachment {
                         key,
-                        visual_tag,
                         owner_slot: slot_idx as u8,
                         consume_on,
                         expires_combat_ms: now + dur_combat_ms,
@@ -966,7 +963,14 @@ impl<'a> SchedulerCtx<'a> {
                         stacks: world.link_stacks,
                     });
                 }
-                WorldEffect::CloseComboOpportunity => world.combo_prompts[slot_idx] = None,
+                WorldEffect::CloseComboOpportunity => {
+                    world.combo_prompts[slot_idx] = None;
+                    if S::ENABLED {
+                        sink.emit(SimEvent::ComboPromptClosed {
+                            slot: self.squad[slot_idx].slot,
+                        });
+                    }
+                }
                 WorldEffect::OpenComboOpportunity {
                     trigger,
                     dur_combat_ms,
@@ -982,6 +986,7 @@ impl<'a> SchedulerCtx<'a> {
                         consumed_stacks,
                         elem,
                     );
+                    world.emit_combo_prompt_opened(self.squad, slot_idx, sink);
                 }
                 WorldEffect::ReduceSlotComboCd {
                     target_slot,
@@ -995,12 +1000,13 @@ impl<'a> SchedulerCtx<'a> {
                             ultimate: saw_ult_hit,
                         },
                     );
-                    if let Some(d_idx) = self.squad.iter().position(|s| s.slot == target_slot)
-                        && let Some(sw) = world.slot_mut(d_idx)
-                    {
-                        sw.combo_cd_work_remain_x100 = sw
-                            .combo_cd_work_remain_x100
-                            .saturating_sub(amount_ms.saturating_mul(100));
+                    if let Some(d_idx) = self.squad.iter().position(|s| s.slot == target_slot) {
+                        if let Some(sw) = world.slot_mut(d_idx) {
+                            sw.combo_cd_work_remain_x100 = sw
+                                .combo_cd_work_remain_x100
+                                .saturating_sub(amount_ms.saturating_mul(100));
+                        }
+                        world.emit_combo_prompt_ready_update(self.squad, d_idx, sink);
                     }
                 }
                 WorldEffect::ScaleSelfComboCdRemaining { keep_ratio } => {
@@ -1008,6 +1014,7 @@ impl<'a> SchedulerCtx<'a> {
                     sw.combo_cd_work_remain_x100 = ((sw.combo_cd_work_remain_x100 as f64)
                         * keep_ratio.clamp(0.0, 1.0))
                     .round() as u64;
+                    world.emit_combo_prompt_ready_update(self.squad, slot_idx, sink);
                 }
                 WorldEffect::SetSelfComboCdRate {
                     rate_x100,
@@ -1016,6 +1023,7 @@ impl<'a> SchedulerCtx<'a> {
                     let sw = &mut world.active_slots_mut()[slot_idx];
                     sw.combo_cd_rate_x100 = rate_x100.max(50);
                     sw.combo_cd_rate_until_ms = until_combat_ms;
+                    world.emit_combo_prompt_ready_update(self.squad, slot_idx, sink);
                 }
                 WorldEffect::SetForcedController { until_combat_ms } => {
                     let prev_ctrl = world.current_controller_slot();

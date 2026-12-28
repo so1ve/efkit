@@ -273,7 +273,6 @@ impl OperatorKit for Kit {
                 let in_ult = state.ult_expires_ms > view.combat_ms;
                 let conduct = view.target_conduct_level > 0;
                 MovePresentation {
-                    visual_tag: if conduct { "conduct" } else { "" },
                     elem_hint: conduct.then_some(Elem::Pulse),
                     ..MovePresentation::new(
                         if in_ult {
@@ -536,15 +535,11 @@ impl OperatorKit for Kit {
         if swords > 0 {
             out.push(HudBadgeSpec {
                 slot: view.my_slot,
-                operator_id: Self::OP.as_char_id().to_string(),
-                element: Elem::Pulse,
                 badge_key: "zhuang_fangyi_swords".to_string(),
-                icon_slot: "battle".to_string(),
                 stacks: Some(swords),
                 max_stacks: Some(9),
                 secondary_stacks: None,
                 remain_sec: None,
-                total_sec: None,
                 value: None,
             });
         }
@@ -552,15 +547,11 @@ impl OperatorKit for Kit {
             let rem = (state.ult_expires_ms - view.combat_ms) as f64 / 1000.0;
             out.push(HudBadgeSpec {
                 slot: view.my_slot,
-                operator_id: Self::OP.as_char_id().to_string(),
-                element: Elem::Pulse,
                 badge_key: "zhuang_fangyi_ult".to_string(),
-                icon_slot: "ultimate".to_string(),
                 stacks: None,
                 max_stacks: None,
                 secondary_stacks: None,
                 remain_sec: Some(rem),
-                total_sec: Some(self.ult_dur_ms as f64 / 1000.0),
                 value: None,
             });
         }

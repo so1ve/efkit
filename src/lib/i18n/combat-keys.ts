@@ -388,10 +388,6 @@ export const DAMAGE_POOL_KEY_LABELS: Record<string, string> = {
   status_fracture: "碎甲",
 };
 
-export const ULT_P2_KEY_LABELS: Record<string, string> = {
-  arcane_ult_p2: "破晦诀明",
-};
-
 export function formatFieldKey(key: string): string {
   return FIELD_KEY_LABELS[key] ?? formatUnknownKeyFallback(key);
 }
@@ -402,11 +398,6 @@ export function formatAttachmentKey(key: string): string {
 
 export function formatDamagePoolKey(key: string): string {
   return DAMAGE_POOL_KEY_LABELS[key] ?? formatUnknownKeyFallback(key);
-}
-
-export function formatUltP2Label(ultP2Key?: string): string {
-  if (!ultP2Key) return "二段终结技";
-  return ULT_P2_KEY_LABELS[ultP2Key] ?? ACTION_KEY_LABELS[ultP2Key] ?? formatUnknownKeyFallback(ultP2Key);
 }
 
 export const BUFF_KEY_LABELS: Record<string, string> = {

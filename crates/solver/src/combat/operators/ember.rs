@@ -150,12 +150,10 @@ impl OperatorKit for Kit {
     ) -> MovePresentation {
         match form {
             FormId::BATTLE => MovePresentation {
-                visual_tag: "break",
                 elem_hint: Some(Elem::Physical),
                 ..MovePresentation::battle("break_shelter")
             },
             FormId::COMBO => MovePresentation {
-                visual_tag: "knockdown",
                 elem_hint: Some(Elem::Physical),
                 ..MovePresentation::combo("knockdown_heal")
             },

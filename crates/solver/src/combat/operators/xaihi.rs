@@ -149,14 +149,10 @@ impl OperatorKit for Kit {
                 ..MovePresentation::battle("summon_crystal")
             },
             FormId::COMBO => MovePresentation {
-                visual_tag: "inflict",
                 elem_hint: Some(Elem::Cryst),
                 ..MovePresentation::combo("followup_inflict_cryst")
             },
-            FormId::ULTIMATE => MovePresentation {
-                visual_tag: "amp",
-                ..MovePresentation::ultimate("cryst_natural_amp")
-            },
+            FormId::ULTIMATE => MovePresentation::ultimate("cryst_natural_amp"),
             _ => unreachable!("unknown move form"),
         }
     }
@@ -266,15 +262,11 @@ impl OperatorKit for Kit {
         if state.crystal_charges > 0 {
             out.push(HudBadgeSpec {
                 slot: view.my_slot,
-                operator_id: Self::OP.as_char_id().to_string(),
-                element: Elem::Cryst,
                 badge_key: "xaihi_crystal".to_string(),
-                icon_slot: "battle".to_string(),
                 stacks: Some(state.crystal_charges),
                 max_stacks: Some(2),
                 secondary_stacks: None,
                 remain_sec: None,
-                total_sec: None,
                 value: None,
             });
         }

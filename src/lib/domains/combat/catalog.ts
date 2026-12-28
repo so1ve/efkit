@@ -507,7 +507,6 @@ export function resolveCueSkillIcon(
   action: InstructionActionKind,
   formId?: string,
   iconKind?: string,
-  _visualTag?: string,
 ): string {
   const op = getCombatOperator(operatorIdOrName);
   if (!op) {

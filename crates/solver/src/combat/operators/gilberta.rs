@@ -180,19 +180,14 @@ impl OperatorKit for Kit {
     ) -> MovePresentation {
         match form {
             FormId::BATTLE => MovePresentation {
-                visual_tag: "inflict",
                 elem_hint: Some(Elem::Natural),
                 ..MovePresentation::battle("gather_inflict_natural")
             },
             FormId::COMBO => MovePresentation {
-                visual_tag: "airborne",
                 elem_hint: Some(Elem::Physical),
                 ..MovePresentation::combo("launch_stack_break")
             },
-            FormId::ULTIMATE => MovePresentation {
-                visual_tag: "vuln",
-                ..MovePresentation::ultimate("apply_high_spell_vuln")
-            },
+            FormId::ULTIMATE => MovePresentation::ultimate("apply_high_spell_vuln"),
             _ => unreachable!("unknown move form"),
         }
     }

@@ -145,7 +145,7 @@ pub fn deal_hit_damage<S: SimSink>(
         hit,
         is_reaction,
         S::ENABLED,
-        sink.wants_hud_snapshots(),
+        sink.wants_step_details(),
     );
 
     if zones.amp > 0.0

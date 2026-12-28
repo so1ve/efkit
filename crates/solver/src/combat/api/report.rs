@@ -562,8 +562,6 @@ pub struct CueInstructionReport {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     #[cfg_attr(feature = "ts-export", ts(optional))]
     pub cue_hint_sec: Option<f64>,
-    #[serde(default)]
-    pub visual_tag: String,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     #[cfg_attr(feature = "ts-export", ts(optional))]
     pub elem_hint: Option<Elem>,

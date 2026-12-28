@@ -25,7 +25,6 @@ import {
   resolveTargetForEnemy,
   sanitizeCombatState,
 } from "#lib/domains/combat/state";
-import { resolveCueStatusIcon } from "#lib/domains/combat/status-icons";
 import { ALL_OPERATOR_IDS, OPERATOR_ID } from "#lib/domains/operators/operators.gen";
 import { createDefaultProfileRoster } from "#lib/domains/roster/profile";
 import {
@@ -212,7 +211,7 @@ describe("combat catalog, presets, nullable override loadout, structured icons, 
     expect(weaponRanksForEssencePreset("none", 2)).toEqual([4, 4, 3]);
   });
 
-  it("resolves structured cue skill and status icons without Chinese heuristics", () => {
+  it("resolves structured cue skill icons without Chinese heuristics", () => {
     const plungeIcon = resolveCueSkillIcon(OPERATOR_ID.tangtang, "plunge");
     expect(plungeIcon).toContain("down");
     const camilleHunt = resolveCueSkillIcon(
@@ -222,9 +221,6 @@ describe("combat catalog, presets, nullable override loadout, structured icons, 
       "combo_icon",
     );
     expect(camilleHunt).toBe(getCombatCatalog().operators[OPERATOR_ID.camille].skills.combo.icon);
-    expect(resolveCueStatusIcon("Fire", "burn")).toBeTruthy();
-    expect(resolveCueStatusIcon("Cryst", "freeze")).toBeTruthy();
-    expect(resolveCueStatusIcon("Pulse", "")).toBeTruthy();
   });
 
   it("renders clean idiomatic Chinese labels across combat i18n dictionaries and formatters", () => {

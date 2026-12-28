@@ -211,13 +211,11 @@ impl OperatorKit for Kit {
             FormId::BATTLE => {
                 if recallable >= 3 {
                     MovePresentation {
-                        visual_tag: "burning",
                         elem_hint: Some(Elem::Fire),
                         ..MovePresentation::battle("recall_weapons_burning")
                     }
                 } else {
                     MovePresentation {
-                        visual_tag: "inflict",
                         elem_hint: Some(Elem::Natural),
                         ..MovePresentation::battle("recall_weapons_natural")
                     }
@@ -380,15 +378,11 @@ impl OperatorKit for Kit {
     fn hud_badges(&self, state: &Self::State, view: WorldView<'_>, out: &mut Vec<HudBadgeSpec>) {
         out.push(HudBadgeSpec {
             slot: view.my_slot,
-            operator_id: Self::OP.as_char_id().to_string(),
-            element: Elem::Natural,
             badge_key: "kay_weapons".to_string(),
-            icon_slot: "combo".to_string(),
             stacks: Some(state.weapons_held),
             max_stacks: Some(3),
             secondary_stacks: Some(state.hot_nature),
             remain_sec: None,
-            total_sec: None,
             value: None,
         });
     }

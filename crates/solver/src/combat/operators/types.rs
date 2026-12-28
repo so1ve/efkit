@@ -359,7 +359,6 @@ pub enum AttachmentConsumeOn {
 #[derive(Clone, Copy, Debug)]
 pub struct TargetAttachment {
     pub key: &'static str,
-    pub visual_tag: &'static str,
     pub owner_slot: u8,
     pub consume_on: AttachmentConsumeOn,
     pub expires_combat_ms: u64,
@@ -371,7 +370,6 @@ pub struct TargetAttachment {
 pub struct ActiveFieldInstance {
     pub owner_slot: u8,
     pub key: &'static str,
-    pub visual_tag: &'static str,
     pub consume_on_plunge: bool,
     pub plunge_policy_key: Option<&'static str>,
     pub cast_kind: HitSkillKind,

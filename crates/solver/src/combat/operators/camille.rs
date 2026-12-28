@@ -205,7 +205,6 @@ impl OperatorKit for Kit {
     ) -> MovePresentation {
         match form {
             FormId::BATTLE => MovePresentation {
-                visual_tag: "inflict",
                 elem_hint: Some(Elem::Fire),
                 ..MovePresentation::battle("inflict_fire_vuln")
             },
@@ -218,7 +217,6 @@ impl OperatorKit for Kit {
             },
             FormId::COMBO => MovePresentation::combo("followup_sp_gain"),
             FormId::ULTIMATE => MovePresentation {
-                visual_tag: "inflict",
                 elem_hint: Some(Elem::Fire),
                 ..MovePresentation::ultimate("inflict_fire_open_hunt")
             },
@@ -393,15 +391,11 @@ impl OperatorKit for Kit {
             let rem = (state.hunt_expires_ms - view.combat_ms) as f64 / 1000.0;
             out.push(HudBadgeSpec {
                 slot: view.my_slot,
-                operator_id: Self::OP.as_char_id().to_string(),
-                element: Elem::Fire,
                 badge_key: "camille_hunt".to_string(),
-                icon_slot: "combo".to_string(),
                 stacks: Some(1),
                 max_stacks: Some(1),
                 secondary_stacks: None,
                 remain_sec: Some(rem),
-                total_sec: Some(self.hunt_dur_ms as f64 / 1000.0),
                 value: None,
             });
         }

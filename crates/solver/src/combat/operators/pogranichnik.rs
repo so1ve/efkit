@@ -167,7 +167,6 @@ impl OperatorKit for Kit {
     ) -> MovePresentation {
         match form {
             FormId::BATTLE => MovePresentation {
-                visual_tag: "fracture",
                 elem_hint: Some(Elem::Physical),
                 ..MovePresentation::battle(if view.target_break_stacks >= 3 {
                     "consume_break_fracture"
@@ -293,15 +292,11 @@ impl OperatorKit for Kit {
         if state.oath_charges > 0 && state.oath_end > view.combat_ms {
             out.push(HudBadgeSpec {
                 slot: view.my_slot,
-                operator_id: Self::OP.as_char_id().to_string(),
-                element: Elem::Physical,
                 badge_key: "pogranichnik_oath".to_string(),
-                icon_slot: "ultimate".to_string(),
                 stacks: Some(state.oath_charges),
                 max_stacks: Some(5),
                 secondary_stacks: None,
                 remain_sec: None,
-                total_sec: None,
                 value: None,
             });
         }

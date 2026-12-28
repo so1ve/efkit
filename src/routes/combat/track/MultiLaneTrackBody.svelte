@@ -214,7 +214,7 @@
             {const w = $derived(Math.max(0.8, pctOfMs(sp.endElapsedMs) - l))}
             {const isBar = $derived(sp.action === "ultimate" || (!sp.isOffField && sp.endCombatMs - sp.startCombatMs >= 1450))}
             {const spLabels = $derived(formatCueActionLabel(slot.operatorId, sp.action, sp.actionKey, cue?.variantKey))}
-            {const iconPic = $derived(getSkillPicture(resolveCueSkillIcon(slot.operatorId, sp.action, cue?.formId, cue?.iconKind, cue?.visualTag)))}
+            {const iconPic = $derived(getSkillPicture(resolveCueSkillIcon(slot.operatorId, sp.action, cue?.formId, cue?.iconKind)))}
             <button
               type="button"
               class={["mlt-act", actionColor(sp.action), isBar && "is-bar", sp.programIndex === selectedStepIndex && "is-sel"]}

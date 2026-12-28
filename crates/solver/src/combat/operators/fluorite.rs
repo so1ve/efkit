@@ -187,7 +187,6 @@ impl OperatorKit for Kit {
         match form {
             FormId::BATTLE => MovePresentation::battle("attach_slow_bomb"),
             FormId::COMBO => MovePresentation {
-                visual_tag: "inflict",
                 elem_hint: if matches!(view.target_inflict_elem, Some(Elem::Cryst | Elem::Natural))
                     && view.target_inflict_stacks >= 2
                 {
@@ -357,15 +356,11 @@ impl OperatorKit for Kit {
             let rem = (state.bomb_expires_ms - view.combat_ms) as f64 / 1000.0;
             out.push(HudBadgeSpec {
                 slot: view.my_slot,
-                operator_id: Self::OP.as_char_id().to_string(),
-                element: Elem::Natural,
                 badge_key: "fluorite_bomb".to_string(),
-                icon_slot: "battle".to_string(),
                 stacks: Some(1),
                 max_stacks: Some(1),
                 secondary_stacks: None,
                 remain_sec: Some(rem),
-                total_sec: Some(self.bomb_dur_ms as f64 / 1000.0),
                 value: None,
             });
         }

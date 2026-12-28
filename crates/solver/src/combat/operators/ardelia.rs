@@ -174,16 +174,12 @@ impl OperatorKit for Kit {
         match form {
             FormId::BATTLE => {
                 if view.target_corrupt {
-                    MovePresentation {
-                        visual_tag: "vuln",
-                        ..MovePresentation::battle("consume_corrupt_vuln")
-                    }
+                    MovePresentation::battle("consume_corrupt_vuln")
                 } else {
                     MovePresentation::battle("natural_strike")
                 }
             }
             FormId::COMBO => MovePresentation {
-                visual_tag: "corrupt",
                 elem_hint: Some(Elem::Natural),
                 ..MovePresentation::combo("apply_corrupt_shred")
             },

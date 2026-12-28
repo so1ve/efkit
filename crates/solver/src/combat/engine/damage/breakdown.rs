@@ -36,7 +36,7 @@ pub(super) fn record_hit(
 ) {
     let r = &ctx.slot_static.panel.report;
     let program_index = sink.source().program_index;
-    let breakdown_idx = if sink.wants_hud_snapshots()
+    let breakdown_idx = if sink.wants_step_details()
         && program_index.is_some()
         && (ctx.is_reaction || press_slot == Some(ctx.slot_static.slot))
     {

@@ -2,7 +2,7 @@
   import { clampInt } from "#lib/utils/math";
   import {
     AlertCircle, AlertTriangle, ArrowLeft, ArrowLeftRight, ArrowRight, ChevronLeft,
-    ChevronRight, CopyPlus, Package, Play, Trash2, X,
+    ChevronRight, CopyPlus, Package, Trash2, X,
   } from "@lucide/svelte";
   import OperatorAvatar from "#lib/components/game/OperatorAvatar.svelte";
   import EnhancedImg from "#lib/components/ui/EnhancedImg.svelte";
@@ -136,7 +136,6 @@
             cue.action,
             cue.formId || undefined,
             cue.iconKind,
-            cue.visualTag,
           ),
         )
       : undefined,
@@ -251,7 +250,7 @@
 </script>
 
 {#if cue && solution}
-  <section aria-label="操作步骤详情" class={["csi-root", !ui.showStageModal && "is-docked-mob"]}>
+  <section aria-label="操作步骤详情" class="csi-root">
     <div class="csi-head">
       <div class="csi-head-l">
         <div class="csi-nav-pair">
@@ -289,9 +288,6 @@
       </div>
 
       <div class="csi-head-r">
-        <button type="button" class="ef-btn ef-btn--sm" onclick={() => { ui.selectedStepIndex = cue.programIndex; ui.showStageModal = true; }}>
-          <Play size={12} /><span>从此处播放</span>
-        </button>
         <button type="button" class="ef-btn ef-btn--sm ef-btn--icon" disabled={isEditLocked || cue.programIndex <= 0} aria-label="前移一位" title="前移一位" onclick={() => { const n = store.moveInstruction(cue.programIndex, -1); if (n != null) ui.selectedStepIndex = n; }}><ArrowLeft size={13} /></button>
         <button type="button" class="ef-btn ef-btn--sm ef-btn--icon" disabled={isEditLocked || cue.programIndex >= totalCues - 1} aria-label="后移一位" title="后移一位" onclick={() => { const n = store.moveInstruction(cue.programIndex, 1); if (n != null) ui.selectedStepIndex = n; }}><ArrowRight size={13} /></button>
         <button type="button" class="ef-btn ef-btn--sm ef-btn--icon" disabled={isEditLocked} aria-label="复制此步" title="复制此步" onclick={() => { const n = store.duplicateInstruction(cue.programIndex); if (n != null) ui.selectedStepIndex = n; }}><CopyPlus size={13} /></button>
@@ -538,7 +534,7 @@
 <style>
   .csi-root { display: flex; flex-direction: column; gap: 0.5rem; border-radius: 6px; border: 1px solid color-mix(in srgb, var(--accent) 65%, transparent); background: var(--surface); padding: 0.625rem 0.75rem; }
   @media (max-width: 767px) {
-    .csi-root.is-docked-mob {
+    .csi-root {
       position: fixed; inset-inline: 0.5rem; bottom: calc(3.6rem + env(safe-area-inset-bottom) + 0.35rem);
       z-index: calc(var(--z-header) - 2); max-height: 46dvh; overflow-y: auto; border-radius: 10px; border-color: var(--accent); box-shadow: var(--shadow-popover);
     }

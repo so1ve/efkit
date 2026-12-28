@@ -495,30 +495,22 @@ impl OperatorKit for Kit {
             let rem = (state.singing_expires_ms - view.combat_ms) as f64 / 1000.0;
             out.push(HudBadgeSpec {
                 slot: view.my_slot,
-                operator_id: Self::OP.as_char_id().to_string(),
-                element: Elem::Pulse,
                 badge_key: "liino_high_song".to_string(),
-                icon_slot: "ultimate".to_string(),
                 stacks: None,
                 max_stacks: None,
                 secondary_stacks: None,
                 remain_sec: Some(rem),
-                total_sec: Some(self.ult_dur_ms as f64 / 1000.0),
                 value: None,
             });
         } else if state.singing_expires_ms > view.combat_ms {
             let rem = (state.singing_expires_ms - view.combat_ms) as f64 / 1000.0;
             out.push(HudBadgeSpec {
                 slot: view.my_slot,
-                operator_id: Self::OP.as_char_id().to_string(),
-                element: Elem::Pulse,
                 badge_key: "liino_sing".to_string(),
-                icon_slot: "battle".to_string(),
                 stacks: Some(1),
                 max_stacks: Some(1),
                 secondary_stacks: None,
                 remain_sec: Some(rem),
-                total_sec: Some(60.0),
                 value: None,
             });
         }

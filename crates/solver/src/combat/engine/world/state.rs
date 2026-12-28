@@ -1020,9 +1020,9 @@ impl WorldState {
         Some(span)
     }
 
-    pub fn advance_combat_time(&mut self, delta_ms: u64) -> bool {
+    pub fn advance_combat_time(&mut self, delta_ms: u64) {
         if delta_ms == 0 {
-            return false;
+            return;
         }
         let prev_ms = self.clock.combat_ms;
         self.clock.advance_combat(delta_ms);
@@ -1059,13 +1059,11 @@ impl WorldState {
         }
 
         // Fields expire in the scheduler after their callbacks.
-        let mut any_prompt_expired = false;
         for prompt in &mut self.combo_prompts {
             if let Some(p) = prompt
                 && p.expires_ms() <= now_ms
             {
                 *prompt = None;
-                any_prompt_expired = true;
             }
         }
         while self.link_stacks > 0 && self.link_expiries[self.link_stacks as usize - 1] <= now_ms {
@@ -1093,7 +1091,6 @@ impl WorldState {
             self.target.stagger_until_ms = 0;
             self.target.poise_current = 0.0;
         }
-        any_prompt_expired
     }
 
     pub fn combo_cd_remain_ms(&self, slot_idx: usize) -> u64 {

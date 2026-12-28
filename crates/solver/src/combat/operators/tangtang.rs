@@ -160,7 +160,6 @@ impl OperatorKit for Kit {
         let live_vortex = state.count(view.combat_ms);
         match form {
             FormId::BATTLE => MovePresentation {
-                visual_tag: "inflict",
                 elem_hint: Some(Elem::Cryst),
                 ..MovePresentation::battle(if live_vortex >= 2 {
                     "two_vortex_sp"
@@ -258,7 +257,6 @@ impl OperatorKit for Kit {
 
                 fx.emit(WorldEffect::OpenField {
                     key: "water_field",
-                    visual_tag: "water_field",
                     dur_combat_ms: self.graphic_dur_ms,
                     consume_on_plunge: true,
                     plunge_policy_key: Some("tangtang_plunge"),
@@ -348,15 +346,11 @@ impl OperatorKit for Kit {
             let rem = (state.vortex_ends[2 - usize::from(count)] - view.combat_ms) as f64 / 1000.0;
             out.push(HudBadgeSpec {
                 slot: view.my_slot,
-                operator_id: Self::OP.as_char_id().to_string(),
-                element: Elem::Cryst,
                 badge_key: "tangtang_vortex".to_string(),
-                icon_slot: "combo".to_string(),
                 stacks: Some(count),
                 max_stacks: Some(2),
                 secondary_stacks: None,
                 remain_sec: Some(rem),
-                total_sec: Some(self.vortex_dur_ms as f64 / 1000.0),
                 value: None,
             });
         }
@@ -364,15 +358,11 @@ impl OperatorKit for Kit {
             let rem = (state.graphic_expires_ms - view.combat_ms) as f64 / 1000.0;
             out.push(HudBadgeSpec {
                 slot: view.my_slot,
-                operator_id: Self::OP.as_char_id().to_string(),
-                element: Elem::Cryst,
                 badge_key: "water_field".to_string(),
-                icon_slot: "ultimate".to_string(),
                 stacks: None,
                 max_stacks: None,
                 secondary_stacks: None,
                 remain_sec: Some(rem),
-                total_sec: Some(self.graphic_dur_ms as f64 / 1000.0),
                 value: None,
             });
         }

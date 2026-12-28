@@ -17,7 +17,6 @@
   } from "./modals/CombatStatsInspectorModal.svelte";
   import SquadDesktopGrid from "./squad/SquadDesktopGrid.svelte";
   import SquadMobileStrip from "./squad/SquadMobileStrip.svelte";
-  import CombatStageModal from "./stage/CombatStageModal.svelte";
   import CombatPlannerToolbar from "./toolbar/CombatPlannerToolbar.svelte";
   import CombatCueTrack from "./track/CombatCueTrack.svelte";
   import CombatMultiLaneTimeline from "./track/CombatMultiLaneTimeline.svelte";
@@ -27,7 +26,6 @@
   let selectedStepIndex = $state<number | null>(null);
   let showMultiLane = $state(false);
   let showPalette = $state(false);
-  let showStageModal = $state(false);
   let referenceTab = $state<CombatReferenceTab>("theorycraft");
 
   let inspectorSlot = $state<number | null>(null);
@@ -71,12 +69,6 @@
     },
     set showPalette(value) {
       showPalette = value;
-    },
-    get showStageModal() {
-      return showStageModal;
-    },
-    set showStageModal(value) {
-      showStageModal = value;
     },
     get referenceTab() {
       return referenceTab;
@@ -189,10 +181,6 @@
       bind:open={showImportModal}
       onImported={() => (selectedStepIndex = null)}
     />
-
-    {#if showStageModal}
-      <CombatStageModal />
-    {/if}
   </div>
 {/if}
 

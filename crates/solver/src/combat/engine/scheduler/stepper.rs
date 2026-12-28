@@ -669,7 +669,6 @@ impl<'a> SchedulerCtx<'a> {
                                 charges_max: item.max_charges,
                             }),
                         );
-                        world.emit_snapshot(self.squad, sink, None);
                     }
                 }
                 EventPayload::TeamHeal { healer, amount } => {
@@ -760,7 +759,6 @@ impl<'a> SchedulerCtx<'a> {
                         }
                         facts.push(CombatFact::ControllerAttacked { blocked, damaged });
                         self.broadcast_facts(world, None, facts, sink);
-                        world.emit_snapshot(self.squad, sink, None);
                     }
                 }
                 EventPayload::AttackStageHit {
@@ -890,7 +888,6 @@ impl<'a> SchedulerCtx<'a> {
                     if !facts.is_empty() {
                         self.broadcast_facts(world, Some(slot), facts, sink);
                     }
-                    world.emit_snapshot(self.squad, sink, None);
                 }
                 EventPayload::AttackStageEnd { chain_gen } => {
                     if chain_gen != self.controller_chain_gen {
@@ -947,7 +944,9 @@ impl<'a> SchedulerCtx<'a> {
                         },
                         sink,
                     );
-                    world.emit_snapshot(self.squad, sink, program_index);
+                    if let Some(prog_idx) = program_index {
+                        world.emit_step_snapshot(self.squad, sink, prog_idx);
+                    }
                     self.ensure_controller_attacking(world);
                 }
                 EventPayload::PlungeHit {
@@ -992,7 +991,9 @@ impl<'a> SchedulerCtx<'a> {
                     }
 
                     self.set_source(sink, prev);
-                    world.emit_snapshot(self.squad, sink, program_index);
+                    if let Some(prog_idx) = program_index {
+                        world.emit_step_snapshot(self.squad, sink, prog_idx);
+                    }
                     self.ensure_controller_attacking(world);
                 }
                 EventPayload::FieldExpiry {
@@ -1026,7 +1027,6 @@ impl<'a> SchedulerCtx<'a> {
                                 && f.key == key
                                 && f.opened_combat_ms == opened_combat_ms)
                         });
-                        world.emit_snapshot(self.squad, sink, program_index);
                         self.ensure_controller_attacking(world);
                     }
                 }
@@ -1065,7 +1065,6 @@ impl<'a> SchedulerCtx<'a> {
                             self.broadcast_facts(world, Some(owner_slot), facts, sink);
                         }
                         self.set_source(sink, prev);
-                        world.emit_snapshot(self.squad, sink, program_index);
                     }
                 }
             }
@@ -1184,10 +1183,7 @@ impl<'a> SchedulerCtx<'a> {
             self.fire_due_events_at_now(world, sink);
             return true;
         }
-        let any_prompt_expired = world.advance_combat_time(target_ms - now);
-        if any_prompt_expired {
-            world.emit_snapshot(self.squad, sink, None);
-        }
+        world.advance_combat_time(target_ms - now);
         self.fire_due_events_at_now(world, sink);
         self.ensure_controller_attacking(world);
         true
@@ -1261,7 +1257,9 @@ impl<'a> SimStepper<'a> {
                 clock: world.clock,
                 forced_until_ms: None,
             });
-            world.emit_snapshot(squad, sink, None);
+            for i in 0..squad.len() {
+                world.emit_combo_prompt_opened(squad, i, sink);
+            }
         }
 
         let mut ctx = SchedulerCtx {
@@ -1585,8 +1583,6 @@ impl<'a> SimStepper<'a> {
                 self.ctx.cancel_controller_swing(false);
             }
         }
-
-        self.world.emit_snapshot(self.ctx.squad, sink, None);
     }
 }
 

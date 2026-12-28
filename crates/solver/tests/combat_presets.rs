@@ -1584,13 +1584,25 @@ fn replay_for_target(
 }
 
 fn max_medallion_stacks(rep: &TierSolutionReport, badge_key: &str) -> u8 {
-    rep.multi_lane
-        .hud_keyframes
+    rep.cues
         .iter()
-        .flat_map(|kf| kf.medallions.iter())
+        .flat_map(|c| c.hud_badges.iter())
         .filter(|m| m.badge_key == badge_key)
         .filter_map(|m| m.stacks)
         .max()
+        .unwrap_or(0)
+}
+
+fn armor_break_stacks_on_last_cue(rep: &TierSolutionReport) -> u8 {
+    rep.cues
+        .last()
+        .unwrap()
+        .enemy_badges
+        .iter()
+        .find_map(|b| match b {
+            EnemyBadgeEntry::ArmorBreak { stacks } => Some(*stacks),
+            _ => None,
+        })
         .unwrap_or(0)
 }
 
@@ -1693,18 +1705,32 @@ fn test_multi_target_mechanics_and_single_target_parity() {
     let mut dp_slot = mk_slot(OperatorId::DaPan, RoleIntent::SubCore, None);
     dp_slot.potential = 5;
     let dp_squad = vec![dp_slot];
-    let dp_battle_prog = vec![ProgramInstruction {
-        slot: 0,
-        operator_id: String::new(),
-        action: InstructionActionKind::Battle,
-        form_id: None,
-        cue: CueConditionKind::Immediate,
-        cue_value: 0,
-        hold_kind: None,
-        hold_ms: None,
-        section: SectionKind::ChargeLoop,
-        loop_round: 1,
-    }];
+    let dp_battle_prog = vec![
+        ProgramInstruction {
+            slot: 0,
+            operator_id: String::new(),
+            action: InstructionActionKind::Battle,
+            form_id: None,
+            cue: CueConditionKind::Immediate,
+            cue_value: 0,
+            hold_kind: None,
+            hold_ms: None,
+            section: SectionKind::ChargeLoop,
+            loop_round: 1,
+        },
+        ProgramInstruction {
+            slot: 0,
+            operator_id: String::new(),
+            action: InstructionActionKind::Hold,
+            form_id: None,
+            cue: CueConditionKind::Immediate,
+            cue_value: 0,
+            hold_kind: Some(HoldKind::CustomDuration),
+            hold_ms: Some(1_000),
+            section: SectionKind::ChargeLoop,
+            loop_round: 1,
+        },
+    ];
     let dp_b1 = replay_for_target(
         &dp_squad,
         OperatorId::DaPan,
@@ -1720,24 +1746,12 @@ fn test_multi_target_mechanics_and_single_target_parity() {
         &dp_battle_prog,
     );
     assert_eq!(
-        dp_b1
-            .multi_lane
-            .hud_keyframes
-            .last()
-            .unwrap()
-            .enemy
-            .armor_break_stacks,
+        armor_break_stacks_on_last_cue(&dp_b1),
         2,
         "P5 Da Pan Battle vs 1 target should apply 2 Break stacks"
     );
     assert_eq!(
-        dp_b2
-            .multi_lane
-            .hud_keyframes
-            .last()
-            .unwrap()
-            .enemy
-            .armor_break_stacks,
+        armor_break_stacks_on_last_cue(&dp_b2),
         1,
         "P5 Da Pan Battle vs 2 targets should apply only 1 Break stack"
     );

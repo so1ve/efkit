@@ -208,7 +208,6 @@ impl OperatorKit for Kit {
         match form {
             FORM_BENTING => MovePresentation {
                 variant_key: Some("argent_flow_benting"),
-                visual_tag: "conduct",
                 elem_hint: Some(Elem::Pulse),
                 followup_parent_action: Some(crate::combat::api::InstructionActionKind::Combo),
                 window_remain_ms: Some((state.enhanced_expires_ms.saturating_sub(view.combat_ms)).min(u64::from(u32::MAX)) as u32),
@@ -220,17 +219,14 @@ impl OperatorKit for Kit {
                 )
             },
             FormId::BATTLE => MovePresentation {
-                visual_tag: "airborne",
                 elem_hint: Some(Elem::Physical),
                 ..MovePresentation::battle("launch_break")
             },
             FormId::COMBO => MovePresentation {
-                visual_tag: "inflict",
                 elem_hint: Some(Elem::Pulse),
                 ..MovePresentation::combo("followup_pulse")
             },
             FormId::ULTIMATE => MovePresentation {
-                visual_tag: "crush",
                 elem_hint: Some(Elem::Physical),
                 ..MovePresentation::ultimate("inflict_pulse_crush")
             },
@@ -523,15 +519,11 @@ impl OperatorKit for Kit {
         if state.sunderization_stacks > 0 && state.sunderization_expires_ms > view.combat_ms {
             out.push(HudBadgeSpec {
                 slot: view.my_slot,
-                operator_id: Self::OP.as_char_id().to_string(),
-                element: Elem::Pulse,
                 badge_key: "argent_flow_yinlei".to_string(),
-                icon_slot: "battle".to_string(),
                 stacks: Some(state.sunderization_stacks),
                 max_stacks: Some(12),
                 secondary_stacks: None,
                 remain_sec: None,
-                total_sec: None,
                 value: None,
             });
         }

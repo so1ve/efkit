@@ -8,7 +8,6 @@ export interface CombatUiContext {
   selectedStepIndex: number | null;
   showMultiLane: boolean;
   showPalette: boolean;
-  showStageModal: boolean;
   referenceTab: CombatReferenceTab;
   openInspector: (slotIndex: number) => void;
   openFineTune: (slotIndex: number) => void;

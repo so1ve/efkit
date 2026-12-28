@@ -514,15 +514,11 @@ impl OperatorKit for Kit {
     fn hud_badges(&self, state: &Self::State, view: WorldView<'_>, out: &mut Vec<HudBadgeSpec>) {
         out.push(HudBadgeSpec {
             slot: view.my_slot,
-            operator_id: Self::OP.as_char_id().to_string(),
-            element: Elem::Natural,
             badge_key: "typhoeus_arrows".to_string(),
-            icon_slot: "battle".to_string(),
             stacks: Some(state.arrows),
             max_stacks: Some(4),
             secondary_stacks: Some(state.revelation),
             remain_sec: None,
-            total_sec: None,
             value: None,
         });
     }

@@ -155,13 +155,11 @@ impl OperatorKit for Kit {
     ) -> MovePresentation {
         match form {
             FormId::BATTLE => MovePresentation {
-                visual_tag: "inflict",
                 elem_hint: Some(Elem::Cryst),
                 ..MovePresentation::battle("inflict_cryst_shelter")
             },
             FormId::COMBO => MovePresentation::combo("emergency_heal"),
             FormId::ULTIMATE => MovePresentation {
-                visual_tag: "frozen",
                 elem_hint: Some(Elem::Cryst),
                 ..MovePresentation::ultimate("blizzard_freeze")
             },

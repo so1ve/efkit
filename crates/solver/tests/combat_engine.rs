@@ -225,13 +225,13 @@ fn test_ice_team_three_tiers_single_combo_and_multi_slash_coverage() {
         "Synthesized rotation must have 0 blocked cues"
     );
 
-    // Verify structured protocol fields: visual_tag, elem_hint, BuffScope, ult_p2_label
+    // Verify structured protocol fields: elem_hint and BuffScope
     assert!(
         std_tier
             .cues
             .iter()
-            .any(|c| c.visual_tag == "inflict" && c.elem_hint == Some(Elem::Cryst)),
-        "Ice team cues must emit structured visual_tag='inflict' with elem_hint=Cryst"
+            .any(|c| c.elem_hint == Some(Elem::Cryst)),
+        "Ice team cues must emit structured elem_hint=Cryst"
     );
     assert!(
         std_tier
@@ -245,19 +245,6 @@ fn test_ice_team_three_tiers_single_combo_and_multi_slash_coverage() {
                 .iter()
                 .any(|b| b.category == BuffCategory::Amp && b.scope == BuffScope::Team),
         "BuffCoverageSpan must accurately tag Enemy vuln and Team amp scopes"
-    );
-    assert!(
-        std_tier.multi_lane.hud_keyframes.iter().any(|kf| {
-            kf.skill_states
-                .iter()
-                .any(|s| s.slot == 3 && s.ult_p2_key.as_deref() == Some("arcane_ult_p2"))
-                && kf
-                    .skill_states
-                    .iter()
-                    .filter(|s| s.slot != 3)
-                    .all(|s| s.ult_p2_key.is_none())
-        }),
-        "HudSkillReadySpec must populate ult_p2_key generically for operators with a derived ultimate"
     );
 
     // Check all 3 distinct slashes of Last Rite Ult exist and have 0 missed coverages!

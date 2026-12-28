@@ -7,7 +7,6 @@ import { scoreSquadSynergy, SYNERGY_SCORE_MODEL } from "#lib/domains/combat/syne
 import type { SquadSynergyFacts } from "#lib/domains/combat/synergy/types";
 import {
   makeCueReport,
-  makeHudKeyframe,
   makeSyntheticSolution,
   stateForPreset,
 } from "./test-helpers";
@@ -336,17 +335,25 @@ describe("declarative squad synergy scoring model", () => {
             endCombatMs: 18_000,
           },
         ],
-        hudKeyframes: [
-          makeHudKeyframe(1900, {
-            prompts: [
-              { slot: 1, operatorId: op1.operatorId, remainSec: 4, trigger: "cryst_inflict_or_spell_burst" },
-            ],
-          }),
-          makeHudKeyframe(3400, {
-            prompts: [
-              { slot: 2, operatorId: op2.operatorId, remainSec: 4, trigger: "target_frozen" },
-            ],
-          }),
+        comboPromptSpans: [
+          {
+            slot: 1,
+            trigger: "cryst_inflict_or_spell_burst",
+            controllerSlot: 0,
+            openedElapsedMs: 1900,
+            openedCombatMs: 1900,
+            readyCombatMs: 1900,
+            expiresCombatMs: 5900,
+          },
+          {
+            slot: 2,
+            trigger: "target_frozen",
+            controllerSlot: 0,
+            openedElapsedMs: 3400,
+            openedCombatMs: 3400,
+            readyCombatMs: 3400,
+            expiresCombatMs: 7400,
+          },
         ],
         controllerSpans: [],
         stanceSpans: [],
@@ -400,12 +407,16 @@ describe("declarative squad synergy scoring model", () => {
     expect(facts.unmetTriggers.some((u) => u.slot === 2 && u.kind === "reactive_hit")).toBe(true);
 
     // When enemy attacks open actual combo windows for the reactive slot, report unused_prompt instead of zero-trigger copy
-    solution.multiLane.hudKeyframes = [
-      makeHudKeyframe(3000, {
-        prompts: [
-          { slot: 2, operatorId: squad[2].operatorId, remainSec: 4.0, trigger: "reactive_ally_hit" },
-        ],
-      }),
+    solution.multiLane.comboPromptSpans = [
+      {
+        slot: 2,
+        trigger: "reactive_ally_hit",
+        controllerSlot: 0,
+        openedElapsedMs: 3000,
+        openedCombatMs: 3000,
+        readyCombatMs: 3000,
+        expiresCombatMs: 7000,
+      },
     ];
     const withPrompts = extractSquadSynergyFacts(squad, solution);
     expect(withPrompts.eligibleComboSlots).toBe(4);

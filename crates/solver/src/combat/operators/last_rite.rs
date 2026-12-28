@@ -192,7 +192,6 @@ impl OperatorKit for Kit {
     ) -> MovePresentation {
         match form {
             FormId::BATTLE => MovePresentation {
-                visual_tag: "inflict",
                 elem_hint: Some(Elem::Cryst),
                 ..MovePresentation::battle("infused_inflict_cryst")
             },
@@ -385,15 +384,11 @@ impl OperatorKit for Kit {
             let rem = state.infusion.remain_ms(view.combat_ms) as f64 / 1000.0;
             out.push(HudBadgeSpec {
                 slot: view.my_slot,
-                operator_id: Self::OP.as_char_id().to_string(),
-                element: Elem::Cryst,
                 badge_key: "last_rite_infusion".to_string(),
-                icon_slot: "battle".to_string(),
                 stacks: Some(1),
                 max_stacks: Some(1),
                 secondary_stacks: None,
                 remain_sec: Some(rem),
-                total_sec: Some(self.infuse_dur_ms as f64 / 1000.0),
                 value: None,
             });
         }

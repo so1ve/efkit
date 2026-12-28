@@ -5,8 +5,6 @@ import {
   resolveSquadLoadout,
   toPlainSlotLoadoutInput,
 } from "#lib/domains/combat/loadout";
-import { interpolatePlaybackFrame } from "#lib/domains/combat/playback/interpolator";
-import { buildPlaybackWindow } from "#lib/domains/combat/playback/window";
 import {
   buildMisalignedSampleBlueprint,
   formatProgramBlueprint,
@@ -26,14 +24,10 @@ import type { CombatPlannerState } from "#lib/domains/combat/types";
 import { OPERATOR_ID } from "#lib/domains/operators/operators.gen";
 import { resolveOrbGhostColors } from "#lib/utils/dnd.svelte";
 import {
-  makeCueReport,
-  makeEmptyEnemySnap,
-  makeHudKeyframe,
-  makeSyntheticSolution,
   stateForPreset,
 } from "./test-helpers";
 
-describe("rotation-io, timeline-editor DnD, and playback interpolation (pure TS)", () => {
+describe("rotation-io and timeline-editor DnD (pure TS)", () => {
   it("filters palette moves by main-control gating and supports derived move round-trip", () => {
     const siPalette: OperatorPaletteReport = {
       slot: 0,
@@ -199,164 +193,5 @@ describe("rotation-io, timeline-editor DnD, and playback interpolation (pure TS)
     expect(plain.operatorId).toBe(resolved[0].operatorId);
     const _stateCheck: CombatPlannerState = ice;
     expect(_stateCheck.version).toBe(10);
-  });
-
-  it("builds playback windows and interpolates active steps, gap chains, SP, and enemy snapshots", () => {
-    const ice = stateForPreset("cryst_si_last_rite");
-    const resolved = resolveSquadLoadout(ice.squad, null);
-    const [op0, op1] = resolved;
-
-    const synthetic = makeSyntheticSolution(resolved, {
-      elapsedMs: 12_000,
-      combatMs: 10_000,
-      cues: [
-        makeCueReport({
-          programIndex: 0,
-          slot: 0,
-          operatorId: op0.operatorId,
-          action: "battle",
-          pressElapsedMs: 2500,
-          releaseElapsedMs: 3500,
-          pressCombatMs: 2500,
-          releaseCombatMs: 3500,
-          spBefore: 220,
-          spAfter: 120,
-          totalDamage: 45_000,
-          cumulativeDamage: 45_000,
-        }),
-        makeCueReport({
-          programIndex: 1,
-          slot: 1,
-          operatorId: op1.operatorId,
-          action: "ultimate",
-          section: "burst_payoff",
-          pressElapsedMs: 6500,
-          releaseElapsedMs: 8500,
-          pressCombatMs: 6500,
-          releaseCombatMs: 7000,
-          cinematicMs: 1500,
-          spBefore: 160,
-          spAfter: 160,
-          spCost: 0,
-          totalDamage: 120_000,
-          cumulativeDamage: 165_000,
-        }),
-      ],
-      multiLane: {
-        totalElapsedMs: 12_000,
-        totalCombatMs: 10_000,
-        controllerChains: [
-          {
-            slot: 0,
-            operatorId: op0.operatorId,
-            stageIndex: 1,
-            totalStages: 4,
-            isFinalStrike: false,
-            isEnhancedForm: false,
-            isFinisher: false,
-            isAerial: false,
-            startElapsedMs: 0,
-            endElapsedMs: 1200,
-            hitElapsedMs: 600,
-            hitCombatMs: 600,
-            damage: 8_000,
-          },
-          {
-            slot: 0,
-            operatorId: op0.operatorId,
-            stageIndex: 2,
-            totalStages: 4,
-            isFinalStrike: false,
-            isEnhancedForm: false,
-            isFinisher: false,
-            isAerial: false,
-            startElapsedMs: 4000,
-            endElapsedMs: 5200,
-            hitElapsedMs: 4600,
-            hitCombatMs: 4600,
-            damage: 10_000,
-          },
-        ],
-        actorSpans: [],
-        cinematicSpans: [],
-        hits: [
-          {
-            elapsedMs: 3100,
-            combatMs: 3100,
-            slot: 0,
-            operatorId: op0.operatorId,
-            programIndex: 0,
-            hitKey: "battle",
-            element: "Cryst",
-            damage: 45_000,
-            isAnchorHit: true,
-            isFinalStrike: false,
-            isReaction: false,
-            isFixedTrueDmg: false,
-            activeCoverages: ["last_rite_cryst_vuln"],
-            missedCoverages: [],
-          },
-        ],
-        buffSpans: [
-          {
-            key: "vuln",
-            buffKey: "last_rite_cryst_vuln",
-            elemFilter: { exact: "Cryst" },
-            target: "enemy",
-            damageWindowEnd: "expiry",
-            category: "vuln",
-            scope: "enemy",
-            stat: "vuln",
-            ownerSlot: 1,
-            element: "Cryst",
-            value: 0.2,
-            startElapsedMs: 2500,
-            endElapsedMs: 10_000,
-            startCombatMs: 2500,
-            endCombatMs: 9000,
-          },
-        ],
-        hudKeyframes: [
-          makeHudKeyframe(0, {
-            sp: 200,
-            ultEnergy: [20, 40, 30, 50],
-            enemy: makeEmptyEnemySnap({ inflictElem: "Cryst", inflictStacks: 1 }),
-          }),
-          makeHudKeyframe(3500, {
-            sp: 120,
-            ultEnergy: [40, 80, 60, 70],
-            enemy: makeEmptyEnemySnap({ inflictElem: "Cryst", inflictStacks: 3, frozenRemainSec: 4 }),
-          }),
-        ],
-        controllerSpans: [],
-        stanceSpans: [],
-      },
-    });
-
-    const win = buildPlaybackWindow(synthetic, resolved);
-    expect(win.endSec).toBe(12);
-    expect(win.steps).toHaveLength(2);
-    expect(win.rounds).toHaveLength(2);
-    expect(win.rounds[0].label).toBe("充能");
-
-    // During chain 1 (gap before step 0)
-    const earlyFrame = interpolatePlaybackFrame(synthetic, win, resolved, op0.operatorId, 0.5);
-    expect(earlyFrame.activeStep).toBeNull();
-    expect(earlyFrame.activeBeat?.segmentNumber).toBe(1);
-    expect(earlyFrame.recentKeys.some((k) => k.category === "attack" && k.actionTag === "A1")).toBe(true);
-
-    // During active step 0
-    const stepFrame = interpolatePlaybackFrame(synthetic, win, resolved, op0.operatorId, 3.0);
-    expect(stepFrame.activeStep?.programIndex).toBe(0);
-    expect(stepFrame.liveSp).toBeGreaterThanOrEqual(0);
-    expect(stepFrame.liveSp).toBeLessThanOrEqual(300);
-    expect(stepFrame.enemyVisual.vulnLabels).toEqual(["噬冬寒冷脆弱 +20%"]);
-
-    // During gap chain 2 (between step 0 and step 1)
-    const gapFrame = interpolatePlaybackFrame(synthetic, win, resolved, op0.operatorId, 4.6);
-    expect(gapFrame.activeStep).toBeNull();
-    expect(gapFrame.activeBeat?.segmentNumber).toBe(2);
-    expect(gapFrame.enemyVisual.isFrozen).toBe(true);
-    expect(gapFrame.enemyVisual.inflictStacks).toBe(3);
   });
 });

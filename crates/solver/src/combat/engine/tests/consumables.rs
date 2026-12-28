@@ -247,12 +247,6 @@ fn hot_start_item_triggers_on_spend_and_lands_after_the_cinematic() {
         event.land_elapsed_ms,
         3234 + u64::from(trace.cue_records[1].cinematic_ms)
     );
-    assert!(
-        trace
-            .hud_keyframes
-            .iter()
-            .any(|frame| frame.elapsed_ms == event.land_elapsed_ms)
-    );
 }
 
 #[test]
