@@ -2,8 +2,8 @@ use serde::{Deserialize, Serialize};
 
 use super::{
     CombatError, DerivedPolicyEntry, DerivedPolicyMeta, ElemResMap, GearScope, OperatorPanelReport,
-    ProgramComparisonReport, ResolvedRole, RoleIntent, ScenarioMode, SlotRoleReport,
-    TacticalItemTriggerReport, TierKey, TierSolutionReport,
+    ProgramComparisonReport, ResolvedRole, RoleIntent, ScenarioMode, SlotRoleReport, TierKey,
+    TierSolutionReport,
 };
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
@@ -414,8 +414,6 @@ pub struct CombatReplayResponse {
     #[serde(skip_serializing_if = "Option::is_none")]
     #[cfg_attr(feature = "ts-export", ts(optional))]
     pub comparison: Option<ProgramComparisonReport>,
-    #[serde(default)]
-    pub tactical_item_events: Vec<TacticalItemTriggerReport>,
 }
 
 impl CombatReplayResponse {
@@ -425,7 +423,6 @@ impl CombatReplayResponse {
             error: Some(error),
             report: None,
             comparison: None,
-            tactical_item_events: Vec::new(),
         }
     }
 }

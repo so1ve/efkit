@@ -1,19 +1,21 @@
-use crate::combat::api::{ComboTriggerKind, Elem, HudBadgeSpec, TargetStateReq};
+use crate::combat::api::{
+    BuffTarget, ComboTriggerKind, Elem, ElemFilter, HudBadgeSpec, ResolvedRole, TargetStateReq,
+};
 use crate::combat::catalog::{SkillSlotKey, bb_val};
 use crate::combat::operators::{
-    ArtsAnomalyKind, AttackChainSpec, AttackStageSpec, BuffRequest, BuffStat, BuffTarget,
-    CombatFact, CompileView, DefaultRoleClass, ElemFilter, EnergySourceTag, FinalStrikeCapability,
-    FormId, HitOrder, HitSkillKind, LocalMoveBuilder, MoveBlock, MoveEntry, MovePresentation, OperatorId, OperatorKit, ScenarioRequirements, ScopedEffectEmitter,
-    StanceMetadata, StartView, StateTags, TargetScope, TeamStaticView, WorldEffect, WorldView,
-    hash_remain_bucket,
+    ArtsAnomalyKind, AttackChainSpec, AttackStageSpec, BuffRequest, BuffStat, CombatFact,
+    CompileView, EnergySourceTag, FinalStrikeCapability, FormId, HitOrder, HitSkillKind,
+    KitBuildProfile, LocalMoveBuilder, MoveBlock, MoveEntry, MovePresentation, OperatorId,
+    OperatorKit, ScenarioRequirements, ScopedEffectEmitter, StanceMetadata, StartView, StateTags,
+    TargetScope, TeamStaticView, TimedWindow, WorldEffect, WorldView,
 };
 
 #[derive(Clone, Debug, PartialEq, Eq, Hash, Default)]
 pub struct State {
     pub molten: u8,
-    pub twilight_expires_ms: u64,
+    pub twilight: TimedWindow,
     kill_seconds: u8,
-    rescue_ready: u64,
+    rescue_ready: TimedWindow,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
@@ -172,8 +174,15 @@ impl OperatorKit for Kit {
         }
     }
 
-    fn default_role_class(&self, _view: TeamStaticView) -> DefaultRoleClass {
-        DefaultRoleClass::PrimaryCore
+    fn default_role_class(&self, _view: TeamStaticView) -> ResolvedRole {
+        ResolvedRole::PrimaryCore
+    }
+
+    fn build_profile(&self) -> KitBuildProfile {
+        KitBuildProfile {
+            ult_enhanced_stance_ms: self.ult_dur_ms as u32,
+            ..Default::default()
+        }
     }
 
     fn scenario_requirements(&self) -> ScenarioRequirements {
@@ -185,7 +194,7 @@ impl OperatorKit for Kit {
     }
 
     fn attack_chain_spec(&self, state: &Self::State, now_ms: u64) -> AttackChainSpec {
-        if state.twilight_expires_ms > now_ms {
+        if state.twilight.is_active(now_ms) {
             self.twilight_chain
         } else {
             self.base_chain
@@ -209,7 +218,10 @@ impl OperatorKit for Kit {
     }
 
     fn active_stance_until_ms(&self, state: &Self::State, now_ms: u64) -> Option<u64> {
-        (state.twilight_expires_ms > now_ms).then_some(state.twilight_expires_ms)
+        state
+            .twilight
+            .is_active(now_ms)
+            .then_some(state.twilight.expires_ms)
     }
 
     fn stance_block_key(&self, state: &Self::State, now_ms: u64) -> Option<&'static str> {
@@ -230,9 +242,9 @@ impl OperatorKit for Kit {
     ) {
         use std::hash::Hash;
         state.molten.hash(hasher);
-        hash_remain_bucket(state.twilight_expires_ms, now_ms, hasher);
+        state.twilight.hash_bucket(now_ms, hasher);
         state.kill_seconds.hash(hasher);
-        hash_remain_bucket(state.rescue_ready, now_ms, hasher);
+        state.rescue_ready.hash_bucket(now_ms, hasher);
     }
 
     fn describe_moves(
@@ -241,7 +253,7 @@ impl OperatorKit for Kit {
         view: WorldView<'_>,
         out: &mut LocalMoveBuilder<'_, Self::Cue>,
     ) {
-        let in_ult = state.twilight_expires_ms > view.combat_ms;
+        let in_ult = state.twilight.is_active(view.combat_ms);
 
         let battle =
             MoveEntry::battle(100_000, 0, 960, Cue::BattleStart, view.sp_block(100_000));
@@ -297,7 +309,7 @@ impl OperatorKit for Kit {
         view: WorldView<'_>,
         form: FormId,
     ) -> MovePresentation {
-        let in_ult = state.twilight_expires_ms > view.combat_ms;
+        let in_ult = state.twilight.is_active(view.combat_ms);
         let label = if in_ult {
             "laevatain_battle_ult"
         } else if state.molten >= 4 {
@@ -342,7 +354,7 @@ impl OperatorKit for Kit {
     ) {
         match cue {
             Cue::BattleStart => {
-                let enhanced = state.twilight_expires_ms > view.combat_ms;
+                let enhanced = state.twilight.is_active(view.combat_ms);
                 if enhanced {
                     state.extend(960, fx);
                 }
@@ -357,13 +369,13 @@ impl OperatorKit for Kit {
                 } else {
                     self.base_battle_mult
                 };
-                fx.emit(WorldEffect::DealHit(HitOrder::new(
+                fx.hit(HitOrder::new(
                     Elem::Fire,
                     mult,
                     HitSkillKind::Battle,
                     "battle",
                     10.0,
-                )));
+                ));
                 self.gain(state, 1, fx);
                 if enhanced {
                     fx.schedule_cue(300, Cue::Pulse(true));
@@ -379,13 +391,13 @@ impl OperatorKit for Kit {
                 } else {
                     (self.pulse, 0.0)
                 };
-                fx.emit(WorldEffect::DealHit(HitOrder::new(
+                fx.hit(HitOrder::new(
                     Elem::Fire,
                     mult,
                     HitSkillKind::Battle,
                     "laevatain_pulse",
                     poise,
-                )));
+                ));
             }
             Cue::Extra(enhanced) => {
                 state.molten = 0;
@@ -401,7 +413,7 @@ impl OperatorKit for Kit {
                     10.0,
                 );
                 hit.is_anchor_payoff = true;
-                fx.emit(WorldEffect::DealHit(hit));
+                fx.hit(hit);
                 fx.emit(WorldEffect::TriggerForcedArtsAnomaly {
                     kind: ArtsAnomalyKind::Burning,
                     duration: Some(self.burn_dur_ms),
@@ -423,7 +435,7 @@ impl OperatorKit for Kit {
                 }
             }
             Cue::ComboStart => {
-                if state.twilight_expires_ms > view.combat_ms {
+                if state.twilight.is_active(view.combat_ms) {
                     state.extend(720, fx);
                 }
                 fx.schedule_cue(280, Cue::ComboHit);
@@ -445,16 +457,13 @@ impl OperatorKit for Kit {
                 if !(view.target_burning || view.target_corrupt) {
                     hit.scope = TargetScope::SecondaryOnly;
                 }
-                fx.emit(WorldEffect::DealHit(hit));
+                fx.hit(hit);
                 self.gain(state, 1, fx);
-                fx.emit(WorldEffect::GrantSelfEnergy {
-                    amount_milli: (energy * 1000.0) as i64,
-                    source: EnergySourceTag::Combo,
-                });
+                fx.combo_energy((energy * 1000.0) as i64);
             }
             Cue::UltEnterTwilight => {
                 state.kill_seconds = 0;
-                state.twilight_expires_ms = view.combat_ms;
+                state.twilight.expires_ms = view.combat_ms;
                 state.extend(self.ult_dur_ms, fx);
             }
             Cue::Recover(left) => {
@@ -495,7 +504,7 @@ impl OperatorKit for Kit {
                 if view.conditions.allow_target_kill
                     && matches!(fact,CombatFact::FinalStrikeImpact{controller_slot,..} if *controller_slot==view.my_slot)
                     && self.extend_on_kill
-                    && state.twilight_expires_ms > view.combat_ms
+                    && state.twilight.is_active(view.combat_ms)
                     && state.kill_seconds < 7
                 {
                     state.kill_seconds += 1;
@@ -527,32 +536,32 @@ impl OperatorKit for Kit {
             CombatFact::ControllerAttacked { damaged: true, .. }
                 if view.is_controlled()
                     && view.controller_hp_ratio < self.threshold
-                    && view.combat_ms >= state.rescue_ready =>
+                    && !state.rescue_ready.is_active(view.combat_ms) =>
             {
-                state.rescue_ready = view.combat_ms + self.heal_cd;
+                state.rescue_ready.open(view.combat_ms, self.heal_cd);
                 fx.emit(WorldEffect::ApplyStatusEffect {
                     kind: super::StatusEffectKind::Shelter,
                 });
-                fx.emit(WorldEffect::ApplyBuff(BuffRequest::new(
+                fx.buff(BuffRequest::new(
                     "laevatain_shelter",
                     BuffTarget::SelfOnly,
                     BuffStat::Shelter,
                     ElemFilter::All,
                     self.shelter,
                     u64::from(self.heal_seconds) * 1000,
-                )));
+                ));
                 fx.schedule_passive_expiry_cue(1000, Cue::Recover(self.heal_seconds));
             }
             CombatFact::ArtsAnomalyApplied {
                 kind: ArtsAnomalyKind::Burning | ArtsAnomalyKind::Corrupt,
                 ..
             } => {
-                fx.emit(WorldEffect::OpenComboOpportunity {
-                    trigger: ComboTriggerKind::TargetBurningOrCorrupt,
-                    dur_combat_ms: 4000,
-                    consumed_stacks: 1,
-                    elem: Some(Elem::Fire),
-                });
+                fx.open_combo(
+                    ComboTriggerKind::TargetBurningOrCorrupt,
+                    4000,
+                    1,
+                    Some(Elem::Fire),
+                );
             }
             _ => {}
         }
@@ -570,15 +579,14 @@ impl OperatorKit for Kit {
                 value: None,
             });
         }
-        if state.twilight_expires_ms > view.combat_ms {
-            let rem = (state.twilight_expires_ms - view.combat_ms) as f64 / 1000.0;
+        if state.twilight.is_active(view.combat_ms) {
             out.push(HudBadgeSpec {
                 slot: view.my_slot,
                 badge_key: "laevatain_twilight".to_string(),
                 stacks: None,
                 max_stacks: None,
                 secondary_stacks: None,
-                remain_sec: Some(rem),
+                remain_sec: Some(state.twilight.remain_sec(view.combat_ms)),
                 value: None,
             });
         }
@@ -587,12 +595,12 @@ impl OperatorKit for Kit {
 
 impl State {
     fn extend(&mut self, duration: u64, fx: &mut ScopedEffectEmitter<'_, Cue>) {
-        self.twilight_expires_ms += duration;
+        self.twilight.expires_ms += duration;
         fx.emit(WorldEffect::SetForcedController {
-            until_combat_ms: self.twilight_expires_ms,
+            until_combat_ms: self.twilight.expires_ms,
         });
         fx.emit(WorldEffect::LockSelfEnergyGain {
-            until_combat_ms: self.twilight_expires_ms,
+            until_combat_ms: self.twilight.expires_ms,
         });
     }
 }
@@ -602,14 +610,14 @@ impl Kit {
         if state.molten < 4 {
             state.molten = (state.molten + count).min(4);
             if state.molten == 4 {
-                fx.emit(WorldEffect::ApplyBuff(BuffRequest::new(
+                fx.buff(BuffRequest::new(
                     "laevatain_ignore",
                     BuffTarget::SelfOnly,
                     BuffStat::IgnoreRes,
                     ElemFilter::Exact(Elem::Fire),
                     self.ignore_fire_res,
                     self.ignore_ms,
-                )));
+                ));
             }
         }
     }

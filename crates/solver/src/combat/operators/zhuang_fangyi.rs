@@ -1,11 +1,13 @@
-use crate::combat::api::{ComboTriggerKind, Elem, HudBadgeSpec};
+use crate::combat::api::{
+    BuffTarget, ComboTriggerKind, Elem, ElemFilter, HudBadgeSpec, ResolvedRole,
+};
 use crate::combat::catalog::{SkillSlotKey, bb_val};
 use crate::combat::operators::{
-    ArtsAnomalyKind, AttackChainSpec, AttackStageSpec, BuffRequest, BuffStat, BuffTarget,
-    CombatFact, CompileView, DefaultRoleClass, ElemFilter, EnergySourceTag, FormId, HitOrder,
-    HitSkillKind, LocalMoveBuilder, MoveBlock, MoveEntry, MovePresentation, OperatorId,
-    OperatorKit, ScopedEffectEmitter, StanceMetadata, StartView, StateTags, TargetScope,
-    TeamStaticView, WorldEffect, WorldView, hash_remain_bucket,
+    ArtsAnomalyKind, AttackChainSpec, AttackStageSpec, BuffRequest, BuffStat, CombatFact,
+    CompileView, EnergySourceTag, FormId, HitOrder, HitSkillKind, KitBuildProfile,
+    LocalMoveBuilder, MoveBlock, MoveEntry, MovePresentation, OperatorId, OperatorKit,
+    ScopedEffectEmitter, StanceMetadata, StartView, StateTags, TargetScope, TeamStaticView,
+    TimedWindow, WorldEffect, WorldView, hash_remain_bucket,
 };
 
 const FORM_BATTLE_FREE: FormId = FormId::DERIVED_0;
@@ -14,8 +16,8 @@ const FORM_BATTLE_FREE: FormId = FormId::DERIVED_0;
 pub struct State {
     sword_expiries: [u32; 9],
     first_battle_done: bool,
-    heal_ready_ms: u64,
-    pub ult_expires_ms: u64,
+    heal_ready: TimedWindow,
+    pub ult: TimedWindow,
     pub free_battle_ready: bool,
 }
 
@@ -147,8 +149,15 @@ impl OperatorKit for Kit {
         }
     }
 
-    fn default_role_class(&self, _view: TeamStaticView) -> DefaultRoleClass {
-        DefaultRoleClass::PrimaryCore
+    fn default_role_class(&self, _view: TeamStaticView) -> ResolvedRole {
+        ResolvedRole::PrimaryCore
+    }
+
+    fn build_profile(&self) -> KitBuildProfile {
+        KitBuildProfile {
+            ult_enhanced_stance_ms: self.ult_dur_ms as u32,
+            ..Default::default()
+        }
     }
 
     fn combo_trigger(&self) -> ComboTriggerKind {
@@ -156,7 +165,7 @@ impl OperatorKit for Kit {
     }
 
     fn attack_chain_spec(&self, state: &Self::State, now_ms: u64) -> AttackChainSpec {
-        if state.ult_expires_ms > now_ms {
+        if state.ult.is_active(now_ms) {
             self.ult_chain
         } else {
             self.base_chain
@@ -172,7 +181,7 @@ impl OperatorKit for Kit {
     }
 
     fn active_stance_until_ms(&self, state: &Self::State, now_ms: u64) -> Option<u64> {
-        (state.ult_expires_ms > now_ms).then_some(state.ult_expires_ms)
+        state.ult.is_active(now_ms).then_some(state.ult.expires_ms)
     }
 
     fn stance_block_key(&self, state: &Self::State, now_ms: u64) -> Option<&'static str> {
@@ -197,9 +206,9 @@ impl OperatorKit for Kit {
                 hash_remain_bucket(u64::from(end), now_ms, hasher);
             }
         }
-        hash_remain_bucket(state.heal_ready_ms, now_ms, hasher);
+        state.heal_ready.hash_bucket(now_ms, hasher);
         state.first_battle_done.hash(hasher);
-        hash_remain_bucket(state.ult_expires_ms, now_ms, hasher);
+        state.ult.hash_bucket(now_ms, hasher);
         state.free_battle_ready.hash(hasher);
     }
 
@@ -209,7 +218,7 @@ impl OperatorKit for Kit {
         view: WorldView<'_>,
         out: &mut LocalMoveBuilder<'_, Self::Cue>,
     ) {
-        let in_ult = state.ult_expires_ms > view.combat_ms;
+        let in_ult = state.ult.is_active(view.combat_ms);
         let is_free = in_ult && state.free_battle_ready;
         let cost = if is_free { 0 } else { 100_000 };
         let mut battle = MoveEntry::battle(
@@ -261,7 +270,7 @@ impl OperatorKit for Kit {
         match form {
             FORM_BATTLE_FREE => MovePresentation {
                 followup_parent_action: Some(crate::combat::api::InstructionActionKind::Ultimate),
-                window_remain_ms: Some((state.ult_expires_ms.saturating_sub(view.combat_ms)).min(u64::from(u32::MAX)) as u32),
+                window_remain_ms: Some(state.ult.remain_u32(view.combat_ms)),
                 followup_window_key: Some("zhuang_fangyi_ult"),
                 ..MovePresentation::new(
                     "zhuang_fangyi_battle_free",
@@ -270,7 +279,7 @@ impl OperatorKit for Kit {
                 )
             },
             FormId::BATTLE => {
-                let in_ult = state.ult_expires_ms > view.combat_ms;
+                let in_ult = state.ult.is_active(view.combat_ms);
                 let conduct = view.target_conduct_level > 0;
                 MovePresentation {
                     elem_hint: conduct.then_some(Elem::Pulse),
@@ -319,7 +328,7 @@ impl OperatorKit for Kit {
                 fx.schedule_cue(240, Cue::BattleWindup(was_free));
             }
             Cue::BattleWindup(was_free) => {
-                let in_ult = state.ult_expires_ms > view.combat_ms;
+                let in_ult = state.ult.is_active(view.combat_ms);
                 let level = if was_free {
                     0
                 } else {
@@ -398,7 +407,7 @@ impl OperatorKit for Kit {
                     if last { 15.0 } else { 0.0 },
                 );
                 hit.is_anchor_payoff = enhanced && last;
-                fx.emit(WorldEffect::DealHit(hit));
+                fx.hit(hit);
                 self.amplify(index + 1, lightning_delay(index), fx);
                 if !enhanced {
                     fx.emit(WorldEffect::GrantSelfEnergy {
@@ -415,8 +424,8 @@ impl OperatorKit for Kit {
                 }
             }
             Cue::ComboConvert => {
-                let in_ult = state.ult_expires_ms > view.combat_ms;
-                fx.emit(WorldEffect::DealHit(HitOrder::new(
+                let in_ult = state.ult.is_active(view.combat_ms);
+                fx.hit(HitOrder::new(
                     Elem::Pulse,
                     if in_ult {
                         self.ult_combo_mult
@@ -426,7 +435,7 @@ impl OperatorKit for Kit {
                     HitSkillKind::Combo,
                     "combo",
                     10.0,
-                )));
+                ));
                 let mut usp = self.combo_base_usp;
                 if view.target_inflict_elem == Some(Elem::Pulse) {
                     usp += f64::from(view.target_inflict_stacks) * self.usp_per_pulse;
@@ -451,25 +460,22 @@ impl OperatorKit for Kit {
                     });
                 }
                 if !in_ult {
-                    fx.emit(WorldEffect::GrantSelfEnergy {
-                        amount_milli: (usp * 1000.0) as i64,
-                        source: EnergySourceTag::Combo,
-                    });
+                    fx.combo_energy((usp * 1000.0) as i64);
                 }
             }
             Cue::UltEnterForm => {
-                let until = view.combat_ms + self.ult_dur_ms;
-                state.ult_expires_ms = until;
+                state.ult.open(view.combat_ms, self.ult_dur_ms);
+                let until = state.ult.expires_ms;
                 state.free_battle_ready = true;
                 if self.potential >= 5 {
-                    fx.emit(WorldEffect::ApplyBuff(BuffRequest::new(
+                    fx.buff(BuffRequest::new(
                         "zhuang_fangyi_ignore",
                         BuffTarget::SelfOnly,
                         BuffStat::IgnoreRes,
                         ElemFilter::Exact(Elem::Pulse),
                         15.0,
                         self.ult_dur_ms,
-                    )));
+                    ));
                 }
                 fx.emit(WorldEffect::LockSelfEnergyGain {
                     until_combat_ms: until,
@@ -496,19 +502,19 @@ impl OperatorKit for Kit {
             _ => false,
         };
         if hit_pulse {
-            fx.emit(WorldEffect::OpenComboOpportunity {
-                trigger: ComboTriggerKind::FinalStrikePulseInflict,
-                dur_combat_ms: 4000,
-                consumed_stacks: view.target_inflict_stacks,
-                elem: Some(Elem::Pulse),
-            });
+            fx.open_combo(
+                ComboTriggerKind::FinalStrikePulseInflict,
+                4000,
+                view.target_inflict_stacks,
+                Some(Elem::Pulse),
+            );
         }
         if let CombatFact::AttackEvaded { slot } = *fact
             && slot == view.my_slot
             && self.heal > 0.0
-            && view.combat_ms >= state.heal_ready_ms
+            && !state.heal_ready.is_active(view.combat_ms)
         {
-            state.heal_ready_ms = view.combat_ms + self.heal_cd;
+            state.heal_ready.open(view.combat_ms, self.heal_cd);
             fx.emit(WorldEffect::Heal {
                 target: super::HealTarget::Slot(slot),
                 amount: f64::from(view.max_hp) * self.heal,
@@ -543,15 +549,14 @@ impl OperatorKit for Kit {
                 value: None,
             });
         }
-        if state.ult_expires_ms > view.combat_ms {
-            let rem = (state.ult_expires_ms - view.combat_ms) as f64 / 1000.0;
+        if state.ult.is_active(view.combat_ms) {
             out.push(HudBadgeSpec {
                 slot: view.my_slot,
                 badge_key: "zhuang_fangyi_ult".to_string(),
                 stacks: None,
                 max_stacks: None,
                 secondary_stacks: None,
-                remain_sec: Some(rem),
+                remain_sec: Some(state.ult.remain_sec(view.combat_ms)),
                 value: None,
             });
         }
@@ -578,14 +583,14 @@ fn lightning_windup_delay(index: u8) -> u64 {
 impl Kit {
     fn amplify(&self, hits: u8, elapsed: u64, fx: &mut ScopedEffectEmitter<'_, Cue>) {
         if self.amp_base > 0.0 {
-            fx.emit(WorldEffect::ApplyBuff(BuffRequest::new(
+            fx.buff(BuffRequest::new(
                 "zhuang_fangyi_self_pulse_amp",
                 BuffTarget::SelfOnly,
                 BuffStat::Amp,
                 ElemFilter::Exact(Elem::Pulse),
                 self.amp_base + self.amp_per_sword * f64::from(hits),
                 self.amp_ms - elapsed,
-            )));
+            ));
         }
     }
 }

@@ -234,12 +234,34 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "34aa73646ffb006b8f5147f3dc182bd4bcb190227ce861fc4a4844bf8e3cb2c0"
 
 [[package]]
+name = "endfield_dijiang_solver"
+version = "0.1.0"
+dependencies = [
+ "arrayvec",
+ "endfield_operators",
+ "rustc-hash",
+ "serde",
+ "serde_json",
+ "ts-rs",
+ "wasm-bindgen",
+]
+
+[[package]]
+name = "endfield_operators"
+version = "0.1.0"
+dependencies = [
+ "serde",
+ "ts-rs",
+]
+
+[[package]]
 name = "endfield_solver"
 version = "0.1.0"
 dependencies = [
  "arrayvec",
  "bitflags",
  "divan",
+ "endfield_operators",
  "insta",
  "proptest",
  "rayon",
@@ -893,6 +915,7 @@ dependencies = [
 name = "xtask"
 version = "0.1.0"
 dependencies = [
+ "endfield_dijiang_solver",
  "endfield_solver",
  "ts-rs",
 ]

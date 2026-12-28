@@ -2,18 +2,17 @@ use crate::combat::api::{
     CombatError, CombatErrorCode, CombatSolveRequest, DerivedPolicyMeta, GearScope,
     SlotLoadoutInput,
 };
-use crate::combat::build::domain::SlotChargeEnvelope;
 use crate::combat::build::domain::consumables::{
     best_cdr_potion, best_single_tactical_item, best_team_tactical_item, max_potion_charge_bonus,
 };
+use crate::combat::build::domain::{PreCompiledSquadTemplate, SlotChargeEnvelope};
 use crate::combat::build::panel::compute_squad_panels;
 use crate::combat::build::roles::resolve_squad_roles;
 use crate::combat::catalog::CATALOG;
-use crate::combat::engine::world::{PreCompiledSquadTemplate, SquadSlotStatic};
+use crate::combat::engine::world::SquadSlotStatic;
 use crate::combat::plan::contract::{
     TacticalHypothesis, enumerate_tactical_hypotheses, select_controller_candidates,
 };
-use crate::combat::plan::scenario_horizon_ms;
 
 #[derive(Clone)]
 pub(super) struct PreparedHypothesis {
@@ -52,7 +51,7 @@ impl<'a> SolveContext<'a> {
             return Err(CombatError::simple(CombatErrorCode::EmptySquad));
         }
 
-        let horizon_ms = scenario_horizon_ms(req.scenario, req.timed_seconds);
+        let horizon_ms = req.scenario.horizon_ms(req.timed_seconds);
 
         let canon_squad: Vec<SlotLoadoutInput> = req
             .squad

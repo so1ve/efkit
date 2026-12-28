@@ -1,26 +1,28 @@
 mod candidates;
+mod evaluate;
 mod finalize;
 mod search;
 
+use endfield_operators::OperatorId;
 use rustc_hash::{FxHashMap, FxHashSet};
 
-use crate::combat::operators::OperatorId;
-
-use super::catalog::DIJIANG_CATALOG;
-use super::physics::{
+use crate::catalog::DIJIANG_CATALOG;
+use crate::mask::OpMask;
+use crate::physics::{
     AssistPlanInternal, RoomSpec, Timeline, build_room_specs, mfg_exp_per_eq_hour,
 };
-use super::types::{
+use crate::types::{
     Category, CluePolicy, ClueSnipeMode, DijiangError, DijiangErrorCode, FacilityLevels,
     GrowAllocation, ResolvedOperator, RoomKey, RoomLock, SolveInput, SolveOutput,
 };
 use candidates::{RoomCandidateQuery, enumerate_centers, generate_room_candidates};
 use finalize::finalize_solution;
 use search::{
-    DfsContext, SearchProgress, compute_step_bounds, compute_step_symmetry, search_center,
+    ClueCompareConfig, DfsContext, SearchProgress, compute_step_bounds, compute_step_symmetry,
+    search_center,
 };
 
-pub use finalize::evaluate_manual;
+pub use evaluate::evaluate_manual;
 
 const DEFAULT_PRIORITY: [Category; 4] = [
     Category::Clue,
@@ -32,27 +34,27 @@ const DEFAULT_PRIORITY: [Category; 4] = [
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub(super) struct ParsedLock {
     pub hour: Option<u8>,
-    pub lock_a: u64,
-    pub lock_b: u64,
+    pub lock_a: OpMask,
+    pub lock_b: OpMask,
 }
 
 #[derive(Debug, Clone)]
 pub(super) struct CenterCandidate {
     pub h_center: u8,
-    pub rec_a: u64,
-    pub rec_b: u64,
-    pub used: u64,
+    pub rec_a: OpMask,
+    pub rec_b: OpMask,
+    pub used: OpMask,
     pub timeline: Timeline,
 }
 
 #[derive(Debug, Clone)]
 pub(super) struct RoomCandidate {
     pub h: u8,
-    pub rel_a: u64,
-    pub rel_b: u64,
+    pub rel_a: OpMask,
+    pub rel_b: OpMask,
     pub fill_a: u8,
     pub fill_b: u8,
-    pub used: u64,
+    pub used: OpMask,
     pub assist_plan: Option<AssistPlanInternal>,
     /// True simulated daily equivalent hours
     pub value: f64,
@@ -63,7 +65,7 @@ pub(super) struct RoomCandidate {
 impl RoomCandidate {
     #[inline]
     pub(super) fn total_ops(&self) -> u32 {
-        self.used.count_ones() + u32::from(self.fill_a) + u32::from(self.fill_b)
+        self.used.len() + u32::from(self.fill_a) + u32::from(self.fill_b)
     }
 }
 
@@ -93,6 +95,24 @@ pub(super) struct BestSolution {
     pub cat_scores: [f64; 4],
     pub weighted_score: f64,
     pub clue_score: f64,
+}
+
+pub(super) struct DijiangProblem<'a> {
+    pub ops: &'a [ResolvedOperator],
+    pub input: &'a SolveInput,
+    pub specs: &'a [RoomSpec],
+    pub priority: [Category; 4],
+    pub step_groups: &'a [StepGroup],
+    pub locks: &'a FxHashMap<RoomKey, ParsedLock>,
+    pub global_locked: OpMask,
+}
+
+pub(super) struct SearchPass<'a> {
+    pub problem: &'a DijiangProblem<'a>,
+    pub clue_policy: &'a CluePolicy,
+    pub extra_center: Option<&'a CenterCandidate>,
+    pub min_cat_scores: [f64; 4],
+    pub min_mfg_daily: Option<(f64, f64)>,
 }
 
 pub(super) fn normalize_priority(input: &[Category]) -> [Category; 4] {
@@ -126,57 +146,16 @@ pub(super) fn effective_clue_speed_tol(policy: &CluePolicy) -> f64 {
     }
 }
 
-pub(super) fn validate_facilities(
-    levels: FacilityLevels,
-    grow: GrowAllocation,
-) -> Result<(), DijiangError> {
-    if !(1..=5).contains(&levels.center) {
-        return Err(DijiangError::simple(
-            DijiangErrorCode::InvalidControlCenterLevel,
-        ));
+pub(super) fn build_op_index_map(ops: &[ResolvedOperator]) -> [Option<usize>; OperatorId::COUNT] {
+    let mut map = [None; OperatorId::COUNT];
+    for (i, o) in ops.iter().enumerate() {
+        map[o.id as usize] = Some(i);
     }
-    if !(1..=3).contains(&levels.mfg1) {
-        return Err(DijiangError {
-            room: Some(RoomKey::Manufacture1),
-            value: Some(u32::from(levels.mfg1)),
-            limit: Some(3),
-            ..DijiangError::simple(DijiangErrorCode::InvalidFacilityConfig)
-        });
-    }
-    if !(1..=3).contains(&levels.mfg2) {
-        return Err(DijiangError {
-            room: Some(RoomKey::Manufacture2),
-            value: Some(u32::from(levels.mfg2)),
-            limit: Some(3),
-            ..DijiangError::simple(DijiangErrorCode::InvalidFacilityConfig)
-        });
-    }
-    if levels.grow > 3 {
-        return Err(DijiangError {
-            room: Some(RoomKey::GrowthChamber),
-            value: Some(u32::from(levels.grow)),
-            limit: Some(3),
-            ..DijiangError::simple(DijiangErrorCode::InvalidFacilityConfig)
-        });
-    }
-    if levels.guest > 3 {
-        return Err(DijiangError {
-            room: Some(RoomKey::Reception),
-            value: Some(u32::from(levels.guest)),
-            limit: Some(3),
-            ..DijiangError::simple(DijiangErrorCode::InvalidFacilityConfig)
-        });
-    }
-    let max_grow_slots = u32::from(levels.grow) * 3;
-    if u32::from(grow.total()) > max_grow_slots {
-        return Err(DijiangError {
-            room: Some(RoomKey::GrowthChamber),
-            value: Some(u32::from(grow.total())),
-            limit: Some(max_grow_slots),
-            ..DijiangError::simple(DijiangErrorCode::InvalidFacilityConfig)
-        });
-    }
-    Ok(())
+    map
+}
+
+pub(super) fn sum_center_recovery(ops: &[ResolvedOperator], mask: OpMask) -> f64 {
+    mask.iter().map(|i| ops[i].center_recovery).sum()
 }
 
 fn validate_solve_input(ops: &[ResolvedOperator], input: &SolveInput) -> Result<(), DijiangError> {
@@ -189,23 +168,36 @@ fn validate_solve_input(ops: &[ResolvedOperator], input: &SolveInput) -> Result<
             64,
         ));
     }
-    validate_facilities(input.levels, input.grow)
+    input.levels.validate(input.grow)
 }
 
-pub(super) fn build_op_index_map(ops: &[ResolvedOperator]) -> FxHashMap<&str, usize> {
-    let mut map = FxHashMap::default();
-    for (i, o) in ops.iter().enumerate() {
-        map.insert(o.id.as_str(), i);
+fn parse_shift_locks(
+    ops: &[ResolvedOperator],
+    id_to_idx: &[Option<usize>; OperatorId::COUNT],
+    room: RoomKey,
+    ids: &[OperatorId],
+    global_locked: &mut OpMask,
+) -> Result<OpMask, DijiangError> {
+    let mut shift_mask = OpMask::EMPTY;
+    for &op_id in ids {
+        let Some(idx) = id_to_idx[op_id as usize] else {
+            return Err(DijiangError {
+                room: Some(room),
+                operator_id: Some(op_id),
+                ..DijiangError::simple(DijiangErrorCode::UnknownRosterOperator)
+            });
+        };
+        if global_locked.contains(idx) || shift_mask.contains(idx) {
+            return Err(DijiangError {
+                room: Some(room),
+                operator_id: Some(ops[idx].id),
+                ..DijiangError::simple(DijiangErrorCode::DuplicateLockedOperator)
+            });
+        }
+        shift_mask.insert(idx);
+        global_locked.insert(idx);
     }
-    map
-}
-
-pub(super) fn lookup_op_idx(map: &FxHashMap<&str, usize>, raw: &str) -> Option<usize> {
-    let trimmed = raw.trim();
-    if let Some(&idx) = map.get(trimmed) {
-        return Some(idx);
-    }
-    OperatorId::from_id_or_alias(trimmed).and_then(|op| map.get(op.as_char_id()).copied())
+    Ok(shift_mask)
 }
 
 fn parse_locks(
@@ -213,27 +205,11 @@ fn parse_locks(
     locks: &[RoomLock],
     levels: FacilityLevels,
     grow: GrowAllocation,
-) -> Result<(FxHashMap<RoomKey, ParsedLock>, u64), DijiangError> {
+) -> Result<(FxHashMap<RoomKey, ParsedLock>, OpMask), DijiangError> {
     let id_to_idx = build_op_index_map(ops);
     let mut map: FxHashMap<RoomKey, ParsedLock> = FxHashMap::default();
     let mut seen_rooms: FxHashSet<RoomKey> = FxHashSet::default();
-    let mut global_locked = 0u64;
-
-    let max_slots = |key: RoomKey| -> u8 {
-        match key {
-            RoomKey::ControlCenter => levels.center.min(3),
-            RoomKey::Reception => levels.guest,
-            RoomKey::Manufacture1 => levels.mfg1,
-            RoomKey::Manufacture2 => levels.mfg2,
-            RoomKey::GrowthChamber => {
-                if levels.grow == 0 || grow.total() == 0 {
-                    0
-                } else {
-                    levels.grow
-                }
-            }
-        }
-    };
+    let mut global_locked = OpMask::EMPTY;
 
     for l in locks {
         if !seen_rooms.insert(l.room_key) {
@@ -243,7 +219,7 @@ fn parse_locks(
                 ..DijiangError::simple(DijiangErrorCode::InvalidInput)
             });
         }
-        let slots = max_slots(l.room_key);
+        let slots = levels.slots_for(l.room_key, grow);
         if slots == 0 {
             continue;
         }
@@ -256,47 +232,11 @@ fn parse_locks(
                 ..DijiangError::simple(DijiangErrorCode::InvalidLockHour)
             });
         }
-        let mut lock_a = 0u64;
-        let mut lock_b = 0u64;
-        for raw_id in &l.locked_a {
-            let Some(idx) = lookup_op_idx(&id_to_idx, raw_id) else {
-                return Err(DijiangError {
-                    room: Some(l.room_key),
-                    operator_id: Some(raw_id.clone()),
-                    ..DijiangError::simple(DijiangErrorCode::UnknownRosterOperator)
-                });
-            };
-            let bit = 1u64 << idx;
-            if (global_locked & bit) != 0 || (lock_a & bit) != 0 {
-                return Err(DijiangError {
-                    room: Some(l.room_key),
-                    operator_id: Some(ops[idx].id.clone()),
-                    ..DijiangError::simple(DijiangErrorCode::DuplicateLockedOperator)
-                });
-            }
-            lock_a |= bit;
-            global_locked |= bit;
-        }
-        for raw_id in &l.locked_b {
-            let Some(idx) = lookup_op_idx(&id_to_idx, raw_id) else {
-                return Err(DijiangError {
-                    room: Some(l.room_key),
-                    operator_id: Some(raw_id.clone()),
-                    ..DijiangError::simple(DijiangErrorCode::UnknownRosterOperator)
-                });
-            };
-            let bit = 1u64 << idx;
-            if (global_locked & bit) != 0 || (lock_b & bit) != 0 {
-                return Err(DijiangError {
-                    room: Some(l.room_key),
-                    operator_id: Some(ops[idx].id.clone()),
-                    ..DijiangError::simple(DijiangErrorCode::DuplicateLockedOperator)
-                });
-            }
-            lock_b |= bit;
-            global_locked |= bit;
-        }
-        if lock_a.count_ones() as u8 > slots || lock_b.count_ones() as u8 > slots {
+        let lock_a =
+            parse_shift_locks(ops, &id_to_idx, l.room_key, &l.locked_a, &mut global_locked)?;
+        let lock_b =
+            parse_shift_locks(ops, &id_to_idx, l.room_key, &l.locked_b, &mut global_locked)?;
+        if lock_a.len() as u8 > slots || lock_b.len() as u8 > slots {
             return Err(DijiangError {
                 room: Some(l.room_key),
                 limit: Some(u32::from(slots)),
@@ -340,28 +280,24 @@ fn build_step_groups(specs: &[RoomSpec], priority: &[Category; 4]) -> Vec<StepGr
 }
 
 fn build_center_spec_candidates(
-    cfg: &SearchPassConfig<'_>,
+    pass: &SearchPass<'_>,
     center: &CenterCandidate,
     allow_underfill: bool,
 ) -> Option<Vec<Vec<Vec<RoomCandidate>>>> {
-    let mut spec_cands = Vec::with_capacity(cfg.specs.len());
-    for (si, spec) in cfg.specs.iter().enumerate() {
-        let lock = cfg.locks.get(&spec.key).cloned().unwrap_or_default();
-        let other_locked = cfg.global_locked & !(lock.lock_a | lock.lock_b);
-        let is_paired = cfg
+    let problem = pass.problem;
+    let mut spec_cands = Vec::with_capacity(problem.specs.len());
+    for (si, spec) in problem.specs.iter().enumerate() {
+        let lock = problem.locks.get(&spec.key).cloned().unwrap_or_default();
+        let is_paired = problem
             .step_groups
             .iter()
             .any(|g| g.rooms.contains_pair_member(si));
         let query = RoomCandidateQuery {
-            ops: cfg.ops,
+            pass,
             spec,
-            timeline: &center.timeline,
-            center_used: center.used,
+            center,
             lock: &lock,
-            other_locked,
-            allow_assist: cfg.input.assist,
             allow_underfill,
-            clue_policy: cfg.clue_policy,
             is_paired_category: is_paired,
         };
         let cands = generate_room_candidates(&query);
@@ -387,31 +323,10 @@ fn mfg_daily_from_picks(specs: &[RoomSpec], picks: &[(usize, RoomCandidate)]) ->
     (op_daily, wp_daily)
 }
 
-struct SearchPassConfig<'a> {
-    ops: &'a [ResolvedOperator],
-    input: &'a SolveInput,
-    clue_policy: &'a CluePolicy,
-    specs: &'a [RoomSpec],
-    priority: [Category; 4],
-    step_groups: &'a [StepGroup],
-    locks: &'a FxHashMap<RoomKey, ParsedLock>,
-    global_locked: u64,
-    extra_center: Option<&'a CenterCandidate>,
-    min_cat_scores: [f64; 4],
-    min_mfg_daily: Option<(f64, f64)>,
-}
-
-fn run_search_pass(
-    cfg: &SearchPassConfig<'_>,
-) -> Result<(BestSolution, SearchProgress), DijiangError> {
-    let mut centers = enumerate_centers(
-        cfg.ops,
-        cfg.input,
-        cfg.clue_policy,
-        cfg.locks,
-        cfg.global_locked,
-    );
-    if let Some(extra) = cfg.extra_center
+fn run_search_pass(pass: &SearchPass<'_>) -> Result<(BestSolution, SearchProgress), DijiangError> {
+    let problem = pass.problem;
+    let mut centers = enumerate_centers(pass);
+    if let Some(extra) = pass.extra_center
         && !centers.iter().any(|c| {
             c.h_center == extra.h_center && c.rec_a == extra.rec_a && c.rec_b == extra.rec_b
         })
@@ -424,18 +339,20 @@ fn run_search_pass(
         ));
     }
 
-    let eff_clue_tol = effective_clue_speed_tol(cfg.clue_policy);
-    let strong_snipe = is_strong_snipe(cfg.clue_policy);
-    let n_ops = cfg.ops.len() as u32;
-    let total_prod_slots: u32 = cfg.specs.iter().map(|s| u32::from(s.slots) * 2).sum();
-    let max_assist = if cfg.input.assist { 2usize } else { 0usize };
+    let clue_cfg = ClueCompareConfig {
+        speed_tol: effective_clue_speed_tol(pass.clue_policy),
+        strong_snipe: is_strong_snipe(pass.clue_policy),
+    };
+    let n_ops = problem.ops.len() as u32;
+    let total_prod_slots: u32 = problem.specs.iter().map(|s| u32::from(s.slots) * 2).sum();
+    let max_assist = if problem.input.assist { 2usize } else { 0usize };
 
     let mut progress = SearchProgress {
         best: None,
         nodes_visited: 0,
         centers_evaluated: 0,
         search_complete: true,
-        max_nodes: cfg.input.max_nodes.max(50_000),
+        max_nodes: problem.input.max_nodes.max(50_000),
     };
 
     for center in centers {
@@ -445,32 +362,28 @@ fn run_search_pass(
         }
         progress.centers_evaluated += 1;
 
-        let allow_underfill = n_ops.saturating_sub(center.used.count_ones()) < total_prod_slots;
-        let Some(spec_cands) = build_center_spec_candidates(cfg, &center, allow_underfill) else {
+        let allow_underfill = n_ops.saturating_sub(center.used.len()) < total_prod_slots;
+        let Some(spec_cands) = build_center_spec_candidates(pass, &center, allow_underfill) else {
             continue;
         };
 
-        let step_symmetric =
-            compute_step_symmetry(cfg.step_groups, cfg.specs, cfg.locks, &spec_cands);
+        let step_symmetric = compute_step_symmetry(
+            problem.step_groups,
+            problem.specs,
+            problem.locks,
+            &spec_cands,
+        );
         let (step_ub, clue_score_ub) =
-            compute_step_bounds(cfg.step_groups, &spec_cands, cfg.specs, max_assist);
+            compute_step_bounds(problem.step_groups, &spec_cands, problem.specs, max_assist);
 
         let ctx = DfsContext {
-            specs: cfg.specs,
-            step_groups: cfg.step_groups,
+            pass,
+            center: &center,
             spec_cands: &spec_cands,
             step_ub: &step_ub,
             step_symmetric: &step_symmetric,
-            priority: cfg.priority,
-            objective: cfg.input.objective,
-            weights: &cfg.input.weights,
-            clue_speed_tol: eff_clue_tol,
-            strong_snipe,
+            clue_cfg,
             clue_score_ub,
-            min_cat_scores: cfg.min_cat_scores,
-            min_mfg_daily: cfg.min_mfg_daily,
-            n_ops,
-            center: &center,
         };
 
         search_center(&ctx, &mut progress, max_assist);
@@ -496,6 +409,15 @@ pub fn solve(input: &SolveInput) -> SolveOutput {
     let specs = build_room_specs(input.levels, input.mfg, input.grow);
     let priority = normalize_priority(&input.priority);
     let step_groups = build_step_groups(&specs, &priority);
+    let problem = DijiangProblem {
+        ops: &ops,
+        input,
+        specs: &specs,
+        priority,
+        step_groups: &step_groups,
+        locks: &locks,
+        global_locked,
+    };
 
     let is_zero_loss_snipe = !input.clue_policy.snipe_clues.is_empty()
         && input.clue_policy.snipe_mode == ClueSnipeMode::ZeroLoss;
@@ -506,15 +428,9 @@ pub fn solve(input: &SolveInput) -> SolveOutput {
             snipe_clues: Vec::new(),
             ..input.clue_policy.clone()
         };
-        let (base_sol, base_progress) = match run_search_pass(&SearchPassConfig {
-            ops: &ops,
-            input,
+        let (base_sol, base_progress) = match run_search_pass(&SearchPass {
+            problem: &problem,
             clue_policy: &daily_policy,
-            specs: &specs,
-            priority,
-            step_groups: &step_groups,
-            locks: &locks,
-            global_locked,
             extra_center: None,
             min_cat_scores: [0.0; 4],
             min_mfg_daily: None,
@@ -535,15 +451,9 @@ pub fn solve(input: &SolveInput) -> SolveOutput {
             (base_wp_daily - 1e-2).max(0.0),
         ));
 
-        match run_search_pass(&SearchPassConfig {
-            ops: &ops,
-            input,
+        match run_search_pass(&SearchPass {
+            problem: &problem,
             clue_policy: &input.clue_policy,
-            specs: &specs,
-            priority,
-            step_groups: &step_groups,
-            locks: &locks,
-            global_locked,
             extra_center: Some(&base_sol.center),
             min_cat_scores,
             min_mfg_daily,
@@ -552,15 +462,9 @@ pub fn solve(input: &SolveInput) -> SolveOutput {
             Err(_) => (base_sol, base_progress),
         }
     } else {
-        match run_search_pass(&SearchPassConfig {
-            ops: &ops,
-            input,
+        match run_search_pass(&SearchPass {
+            problem: &problem,
             clue_policy: &input.clue_policy,
-            specs: &specs,
-            priority,
-            step_groups: &step_groups,
-            locks: &locks,
-            global_locked,
             extra_center: None,
             min_cat_scores: [0.0; 4],
             min_mfg_daily: None,

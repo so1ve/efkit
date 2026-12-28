@@ -1599,8 +1599,8 @@ fn off_controller_zhuang_fangyi_switches_controller_and_forced_takeover_persists
     assert_eq!(sw_cue.controller_slot_at_press, 1);
     assert_eq!(sw_cue.controller_slot_after, 0);
     assert_eq!(
-        sw_cue.player_op,
-        Some(PlayerOperationKind::ManualControllerSwitch {
+        sw_cue.player_ops.first(),
+        Some(&PlayerOperationKind::ManualControllerSwitch {
             from_slot: 1,
             to_slot: 0,
         })
@@ -1647,8 +1647,8 @@ fn active_controller_footwork_pickup_kay_and_ardelia_respects_custom_duration() 
             u64::from(expected_ms)
         );
         assert_eq!(
-            pickup.player_op,
-            Some(PlayerOperationKind::ControllerGroundPickup {
+            pickup.player_ops.first(),
+            Some(&PlayerOperationKind::ControllerGroundPickup {
                 controller_slot: 0,
                 footwork_ms: expected_ms,
             })
@@ -1695,8 +1695,8 @@ fn active_controller_footwork_pickup_kay_and_ardelia_respects_custom_duration() 
     );
     assert!(!ard_pickup.is_off_field);
     assert_eq!(
-        ard_pickup.player_op,
-        Some(PlayerOperationKind::ControllerGroundPickup {
+        ard_pickup.player_ops.first(),
+        Some(&PlayerOperationKind::ControllerGroundPickup {
             controller_slot: 0,
             footwork_ms: 1_100,
         })

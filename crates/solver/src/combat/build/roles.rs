@@ -6,7 +6,7 @@ use crate::combat::build::panel::{CompiledSlotPanel, score_panel_damage_proxy};
 use crate::combat::catalog::CATALOG;
 use crate::combat::equipment::weapons::CompiledWeaponPassive;
 use crate::combat::operators::{
-    CompileView, CompiledKitEnum, DefaultRoleClass, TeamStaticView, compile_discovered_kit,
+    CompileView, CompiledKitEnum, TeamStaticView, compile_discovered_kit,
 };
 
 pub type ResolvedSquadRoles = (
@@ -22,11 +22,7 @@ pub fn resolve_slot_role(
     weapon_passive: &CompiledWeaponPassive,
     intent: RoleIntent,
 ) -> ResolvedRole {
-    let mut auto_role = match kit.default_role_class(tv) {
-        DefaultRoleClass::PrimaryCore => ResolvedRole::PrimaryCore,
-        DefaultRoleClass::SubCore => ResolvedRole::SubCore,
-        DefaultRoleClass::PureSupport => ResolvedRole::PureSupport,
-    };
+    let mut auto_role = kit.default_role_class(tv);
     if auto_role == ResolvedRole::PureSupport
         && kit.build_profile().can_flex_to_core
         && weapon_passive.promotes_flex_support_to_sub_core()

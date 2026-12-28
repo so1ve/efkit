@@ -1,60 +1,58 @@
 use rustc_hash::FxHashMap;
 
-use super::super::super::physics::{
-    EPS, RoomKind, RoomSchedule, RoomSpec, build_assist_plan, evaluate_clue_distribution,
-    op_bonus_for_room, shift_work_upper_bound, simulate_facility,
+use crate::mask::OpMask;
+use crate::physics::{
+    EPS, RoomKind, RoomSchedule, RoomSpec, SimScratch, build_assist_plan,
+    evaluate_clue_distribution, op_bonus_for_room, shift_work_upper_bound,
+    simulate_facility_with_scratch,
 };
-use super::super::super::types::ResolvedOperator;
+use crate::types::{ResolvedOperator, Shift};
+
 use super::super::{RoomCandidate, effective_clue_speed_tol, is_strong_snipe};
 use super::{RoomCandidateQuery, SigGroup, SigPair};
 
 fn fill_concrete_crews(
-    rel_a: u64,
-    rel_b: u64,
+    rel_a: OpMask,
+    rel_b: OpMask,
     fill_a: u8,
     fill_b: u8,
     all_non_rel: &[usize],
-) -> (u64, u64, u8, u8) {
+) -> (OpMask, OpMask, u8, u8) {
     let mut sim_a = rel_a;
     let mut sim_b = rel_b;
     let mut f_idx = 0usize;
     for _ in 0..fill_a {
-        while f_idx < all_non_rel.len() && ((sim_a | sim_b) & (1u64 << all_non_rel[f_idx])) != 0 {
+        while f_idx < all_non_rel.len() && (sim_a | sim_b).contains(all_non_rel[f_idx]) {
             f_idx += 1;
         }
         if f_idx < all_non_rel.len() {
-            sim_a |= 1u64 << all_non_rel[f_idx];
+            sim_a.insert(all_non_rel[f_idx]);
             f_idx += 1;
         }
     }
     for _ in 0..fill_b {
-        while f_idx < all_non_rel.len() && ((sim_a | sim_b) & (1u64 << all_non_rel[f_idx])) != 0 {
+        while f_idx < all_non_rel.len() && (sim_a | sim_b).contains(all_non_rel[f_idx]) {
             f_idx += 1;
         }
         if f_idx < all_non_rel.len() {
-            sim_b |= 1u64 << all_non_rel[f_idx];
+            sim_b.insert(all_non_rel[f_idx]);
             f_idx += 1;
         }
     }
-    let actual_fill_a = (sim_a & !rel_a).count_ones() as u8;
-    let actual_fill_b = (sim_b & !rel_b).count_ones() as u8;
+    let actual_fill_a = sim_a.difference(rel_a).len() as u8;
+    let actual_fill_b = sim_b.difference(rel_b).len() as u8;
     (sim_a, sim_b, actual_fill_a, actual_fill_b)
 }
 
-fn bonus_fingerprint(ops: &[ResolvedOperator], spec: &RoomSpec, mask: u64) -> u64 {
+fn bonus_fingerprint(ops: &[ResolvedOperator], spec: &RoomSpec, mask: OpMask) -> u64 {
     let mut vals = [0u16; 3];
-    let mut cnt = 0usize;
-    let mut m = mask;
-    while m != 0 && cnt < 3 {
-        let idx = m.trailing_zeros() as usize;
-        m &= m - 1;
+    for (slot, idx) in vals.iter_mut().zip(mask.iter()) {
         let op = &ops[idx];
         let mut b = 0.0;
         for j in 0..spec.num_kinds {
             b += spec.weights[j] * op_bonus_for_room(op, spec, j);
         }
-        vals[cnt] = (b * 100.0).round().clamp(0.0, 65535.0) as u16;
-        cnt += 1;
+        *slot = (b * 100.0).round().clamp(0.0, 65535.0) as u16;
     }
     vals.sort_unstable();
     (vals[0] as u64) | ((vals[1] as u64) << 16) | ((vals[2] as u64) << 32)
@@ -69,7 +67,7 @@ struct SimCacheKey {
     drain_b: i64,
     count_b: u8,
     hour: u8,
-    assist_on_a: bool,
+    assist_shift: Shift,
     bfp: u64,
 }
 
@@ -81,7 +79,7 @@ struct SimCacheVal {
     best_h: u8,
 }
 
-type SimCache = FxHashMap<SimCacheKey, SimCacheVal>;
+type SimCache = FxHashMap<SimCacheKey, Option<SimCacheVal>>;
 
 struct SimPairOptions {
     full_fill: bool,
@@ -94,35 +92,29 @@ fn simulate_sig_pair_cached(
     schedule: RoomSchedule<'_>,
     opts: SimPairOptions,
     sim_cache: &mut SimCache,
-) -> SimCacheVal {
+    scratch: &mut SimScratch,
+) -> Option<SimCacheVal> {
     let (ga, gb, sp) = pair;
+    let ops = query.ops();
+    let timeline = query.timeline();
     let pts = schedule.assist.map(|a| a.points as usize).unwrap_or(0);
     if !opts.full_fill {
-        let sim = simulate_facility(query.ops, query.spec, schedule, query.timeline);
-        return if sim.converged {
-            SimCacheVal {
-                avg: sim.avg,
-                avg_shift_a: sim.avg_shift_a,
-                avg_shift_b: sim.avg_shift_b,
-                best_h: sp.best_h,
-            }
-        } else {
-            SimCacheVal {
-                avg: -1.0,
-                avg_shift_a: 0.0,
-                avg_shift_b: 0.0,
-                best_h: sp.best_h,
-            }
-        };
+        let sim = simulate_facility_with_scratch(ops, query.spec, schedule, timeline, scratch);
+        return sim.converged.then_some(SimCacheVal {
+            avg: sim.avg,
+            avg_shift_a: sim.avg_shift_a,
+            avg_shift_b: sim.avg_shift_b,
+            best_h: sp.best_h,
+        });
     }
 
     let bfp = if pts > 0 {
-        let target_mask = if sp.assist_on_a {
+        let target_mask = if sp.assist_shift.is_a() {
             schedule.crew_a
         } else {
             schedule.crew_b
         };
-        bonus_fingerprint(query.ops, query.spec, target_mask)
+        bonus_fingerprint(ops, query.spec, target_mask)
     } else {
         0
     };
@@ -134,7 +126,7 @@ fn simulate_sig_pair_cached(
         drain_b: gb.drain_q,
         count_b: gb.count,
         hour: sp.best_h,
-        assist_on_a: sp.assist_on_a,
+        assist_shift: sp.assist_shift,
         bfp,
     };
 
@@ -142,43 +134,34 @@ fn simulate_sig_pair_cached(
         let (wa_chk, stable_a_chk) = shift_work_upper_bound(
             ga.drain,
             sp.best_h as f64,
-            query.timeline.recovery_a_rest(sp.best_h as usize),
+            timeline.recovery_a_rest(sp.best_h as usize),
             0.0,
         );
         let (wb_chk, stable_b_chk) = shift_work_upper_bound(
             gb.drain,
             (24 - sp.best_h) as f64,
-            query.timeline.recovery_b_rest(sp.best_h as usize),
+            timeline.recovery_b_rest(sp.best_h as usize),
             0.0,
         );
         if pts == 0 && stable_a_chk && stable_b_chk {
             let ya = ga.unit * wa_chk;
             let yb = gb.unit * wb_chk;
-            return SimCacheVal {
+            return Some(SimCacheVal {
                 avg: ya + yb,
                 avg_shift_a: ya,
                 avg_shift_b: yb,
                 best_h: sp.best_h,
-            };
+            });
         }
 
         if opts.keep_exact_hour {
-            let sim = simulate_facility(query.ops, query.spec, schedule, query.timeline);
-            return if sim.converged {
-                SimCacheVal {
-                    avg: sim.avg,
-                    avg_shift_a: sim.avg_shift_a,
-                    avg_shift_b: sim.avg_shift_b,
-                    best_h: sp.best_h,
-                }
-            } else {
-                SimCacheVal {
-                    avg: -1.0,
-                    avg_shift_a: 0.0,
-                    avg_shift_b: 0.0,
-                    best_h: sp.best_h,
-                }
-            };
+            let sim = simulate_facility_with_scratch(ops, query.spec, schedule, timeline, scratch);
+            return sim.converged.then_some(SimCacheVal {
+                avg: sim.avg,
+                avg_shift_a: sim.avg_shift_a,
+                avg_shift_b: sim.avg_shift_b,
+                best_h: sp.best_h,
+            });
         }
 
         let mut try_hours = [0u8; 5];
@@ -197,29 +180,25 @@ fn simulate_sig_pair_cached(
             }
         }
 
-        let mut best = SimCacheVal {
-            avg: -1.0,
-            avg_shift_a: 0.0,
-            avg_shift_b: 0.0,
-            best_h: sp.best_h,
-        };
+        let mut best: Option<SimCacheVal> = None;
         for &th in &try_hours[..n_try] {
-            let sim = simulate_facility(
-                query.ops,
+            let sim = simulate_facility_with_scratch(
+                ops,
                 query.spec,
                 RoomSchedule {
                     hour: th,
                     ..schedule
                 },
-                query.timeline,
+                timeline,
+                scratch,
             );
-            if sim.converged && sim.avg > best.avg + EPS {
-                best = SimCacheVal {
+            if sim.converged && best.is_none_or(|b| sim.avg > b.avg + EPS) {
+                best = Some(SimCacheVal {
                     avg: sim.avg,
                     avg_shift_a: sim.avg_shift_a,
                     avg_shift_b: sim.avg_shift_b,
                     best_h: th,
-                };
+                });
             }
         }
         best
@@ -230,17 +209,18 @@ fn build_paired_fallback_candidate(
     query: &RoomCandidateQuery<'_>,
     pts: usize,
     all_non_rel: &[usize],
+    scratch: &mut SimScratch,
 ) -> Option<RoomCandidate> {
     let slots = query.spec.slots as usize;
     let fill_a = if query.allow_underfill {
         0
     } else {
-        (slots - query.lock.lock_a.count_ones() as usize) as u8
+        (slots - query.lock.lock_a.len() as usize) as u8
     };
     let fill_b = if query.allow_underfill {
         0
     } else {
-        (slots - query.lock.lock_b.count_ones() as usize) as u8
+        (slots - query.lock.lock_b.len() as usize) as u8
     };
     let (sim_a, sim_b, actual_fill_a, actual_fill_b) = fill_concrete_crews(
         query.lock.lock_a,
@@ -251,12 +231,12 @@ fn build_paired_fallback_candidate(
     );
     let h_fb = query.lock.hour.unwrap_or(12);
     let ap = if pts > 0 {
-        build_assist_plan(sim_a, pts as u8, true)
+        build_assist_plan(sim_a, pts as u8, Shift::A)
     } else {
         None
     };
-    let sim = simulate_facility(
-        query.ops,
+    let sim = simulate_facility_with_scratch(
+        query.ops(),
         query.spec,
         RoomSchedule {
             crew_a: sim_a,
@@ -264,7 +244,8 @@ fn build_paired_fallback_candidate(
             hour: h_fb,
             assist: ap.as_ref(),
         },
-        query.timeline,
+        query.timeline(),
+        scratch,
     );
     sim.converged.then_some(RoomCandidate {
         h: h_fb,
@@ -279,11 +260,14 @@ fn build_paired_fallback_candidate(
     })
 }
 
-fn build_lock_only_candidate(query: &RoomCandidateQuery<'_>) -> Option<RoomCandidate> {
+fn build_lock_only_candidate(
+    query: &RoomCandidateQuery<'_>,
+    scratch: &mut SimScratch,
+) -> Option<RoomCandidate> {
     let is_guest = query.spec.kind == RoomKind::Guest;
     let h_fb = query.lock.hour.unwrap_or(12);
-    let sim = simulate_facility(
-        query.ops,
+    let sim = simulate_facility_with_scratch(
+        query.ops(),
         query.spec,
         RoomSchedule {
             crew_a: query.lock.lock_a,
@@ -291,19 +275,20 @@ fn build_lock_only_candidate(query: &RoomCandidateQuery<'_>) -> Option<RoomCandi
             hour: h_fb,
             assist: None,
         },
-        query.timeline,
+        query.timeline(),
+        scratch,
     );
     if !sim.converged {
         return None;
     }
     let clue_score = if is_guest {
         evaluate_clue_distribution(
-            query.ops,
+            query.ops(),
             query.lock.lock_a,
             query.lock.lock_b,
             sim.avg_shift_a,
             sim.avg_shift_b,
-            query.clue_policy,
+            query.clue_policy(),
         )
         .1
     } else {
@@ -346,7 +331,7 @@ fn count_bucket_index(cand: &RoomCandidate, allow_underfill: bool) -> usize {
     if allow_underfill {
         (cand.total_ops() as usize).min(6)
     } else {
-        (cand.used.count_ones() as usize).min(6)
+        (cand.used.len() as usize).min(6)
     }
 }
 
@@ -359,7 +344,7 @@ fn insert_pareto_candidate(
 ) -> bool {
     let cand_total = cand.total_ops();
     let dominated = kept.iter().any(|k| {
-        (k.used & cand.used) == k.used
+        k.used.is_subset_of(cand.used)
             && k.total_ops() <= cand_total
             && k.value >= cand.value - 1e-6
             && (!is_guest || k.clue_score >= cand.clue_score - 1e-6)
@@ -370,7 +355,7 @@ fn insert_pareto_candidate(
 
     kept.retain(|k| {
         let k_total = k.total_ops();
-        let drop_it = (cand.used & k.used) == cand.used
+        let drop_it = cand.used.is_subset_of(k.used)
             && cand_total <= k_total
             && cand.value >= k.value - 1e-6
             && (!is_guest || cand.clue_score >= k.clue_score - 1e-6)
@@ -401,8 +386,9 @@ pub(super) fn expand_assist_bucket(
     symmetric_pair: bool,
 ) -> Vec<RoomCandidate> {
     let is_guest = query.spec.kind == RoomKind::Guest;
-    let strong_snipe = is_guest && is_strong_snipe(query.clue_policy);
-    let eff_tol = effective_clue_speed_tol(query.clue_policy);
+    let clue_policy = query.clue_policy();
+    let strong_snipe = is_guest && is_strong_snipe(clue_policy);
+    let eff_tol = effective_clue_speed_tol(clue_policy);
     sort_sig_pairs(sp_list, is_guest, strong_snipe, eff_tol);
 
     let max_keep = if query.is_paired_category {
@@ -424,6 +410,7 @@ pub(super) fn expand_assist_bucket(
     let mut kept: Vec<RoomCandidate> = Vec::new();
     let mut by_count_kept = [0usize; 7];
     let mut sim_cache: SimCache = FxHashMap::default();
+    let mut scratch = SimScratch::default();
     let base_mask = query.lock.lock_a | query.lock.lock_b;
 
     for sp in sp_list.iter() {
@@ -447,17 +434,17 @@ pub(super) fn expand_assist_bucket(
         let mut expanded_for_sp = 0usize;
         'pair_expand: for ma in &ga.members {
             for mb in &gb.members {
-                if (ma.mask & mb.mask) != 0
+                if ma.mask.intersects(mb.mask)
                     || (symmetric_pair && sp.ga == sp.gb && mb.mask < ma.mask)
                 {
                     continue;
                 }
                 let used = ma.mask | mb.mask;
-                let cand_total = used.count_ones() + u32::from(ma.fill) + u32::from(mb.fill);
+                let cand_total = used.len() + u32::from(ma.fill) + u32::from(mb.fill);
                 let cnt_idx = if query.allow_underfill {
                     (cand_total as usize).min(6)
                 } else {
-                    (used.count_ones() as usize).min(6)
+                    (used.len() as usize).min(6)
                 };
                 if (query.is_paired_category || query.allow_underfill)
                     && by_count_kept[cnt_idx] >= per_count_cap
@@ -466,7 +453,7 @@ pub(super) fn expand_assist_bucket(
                 }
                 if !is_guest
                     && kept.iter().any(|k| {
-                        (k.used & used) == k.used
+                        k.used.is_subset_of(used)
                             && k.total_ops() <= cand_total
                             && k.value >= sp.ub - EPS
                     })
@@ -480,8 +467,8 @@ pub(super) fn expand_assist_bucket(
                     continue;
                 }
                 let ap = if pts > 0 {
-                    let target_crew = if sp.assist_on_a { sim_a } else { sim_b };
-                    build_assist_plan(target_crew, pts as u8, sp.assist_on_a)
+                    let target_crew = if sp.assist_shift.is_a() { sim_a } else { sim_b };
+                    build_assist_plan(target_crew, pts as u8, sp.assist_shift)
                 } else {
                     None
                 };
@@ -496,7 +483,7 @@ pub(super) fn expand_assist_bucket(
                     assist: ap.as_ref(),
                 };
                 let full_fill = actual_fill_a == ma.fill && actual_fill_b == mb.fill;
-                let sim_res = simulate_sig_pair_cached(
+                let Some(sim_res) = simulate_sig_pair_cached(
                     query,
                     (ga, gb, sp),
                     schedule,
@@ -505,19 +492,19 @@ pub(super) fn expand_assist_bucket(
                         keep_exact_hour,
                     },
                     &mut sim_cache,
-                );
-                if sim_res.avg < 0.0 {
+                    &mut scratch,
+                ) else {
                     continue;
-                }
+                };
 
                 let clue_score = if is_guest {
                     evaluate_clue_distribution(
-                        query.ops,
+                        query.ops(),
                         schedule.crew_a,
                         schedule.crew_b,
                         sim_res.avg_shift_a,
                         sim_res.avg_shift_b,
-                        query.clue_policy,
+                        clue_policy,
                     )
                     .1
                 } else {
@@ -559,7 +546,7 @@ pub(super) fn expand_assist_bucket(
         && !kept
             .iter()
             .any(|k| k.used == base_mask && k.fill_a == 0 && k.fill_b == 0)
-        && let Some(lock_only) = build_lock_only_candidate(query)
+        && let Some(lock_only) = build_lock_only_candidate(query, &mut scratch)
     {
         kept.push(lock_only);
     }
@@ -567,7 +554,8 @@ pub(super) fn expand_assist_bucket(
     // Keep a lock-only or filler fallback for pairs of operators or weapons.
     if query.is_paired_category
         && !kept.iter().any(|k| k.used == base_mask)
-        && let Some(fallback) = build_paired_fallback_candidate(query, pts, all_non_rel)
+        && let Some(fallback) =
+            build_paired_fallback_candidate(query, pts, all_non_rel, &mut scratch)
     {
         kept.push(fallback);
     }

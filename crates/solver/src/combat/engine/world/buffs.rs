@@ -1,15 +1,27 @@
-use crate::combat::api::{AttrKey, ComboTriggerKind, Elem};
+use crate::combat::api::{AttrKey, BuffTarget, ComboTriggerKind, Elem, ElemFilter};
 use crate::combat::equipment::hooks::{
     suit_runtime_arts_intensity_bonus, suit_runtime_crit_rate_bonus,
 };
-pub(crate) use crate::combat::operators::ActiveFieldInstance;
 use crate::combat::operators::{
-    BuffConsumeOn, BuffStackMode, BuffStat, BuffTarget, ComboPromptSummary, ElemFilter,
-    HitSkillKind,
+    BuffConsumeOn, BuffStackMode, BuffStat, ComboPromptSummary, HitSkillKind,
 };
 
 use super::state::WorldState;
 use super::static_squad::SquadSlotStatic;
+
+#[derive(Clone, Copy, Debug)]
+pub struct ActiveFieldInstance {
+    pub owner_slot: u8,
+    pub key: &'static str,
+    pub consume_on_plunge: bool,
+    pub plunge_policy_key: Option<&'static str>,
+    pub cast_kind: HitSkillKind,
+    pub cast_bonus: Option<(&'static str, f64)>,
+    pub weapon_stacks: u8,
+    pub link_stacks: u8,
+    pub opened_combat_ms: u64,
+    pub expires_combat_ms: u64,
+}
 
 #[derive(Clone, Copy, Debug)]
 pub struct CastContext {
@@ -125,6 +137,132 @@ pub struct OneShotSpRefundCoupon {
     pub min_cost_milli: i64,
     pub refund_milli: i64,
     pub expires_combat_ms: u64,
+}
+
+/// Transitively closed partial order of committed global in-game Combo Skill
+/// priority constraints (`u > v`) across a rotation. Packed as 4x4-bit nibbles
+/// in `after_bits` (4 bytes total with `conflict_count`, zero `WorldState` bloat).
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash)]
+pub struct ComboPrecedence {
+    after_bits: u16,
+    pub conflict_count: u16,
+}
+
+impl ComboPrecedence {
+    #[inline]
+    pub const fn after_bits(&self) -> u16 {
+        self.after_bits
+    }
+
+    #[inline]
+    const fn slot_after(&self, slot: usize) -> u8 {
+        ((self.after_bits >> (slot * 4)) & 0x0F) as u8
+    }
+
+    #[inline]
+    fn or_slot_after(&mut self, slot: usize, mask: u8) {
+        self.after_bits |= u16::from(mask & 0x0F) << (slot * 4);
+    }
+
+    #[inline]
+    pub const fn has_conflict(&self) -> bool {
+        self.conflict_count > 0
+    }
+
+    #[inline]
+    pub const fn has_constraints(&self) -> bool {
+        self.after_bits != 0
+    }
+
+    #[inline]
+    pub const fn dominates(&self, other: &Self) -> bool {
+        self.conflict_count <= other.conflict_count && (self.after_bits & !other.after_bits) == 0
+    }
+
+    #[inline]
+    pub fn would_conflict(&self, higher: usize, competing_mask: u8) -> bool {
+        if higher >= 4 {
+            return false;
+        }
+        let higher_bit = 1u8 << higher;
+        let mask = competing_mask & !higher_bit & 0x0F;
+        for v in 0..4 {
+            if (mask & (1u8 << v)) != 0 && (self.slot_after(v) & higher_bit) != 0 {
+                return true;
+            }
+        }
+        false
+    }
+
+    /// Records that `higher` fired ahead of every competing ready slot in `competing_mask`.
+    /// Returns `false` if any edge contradicts an already-committed order.
+    pub fn record_choice(&mut self, higher: usize, competing_mask: u8) -> bool {
+        if higher >= 4 {
+            return true;
+        }
+        let higher_bit = 1u8 << higher;
+        let mask = competing_mask & !higher_bit & 0x0F;
+        let mut ok = true;
+        for v in 0..4 {
+            let v_bit = 1u8 << v;
+            if (mask & v_bit) == 0 {
+                continue;
+            }
+            if (self.slot_after(v) & higher_bit) != 0 {
+                self.conflict_count = self.conflict_count.saturating_add(1);
+                ok = false;
+                continue;
+            }
+            let down = v_bit | self.slot_after(v);
+            self.or_slot_after(higher, down);
+            for k in 0..4 {
+                if (self.slot_after(k) & higher_bit) != 0 {
+                    self.or_slot_after(k, down);
+                }
+            }
+        }
+        ok
+    }
+
+    /// Resolves a deterministic total in-game priority order (formation slot indices,
+    /// highest priority first) that satisfies all recorded acyclic constraints while
+    /// preserving default squad slot order for unconstrained pairs.
+    pub fn resolve_total_order(
+        &self,
+        squad_len: usize,
+        formation_slot: impl Fn(usize) -> u8,
+    ) -> Vec<u8> {
+        let n = squad_len.min(4);
+        let mut placed_mask = 0u8;
+        let mut order = Vec::with_capacity(n);
+        for _ in 0..n {
+            let mut best: Option<(u8, usize)> = None;
+            for u in 0..n {
+                let u_bit = 1u8 << u;
+                if (placed_mask & u_bit) != 0 {
+                    continue;
+                }
+                let has_unplaced_pred = (0..n).any(|p| {
+                    let p_bit = 1u8 << p;
+                    p != u && (placed_mask & p_bit) == 0 && (self.slot_after(p) & u_bit) != 0
+                });
+                if has_unplaced_pred {
+                    continue;
+                }
+                let fslot = formation_slot(u);
+                if best.is_none_or(|(best_fslot, _)| fslot < best_fslot) {
+                    best = Some((fslot, u));
+                }
+            }
+            if let Some((fslot, u)) = best {
+                placed_mask |= 1u8 << u;
+                order.push(fslot);
+            } else {
+                break;
+            }
+        }
+        order
+    }
 }
 
 impl WorldState {
@@ -405,5 +543,35 @@ impl WorldState {
             .iter()
             .filter(|b| b.stat == BuffStat::Vuln && b.expires_combat_ms > self.clock.combat_ms)
             .fold(0, |mask, b| mask | b.vuln_mask())
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::ComboPrecedence;
+
+    #[test]
+    fn combo_precedence_enforces_transitivity_and_resolves_total_order() {
+        let mut p = ComboPrecedence::default();
+        assert!(!p.has_constraints());
+        assert!(!p.has_conflict());
+        assert_eq!(p.resolve_total_order(4, |i| i as u8), vec![0, 1, 2, 3]);
+
+        // Slot 3 ahead of slot 2, and slot 2 ahead of slot 1 -> implies 3 > 1.
+        assert!(p.record_choice(3, 1 << 2));
+        assert!(p.record_choice(2, 1 << 1));
+        assert!(p.has_constraints());
+        assert!(!p.has_conflict());
+        assert!(p.would_conflict(1, 1 << 3));
+        assert!(p.would_conflict(2, 1 << 3));
+        assert!(!p.would_conflict(0, 1 << 3));
+
+        // Unconstrained slot 0 keeps default slot-0 priority; 3 > 2 > 1 strictly ordered.
+        assert_eq!(p.resolve_total_order(4, |i| i as u8), vec![0, 3, 2, 1]);
+
+        // Attempting a cycle (1 > 3) records a conflict without corrupting the acyclic order.
+        assert!(!p.record_choice(1, 1 << 3));
+        assert_eq!(p.conflict_count, 1);
+        assert_eq!(p.resolve_total_order(4, |i| i as u8), vec![0, 3, 2, 1]);
     }
 }

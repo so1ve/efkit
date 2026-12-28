@@ -3,7 +3,7 @@ use rustc_hash::FxHashSet;
 use crate::combat::api::{ResolvedRole, SlotLoadoutInput, StanceId};
 use crate::combat::build::panel::collect_team_panel_auras;
 use crate::combat::catalog::CATALOG;
-use crate::combat::equipment::SlotDamageSensitivity;
+use crate::combat::engine::damage::SlotDamageSensitivity;
 use crate::combat::operators::query_operator_stances;
 
 use super::candidates::{

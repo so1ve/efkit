@@ -1,13 +1,13 @@
 use crate::combat::api::{
-    ComboTriggerKind, DerivedPolicyMeta, Elem, HudBadgeSpec, InstructionActionKind, TargetStateReq,
+    BuffTarget, ComboTriggerKind, DerivedPolicyMeta, Elem, ElemFilter, HudBadgeSpec,
+    InstructionActionKind, ResolvedRole, TargetStateReq,
 };
 use crate::combat::catalog::{SkillSlotKey, bb_val};
 use crate::combat::operators::{
-    AttackChainSpec, BuffRequest, BuffStat, BuffTarget, CombatFact, CompileView, DefaultRoleClass,
-    ElemFilter, EnergySourceTag, FormId, HitOrder, HitSkillKind, LocalMoveBuilder, MoveBlock,
-    MoveEntry, MoveFlags, MovePresentation, OperatorId, OperatorKit,
-    PaletteExtraMove, PhysAnomalyKind, PreciseWindow, ScopedEffectEmitter, StartView, TargetScope,
-    TeamStaticView, TimedWindow, WorldEffect, WorldView,
+    AttackChainSpec, BuffRequest, BuffStat, CombatFact, CompileView, EnergySourceTag, FormId,
+    HitOrder, HitSkillKind, LocalMoveBuilder, MoveBlock, MoveEntry, MoveFlags, MovePresentation,
+    OperatorId, OperatorKit, PaletteExtraMove, PhysAnomalyKind, PreciseWindow, ScopedEffectEmitter,
+    StartView, TargetScope, TeamStaticView, TimedWindow, WorldEffect, WorldView,
 };
 
 const TIMER_CLAW: u8 = 0;
@@ -120,8 +120,8 @@ impl OperatorKit for Kit {
         }
     }
 
-    fn default_role_class(&self, _view: TeamStaticView) -> DefaultRoleClass {
-        DefaultRoleClass::PrimaryCore
+    fn default_role_class(&self, _view: TeamStaticView) -> ResolvedRole {
+        ResolvedRole::PrimaryCore
     }
 
     fn combo_trigger(&self) -> ComboTriggerKind {

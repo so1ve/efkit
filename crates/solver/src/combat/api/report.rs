@@ -615,9 +615,6 @@ pub struct CueInstructionReport {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     #[cfg_attr(feature = "ts-export", ts(optional))]
     pub linkage: Option<CueLinkageKind>,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    #[cfg_attr(feature = "ts-export", ts(optional))]
-    pub player_op: Option<PlayerOperationKind>,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub player_ops: Vec<PlayerOperationKind>,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
@@ -734,6 +731,7 @@ pub enum AuditIssueCode {
     ChargeUnreachable,
     TacticalItemFiniteCharges,
     SpOverflow,
+    ComboPriorityConflict,
     HealthyWithCoverage,
     HealthyClean,
 }
@@ -914,6 +912,12 @@ pub struct TierSolutionReport {
     pub cycle_kind: CycleSummaryKind,
     pub main_control_slot: u8,
     pub main_control_operator_id: String,
+    /// Recommended in-game global Combo Skill trigger priority order (formation slots, highest first).
+    #[serde(default)]
+    pub combo_priority_slots: Vec<u8>,
+    /// Whether simultaneous/overlapping Combo triggers constrained `combo_priority_slots`.
+    #[serde(default)]
+    pub combo_priority_constrained: bool,
     pub resolved_roles: Vec<SlotRoleReport>,
     pub squad_loadout: Vec<SlotGearChoice>,
     pub panels: Vec<OperatorPanelReport>,

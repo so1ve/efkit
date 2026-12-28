@@ -165,6 +165,14 @@ fn assert_preset_solve_clean<'a>(
             "{label} [{:?}] emitted audit warn/error: {active_warns:?}",
             tier_rep.tier
         );
+        let mut sorted_combo_slots = tier_rep.combo_priority_slots.clone();
+        sorted_combo_slots.sort_unstable();
+        let expected_slots: Vec<u8> = (0..base_squad.len() as u8).collect();
+        assert_eq!(
+            sorted_combo_slots, expected_slots,
+            "{label} [{:?}] invalid combo_priority_slots: {:?}",
+            tier_rep.tier, tier_rep.combo_priority_slots
+        );
         for cue in &tier_rep.cues {
             assert!(
                 cue.blocked_reason.is_none(),

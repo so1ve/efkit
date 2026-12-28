@@ -1,10 +1,12 @@
-use crate::combat::api::{ComboTriggerKind, DummyTriggerKind, Elem};
+use crate::combat::api::{
+    BuffTarget, ComboTriggerKind, DummyTriggerKind, Elem, ElemFilter, ResolvedRole,
+};
 use crate::combat::catalog::{SkillSlotKey, bb_val};
 use crate::combat::operators::{
-    AttackChainSpec, BuffRequest, CombatFact, CompileView, DefaultRoleClass, EnergySourceTag,
-    FormId, HitOrder, HitSkillKind, LocalMoveBuilder, MoveBlock, MoveEntry, MovePresentation,
-    OperatorId, OperatorKit, ScenarioRequirements, ScopedEffectEmitter, StartView,
-    StatusEffectKind, TeamStaticView, WorldEffect, WorldView,
+    AttackChainSpec, BuffRequest, CombatFact, CompileView, EnergySourceTag, FormId, HitOrder,
+    HitSkillKind, LocalMoveBuilder, MoveBlock, MoveEntry, MovePresentation, OperatorId,
+    OperatorKit, ScenarioRequirements, ScopedEffectEmitter, StartView, StatusEffectKind,
+    TeamStaticView, WorldEffect, WorldView,
 };
 
 #[derive(Clone, Debug, PartialEq, Eq, Hash, Default)]
@@ -82,8 +84,8 @@ impl OperatorKit for Kit {
         }
     }
 
-    fn default_role_class(&self, _view: TeamStaticView) -> DefaultRoleClass {
-        DefaultRoleClass::PureSupport
+    fn default_role_class(&self, _view: TeamStaticView) -> ResolvedRole {
+        ResolvedRole::PureSupport
     }
 
     fn scenario_requirements(&self) -> ScenarioRequirements {
@@ -207,9 +209,9 @@ impl OperatorKit for Kit {
                     let duration = if state.charging { 320 } else { 260 };
                     fx.emit(WorldEffect::ApplyBuff(BuffRequest::new(
                         "ember_shelter",
-                        super::BuffTarget::SelfOnly,
+                        BuffTarget::SelfOnly,
                         super::BuffStat::Shelter,
-                        super::ElemFilter::All,
+                        ElemFilter::All,
                         self.shelter,
                         duration + self.extension_ms,
                     )));

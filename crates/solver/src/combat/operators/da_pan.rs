@@ -1,18 +1,19 @@
-use crate::combat::api::{ComboTriggerKind, Elem, HudBadgeSpec, TargetStateReq};
+use crate::combat::api::{
+    ComboTriggerKind, Elem, ElemFilter, HudBadgeSpec, ResolvedRole, TargetStateReq,
+};
 use crate::combat::catalog::{SkillSlotKey, bb_val};
 use crate::combat::operators::{
-    AttackChainSpec, BuffRequest, CombatFact, CompileView, DefaultRoleClass, ElemFilter,
-    EnergySourceTag, FormId, HitOrder, HitSkillKind, LocalMoveBuilder, MoveBlock, MoveEntry,
-    MovePresentation, OperatorId, OperatorKit, PhysAnomalyKind,
-    ScenarioRequirements, ScopedEffectEmitter, StartView, TeamStaticView, WorldEffect, WorldView,
-    hash_remain_bucket,
+    AttackChainSpec, BuffRequest, CombatFact, CompileView, FormId, HitOrder, HitSkillKind,
+    LocalMoveBuilder, MoveBlock, MoveEntry, MovePresentation, OperatorId, OperatorKit,
+    PhysAnomalyKind, ScenarioRequirements, ScopedEffectEmitter, StartView, TeamStaticView,
+    TimedWindow, WorldEffect, WorldView,
 };
 
 #[derive(Clone, Debug, PartialEq, Eq, Hash, Default)]
 pub struct State {
     pub prep_charges: u8,
-    pub prep_expires_ms: u64,
-    pub p5_single_break_cd_until_ms: u64,
+    pub prep: TimedWindow,
+    pub p5_single_break_cd: TimedWindow,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
@@ -83,8 +84,8 @@ impl OperatorKit for Kit {
         }
     }
 
-    fn default_role_class(&self, _view: TeamStaticView) -> DefaultRoleClass {
-        DefaultRoleClass::SubCore
+    fn default_role_class(&self, _view: TeamStaticView) -> ResolvedRole {
+        ResolvedRole::SubCore
     }
 
     fn scenario_requirements(&self) -> ScenarioRequirements {
@@ -110,14 +111,14 @@ impl OperatorKit for Kit {
         hasher: &mut rustc_hash::FxHasher,
     ) {
         use std::hash::Hash;
-        let live_prep = if state.prep_expires_ms > now_ms {
+        let live_prep = if state.prep.is_active(now_ms) {
             state.prep_charges
         } else {
             0
         };
         live_prep.hash(hasher);
-        hash_remain_bucket(state.prep_expires_ms, now_ms, hasher);
-        hash_remain_bucket(state.p5_single_break_cd_until_ms, now_ms, hasher);
+        state.prep.hash_bucket(now_ms, hasher);
+        state.p5_single_break_cd.hash_bucket(now_ms, hasher);
     }
 
     fn describe_moves(
@@ -213,9 +214,9 @@ impl OperatorKit for Kit {
 
                 if self.potential >= 5
                     && view.target_count == 1
-                    && view.combat_ms >= state.p5_single_break_cd_until_ms
+                    && !state.p5_single_break_cd.is_active(view.combat_ms)
                 {
-                    state.p5_single_break_cd_until_ms = view.combat_ms + 45_000;
+                    state.p5_single_break_cd.open(view.combat_ms, 45_000);
                     fx.emit(WorldEffect::ApplyPhysAnomaly {
                         kind: PhysAnomalyKind::Break,
                         applied_cc: false,
@@ -223,16 +224,16 @@ impl OperatorKit for Kit {
                         crush_mult_scale: 1.0,
                     });
                 }
-                fx.emit(WorldEffect::DealHit(HitOrder::new(
+                fx.hit(HitOrder::new(
                     Elem::Physical,
                     self.battle_mult,
                     HitSkillKind::Battle,
                     "battle",
                     10.0,
-                )));
+                ));
             }
             Cue::ComboHeavySlam => {
-                if state.prep_charges > 0 && state.prep_expires_ms > view.combat_ms {
+                if state.prep_charges > 0 && state.prep.is_active(view.combat_ms) {
                     state.prep_charges -= 1;
                     fx.emit(WorldEffect::ReduceSelfComboCd {
                         amount_ms: self.prep_refund_ms,
@@ -252,11 +253,8 @@ impl OperatorKit for Kit {
                     15.0,
                 );
                 hit.is_anchor_payoff = true;
-                fx.emit(WorldEffect::DealHit(hit));
-                fx.emit(WorldEffect::GrantSelfEnergy {
-                    amount_milli: (self.combo_usp * 1000.0).round() as i64,
-                    source: EnergySourceTag::Combo,
-                });
+                fx.hit(hit);
+                fx.combo_energy((self.combo_usp * 1000.0).round() as i64);
             }
             Cue::Launch => fx.emit(WorldEffect::PhysicalControl {
                 kind: super::PhysicalControl::Launch,
@@ -264,13 +262,13 @@ impl OperatorKit for Kit {
                 duration_ms: 800,
                 from_battle: false,
             }),
-            Cue::UltStirFry => fx.emit(WorldEffect::DealHit(HitOrder::new(
+            Cue::UltStirFry => fx.hit(HitOrder::new(
                 Elem::Physical,
                 self.ult_loop,
                 HitSkillKind::Ultimate,
                 "ultimate",
                 0.0,
-            ))),
+            )),
             Cue::Slam => {
                 fx.emit(WorldEffect::PhysicalControl {
                     kind: super::PhysicalControl::Knockdown,
@@ -287,24 +285,24 @@ impl OperatorKit for Kit {
                 );
                 hit.is_anchor_payoff = true;
                 hit.finishes_ultimate = true;
-                fx.emit(WorldEffect::DealHit(hit));
+                fx.hit(hit);
                 if view.conditions.allow_target_kill && self.kill_buff > 0.0 {
-                    fx.emit(WorldEffect::ApplyBuff(BuffRequest::self_dmg(
+                    fx.buff(BuffRequest::self_dmg(
                         "da_pan_kill",
                         ElemFilter::Exact(Elem::Physical),
                         self.kill_buff,
                         self.kill_duration,
-                    )));
+                    ));
                 }
                 if self.prep_max_charges > 0 {
                     let gained = view.target_count.max(1);
-                    let cur = if state.prep_expires_ms > view.combat_ms {
+                    let cur = if state.prep.is_active(view.combat_ms) {
                         state.prep_charges
                     } else {
                         0
                     };
                     state.prep_charges = cur.saturating_add(gained).min(self.prep_max_charges);
-                    state.prep_expires_ms = view.combat_ms + self.prep_dur_ms;
+                    state.prep.open(view.combat_ms, self.prep_dur_ms);
                 }
             }
         }
@@ -326,37 +324,36 @@ impl OperatorKit for Kit {
         } = *fact
         {
             if kind == PhysAnomalyKind::Break && new_break_stacks >= 4 {
-                fx.emit(WorldEffect::OpenComboOpportunity {
-                    trigger: ComboTriggerKind::TargetMaxArmorBreak,
-                    dur_combat_ms: 4000,
-                    consumed_stacks: new_break_stacks,
-                    elem: Some(Elem::Physical),
-                });
+                fx.open_combo(
+                    ComboTriggerKind::TargetMaxArmorBreak,
+                    4000,
+                    new_break_stacks,
+                    Some(Elem::Physical),
+                );
             }
             if source_slot == view.my_slot
                 && consumed_break_stacks > 0
                 && self.crush_dmg_per_stack > 0.0
             {
-                fx.emit(WorldEffect::ApplyBuff(BuffRequest::self_dmg(
+                fx.buff(BuffRequest::self_dmg(
                     "da_pan_crush_phys",
                     ElemFilter::Exact(Elem::Physical),
                     self.crush_dmg_per_stack * (consumed_break_stacks.min(4) as f64),
                     10_000,
-                )));
+                ));
             }
         }
     }
 
     fn hud_badges(&self, state: &Self::State, view: WorldView<'_>, out: &mut Vec<HudBadgeSpec>) {
-        if state.prep_charges > 0 && state.prep_expires_ms > view.combat_ms {
-            let rem = (state.prep_expires_ms - view.combat_ms) as f64 / 1000.0;
+        if state.prep_charges > 0 && state.prep.is_active(view.combat_ms) {
             out.push(HudBadgeSpec {
                 slot: view.my_slot,
                 badge_key: "da_pan_prep".to_string(),
                 stacks: Some(state.prep_charges),
                 max_stacks: Some(self.prep_max_charges.max(1)),
                 secondary_stacks: None,
-                remain_sec: Some(rem),
+                remain_sec: Some(state.prep.remain_sec(view.combat_ms)),
                 value: None,
             });
         }

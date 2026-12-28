@@ -1,10 +1,10 @@
-use crate::combat::api::{AttrKey, ComboTriggerKind, Elem};
+use crate::combat::api::{AttrKey, ComboTriggerKind, Elem, ElemFilter, ResolvedRole};
 use crate::combat::catalog::{SkillSlotKey, bb_val};
 use crate::combat::operators::{
-    ArtsAnomalyKind, AttackChainSpec, BuffRequest, CombatFact, CompileView, DefaultRoleClass,
-    ElemFilter, EnergySourceTag, FormId, HitOrder, HitSkillKind, KitBuildProfile, LocalMoveBuilder,
-    MoveEntry, MovePresentation, OperatorId, OperatorKit, ScopedEffectEmitter,
-    StartView, TargetScope, TeamStaticView, WorldEffect, WorldView,
+    ArtsAnomalyKind, AttackChainSpec, BuffRequest, CombatFact, CompileView, EnergySourceTag,
+    FormId, HitOrder, HitSkillKind, KitBuildProfile, LocalMoveBuilder, MoveEntry, MovePresentation,
+    OperatorId, OperatorKit, ScopedEffectEmitter, StartView, TargetScope, TeamStaticView,
+    WorldEffect, WorldView,
 };
 
 #[derive(Clone, Debug, PartialEq, Eq, Hash, Default)]
@@ -77,11 +77,11 @@ impl OperatorKit for Kit {
         }
     }
 
-    fn default_role_class(&self, view: TeamStaticView) -> DefaultRoleClass {
+    fn default_role_class(&self, view: TeamStaticView) -> ResolvedRole {
         if view.slot0_elem == Elem::Pulse {
-            DefaultRoleClass::SubCore
+            ResolvedRole::SubCore
         } else {
-            DefaultRoleClass::PureSupport
+            ResolvedRole::PureSupport
         }
     }
 

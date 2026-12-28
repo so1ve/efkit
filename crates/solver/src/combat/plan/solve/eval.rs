@@ -1,37 +1,36 @@
 use crate::combat::api::{
-    CueConditionKind as Cue, CueLinkageKind, CueWaitKind, DerivedMovePolicyMode as Policy,
-    GearScope, InstructionActionKind as Action, ProgramInstruction as Inst, ResolvedRole,
-    ScenarioMode, SectionKind as Section, SlotLoadoutInput, SlotRoleReport, TierKey,
-    TierSolutionReport,
+    CueLinkageKind, CueWaitKind, DerivedMovePolicyMode as Policy, GearScope,
+    InstructionActionKind as Action, ProgramInstruction as Inst, ResolvedRole, ScenarioMode,
+    SectionKind as Section, SlotLoadoutInput, SlotRoleReport, TierKey, TierSolutionReport,
 };
-use crate::combat::build::domain::SlotChargeEnvelope;
+use crate::combat::build::domain::{
+    PreCompiledSquadTemplate, SlotChargeEnvelope, UltimateChargeProfile,
+};
 use crate::combat::build::panel::compute_squad_panels;
 use crate::combat::engine::scheduler::SimStepper;
-use crate::combat::engine::world::{PreCompiledSquadTemplate, SquadSlotStatic};
+use crate::combat::engine::world::SquadSlotStatic;
 use crate::combat::operators::MoveList;
 use crate::combat::plan::beam::{
     BeamSearchInput, BurstPolishInput, SynthesizedProgram, polish_program_burst_on_squad,
     resegment_unsplit_sustained_charge, squad_opening_setup_priorities, staged_combo_mask,
     sustained_controller_closed, synthesize_beam_programs, tier_policy_map,
 };
-use crate::combat::plan::{
-    report_primary_metric, scenario_primary_metric, slot_can_accelerate_mid_charge,
-};
+use crate::combat::report::replay::role_reports_for_squad;
 use crate::combat::report::trace::{TierReportInput, build_tier_solution_report};
 
 use super::context::SolveContext;
 use super::finalize::{
     ProgSigKey, WinningNative, counters_attack, is_clean_report, preference_score,
-    role_reports_for_squad, tier_objective_score,
+    tier_objective_score,
 };
-use super::loadout_opt::{LoadoutOptRequest, LoadoutPass, optimize_loadout_for_program};
+use super::loadout_opt::{
+    LoadoutOptOutcome, LoadoutOptRequest, optimize_exact_program, optimize_full_loadout,
+    polish_equips, screen_loadout, upgrade_weapons,
+};
 use super::prefix_tape::{PrefixTape, Step};
 use crate::combat::report::energy::program_charge_intervals;
 use rustc_hash::{FxHashMap, FxHashSet};
 use smallvec::SmallVec;
-
-#[path = "lns.rs"]
-mod lns;
 
 pub(super) struct FastScreenJob {
     pub beam_score: f64,
@@ -71,7 +70,7 @@ pub(super) fn eval_pinned_hypothesis(
     let hyp = &ctx.hypotheses[hyp_idx];
     let pinned_prog = req.pinned_program.as_deref().unwrap();
     let mut sims = 0u32;
-    let (opt_inputs, exact_prog, _) = optimize_loadout_for_program(
+    let (opt_inputs, exact_prog, _) = optimize_exact_program(
         &LoadoutOptRequest {
             incumbent_loadout: &ctx.req.squad,
             squad_template,
@@ -84,15 +83,15 @@ pub(super) fn eval_pinned_hypothesis(
             controller_slot: ctrl,
             raw_program: pinned_prog,
             charge_cushion: 0.0,
-            pass: LoadoutPass::ExactProgram,
         },
         &mut sims,
     );
     let opt_panels = compute_squad_panels(&opt_inputs);
     let (roles, opt_role_reports, _) =
         crate::combat::build::roles::resolve_squad_roles(&opt_inputs, &opt_panels);
+    let plain_roles: Vec<ResolvedRole> = roles.into_iter().map(|(r, _)| r).collect();
     let opt_squad =
-        crate::combat::engine::world::compile_squad_static(&opt_inputs, &opt_panels, &roles);
+        crate::combat::engine::world::compile_squad_static(&opt_inputs, &opt_panels, &plain_roles);
     let rep = build_tier_solution_report(TierReportInput {
         tier: TierKey::Standard,
         squad: &opt_squad,
@@ -216,7 +215,7 @@ pub(super) fn eval_fast_screen(ctx: &SolveContext<'_>, job: &FastScreenJob) -> F
     let hyp = &ctx.hypotheses[hyp_idx];
     let cushion = job.tier.charge_cushion();
     let mut sims = 0u32;
-    let (inputs, program, score) = optimize_loadout_for_program(
+    let (inputs, program, score) = screen_loadout(
         &LoadoutOptRequest {
             incumbent_loadout: &ctx.req.squad,
             squad_template: &ctx.squad_template,
@@ -229,7 +228,6 @@ pub(super) fn eval_fast_screen(ctx: &SolveContext<'_>, job: &FastScreenJob) -> F
             controller_slot: job.skey.ctrl_slot,
             raw_program: &job.skey.program,
             charge_cushion: cushion,
-            pass: LoadoutPass::Screen,
         },
         &mut sims,
     );
@@ -246,13 +244,13 @@ pub(super) fn eval_fast_screen(ctx: &SolveContext<'_>, job: &FastScreenJob) -> F
     }
 }
 
-struct EquippedFinalist<'a> {
-    ctx: &'a SolveContext<'a>,
-    tier: TierKey,
+pub(super) struct EquippedFinalist<'a> {
+    pub(super) ctx: &'a SolveContext<'a>,
+    pub(super) tier: TierKey,
     hyp_idx: usize,
     ctrl: u8,
     inputs: Vec<SlotLoadoutInput>,
-    squad: Vec<SquadSlotStatic>,
+    pub(super) squad: Vec<SquadSlotStatic>,
     roles: Vec<SlotRoleReport>,
 }
 
@@ -298,27 +296,29 @@ impl<'a> EquippedFinalist<'a> {
         })
     }
 
-    fn optimize(&self, program: &[Inst], pass: LoadoutPass, sims: &mut u32) -> Option<Self> {
+    fn apply_loadout_pass(
+        &self,
+        program: &[Inst],
+        run: impl FnOnce(&LoadoutOptRequest<'_>, &mut u32) -> LoadoutOptOutcome,
+        sims: &mut u32,
+    ) -> Option<Self> {
         let req = self.ctx.req;
         let mut warm = self.ctx.hypotheses[self.hyp_idx].clone();
         warm.seed_inputs.clone_from(&self.inputs);
-        let (inputs, actual, _) = optimize_loadout_for_program(
-            &LoadoutOptRequest {
-                incumbent_loadout: &req.squad,
-                squad_template: &self.ctx.squad_template,
-                hyp: &warm,
-                gear_scope: req.gear_scope,
-                auto_consumables: req.auto_consumables,
-                target: &req.target,
-                scenario: req.scenario,
-                horizon_ms: self.ctx.horizon_ms,
-                controller_slot: self.ctrl,
-                raw_program: program,
-                charge_cushion: self.tier.charge_cushion(),
-                pass,
-            },
-            sims,
-        );
+        let opt_req = LoadoutOptRequest {
+            incumbent_loadout: &req.squad,
+            squad_template: &self.ctx.squad_template,
+            hyp: &warm,
+            gear_scope: req.gear_scope,
+            auto_consumables: req.auto_consumables,
+            target: &req.target,
+            scenario: req.scenario,
+            horizon_ms: self.ctx.horizon_ms,
+            controller_slot: self.ctrl,
+            raw_program: program,
+            charge_cushion: self.tier.charge_cushion(),
+        };
+        let (inputs, actual, _) = run(&opt_req, sims);
         if actual != program
             || inputs.iter().zip(&self.inputs).all(|(a, b)| {
                 a.weapon_id == b.weapon_id
@@ -363,7 +363,12 @@ impl<'a> EquippedFinalist<'a> {
 
 // The section boundary belongs to the rotation. All edits preserve the charge
 // round of their destination, except for an Ultimate starting the payoff.
-fn segment(program: &mut [Inst], squad: &[SquadSlotStatic], scenario: ScenarioMode) {
+pub(super) fn segment(
+    program: &mut [Inst],
+    squad: &[SquadSlotStatic],
+    ult_profiles: &[UltimateChargeProfile; 4],
+    scenario: ScenarioMode,
+) {
     let end = program.partition_point(|p| p.section != Section::BurstPayoff);
     let burst = match scenario {
         ScenarioMode::HotBurst => 0,
@@ -375,9 +380,9 @@ fn segment(program: &mut [Inst], squad: &[SquadSlotStatic], scenario: ScenarioMo
             .iter()
             .position(|p| {
                 p.is_base_ult()
-                    && squad
-                        .iter()
-                        .any(|s| s.slot == p.slot && !slot_can_accelerate_mid_charge(s))
+                    && squad.iter().enumerate().any(|(i, s)| {
+                        s.slot == p.slot && !ult_profiles[i].can_accelerate_mid_charge()
+                    })
             })
             .unwrap_or(end),
     };
@@ -428,13 +433,42 @@ pub(super) fn retier(
     (candidate.valid && is_clean_report(&candidate.report)).then_some(candidate)
 }
 
+fn try_reoptimize_winner<'a>(
+    eq: &EquippedFinalist<'a>,
+    winner: &mut WinningNative,
+    proposal: Option<Vec<Inst>>,
+    require_non_decreasing_sustained_dps: bool,
+    sims: &mut u32,
+) -> Option<EquippedFinalist<'a>> {
+    let target_prog = proposal.as_deref().unwrap_or(&winner.report.program);
+    let next = eq.apply_loadout_pass(
+        target_prog,
+        |req, sims| optimize_full_loadout(req, true, sims),
+        sims,
+    )?;
+    let candidate = next.winner(evaluate(
+        &next,
+        proposal.unwrap_or_else(|| winner.report.program.clone()),
+        sims,
+    ));
+    let dps_ok = !require_non_decreasing_sustained_dps
+        || eq.ctx.req.scenario != ScenarioMode::Sustained
+        || candidate.report.elapsed_dps >= winner.report.elapsed_dps;
+    if rank(&candidate) > rank(winner) && dps_ok {
+        *winner = candidate;
+        Some(next)
+    } else {
+        None
+    }
+}
+
 pub(super) fn eval_deep_finalist(
     ctx: &SolveContext<'_>,
     job: &DeepFinalistJob<'_>,
 ) -> DeepFinalistOutcome {
     let req = ctx.req;
     let mut sims = 0;
-    let (inputs, mut program, _) = optimize_loadout_for_program(
+    let (inputs, mut program, _) = optimize_full_loadout(
         &LoadoutOptRequest {
             incumbent_loadout: &req.squad,
             squad_template: &ctx.squad_template,
@@ -447,12 +481,13 @@ pub(super) fn eval_deep_finalist(
             controller_slot: job.ctrl_slot,
             raw_program: job.cand_prog,
             charge_cushion: job.tier.charge_cushion(),
-            pass: LoadoutPass::Finalist,
         },
+        false,
         &mut sims,
     );
     let eq = EquippedFinalist::new(ctx, job.tier, job.hyp_idx, job.ctrl_slot, inputs);
-    segment(&mut program, &eq.squad, req.scenario);
+    let ult_profiles = ctx.squad_template.ult_profiles_for(&eq.squad, eq.ctrl);
+    segment(&mut program, &eq.squad, &ult_profiles, req.scenario);
     // Stage two can afford an equipped burst beam once per finalist. Its result
     // competes with the screened route before the incremental neighborhood search.
     let alternative = polish_program_burst_on_squad(&BurstPolishInput {
@@ -472,20 +507,8 @@ pub(super) fn eval_deep_finalist(
     let mut winner = eq.winner(result);
     if (refit || proposal.is_some())
         && (req.gear_scope != GearScope::LockedOnly || req.auto_consumables)
-        && let Some(next) = eq.optimize(
-            proposal.as_ref().unwrap_or(&winner.report.program),
-            LoadoutPass::Reoptimize,
-            &mut sims,
-        )
     {
-        let candidate = next.winner(evaluate(
-            &next,
-            proposal.unwrap_or_else(|| winner.report.program.clone()),
-            &mut sims,
-        ));
-        if rank(&candidate) > rank(&winner) {
-            winner = candidate;
-        }
+        try_reoptimize_winner(&eq, &mut winner, proposal, false, &mut sims);
     }
     DeepFinalistOutcome { winner, sims }
 }
@@ -513,37 +536,25 @@ pub(super) fn finish_loadout(ctx: &SolveContext<'_>, winner: &mut WinningNative,
         return;
     }
     if (changed && refit || proposal.is_some())
-        && let Some(next) = eq.optimize(
-            proposal.as_ref().unwrap_or(&winner.report.program),
-            LoadoutPass::Reoptimize,
-            sims,
-        )
+        && let Some(next) = try_reoptimize_winner(&eq, winner, proposal, true, sims)
     {
-        let candidate = next.winner(evaluate(
-            &next,
-            proposal.unwrap_or_else(|| winner.report.program.clone()),
-            sims,
-        ));
-        if rank(&candidate) > rank(winner)
-            && (req.scenario != ScenarioMode::Sustained
-                || candidate.report.elapsed_dps >= winner.report.elapsed_dps)
-        {
-            *winner = candidate;
-            eq = next;
-        }
+        eq = next;
     }
     if req.gear_scope == GearScope::LockedOnly {
         return;
     }
-    for pass in [
-        LoadoutPass::PolishGear,
-        LoadoutPass::UpgradeWeapons,
-        LoadoutPass::RecheckWeapons,
-    ] {
-        if pass != LoadoutPass::PolishGear && req.gear_scope != GearScope::WeaponsAndEquips {
-            break;
-        }
-        let Some(next) = eq.optimize(&winner.report.program, pass, sims) else {
+    let polish_passes: &[fn(&LoadoutOptRequest<'_>, &mut u32) -> LoadoutOptOutcome] =
+        if req.gear_scope == GearScope::WeaponsAndEquips {
+            &[
+                polish_equips,
+                |r, s| upgrade_weapons(r, false, s),
+                |r, s| upgrade_weapons(r, true, s),
+            ]
+        } else {
+            &[polish_equips]
+        };
+    for &pass_fn in polish_passes {
+        let Some(next) = eq.apply_loadout_pass(&winner.report.program, pass_fn, sims) else {
             continue;
         };
         let candidate = next.winner(evaluate(&next, winner.report.program.clone(), sims));
@@ -556,8 +567,8 @@ pub(super) fn finish_loadout(ctx: &SolveContext<'_>, winner: &mut WinningNative,
                 .cues
                 .iter()
                 .all(|c| c.coverage_warning.is_none())
-            && report_primary_metric(req.scenario, &candidate.report)
-                >= report_primary_metric(req.scenario, &winner.report)
+            && req.scenario.report_primary_metric(&candidate.report)
+                >= req.scenario.report_primary_metric(&winner.report)
         {
             *winner = candidate;
             eq = next;
@@ -589,46 +600,70 @@ impl Profile {
     }
 }
 
-struct Trial {
-    cut: usize,
+pub(super) struct Trial {
+    pub(super) cut: usize,
     program: Vec<Inst>,
-    score: f64,
+    pub(super) score: f64,
     profile: Profile,
     preferred: usize,
     closed: bool,
 }
 
-struct Selection {
-    report: TierSolutionReport,
-    score: f64,
+pub(super) struct Selection {
+    pub(super) report: TierSolutionReport,
+    pub(super) score: f64,
     profile: Profile,
     preferred: usize,
-    valid: bool,
-    blocked: Option<usize>,
+    pub(super) valid: bool,
+    pub(super) blocked: Option<usize>,
 }
 
-struct Search<'a> {
-    eq: &'a EquippedFinalist<'a>,
-    tape: PrefixTape<'a>,
-    policies: FxHashMap<&'a str, Policy>,
-    staged: u8,
+#[derive(Clone, Copy)]
+struct SearchConfig {
+    refine: bool,
+    step_budget: usize,
+}
+
+impl SearchConfig {
+    fn eval_only() -> Self {
+        Self {
+            refine: false,
+            step_budget: 0,
+        }
+    }
+
+    fn optimize(eq: &EquippedFinalist<'_>, len: usize, refine: bool) -> Self {
+        Self {
+            refine,
+            step_budget: step_budget(eq, len, refine),
+        }
+    }
+}
+
+pub(super) struct Search<'a> {
+    pub(super) eq: &'a EquippedFinalist<'a>,
+    pub(super) tape: PrefixTape<'a>,
+    pub(super) policies: FxHashMap<&'a str, Policy>,
+    pub(super) staged: u8,
     combo_focus: bool,
-    setup: [Option<u8>; 4],
+    pub(super) setup: [Option<u8>; 4],
     settlements: FxHashSet<&'static str>,
     scratch: Option<SimStepper<'a>>,
-    moves: MoveList,
-    steps_left: usize,
+    pub(super) moves: MoveList,
+    pub(super) steps_left: usize,
     sims: u32,
     proposal: Option<Trial>,
     charge_ceiling: Option<[f64; 4]>,
-    focus: usize,
-    refine: bool,
-    visited: FxHashSet<u64>,
+    pub(super) ult_profiles: [UltimateChargeProfile; 4],
+    pub(super) focus: usize,
+    pub(super) refine: bool,
+    pub(super) visited: FxHashSet<u64>,
 }
 
 impl<'a> Search<'a> {
-    fn new(eq: &'a EquippedFinalist<'a>, program: Vec<Inst>) -> Self {
+    fn new(eq: &'a EquippedFinalist<'a>, program: Vec<Inst>, config: SearchConfig) -> Self {
         let req = eq.ctx.req;
+        let ult_profiles = eq.ctx.squad_template.ult_profiles_for(&eq.squad, eq.ctrl);
         Self {
             eq,
             // Reward repeatable combo chains when they drive the charge loop.
@@ -636,11 +671,11 @@ impl<'a> Search<'a> {
             combo_focus: eq
                 .squad
                 .iter()
-                .filter(|s| {
-                    s.role == ResolvedRole::PrimaryCore
-                        && s.ult_charge_profile.self_energy_lock_ms == 0
+                .enumerate()
+                .filter(|&(i, s)| {
+                    s.role == ResolvedRole::PrimaryCore && ult_profiles[i].self_energy_lock_ms == 0
                 })
-                .any(|s| {
+                .any(|(_, s)| {
                     let casts = program
                         .iter()
                         .take_while(|p| p.section != Section::BurstPayoff)
@@ -662,9 +697,10 @@ impl<'a> Search<'a> {
             setup: squad_opening_setup_priorities(&eq.squad),
             scratch: None,
             moves: MoveList::default(),
-            steps_left: 0,
+            steps_left: config.step_budget,
             sims: 1,
             proposal: None,
+            ult_profiles,
             charge_ceiling: (req.scenario == ScenarioMode::Timed
                 || (req.scenario == ScenarioMode::Sustained
                     && !req.auto_consumables
@@ -672,7 +708,7 @@ impl<'a> Search<'a> {
                     && req.gear_scope != GearScope::LockedOnly))
                 .then(|| seed_envelopes(eq.ctx, eq.hyp_idx).map(|e| e.max_eff)),
             focus: 0,
-            refine: false,
+            refine: config.refine,
             visited: FxHashSet::default(),
         }
     }
@@ -755,7 +791,7 @@ impl<'a> Search<'a> {
         false
     }
 
-    fn score(
+    pub(super) fn score(
         &mut self,
         cut: usize,
         program: &[Inst],
@@ -790,6 +826,7 @@ impl<'a> Search<'a> {
         let allowed = self.policy_score(program, &steps);
         let mut feasible = allowed.is_some()
             && !sim.any_blocked
+            && !world.combo_precedence.has_conflict()
             && steps.iter().all(|s| s.executed)
             && (!sustained || sustained_controller_closed(world));
         if !initial && !feasible {
@@ -873,7 +910,7 @@ impl<'a> Search<'a> {
             if stats.ult_casts > 0
                 && self.eq.tier == TierKey::Easy
                 && sustained
-                && slot.ult_charge_profile.plunge_field
+                && self.ult_profiles[i].plunge_field
                 && !program.iter().any(|p| p.action == Action::Plunge)
             {
                 weight *= 0.87;
@@ -882,17 +919,13 @@ impl<'a> Search<'a> {
                 let last = program
                     .iter()
                     .rposition(|p| p.slot == slot.slot && p.action == Action::Ultimate)?;
-                if sustained
-                    && slot
-                        .ult_charge_profile
-                        .requires_sustained_followup_closure()
-                {
+                if sustained && self.ult_profiles[i].requires_sustained_followup_closure() {
                     closed &= program[last].is_derived_ult();
                     if Some(last) < carry {
                         weight *= 0.83;
                     }
                 }
-                if slot.ult_charge_profile.short_burst_window_ms.is_some()
+                if self.ult_profiles[i].short_burst_window_ms.is_some()
                     && program[last].is_base_ult()
                 {
                     if carry.is_some_and(|c| c < last) && !sustained {
@@ -948,7 +981,7 @@ impl<'a> Search<'a> {
         if !feasible {
             weight *= 0.1;
         }
-        let metric = scenario_primary_metric(scenario, world.total_damage, world.clock.elapsed_ms);
+        let metric = scenario.primary_metric(world.total_damage, world.clock.elapsed_ms);
         let cost = match self.eq.tier {
             TierKey::Easy => 0.00045,
             TierKey::Standard => 0.00015,
@@ -987,7 +1020,7 @@ impl<'a> Search<'a> {
 
     // Coverage, precise timing and damage attribution need event data. Project
     // only shortlisted contenders, never the whole neighborhood.
-    fn select(&mut self, trial: Trial) -> Selection {
+    pub(super) fn select(&mut self, trial: Trial) -> Selection {
         self.sims += 1;
         let report = self.eq.audit(trial.program);
         let blocked = self.tape.repeat_block(
@@ -1089,9 +1122,8 @@ fn optimize_rotation(
     alternative: Option<Vec<Inst>>,
     sims: &mut u32,
 ) -> Outcome {
-    let mut search = Search::new(eq, program);
-    search.refine = alternative.is_none();
-    search.steps_left = step_budget(eq, search.tape.program.len(), search.refine);
+    let config = SearchConfig::optimize(eq, program.len(), alternative.is_none());
+    let mut search = Search::new(eq, program, config);
     let seed = search.seed();
     let before = seed.profile;
     let result = search.improve(seed, alternative);
@@ -1111,7 +1143,7 @@ fn optimize_rotation(
 }
 
 fn evaluate(eq: &EquippedFinalist<'_>, program: Vec<Inst>, sims: &mut u32) -> Outcome {
-    let mut search = Search::new(eq, program);
+    let mut search = Search::new(eq, program, SearchConfig::eval_only());
     let result = search.seed();
     *sims += search.sims;
     Outcome {

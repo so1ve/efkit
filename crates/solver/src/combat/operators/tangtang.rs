@@ -1,16 +1,17 @@
-use crate::combat::api::{ComboTriggerKind, DerivedPolicyMeta, Elem, HudBadgeSpec};
+use crate::combat::api::{
+    ComboTriggerKind, DerivedPolicyMeta, Elem, ElemFilter, HudBadgeSpec, ResolvedRole,
+};
 use crate::combat::catalog::{SkillSlotKey, bb_val};
 use crate::combat::operators::{
-    AttackChainSpec, BuffRequest, CombatFact, CompileView, DefaultRoleClass, ElemFilter,
-    EnergySourceTag, FormId, HitOrder, HitSkillKind, LocalMoveBuilder, MoveEntry, MovePresentation,
-    OperatorId, OperatorKit, ScopedEffectEmitter, StartView, TargetScope,
-    TeamStaticView, WorldEffect, WorldView, hash_remain_bucket,
+    AttackChainSpec, BuffRequest, CombatFact, CompileView, FormId, HitOrder, HitSkillKind,
+    LocalMoveBuilder, MoveEntry, MovePresentation, OperatorId, OperatorKit, ScopedEffectEmitter,
+    StartView, TargetScope, TeamStaticView, TimedWindow, WorldEffect, WorldView,
 };
 
 #[derive(Clone, Debug, PartialEq, Eq, Hash, Default)]
 pub struct State {
-    vortex_ends: [u64; 2],
-    pub graphic_expires_ms: u64,
+    vortex_ends: [TimedWindow; 2],
+    pub graphic: TimedWindow,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
@@ -89,8 +90,8 @@ impl OperatorKit for Kit {
         }
     }
 
-    fn default_role_class(&self, _view: TeamStaticView) -> DefaultRoleClass {
-        DefaultRoleClass::SubCore
+    fn default_role_class(&self, _view: TeamStaticView) -> ResolvedRole {
+        ResolvedRole::SubCore
     }
 
     fn combo_trigger(&self) -> ComboTriggerKind {
@@ -112,9 +113,9 @@ impl OperatorKit for Kit {
         hasher: &mut rustc_hash::FxHasher,
     ) {
         for end in state.vortex_ends {
-            hash_remain_bucket(end, now_ms, hasher);
+            end.hash_bucket(now_ms, hasher);
         }
-        hash_remain_bucket(state.graphic_expires_ms, now_ms, hasher);
+        state.graphic.hash_bucket(now_ms, hasher);
     }
 
     fn describe_moves(
@@ -192,7 +193,7 @@ impl OperatorKit for Kit {
                     10.0,
                 );
                 hit.hit_segments = 5;
-                fx.emit(WorldEffect::DealHit(hit));
+                fx.hit(hit);
                 self.start_tornadoes(state, view, false, fx);
             }
             Cue::Tornado {
@@ -219,7 +220,7 @@ impl OperatorKit for Kit {
                     0.0,
                 );
                 hit.hit_segments = count;
-                fx.emit(WorldEffect::DealHit(hit));
+                fx.hit(hit);
                 if left > 1 {
                     fx.schedule_cue(
                         self.tornado_ms / 12,
@@ -233,27 +234,24 @@ impl OperatorKit for Kit {
             }
             Cue::ComboVortex => {
                 state.vortex_ends.rotate_left(1);
-                state.vortex_ends[1] = view.combat_ms + self.vortex_dur_ms;
+                state.vortex_ends[1].open(view.combat_ms, self.vortex_dur_ms);
                 if self.slow_linger > 0 {
                     fx.emit(WorldEffect::SetTargetControl {
                         immobilize_ms: 0,
                         slow_ms: self.vortex_dur_ms + self.slow_linger,
                     });
                 }
-                fx.emit(WorldEffect::DealHit(HitOrder::new(
+                fx.hit(HitOrder::new(
                     Elem::Cryst,
                     self.combo_mult,
                     HitSkillKind::Combo,
                     "combo",
                     10.0,
-                )));
-                fx.emit(WorldEffect::GrantSelfEnergy {
-                    amount_milli: (self.combo_usp * 1000.0).round() as i64,
-                    source: EnergySourceTag::Combo,
-                });
+                ));
+                fx.combo_energy((self.combo_usp * 1000.0).round() as i64);
             }
             Cue::UltOpenField => {
-                state.graphic_expires_ms = view.combat_ms + self.graphic_dur_ms;
+                state.graphic.open(view.combat_ms, self.graphic_dur_ms);
 
                 fx.emit(WorldEffect::OpenField {
                     key: "water_field",
@@ -270,7 +268,7 @@ impl OperatorKit for Kit {
             Cue::FieldTick => {
                 self.field_hit(fx);
                 let interval = self.graphic_dur_ms / 8;
-                if view.combat_ms + interval < state.graphic_expires_ms {
+                if view.combat_ms + interval < state.graphic.expires_ms {
                     fx.schedule_named_cue(0, interval, Cue::FieldTick);
                 }
             }
@@ -289,20 +287,20 @@ impl OperatorKit for Kit {
                 elem: Elem::Cryst, ..
             }
             | CombatFact::SpellBurstTriggered { .. } => {
-                fx.emit(WorldEffect::OpenComboOpportunity {
-                    trigger: ComboTriggerKind::CrystInflictOrSpellBurst,
-                    dur_combat_ms: 4000,
-                    consumed_stacks: 1,
-                    elem: Some(Elem::Cryst),
-                });
+                fx.open_combo(
+                    ComboTriggerKind::CrystInflictOrSpellBurst,
+                    4000,
+                    1,
+                    Some(Elem::Cryst),
+                );
             }
             CombatFact::PlungeImpact {
                 consumed_field_key, ..
             } => {
                 if (consumed_field_key == Some("water_field") || view.has_field("water_field"))
-                    && state.graphic_expires_ms > 0
+                    && state.graphic.expires_ms > 0
                 {
-                    state.graphic_expires_ms = 0;
+                    state.graphic.clear();
                     fx.cancel_named_cue(0);
                     let mut hit = HitOrder::new(
                         Elem::Cryst,
@@ -313,7 +311,7 @@ impl OperatorKit for Kit {
                     );
                     hit.is_anchor_payoff = true;
                     hit.finishes_ultimate = true;
-                    fx.emit(WorldEffect::DealHit(hit));
+                    fx.hit(hit);
                     if self.plunge_tornado_scale > 0.0 {
                         self.start_tornadoes(state, view, true, fx);
                     }
@@ -322,8 +320,8 @@ impl OperatorKit for Kit {
             CombatFact::FieldExpired {
                 owner_slot,
                 key: "water_field",
-            } if owner_slot == view.my_slot && state.graphic_expires_ms > 0 => {
-                state.graphic_expires_ms = 0;
+            } if owner_slot == view.my_slot && state.graphic.expires_ms > 0 => {
+                state.graphic.clear();
                 self.field_hit(fx);
                 let mut hit = HitOrder::new(
                     Elem::Cryst,
@@ -334,7 +332,7 @@ impl OperatorKit for Kit {
                 );
                 hit.is_anchor_payoff = true;
                 hit.finishes_ultimate = true;
-                fx.emit(WorldEffect::DealHit(hit));
+                fx.hit(hit);
             }
             _ => {}
         }
@@ -343,7 +341,7 @@ impl OperatorKit for Kit {
     fn hud_badges(&self, state: &Self::State, view: WorldView<'_>, out: &mut Vec<HudBadgeSpec>) {
         let count = state.count(view.combat_ms);
         if count > 0 {
-            let rem = (state.vortex_ends[2 - usize::from(count)] - view.combat_ms) as f64 / 1000.0;
+            let rem = state.vortex_ends[2 - usize::from(count)].remain_sec(view.combat_ms);
             out.push(HudBadgeSpec {
                 slot: view.my_slot,
                 badge_key: "tangtang_vortex".to_string(),
@@ -354,15 +352,14 @@ impl OperatorKit for Kit {
                 value: None,
             });
         }
-        if view.has_field("water_field") && state.graphic_expires_ms > view.combat_ms {
-            let rem = (state.graphic_expires_ms - view.combat_ms) as f64 / 1000.0;
+        if view.has_field("water_field") && state.graphic.is_active(view.combat_ms) {
             out.push(HudBadgeSpec {
                 slot: view.my_slot,
                 badge_key: "water_field".to_string(),
                 stacks: None,
                 max_stacks: None,
                 secondary_stacks: None,
-                remain_sec: Some(rem),
+                remain_sec: Some(state.graphic.remain_sec(view.combat_ms)),
                 value: None,
             });
         }
@@ -378,19 +375,19 @@ impl OperatorKit for Kit {
 
 impl State {
     fn count(&self, now: u64) -> u8 {
-        self.vortex_ends.iter().filter(|&&end| end > now).count() as u8
+        self.vortex_ends.iter().filter(|w| w.is_active(now)).count() as u8
     }
 }
 
 impl Kit {
     fn field_hit(&self, fx: &mut ScopedEffectEmitter<'_, Cue>) {
-        fx.emit(WorldEffect::DealHit(HitOrder::new(
+        fx.hit(HitOrder::new(
             Elem::Cryst,
             self.ult_field_mult,
             HitSkillKind::Ultimate,
             "tangtang_ult_field",
             0.0,
-        )));
+        ));
     }
     fn start_tornadoes(
         &self,
@@ -400,7 +397,7 @@ impl Kit {
         fx: &mut ScopedEffectEmitter<'_, Cue>,
     ) {
         let count = state.count(view.combat_ms);
-        state.vortex_ends = [0; 2];
+        state.vortex_ends = [TimedWindow::default(); 2];
         if count > 0 {
             if self.slow_linger > 0 {
                 fx.emit(WorldEffect::ClearTargetControl {
@@ -422,12 +419,12 @@ impl Kit {
                     sp_milli: (refund * 1000.0) as i64,
                 });
             }
-            fx.emit(WorldEffect::ApplyBuff(BuffRequest::enemy_vuln(
+            fx.buff(BuffRequest::enemy_vuln(
                 "tangtang_spell_vuln",
                 ElemFilter::AllSpell,
                 if count == 2 { self.vuln_2 } else { self.vuln_1 },
                 self.vuln_dur_ms,
-            )));
+            ));
         }
         fx.emit(WorldEffect::ApplyArtsInfliction {
             reaction_override: None,

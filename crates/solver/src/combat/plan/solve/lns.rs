@@ -1,14 +1,17 @@
 //! Incremental neighborhoods over the equipped finalist's live prefix.
-use super::{
-    Action, Cue, GearScope, Inst, MoveList, ScenarioMode, Search, Section, Selection, SimStepper,
-    TierKey, Trial, is_clean_report, segment,
+use crate::combat::api::{
+    CueConditionKind as Cue, GearScope, InstructionActionKind as Action,
+    ProgramInstruction as Inst, ScenarioMode, SectionKind as Section, TierKey,
 };
-use crate::combat::operators::{FormId, MoveBlock};
+use crate::combat::engine::scheduler::SimStepper;
+use crate::combat::operators::{FormId, MoveBlock, MoveList};
 use crate::combat::plan::beam::{
     ActionSpace, allows_burst_ultimate, cast_edge, make_program_instruction,
 };
-use crate::combat::plan::scenario_primary_metric;
 use rustc_hash::FxHashSet;
+
+use super::eval::{Search, Selection, Trial, segment};
+use super::finalize::{is_clean_report, is_periodic_report};
 
 const WIDTH: usize = 4;
 
@@ -18,7 +21,7 @@ impl Search<'_> {
             return;
         }
         let eq = self.eq;
-        segment(program, &eq.squad, eq.ctx.req.scenario);
+        segment(program, &eq.squad, &self.ult_profiles, eq.ctx.req.scenario);
         let old = &self.tape.program;
         let cut = old
             .iter()
@@ -34,8 +37,7 @@ impl Search<'_> {
                 || eq.tier == TierKey::Standard
                     && (self.eq.ctx.req.gear_scope == GearScope::LockedOnly
                         || best.report.charge_repeat_count == 2))
-                && best.report.charge_repeat_count >= 2
-                && !best.report.has_tail_variation
+                && is_periodic_report(&best.report)
             {
                 let original = old
                     .iter()
@@ -139,7 +141,7 @@ impl Search<'_> {
                         && !rebuilding
                         || rebuilding
                             && sim.world.active_slots()[i].stats.ult_casts > 0
-                            && !allows_burst_ultimate(sim, i)
+                            && !allows_burst_ultimate(sim, i, &self.ult_profiles[i])
                         || matches!(mv.block, Some(MoveBlock::InsufficientEnergy { .. }))
                             && !sim.has_pending_active_cues()
                             && !self.eq.ctx.req.auto_consumables
@@ -447,16 +449,15 @@ impl Search<'_> {
                         let mut branch = path.clone();
                         branch.push(edge);
 
-                        let rank = scenario_primary_metric(
-                            child.scenario(),
-                            child.world.total_damage,
-                            child.world.clock.elapsed_ms,
-                        ) + 0.1
-                            * best.score
-                            * branch
-                                .iter()
-                                .filter(|s| s.action == Action::Ultimate)
-                                .count() as f64;
+                        let rank = child
+                            .scenario()
+                            .primary_metric(child.world.total_damage, child.world.clock.elapsed_ms)
+                            + 0.1
+                                * best.score
+                                * branch
+                                    .iter()
+                                    .filter(|s| s.action == Action::Ultimate)
+                                    .count() as f64;
                         children.push((rank, child, branch));
                     }
                 }

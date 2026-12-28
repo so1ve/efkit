@@ -2,50 +2,30 @@ use crate::combat::operators::{ActionButton, FormId};
 use rustc_hash::FxHashMap;
 
 use crate::combat::api::{
-    ComboTriggerKind, CueConditionKind, DerivedMovePolicyMode, InstructionActionKind, ResolvedRole,
-    SectionKind, TierKey,
+    BuffTarget, ComboTriggerKind, CueConditionKind, DerivedMovePolicyMode, InstructionActionKind,
+    ResolvedRole, SectionKind,
 };
 use crate::combat::engine::scheduler::SimStepper;
 use crate::combat::operators::{
-    BuffTarget, MoveBlock, MoveFlags, MoveList, StateTags, TeamStaticView,
+    MoveBlock, MoveFlags, MoveList, SimMove, StateTags, TeamStaticView,
 };
 
 use super::burst::run_rollout_burst_beam;
 use super::charge_loop::{evaluate_charge_node, evaluate_settled_charge_node};
 use super::state::{
-    ChargeBeamNode, CompletedTrajectory, EasyTierCtx, RawActionStep, RolloutCtx,
+    BeamCtx, BeamProbeScratch, ChargeBeamNode, CompletedTrajectory, RawActionStep, RolloutCtx,
     any_primary_core_ready, available_link_window, controller_final_strike_unlocks_combo,
-    find_immediate_precise_followup, impact_states, include_impact_unlocks,
+    enumerate_legal_edges, find_immediate_precise_followup, impact_states,
     missing_opening_setup_with_priority, once_policy, prune_pareto_trajectories,
     slot_has_active_non_pool_chain_continuation, squad_opening_setup_priorities,
     squad_participation_counts, step_wasted_link_penalty,
 };
 
-struct EasyScratch<'a> {
-    probes: [Option<SimStepper<'a>>; 3],
-    preview: Option<SimStepper<'a>>,
-    move_scratch: MoveList,
-    probe_list: MoveList,
-    exec_scratch: MoveList,
-}
-
-impl EasyScratch<'_> {
-    fn new() -> Self {
-        Self {
-            probes: [None, None, None],
-            preview: None,
-            move_scratch: MoveList::default(),
-            probe_list: MoveList::default(),
-            exec_scratch: MoveList::default(),
-        }
-    }
-}
-
 /// Opens any low-cost persistent team stance once at t = 0.0s before the repeating 1-round loop.
 fn run_easy_stance_prelude(
-    ctx: &EasyTierCtx<'_>,
+    ctx: &BeamCtx<'_>,
     root: &mut SimStepper<'_>,
-    scratch: &mut EasyScratch,
+    scratch: &mut BeamProbeScratch<'_>,
 ) -> Vec<RawActionStep> {
     let mut prelude_steps: Vec<RawActionStep> = Vec::new();
     for _ in 0..ctx.n_slots {
@@ -68,8 +48,7 @@ fn run_easy_stance_prelude(
             preferred_policy: None,
         };
         let pidx = prelude_steps.len();
-        if root.step_request(pidx, &step.request(), &mut scratch.exec_scratch) && !root.any_blocked
-        {
+        if root.step_request(pidx, &step.request(), &mut scratch.exec) && !root.any_blocked {
             step.press_combat_ms = root.world.clock.combat_ms;
             prelude_steps.push(step);
         } else {
@@ -80,6 +59,49 @@ fn run_easy_stance_prelude(
 }
 
 type CandidateTemplate = (usize, bool, f64, f64, Vec<RawActionStep>);
+
+fn step_template_action_checked(
+    st: &mut SimStepper<'_>,
+    prog_idx: usize,
+    step: &RawActionStep,
+    moves: &mut MoveList,
+) -> Option<u64> {
+    let before_cb = st.world.clock.combat_ms;
+    let before_sp = st.world.sp_milli;
+    let before_consumed = st.world.sp_consumed_total_milli;
+    st.describe_slot_moves(usize::from(step.slot_idx), false, moves);
+    let is_non_sp_lockout = moves.iter().any(|m| {
+        m.action() == step.action
+            && step.form_id.is_none_or(|f| m.form == f)
+            && match m.block {
+                Some(MoveBlock::AlreadyInStance { .. }) => true,
+                Some(
+                    MoveBlock::SkillCooldown {
+                        remain_combat_ms, ..
+                    }
+                    | MoveBlock::StanceSwitchCooldown { remain_combat_ms },
+                ) => remain_combat_ms > 4_000,
+                _ => false,
+            }
+    });
+    if !st.step_request(prog_idx, &step.request(), moves)
+        || st.any_blocked
+        || st.world.combo_precedence.has_conflict()
+    {
+        return None;
+    }
+    let after_cb = st.world.clock.combat_ms;
+    let wait_ms = after_cb.saturating_sub(before_cb);
+    let spent_sp = st
+        .world
+        .sp_consumed_total_milli
+        .saturating_sub(before_consumed);
+    let pre_press_sp = st.world.sp_milli.saturating_add(spent_sp);
+    if is_non_sp_lockout && wait_ms > 4_000 && (before_sp >= 150_000 || pre_press_sp >= 150_000) {
+        return None;
+    }
+    Some(after_cb)
+}
 
 fn template_sustains_rounds(
     after: &SimStepper<'_>,
@@ -94,40 +116,10 @@ fn template_sustains_rounds(
         for raw in tmpl {
             let mut step_copy = raw.clone();
             step_copy.template_round = (2 + r) as u8;
-            let before_cb = st.world.clock.combat_ms;
-            let before_sp = st.world.sp_milli;
-            let before_consumed = st.world.sp_consumed_total_milli;
-            st.describe_slot_moves(usize::from(step_copy.slot_idx), false, moves);
-            let is_non_sp_lockout = moves.iter().any(|m| {
-                m.action() == step_copy.action
-                    && step_copy.form_id.is_none_or(|f| m.form == f)
-                    && match m.block {
-                        Some(MoveBlock::AlreadyInStance { .. }) => true,
-                        Some(
-                            MoveBlock::SkillCooldown {
-                                remain_combat_ms, ..
-                            }
-                            | MoveBlock::StanceSwitchCooldown { remain_combat_ms },
-                        ) => remain_combat_ms > 4_000,
-                        _ => false,
-                    }
-            });
-            if !st.step_request(prog_idx, &step_copy.request(), moves) || st.any_blocked {
+            if step_template_action_checked(&mut st, prog_idx, &step_copy, moves).is_none() {
                 return false;
             }
             prog_idx += 1;
-            let wait_ms = st.world.clock.combat_ms.saturating_sub(before_cb);
-            let spent_sp = st
-                .world
-                .sp_consumed_total_milli
-                .saturating_sub(before_consumed);
-            let pre_press_sp = st.world.sp_milli.saturating_add(spent_sp);
-            if is_non_sp_lockout
-                && wait_ms > 4_000
-                && (before_sp >= 150_000 || pre_press_sp >= 150_000)
-            {
-                return false;
-            }
         }
     }
     true
@@ -142,51 +134,308 @@ fn template_repeats_cleanly(
     template_sustains_rounds(after_r1, start_prog_idx, tmpl, 1, moves)
 }
 
-fn search_one_round_templates<'a>(
-    ctx: &EasyTierCtx<'a>,
-    root: SimStepper<'a>,
-    prelude_len: usize,
-    scratch: &mut EasyScratch<'a>,
-) -> Vec<CandidateTemplate> {
-    let opener_priorities = squad_opening_setup_priorities(ctx.squad);
+fn detect_round_opener_slot(
+    ctx: &BeamCtx<'_>,
+    root: &SimStepper<'_>,
+    move_scratch: &mut MoveList,
+) -> Option<usize> {
     let has_any_primary = ctx
         .squad
         .iter()
         .take(ctx.n_slots)
         .any(|s| s.role == ResolvedRole::PrimaryCore);
-    let round_opener_slot = missing_opening_setup_with_priority(&root, ctx.squad, |p| p >= 2)
-        .and_then(|(si, action, _)| {
-            if !has_any_primary {
-                return Some(si);
+    missing_opening_setup_with_priority(root, ctx.squad, |p| p >= 2).and_then(|(si, action, _)| {
+        if !has_any_primary {
+            return Some(si);
+        }
+        root.describe_slot_moves(si, false, move_scratch);
+        let elem_matches_primary = move_scratch
+            .iter()
+            .any(|m| m.action() == action && m.flags.contains(MoveFlags::OPENS_DAMAGE_POOL))
+            .then(|| {
+                ctx.squad[si]
+                    .kit
+                    .build_profile()
+                    .damage_pool_elem(ctx.squad[0].panel.report.element)
+            })
+            .flatten()
+            .is_none_or(|eh| {
+                ctx.squad
+                    .iter()
+                    .take(ctx.n_slots)
+                    .any(|s| s.role == ResolvedRole::PrimaryCore && s.panel.report.element == eh)
+            });
+        elem_matches_primary.then_some(si)
+    })
+}
+
+fn easy_move_is_available(
+    cur_st: &SimStepper<'_>,
+    slot_idx: usize,
+    mv: &SimMove,
+    has_active_chain_cont: bool,
+) -> bool {
+    match mv.button {
+        ActionButton::Combo => {
+            if has_active_chain_cont && mv.precise_subwindow_ms.is_none() {
+                return false;
             }
-            root.describe_slot_moves(si, false, &mut scratch.move_scratch);
-            let elem_matches_primary = scratch
-                .move_scratch
+            match mv.block {
+                None | Some(MoveBlock::ActorBusy { .. }) => true,
+                Some(
+                    MoveBlock::SkillCooldown {
+                        remain_combat_ms, ..
+                    }
+                    | MoveBlock::StanceSwitchCooldown { remain_combat_ms },
+                ) if remain_combat_ms <= 3_500
+                    && cur_st
+                        .world
+                        .active_prompt_for_slot(slot_idx as u8)
+                        .is_some() =>
+                {
+                    true
+                }
+                Some(MoveBlock::MissingComboPrompt {
+                    unlock_by_final_strikes,
+                    ..
+                }) if unlock_by_final_strikes > 0
+                    && cur_st.world.combo_cd_remain_ms(slot_idx) <= 2_500 =>
+                {
+                    true
+                }
+                Some(MoveBlock::MissingComboPrompt { .. })
+                    if cur_st.has_pending_active_cues()
+                        && cur_st.world.combo_cd_remain_ms(slot_idx) <= 2_500 =>
+                {
+                    true
+                }
+                blk => controller_final_strike_unlocks_combo(cur_st, slot_idx, blk),
+            }
+        }
+        ActionButton::Battle => {
+            mv.block.is_none()
+                || matches!(
+                    mv.block,
+                    Some(MoveBlock::InsufficientSp { .. } | MoveBlock::ActorBusy { .. })
+                )
+                || matches!(
+                    mv.block,
+                    Some(
+                        MoveBlock::SkillCooldown {
+                            remain_combat_ms, ..
+                        }
+                        | MoveBlock::StanceSwitchCooldown { remain_combat_ms }
+                    ) if cur_st.world.sp_milli < 150_000 || remain_combat_ms <= 4_000
+                )
+        }
+        ActionButton::Context => {
+            mv.block.is_none() || matches!(mv.block, Some(MoveBlock::ActorBusy { .. }))
+        }
+        ActionButton::Ultimate => false,
+    }
+}
+
+fn max_opener_battle_casts(
+    ctx: &BeamCtx<'_>,
+    node: &ChargeBeamNode<'_>,
+    slot_idx: usize,
+    round_opener_slot: Option<usize>,
+    opener_priorities: &[Option<u8>; 4],
+    moves: &MoveList,
+) -> usize {
+    let slot_static = &ctx.squad[slot_idx];
+    let all_primaries_battled = (0..ctx.n_slots)
+        .filter(|&i| ctx.squad[i].role == ResolvedRole::PrimaryCore)
+        .all(|i| {
+            node.steps
                 .iter()
-                .find(|m| m.action() == action && m.flags.contains(MoveFlags::OPENS_DAMAGE_POOL))
-                .and_then(|m| {
-                    ctx.squad[si]
-                        .kit
-                        .describe_move_presentation(
-                            &root.world.active_slots()[si].local_state,
-                            root.world.make_world_view(si, ctx.squad),
-                            m.form,
-                        )
-                        .elem_hint
-                })
-                .is_none_or(|eh| {
-                    ctx.squad.iter().take(ctx.n_slots).any(|s| {
-                        s.role == ResolvedRole::PrimaryCore && s.panel.report.element == eh
-                    })
-                });
-            elem_matches_primary.then_some(si)
+                .any(|s| usize::from(s.slot_idx) == i && s.action == InstructionActionKind::Battle)
         });
+    let any_primary_acted = node
+        .steps
+        .iter()
+        .any(|s| ctx.squad[usize::from(s.slot_idx)].role == ResolvedRole::PrimaryCore);
+    let slot_has_timed_battle_variant = moves.iter().any(|m| {
+        m.button == ActionButton::Battle && m.sp_cost_milli >= 50_000 && m.form.explicit().is_some()
+    });
+    let used_special_form = slot_has_timed_battle_variant
+        || node
+            .steps
+            .iter()
+            .any(|s| s.slot_idx == slot_idx as u8 && s.form_id.is_some());
+    let has_subcore = ctx
+        .squad
+        .iter()
+        .take(ctx.n_slots)
+        .any(|s| s.role == ResolvedRole::SubCore);
+    if round_opener_slot == Some(slot_idx)
+        || opener_priorities[slot_idx].is_some_and(|p| p >= 2)
+        || (slot_static.role != ResolvedRole::PrimaryCore
+            && !all_primaries_battled
+            && !(any_primary_acted && opener_priorities[slot_idx].is_none())
+            && !used_special_form)
+    {
+        1
+    } else if (slot_static.role == ResolvedRole::PrimaryCore && !has_subcore)
+        || slot_has_timed_battle_variant
+    {
+        3
+    } else {
+        2
+    }
+}
+
+#[allow(clippy::too_many_arguments)]
+fn try_push_easy_child<'a>(
+    ctx: &BeamCtx<'a>,
+    cur_st: &SimStepper<'a>,
+    node: &ChargeBeamNode<'a>,
+    prelude_len: usize,
+    avail_link: (u8, u64),
+    mut raw_step: RawActionStep,
+    preview: &mut Option<SimStepper<'a>>,
+    exec_scratch: &mut MoveList,
+    seen: &mut FxHashMap<u64, usize>,
+    next_layer: &mut Vec<ChargeBeamNode<'a>>,
+) {
+    let mut child_st = cur_st.clone();
+    let prog_idx = prelude_len + node.steps.len();
+    if !child_st.step_request(prog_idx, &raw_step.request(), exec_scratch)
+        || child_st.any_blocked
+        || child_st.world.combo_precedence.has_conflict()
+    {
+        return;
+    }
+    let after_cb = child_st.world.clock.combat_ms;
+    raw_step.press_combat_ms = after_cb;
+    let (sc, pb, lc, sig, settled_links, settled_dmg) = evaluate_settled_charge_node(
+        &child_st,
+        preview,
+        950,
+        ctx.envelopes,
+        &ctx.calib,
+        &ctx.ult_profiles,
+    );
+    let link_pen = node.link_waste_penalty
+        + step_wasted_link_penalty(
+            cur_st,
+            avail_link,
+            settled_links,
+            settled_dmg,
+            after_cb,
+            &raw_step,
+            ctx.calib.ref_dps,
+        );
+    let mut child_steps = node.steps.clone();
+    child_steps.push(raw_step);
+    let (ps, cc) = squad_participation_counts(&child_st);
+    let cnode = ChargeBeamNode {
+        stepper: child_st,
+        steps: child_steps,
+        potential_score: sc - link_pen,
+        link_waste_penalty: link_pen,
+        progress_bucket: pb,
+        low_charge_viable: lc,
+        participation_score: ps,
+        combo_active_count: cc,
+        space: Default::default(),
+        delta: Default::default(),
+    };
+    if let Some(&eidx) = seen.get(&sig) {
+        if cnode.potential_score > next_layer[eidx].potential_score {
+            next_layer[eidx] = cnode;
+        }
+    } else {
+        seen.insert(sig, next_layer.len());
+        next_layer.push(cnode);
+    }
+}
+
+fn collect_depth_templates<'a>(
+    ctx: &BeamCtx<'a>,
+    depth: usize,
+    prelude_len: usize,
+    next_layer: &[ChargeBeamNode<'a>],
+    scratch: &mut BeamProbeScratch<'a>,
+    out: &mut Vec<CandidateTemplate>,
+) {
+    if ctx.n_slots > 1 && depth < 3 {
+        return;
+    }
+    let has_core = ctx
+        .squad
+        .iter()
+        .any(|s| s.role != ResolvedRole::PureSupport);
+    let scan_cap = if depth >= 4 { 12 } else { 6 };
+    let mut verified_cnt = 0usize;
+    for (checked, nd) in next_layer.iter().take(scan_cap).enumerate() {
+        if checked >= 6 && verified_cnt >= 3 {
+            break;
+        }
+        let is_self_repeat = (1..=nd.steps.len() / 2).any(|p| {
+            nd.steps.len().is_multiple_of(p)
+                && nd.steps[p..]
+                    .iter()
+                    .zip(&nd.steps)
+                    .all(|(a, b)| a.same_move(b))
+        });
+        if is_self_repeat
+            || !nd
+                .steps
+                .iter()
+                .any(|s| s.action == InstructionActionKind::Battle)
+        {
+            continue;
+        }
+        // Penalize wrapping a repeating template onto a PureSupport Battle when the
+        // end of the round leaves an active/in-flight Link unconsumed.
+        let wraps_onto_support_battle = has_core
+            && nd.steps.first().is_some_and(|s0| {
+                s0.action == InstructionActionKind::Battle
+                    && ctx.squad[s0.slot_idx as usize].role == ResolvedRole::PureSupport
+            });
+        let end_probes = impact_states(&nd.stepper, &mut scratch.impacts);
+        let (end_links, _) = available_link_window(&nd.stepper, end_probes);
+        let wrap_pen = if wraps_onto_support_battle && end_links > 0 {
+            f64::from(1 + end_links) * (ctx.calib.ref_dps * 1.25)
+        } else {
+            0.0
+        };
+        let repeats_k2 = depth >= 4
+            && template_repeats_cleanly(
+                &nd.stepper,
+                prelude_len + nd.steps.len(),
+                &nd.steps,
+                &mut scratch.exec,
+            );
+        if checked >= 6 && !repeats_k2 {
+            continue;
+        }
+        if repeats_k2 {
+            verified_cnt += 1;
+        }
+        let adj_score = nd.potential_score - wrap_pen;
+        let elapsed_sec = nd.stepper.world.clock.elapsed_ms as f64 / 1000.0;
+        let rate_score = adj_score / (elapsed_sec + 10.0);
+        out.push((depth, repeats_k2, adj_score, rate_score, nd.steps.clone()));
+    }
+}
+
+fn search_one_round_templates<'a>(
+    ctx: &BeamCtx<'a>,
+    root: SimStepper<'a>,
+    prelude_len: usize,
+    scratch: &mut BeamProbeScratch<'a>,
+) -> Vec<CandidateTemplate> {
+    let opener_priorities = squad_opening_setup_priorities(ctx.squad);
+    let round_opener_slot = detect_round_opener_slot(ctx, &root, &mut scratch.moves);
     let max_round_ms: u64 = if root.world.sp_milli < 100_000 {
         32_000
     } else {
         23_000
     };
-    let (root_sc, root_pb, root_lc) = evaluate_charge_node(&root, ctx.envelopes, ctx.calib);
+    let (root_sc, root_pb, root_lc) =
+        evaluate_charge_node(&root, ctx.envelopes, &ctx.calib, &ctx.ult_profiles);
     let (root_ps, root_cc) = squad_participation_counts(&root);
     let mut beam = vec![ChargeBeamNode {
         stepper: root,
@@ -227,70 +476,33 @@ fn search_one_round_templates<'a>(
                     })
                     .count()
             });
-            let probes = impact_states(&cur_st, &mut scratch.probes);
+            let probes = impact_states(&cur_st, &mut scratch.impacts);
             let avail_link = available_link_window(&cur_st, probes);
 
-            if let Some(mut raw_step) = find_immediate_precise_followup(
+            if let Some(raw_step) = find_immediate_precise_followup(
                 &cur_st,
                 probes,
                 node.steps.last(),
                 SectionKind::ChargeLoop,
-                ctx.policy_map,
-                &mut scratch.move_scratch,
+                &ctx.policy_map,
+                &mut scratch.moves,
                 &mut scratch.probe_list,
             ) {
-                let mut child_st = cur_st.clone();
-                let prog_idx = prelude_len + node.steps.len();
-                if child_st.step_request(prog_idx, &raw_step.request(), &mut scratch.exec_scratch)
-                    && !child_st.any_blocked
-                {
-                    let after_cb = child_st.world.clock.combat_ms;
-                    raw_step.press_combat_ms = after_cb;
-                    let (sc, pb, lc, sig, settled_links, settled_dmg) =
-                        evaluate_settled_charge_node(
-                            &child_st,
-                            &mut scratch.preview,
-                            950,
-                            ctx.envelopes,
-                            ctx.calib,
-                        );
-                    let link_pen = node.link_waste_penalty
-                        + step_wasted_link_penalty(
-                            &cur_st,
-                            avail_link,
-                            settled_links,
-                            settled_dmg,
-                            after_cb,
-                            &raw_step,
-                            ctx.calib.ref_dps,
-                        );
-                    let mut child_steps = node.steps.clone();
-                    child_steps.push(raw_step);
-                    let (ps, cc) = squad_participation_counts(&child_st);
-                    let cnode = ChargeBeamNode {
-                        stepper: child_st,
-                        steps: child_steps,
-                        potential_score: sc - link_pen,
-                        link_waste_penalty: link_pen,
-                        progress_bucket: pb,
-                        low_charge_viable: lc,
-                        participation_score: ps,
-                        combo_active_count: cc,
-                        space: Default::default(),
-                        delta: Default::default(),
-                    };
-                    if let Some(&eidx) = seen.get(&sig) {
-                        if cnode.potential_score > next_layer[eidx].potential_score {
-                            next_layer[eidx] = cnode;
-                        }
-                    } else {
-                        seen.insert(sig, next_layer.len());
-                        next_layer.push(cnode);
-                    }
-                }
+                try_push_easy_child(
+                    ctx,
+                    &cur_st,
+                    node,
+                    prelude_len,
+                    avail_link,
+                    raw_step,
+                    &mut scratch.preview,
+                    &mut scratch.exec,
+                    &mut seen,
+                    &mut next_layer,
+                );
             }
 
-            for (slot_idx, slot_static) in ctx.squad.iter().enumerate().take(ctx.n_slots) {
+            for slot_idx in 0..ctx.n_slots {
                 if depth == 1
                     && let Some(op_si) = round_opener_slot
                     && slot_idx != op_si
@@ -301,25 +513,33 @@ fn search_one_round_templates<'a>(
                     &cur_st,
                     slot_idx,
                     &mut scratch.probe_list,
-                    ctx.policy_map,
+                    &ctx.policy_map,
                 );
-                cur_st.describe_slot_moves(slot_idx, ctx.include_plunge, &mut scratch.move_scratch);
-                include_impact_unlocks(
+                enumerate_legal_edges(
+                    &cur_st,
                     slot_idx,
                     ctx.include_plunge,
-                    &mut scratch.move_scratch,
                     probes,
+                    &mut scratch.moves,
                     &mut scratch.probe_list,
                 );
+                let max_opener_casts = max_opener_battle_casts(
+                    ctx,
+                    node,
+                    slot_idx,
+                    round_opener_slot,
+                    &opener_priorities,
+                    &scratch.moves,
+                );
 
-                for mv in scratch.move_scratch.iter() {
+                for mv in scratch.moves.iter() {
                     let policy_key = cur_st.form_policy(slot_idx, mv.form).map(|p| p.key);
                     if let Some(pk) = policy_key
                         && ctx.policy_map.get(pk) == Some(&DerivedMovePolicyMode::Forbid)
                     {
                         continue;
                     }
-                    if let Some(key) = once_policy(&cur_st, slot_idx, mv, ctx.policy_map)
+                    if let Some(key) = once_policy(&cur_st, slot_idx, mv, &ctx.policy_map)
                         && node.steps.iter().any(|s| s.once_policy == Some(key))
                     {
                         continue;
@@ -343,57 +563,10 @@ fn search_one_round_templates<'a>(
                         && mv.button == ActionButton::Battle
                         && form_opt.is_some()
                         && mv.tags.contains(StateTags::PRESERVE_CHAIN)
+                        && opener_priorities[slot_idx] == Some(1)
                     {
-                        // A toggle that undoes the one-time opener breaks the periodic template.
-                        if opener_priorities[slot_idx] == Some(1) {
-                            continue;
-                        }
+                        continue;
                     }
-                    // Keep priority-2 pool openers strictly 1-per-round; allow non-pool round
-                    // openers a 2nd fuel Battle only before their own Combo (for PrimaryCore
-                    // multi-stack openers) or after every PrimaryCore slot has already battled in
-                    // the round (preventing a SubCore opener from restarting Round 2 early).
-                    let all_primaries_battled = (0..ctx.n_slots)
-                        .filter(|&i| ctx.squad[i].role == ResolvedRole::PrimaryCore)
-                        .all(|i| {
-                            node.steps.iter().any(|s| {
-                                usize::from(s.slot_idx) == i
-                                    && s.action == InstructionActionKind::Battle
-                            })
-                        });
-                    let any_primary_acted = node.steps.iter().any(|s| {
-                        ctx.squad[usize::from(s.slot_idx)].role == ResolvedRole::PrimaryCore
-                    });
-                    let slot_has_timed_battle_variant = scratch.move_scratch.iter().any(|m| {
-                        m.button == ActionButton::Battle
-                            && m.sp_cost_milli >= 50_000
-                            && m.form.explicit().is_some()
-                    });
-                    let used_special_form = slot_has_timed_battle_variant
-                        || node
-                            .steps
-                            .iter()
-                            .any(|s| s.slot_idx == slot_idx as u8 && s.form_id.is_some());
-                    let has_subcore = ctx
-                        .squad
-                        .iter()
-                        .take(ctx.n_slots)
-                        .any(|s| s.role == ResolvedRole::SubCore);
-                    let max_opener_casts = if round_opener_slot == Some(slot_idx)
-                        || opener_priorities[slot_idx].is_some_and(|p| p >= 2)
-                        || (slot_static.role != ResolvedRole::PrimaryCore
-                            && !all_primaries_battled
-                            && !(any_primary_acted && opener_priorities[slot_idx].is_none())
-                            && !used_special_form)
-                    {
-                        1
-                    } else if (slot_static.role == ResolvedRole::PrimaryCore && !has_subcore)
-                        || slot_has_timed_battle_variant
-                    {
-                        3
-                    } else {
-                        2
-                    };
                     if depth > 1
                         && opener_base_battle == Some(slot_idx as u8)
                         && mv.button == ActionButton::Battle
@@ -402,83 +575,10 @@ fn search_one_round_templates<'a>(
                     {
                         continue;
                     }
-
-                    let available = match mv.button {
-                        ActionButton::Combo => {
-                            if has_active_chain_cont && !mv.precise_subwindow_ms.is_some() {
-                                continue;
-                            }
-                            match mv.block {
-                                None | Some(MoveBlock::ActorBusy { .. }) => true,
-                                Some(
-                                    MoveBlock::SkillCooldown {
-                                        remain_combat_ms, ..
-                                    }
-                                    | MoveBlock::StanceSwitchCooldown { remain_combat_ms },
-                                ) if remain_combat_ms <= 3_500
-                                    && cur_st
-                                        .world
-                                        .active_prompt_for_slot(slot_idx as u8)
-                                        .is_some() =>
-                                {
-                                    true
-                                }
-                                Some(MoveBlock::MissingComboPrompt {
-                                    unlock_by_final_strikes,
-                                    ..
-                                }) if unlock_by_final_strikes > 0
-                                    && cur_st.world.combo_cd_remain_ms(slot_idx) <= 2_500 =>
-                                {
-                                    true
-                                }
-                                Some(MoveBlock::MissingComboPrompt { .. })
-                                    if cur_st.has_pending_active_cues()
-                                        && cur_st.world.combo_cd_remain_ms(slot_idx) <= 2_500 =>
-                                {
-                                    true
-                                }
-                                blk if controller_final_strike_unlocks_combo(
-                                    &cur_st, slot_idx, blk,
-                                ) =>
-                                {
-                                    true
-                                }
-                                _ => false,
-                            }
-                        }
-                        ActionButton::Battle
-                            if mv.block.is_none()
-                                || matches!(
-                                    mv.block,
-                                    Some(
-                                        MoveBlock::InsufficientSp { .. }
-                                            | MoveBlock::ActorBusy { .. }
-                                    )
-                                )
-                                || matches!(
-                                    mv.block,
-                                    Some(
-                                        MoveBlock::SkillCooldown {
-                                            remain_combat_ms,
-                                            ..
-                                        } | MoveBlock::StanceSwitchCooldown { remain_combat_ms }
-                                    ) if cur_st.world.sp_milli < 150_000 || remain_combat_ms <= 4_000
-                                ) =>
-                        {
-                            true
-                        }
-                        ActionButton::Context
-                            if mv.block.is_none()
-                                || matches!(mv.block, Some(MoveBlock::ActorBusy { .. })) =>
-                        {
-                            true
-                        }
-                        _ => false,
-                    };
-                    if !available {
+                    if !easy_move_is_available(&cur_st, slot_idx, mv, has_active_chain_cont) {
                         continue;
                     }
-                    let mut raw_step = RawActionStep {
+                    let raw_step = RawActionStep {
                         slot_idx: slot_idx as u8,
                         action: mv.action(),
                         form_id: form_opt,
@@ -487,133 +587,35 @@ fn search_one_round_templates<'a>(
                         press_combat_ms: cur_st.world.clock.combat_ms,
                         section: SectionKind::ChargeLoop,
                         template_round: 0,
-                        once_policy: once_policy(&cur_st, slot_idx, mv, ctx.policy_map),
+                        once_policy: once_policy(&cur_st, slot_idx, mv, &ctx.policy_map),
                         preferred_policy: policy_key.filter(|_| is_pref),
                     };
-                    let mut child_st = cur_st.clone();
-                    let prog_idx = prelude_len + node.steps.len();
-                    if !child_st.step_request(
-                        prog_idx,
-                        &raw_step.request(),
-                        &mut scratch.exec_scratch,
-                    ) || child_st.any_blocked
-                    {
-                        continue;
-                    }
-                    let after_cb = child_st.world.clock.combat_ms;
-                    raw_step.press_combat_ms = after_cb;
-                    let (sc, pb, lc, sig, settled_links, settled_dmg) =
-                        evaluate_settled_charge_node(
-                            &child_st,
-                            &mut scratch.preview,
-                            950,
-                            ctx.envelopes,
-                            ctx.calib,
-                        );
-                    let link_pen = node.link_waste_penalty
-                        + step_wasted_link_penalty(
-                            &cur_st,
-                            avail_link,
-                            settled_links,
-                            settled_dmg,
-                            after_cb,
-                            &raw_step,
-                            ctx.calib.ref_dps,
-                        );
-                    let mut child_steps = node.steps.clone();
-                    child_steps.push(raw_step);
-
-                    let (ps, cc) = squad_participation_counts(&child_st);
-                    let cnode = ChargeBeamNode {
-                        stepper: child_st,
-                        steps: child_steps,
-                        potential_score: sc - link_pen,
-                        link_waste_penalty: link_pen,
-                        progress_bucket: pb,
-                        low_charge_viable: lc,
-                        participation_score: ps,
-                        combo_active_count: cc,
-                        space: Default::default(),
-                        delta: Default::default(),
-                    };
-                    if let Some(&eidx) = seen.get(&sig) {
-                        if cnode.potential_score > next_layer[eidx].potential_score {
-                            next_layer[eidx] = cnode;
-                        }
-                    } else {
-                        seen.insert(sig, next_layer.len());
-                        next_layer.push(cnode);
-                    }
+                    try_push_easy_child(
+                        ctx,
+                        &cur_st,
+                        node,
+                        prelude_len,
+                        avail_link,
+                        raw_step,
+                        &mut scratch.preview,
+                        &mut scratch.exec,
+                        &mut seen,
+                        &mut next_layer,
+                    );
                 }
             }
         }
 
         next_layer.sort_by(|a, b| b.potential_score.total_cmp(&a.potential_score));
         next_layer.truncate(18);
-        if depth >= 1 && (ctx.n_slots <= 1 || depth >= 3) {
-            let has_core = ctx
-                .squad
-                .iter()
-                .any(|s| s.role != ResolvedRole::PureSupport);
-            let scan_cap = if depth >= 4 { 12 } else { 6 };
-            let mut verified_cnt = 0usize;
-            for (checked, nd) in next_layer.iter().take(scan_cap).enumerate() {
-                if checked >= 6 && verified_cnt >= 3 {
-                    break;
-                }
-                let is_self_repeat = (1..=nd.steps.len() / 2).any(|p| {
-                    nd.steps.len().is_multiple_of(p)
-                        && nd.steps[p..]
-                            .iter()
-                            .zip(&nd.steps)
-                            .all(|(a, b)| a.same_move(b))
-                });
-                if !is_self_repeat
-                    && nd
-                        .steps
-                        .iter()
-                        .any(|s| s.action == InstructionActionKind::Battle)
-                {
-                    // Penalize wrapping a repeating template onto a PureSupport Battle when the
-                    // end of the round leaves an active/in-flight Link unconsumed.
-                    let wraps_onto_support_battle = has_core
-                        && nd.steps.first().is_some_and(|s0| {
-                            s0.action == InstructionActionKind::Battle
-                                && ctx.squad[s0.slot_idx as usize].role == ResolvedRole::PureSupport
-                        });
-                    let end_probes = impact_states(&nd.stepper, &mut scratch.probes);
-                    let (end_links, _) = available_link_window(&nd.stepper, end_probes);
-                    let wrap_pen = if wraps_onto_support_battle && end_links > 0 {
-                        f64::from(1 + end_links) * (ctx.calib.ref_dps * 1.25)
-                    } else {
-                        0.0
-                    };
-                    let repeats_k2 = depth >= 4
-                        && template_repeats_cleanly(
-                            &nd.stepper,
-                            prelude_len + nd.steps.len(),
-                            &nd.steps,
-                            &mut scratch.exec_scratch,
-                        );
-                    if checked >= 6 && !repeats_k2 {
-                        continue;
-                    }
-                    if repeats_k2 {
-                        verified_cnt += 1;
-                    }
-                    let adj_score = nd.potential_score - wrap_pen;
-                    let elapsed_sec = nd.stepper.world.clock.elapsed_ms as f64 / 1000.0;
-                    let rate_score = adj_score / (elapsed_sec + 10.0);
-                    one_round_templates.push((
-                        depth,
-                        repeats_k2,
-                        adj_score,
-                        rate_score,
-                        nd.steps.clone(),
-                    ));
-                }
-            }
-        }
+        collect_depth_templates(
+            ctx,
+            depth,
+            prelude_len,
+            &next_layer,
+            scratch,
+            &mut one_round_templates,
+        );
         beam = next_layer;
     }
 
@@ -730,7 +732,7 @@ fn select_diverse_templates(
 // The first round starts with a full SP bank. A swap that delays damage in
 // that round can prevent a much longer wait every time the template repeats.
 fn steady_templates(
-    ctx: &EasyTierCtx<'_>,
+    ctx: &BeamCtx<'_>,
     start: &SimStepper<'_>,
     templates: &[Vec<RawActionStep>],
     offset: usize,
@@ -744,7 +746,9 @@ fn steady_templates(
         let mut probe = |order: Vec<RawActionStep>| {
             trial.clone_from(start);
             if !order.iter().chain(&order).enumerate().all(|(k, action)| {
-                trial.step_request(offset + k, &action.request(), &mut moves) && !trial.any_blocked
+                trial.step_request(offset + k, &action.request(), &mut moves)
+                    && !trial.any_blocked
+                    && !trial.world.combo_precedence.has_conflict()
             }) {
                 return;
             }
@@ -823,6 +827,7 @@ fn steady_templates(
                     let before = trial.world.clock.combat_ms;
                     trial.step_request(offset + k, &action.request(), &mut moves)
                         && !trial.any_blocked
+                        && !trial.world.combo_precedence.has_conflict()
                         && ((k + 1) % order.len() != 0
                             || trial.world.clock.combat_ms - before
                                 <= super::state::MAX_INFLIGHT_PROBE_MS)
@@ -850,7 +855,7 @@ fn steady_templates(
 }
 
 fn evaluate_repeating_templates(
-    ctx: &EasyTierCtx<'_>,
+    ctx: &BeamCtx<'_>,
     prelude_steps: &[RawActionStep],
     uniq_tmpls: &[Vec<RawActionStep>],
 ) -> Vec<CompletedTrajectory> {
@@ -858,15 +863,11 @@ fn evaluate_repeating_templates(
     let max_k: u8 = if ctx.n_slots <= 1 { 12 } else { 5 };
     let max_easy_ms: u64 = if ctx.n_slots <= 1 { 125_000 } else { 86_000 };
     let rollout_ctx = RolloutCtx {
-        scenario: ctx.scenario,
-        tier: TierKey::Easy,
+        beam: ctx,
         beam_width: 8,
         max_burst_steps: 24,
         allowed_ult_mask: full_mask,
         allow_inflight_combo_ult: false,
-        envelopes: ctx.envelopes,
-        calib: ctx.calib,
-        policy_map: ctx.policy_map,
     };
 
     let mut start = SimStepper::new(
@@ -896,14 +897,14 @@ fn evaluate_repeating_templates(
             subcore_mask |= 1u8 << slot_idx;
         }
         start.describe_slot_moves(slot_idx, false, &mut moves);
-        if slot.ult_charge_profile.can_accelerate_mid_charge() {
+        if ctx.ult_profiles[slot_idx].can_accelerate_mid_charge() {
             fuel_ult_mask |= 1u8 << slot_idx;
         }
         if slot.role == ResolvedRole::PrimaryCore
             && moves.iter().any(|m| {
                 m.form == FormId::ULTIMATE
                     && (m.tags.contains(StateTags::ENHANCED_BASIC)
-                        || slot.ult_charge_profile.has_derived_ult_form)
+                        || ctx.ult_profiles[slot_idx].has_derived_ult_form)
             })
         {
             primary_stance_ult = true;
@@ -925,42 +926,11 @@ fn evaluate_repeating_templates(
             for raw in tmpl {
                 let mut step_copy = raw.clone();
                 step_copy.template_round = k;
-                let before_cb = st.world.clock.combat_ms;
-                let before_sp = st.world.sp_milli;
-                let before_consumed = st.world.sp_consumed_total_milli;
-                st.describe_slot_moves(usize::from(step_copy.slot_idx), false, &mut moves);
-                let is_non_sp_lockout = moves.iter().any(|m| {
-                    m.action() == step_copy.action
-                        && step_copy.form_id.is_none_or(|f| m.form == f)
-                        && match m.block {
-                            Some(MoveBlock::AlreadyInStance { .. }) => true,
-                            Some(
-                                MoveBlock::SkillCooldown {
-                                    remain_combat_ms, ..
-                                }
-                                | MoveBlock::StanceSwitchCooldown { remain_combat_ms },
-                            ) => remain_combat_ms > 4_000,
-                            _ => false,
-                        }
-                });
-                if !st.step_request(acc_steps.len(), &step_copy.request(), &mut moves)
-                    || st.any_blocked
-                {
+                let Some(after_cb) =
+                    step_template_action_checked(&mut st, acc_steps.len(), &step_copy, &mut moves)
+                else {
                     break 'rounds;
-                }
-                let after_cb = st.world.clock.combat_ms;
-                let wait_ms = after_cb.saturating_sub(before_cb);
-                let spent_sp = st
-                    .world
-                    .sp_consumed_total_milli
-                    .saturating_sub(before_consumed);
-                let pre_press_sp = st.world.sp_milli.saturating_add(spent_sp);
-                if is_non_sp_lockout
-                    && wait_ms > 4_000
-                    && (before_sp >= 150_000 || pre_press_sp >= 150_000)
-                {
-                    break 'rounds;
-                }
+                };
                 step_copy.press_combat_ms = after_cb;
                 acc_steps.push(step_copy);
             }
@@ -1016,23 +986,19 @@ fn evaluate_repeating_templates(
 }
 
 fn evaluate_single_round_fallback(
-    ctx: &EasyTierCtx<'_>,
+    ctx: &BeamCtx<'_>,
     prelude_steps: &[RawActionStep],
     uniq_tmpls: Vec<Vec<RawActionStep>>,
-    scratch: &mut EasyScratch,
+    scratch: &mut BeamProbeScratch<'_>,
 ) -> Vec<CompletedTrajectory> {
     let mut results = Vec::new();
     let full_mask = (1u8 << ctx.n_slots) - 1;
     let rollout_ctx = RolloutCtx {
-        scenario: ctx.scenario,
-        tier: TierKey::Easy,
+        beam: ctx,
         beam_width: 8,
         max_burst_steps: 24,
         allowed_ult_mask: full_mask,
         allow_inflight_combo_ult: false,
-        envelopes: ctx.envelopes,
-        calib: ctx.calib,
-        policy_map: ctx.policy_map,
     };
     for tmpl in uniq_tmpls.into_iter().take(2) {
         let mut st = SimStepper::new(
@@ -1049,7 +1015,7 @@ fn evaluate_single_round_fallback(
             let mut sc = raw.clone();
             sc.section = SectionKind::Opener;
             sc.template_round = 0;
-            if st.step_request(p_idx, &sc.request(), &mut scratch.exec_scratch) && !st.any_blocked {
+            if st.step_request(p_idx, &sc.request(), &mut scratch.exec) && !st.any_blocked {
                 sc.press_combat_ms = st.world.clock.combat_ms;
                 acc_steps.push(sc);
             } else {
@@ -1062,8 +1028,9 @@ fn evaluate_single_round_fallback(
                 let mut sc = raw.clone();
                 sc.template_round = 1;
                 let pidx = acc_steps.len();
-                if st.step_request(pidx, &sc.request(), &mut scratch.exec_scratch)
+                if st.step_request(pidx, &sc.request(), &mut scratch.exec)
                     && !st.any_blocked
+                    && !st.world.combo_precedence.has_conflict()
                 {
                     sc.press_combat_ms = st.world.clock.combat_ms;
                     acc_steps.push(sc);
@@ -1085,10 +1052,10 @@ fn evaluate_single_round_fallback(
 /// opening a temporary stance, chain continuation, damage pool, field, or target infliction)
 /// so the repeating 1-round loop can start directly on its steady-state stack attractor.
 fn try_primary_stack_primed_prelude<'a>(
-    ctx: &EasyTierCtx<'a>,
+    ctx: &BeamCtx<'a>,
     base_st: &SimStepper<'a>,
     base_prelude: &[RawActionStep],
-    scratch: &mut EasyScratch<'a>,
+    scratch: &mut BeamProbeScratch<'a>,
 ) -> Option<(SimStepper<'a>, Vec<RawActionStep>)> {
     use std::hash::Hasher;
 
@@ -1114,8 +1081,8 @@ fn try_primary_stack_primed_prelude<'a>(
         if slot_static.role != ResolvedRole::PrimaryCore {
             continue;
         }
-        base_st.describe_slot_moves(slot_idx, false, &mut scratch.move_scratch);
-        let Some(mv) = scratch.move_scratch.iter().find(|m| {
+        base_st.describe_slot_moves(slot_idx, false, &mut scratch.moves);
+        let Some(mv) = scratch.moves.iter().find(|m| {
             m.button == ActionButton::Battle
                 && m.form == FormId::BATTLE
                 && m.sp_cost_milli > 0
@@ -1143,15 +1110,12 @@ fn try_primary_stack_primed_prelude<'a>(
             press_combat_ms: base_st.world.clock.combat_ms,
             section: SectionKind::Opener,
             template_round: 0,
-            once_policy: once_policy(base_st, slot_idx, mv, ctx.policy_map),
+            once_policy: once_policy(base_st, slot_idx, mv, &ctx.policy_map),
             preferred_policy: None,
         };
         let mut next_st = base_st.clone();
-        if !next_st.step_request(
-            base_prelude.len(),
-            &step.request(),
-            &mut scratch.exec_scratch,
-        ) || next_st.any_blocked
+        if !next_st.step_request(base_prelude.len(), &step.request(), &mut scratch.exec)
+            || next_st.any_blocked
         {
             continue;
         }
@@ -1169,7 +1133,7 @@ fn try_primary_stack_primed_prelude<'a>(
                 &probe_st,
                 slot_idx,
                 &mut scratch.probe_list,
-                ctx.policy_map,
+                &ctx.policy_map,
             )
             || probe_st.world.target.damage_pools.len() > before_pools
             || probe_st.world.active_fields.len() > before_fields
@@ -1197,10 +1161,10 @@ fn try_primary_stack_primed_prelude<'a>(
 /// (`FinalStrikeCleanTarget`) `Combo -> Battle` (`>= 22s`) team/enemy vulnerability setup
 /// before elemental inflictions pollute the target.
 fn try_one_time_buff_or_clean_prelude<'a>(
-    ctx: &EasyTierCtx<'a>,
+    ctx: &BeamCtx<'a>,
     base_st: &SimStepper<'a>,
     base_prelude: &[RawActionStep],
-    scratch: &mut EasyScratch<'a>,
+    scratch: &mut BeamProbeScratch<'a>,
 ) -> Vec<(SimStepper<'a>, Vec<RawActionStep>)> {
     let mut setups = Vec::new();
     if !base_prelude.is_empty()
@@ -1221,8 +1185,8 @@ fn try_one_time_buff_or_clean_prelude<'a>(
     };
 
     for (slot_idx, slot_static) in ctx.squad.iter().enumerate().take(ctx.n_slots) {
-        base_st.describe_slot_moves(slot_idx, false, &mut scratch.move_scratch);
-        if let Some(mv) = scratch.move_scratch.iter().find(|m| {
+        base_st.describe_slot_moves(slot_idx, false, &mut scratch.moves);
+        if let Some(mv) = scratch.moves.iter().find(|m| {
             m.button == ActionButton::Battle
                 && m.form == FormId::BATTLE
                 && m.sp_cost_milli > 0
@@ -1241,15 +1205,12 @@ fn try_one_time_buff_or_clean_prelude<'a>(
                 press_combat_ms: base_st.world.clock.combat_ms,
                 section: SectionKind::Opener,
                 template_round: 0,
-                once_policy: once_policy(base_st, slot_idx, mv, ctx.policy_map),
+                once_policy: once_policy(base_st, slot_idx, mv, &ctx.policy_map),
                 preferred_policy: None,
             };
             let mut next_st = base_st.clone();
-            if next_st.step_request(
-                base_prelude.len(),
-                &step.request(),
-                &mut scratch.exec_scratch,
-            ) && !next_st.any_blocked
+            if next_st.step_request(base_prelude.len(), &step.request(), &mut scratch.exec)
+                && !next_st.any_blocked
             {
                 step.press_combat_ms = next_st.world.clock.combat_ms;
                 let mut probe_st = next_st.clone();
@@ -1291,17 +1252,14 @@ fn try_one_time_buff_or_clean_prelude<'a>(
                 preferred_policy: None,
             };
             let mut next_st = base_st.clone();
-            if next_st.step_request(
-                base_prelude.len(),
-                &c_step.request(),
-                &mut scratch.exec_scratch,
-            ) && !next_st.any_blocked
+            if next_st.step_request(base_prelude.len(), &c_step.request(), &mut scratch.exec)
+                && !next_st.any_blocked
             {
                 c_step.press_combat_ms = next_st.world.clock.combat_ms;
                 if next_st.step_request(
                     base_prelude.len() + 1,
                     &b_step.request(),
-                    &mut scratch.exec_scratch,
+                    &mut scratch.exec,
                 ) && !next_st.any_blocked
                 {
                     b_step.press_combat_ms = next_st.world.clock.combat_ms;
@@ -1321,9 +1279,7 @@ fn try_one_time_buff_or_clean_prelude<'a>(
 }
 
 /// Compare repeating loops both with and without a one-time stance/priming prelude.
-pub(super) fn search_easy_repeating_trajectories(
-    ctx: &EasyTierCtx<'_>,
-) -> Vec<CompletedTrajectory> {
+pub(super) fn search_easy_repeating_trajectories(ctx: &BeamCtx<'_>) -> Vec<CompletedTrajectory> {
     let mut root = SimStepper::new(
         ctx.squad,
         ctx.target,
@@ -1332,7 +1288,7 @@ pub(super) fn search_easy_repeating_trajectories(
         ctx.ctrl_slot,
     );
     root.world.virtual_max_charge_eff = Some(ctx.max_effs);
-    let mut scratch = EasyScratch::new();
+    let mut scratch = BeamProbeScratch::default();
 
     let mut with_stance = root.clone();
     let prelude_steps = run_easy_stance_prelude(ctx, &mut with_stance, &mut scratch);
@@ -1349,8 +1305,8 @@ pub(super) fn search_easy_repeating_trajectories(
             if policies.is_empty() {
                 return false;
             }
-            with_stance.describe_slot_moves(si, false, &mut scratch.move_scratch);
-            scratch.move_scratch.iter().any(|m| {
+            with_stance.describe_slot_moves(si, false, &mut scratch.moves);
+            scratch.moves.iter().any(|m| {
                 m.sp_cost_milli >= 50_000
                     && m.form.explicit().is_some()
                     && m.button == ActionButton::Battle

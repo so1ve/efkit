@@ -1,14 +1,14 @@
 use crate::combat::api::{
-    AttrKey, ComboTriggerKind, DerivedPolicyMeta, Elem, HudBadgeSpec, InstructionActionKind,
-    RoleBadgeKey, StanceId,
+    AttrKey, BuffTarget, ComboTriggerKind, DerivedPolicyMeta, Elem, ElemFilter, HudBadgeSpec,
+    InstructionActionKind, ResolvedRole, RoleBadgeKey, StanceId,
 };
 use crate::combat::catalog::{SkillSlotKey, bb_val};
 use crate::combat::operators::{
-    AttackChainSpec, BuffRequest, CombatFact, CompileView, DefaultRoleClass, ElemFilter,
-    EnergySourceTag, FormId, HitOrder, HitSkillKind, KitBuildProfile, LocalMoveBuilder, MoveBlock,
-    MoveEntry, MoveFlags, MovePresentation, OperatorId, OperatorKit,
-    PaletteExtraMove, ScopedEffectEmitter, StanceCondition, StanceSpec, StartView, TargetScope,
-    TeamStaticView, TimedCounter, TimedWindow, WorldEffect, WorldView,
+    AttackChainSpec, BuffRequest, CombatFact, CompileView, EnergySourceTag, FormId, HitOrder,
+    HitSkillKind, KitBuildProfile, LocalMoveBuilder, MoveBlock, MoveEntry, MoveFlags,
+    MovePresentation, OperatorId, OperatorKit, PaletteExtraMove, ScopedEffectEmitter,
+    StanceCondition, StanceSpec, StartView, TargetScope, TeamStaticView, TimedCounter, TimedWindow,
+    WorldEffect, WorldView,
 };
 
 const TIMER_PRISON: u8 = 0;
@@ -173,11 +173,11 @@ impl OperatorKit for Kit {
         }
     }
 
-    fn default_role_class(&self, _view: TeamStaticView) -> DefaultRoleClass {
+    fn default_role_class(&self, _view: TeamStaticView) -> ResolvedRole {
         if self.is_wisd_stance {
-            DefaultRoleClass::PrimaryCore
+            ResolvedRole::PrimaryCore
         } else {
-            DefaultRoleClass::PureSupport
+            ResolvedRole::PureSupport
         }
     }
 
@@ -188,6 +188,7 @@ impl OperatorKit for Kit {
             } else {
                 &[AttrKey::Will]
             },
+            ult_final_strike_window_ms: self.array_dur_ms as u32,
             ..Default::default()
         }
     }
@@ -458,7 +459,7 @@ impl OperatorKit for Kit {
                 if self.is_wisd_stance && self.wisd_ult_amp > 0.0 {
                     fx.emit(WorldEffect::ApplyBuff(BuffRequest::new(
                         "arcane_wisd_ult_amp",
-                        super::BuffTarget::SelfOnly,
+                        BuffTarget::SelfOnly,
                         super::BuffStat::Amp,
                         ElemFilter::AllSpell,
                         self.wisd_ult_amp,
@@ -504,7 +505,7 @@ impl OperatorKit for Kit {
                     fx.emit(WorldEffect::ApplyBuff(
                         BuffRequest::new(
                             "arcane_wisd_ult_amp",
-                            super::BuffTarget::SelfOnly,
+                            BuffTarget::SelfOnly,
                             super::BuffStat::Amp,
                             ElemFilter::AllSpell,
                             self.wisd_ult_amp,
@@ -575,7 +576,7 @@ impl OperatorKit for Kit {
                         fx.emit(WorldEffect::ApplyBuff(
                             BuffRequest::new(
                                 "arcane_wisd_ult_amp",
-                                super::BuffTarget::SelfOnly,
+                                BuffTarget::SelfOnly,
                                 super::BuffStat::Amp,
                                 ElemFilter::AllSpell,
                                 self.wisd_ult_amp,

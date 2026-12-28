@@ -1,6 +1,7 @@
 use crate::combat::api::{
-    AttrKey, BuffScope, BuffStatKind, ComboTriggerKind, DummyTriggerKind, Elem, HoldKind,
-    InstructionActionKind, MoveBlockReason, RoleBadgeKey, SkillSlotKey, StanceId, TargetStateReq,
+    AttrKey, BuffStatKind, ComboTriggerKind, DummyTriggerKind, Elem, ElemFilter, HoldKind,
+    InstructionActionKind, MoveBlockReason, OperatorPanelReport, RoleBadgeKey, SkillSlotKey,
+    StanceId, TargetStateReq,
 };
 use crate::combat::catalog::CatalogOperator;
 
@@ -43,7 +44,6 @@ impl FormId {
     pub const PICKUP: Self = Self(4);
     pub const DERIVED_0: Self = Self(5);
     pub const DERIVED_1: Self = Self(6);
-    pub const DERIVED_2: Self = Self(7);
     // Synthetic scheduler entry, never emitted by a kit or included in its mask.
     pub(crate) const SWITCH_CONTROLLER: Self = Self(15);
     pub const MAX_PER_SLOT: u8 = 16;
@@ -122,36 +122,6 @@ impl SimCommand {
     }
 }
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, serde::Serialize, serde::Deserialize)]
-#[cfg_attr(feature = "ts-export", derive(ts_rs::TS))]
-#[serde(rename_all = "snake_case")]
-pub enum ElemFilter {
-    Exact(Elem),
-    Pair(Elem, Elem),
-    AllSpell,
-    All,
-}
-
-impl ElemFilter {
-    #[inline]
-    pub const fn matches(self, elem: Elem) -> bool {
-        match self {
-            ElemFilter::Pair(a, b) => a as u8 == elem as u8 || b as u8 == elem as u8,
-            ElemFilter::Exact(e) => e as u8 == elem as u8,
-            ElemFilter::AllSpell => elem.is_spell(),
-            ElemFilter::All => true,
-        }
-    }
-
-    pub const fn matches_any_spell(self) -> bool {
-        match self {
-            Self::Exact(e) => e.is_spell(),
-            Self::Pair(a, b) => a.is_spell() || b.is_spell(),
-            Self::AllSpell | Self::All => true,
-        }
-    }
-}
-
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub enum HitSkillKind {
     Attack,
@@ -225,61 +195,34 @@ impl EnergySourceTag {
     }
 }
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, serde::Serialize, serde::Deserialize)]
-#[cfg_attr(feature = "ts-export", derive(ts_rs::TS))]
-#[serde(rename_all = "snake_case")]
-pub enum BuffTarget {
-    Slot(u8),
-    SelfOnly,
-    AllAllies,
-    OtherAllies,
-    Enemy,
-}
-
-impl BuffTarget {
-    #[inline]
-    pub const fn scope(self) -> BuffScope {
-        match self {
-            Self::Slot(_) | Self::SelfOnly => BuffScope::SelfOnly,
-            Self::AllAllies | Self::OtherAllies => BuffScope::Team,
-            Self::Enemy => BuffScope::Enemy,
-        }
-    }
-
-    #[inline]
-    pub const fn applies_to_slot(self, owner_slot: u8, slot: u8) -> bool {
-        match self {
-            Self::Slot(recipient) => recipient == slot,
-            Self::SelfOnly => owner_slot == slot,
-            Self::AllAllies | Self::Enemy => true,
-            Self::OtherAllies => owner_slot != slot,
-        }
+bitflags::bitflags! {
+    #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+    pub struct SkillMask: u8 {
+        const ATTACK = 1 << 0;
+        const BATTLE = 1 << 1;
+        const COMBO = 1 << 2;
+        const ULTIMATE = 1 << 3;
+        const ALL = Self::ATTACK.bits()
+            | Self::BATTLE.bits()
+            | Self::COMBO.bits()
+            | Self::ULTIMATE.bits();
     }
 }
-
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
-pub struct SkillMask(pub u8);
 
 impl SkillMask {
-    pub const ATTACK: Self = Self(1);
-    pub const BATTLE: Self = Self(2);
-    pub const COMBO: Self = Self(4);
-    pub const ULTIMATE: Self = Self(8);
-    pub const ALL: Self = Self(15);
-
     #[inline]
     pub const fn matches(self, kind: HitSkillKind) -> bool {
-        if self.0 == Self::ALL.0 {
+        if self.bits() == Self::ALL.bits() {
             return true;
         }
         let bit = match kind {
-            HitSkillKind::Attack => Self::ATTACK.0,
-            HitSkillKind::Battle => Self::BATTLE.0,
-            HitSkillKind::Combo => Self::COMBO.0,
-            HitSkillKind::Ultimate => Self::ULTIMATE.0,
+            HitSkillKind::Attack => Self::ATTACK.bits(),
+            HitSkillKind::Battle => Self::BATTLE.bits(),
+            HitSkillKind::Combo => Self::COMBO.bits(),
+            HitSkillKind::Ultimate => Self::ULTIMATE.bits(),
             HitSkillKind::Other => 0,
         };
-        (self.0 & bit) != 0
+        (self.bits() & bit) != 0
     }
 }
 
@@ -366,20 +309,6 @@ pub struct TargetAttachment {
     pub immobilizes: bool,
 }
 
-#[derive(Clone, Copy, Debug)]
-pub struct ActiveFieldInstance {
-    pub owner_slot: u8,
-    pub key: &'static str,
-    pub consume_on_plunge: bool,
-    pub plunge_policy_key: Option<&'static str>,
-    pub cast_kind: HitSkillKind,
-    pub cast_bonus: Option<(&'static str, f64)>,
-    pub weapon_stacks: u8,
-    pub link_stacks: u8,
-    pub opened_combat_ms: u64,
-    pub expires_combat_ms: u64,
-}
-
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub enum StatusEffectKind {
     Shelter,
@@ -422,13 +351,17 @@ pub struct KitBuildProfile {
     pub support_scaling_attrs: &'static [AttrKey],
     pub can_flex_to_core: bool,
     pub slot0_combo_cd_reduce_ms: u64,
+    pub ult_enhanced_stance_ms: u32,
+    pub ult_stance_has_auto_finisher: bool,
+    pub ult_final_strike_window_ms: u32,
+    pub damage_pool_elem_fn: Option<fn(Elem) -> Elem>,
 }
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub enum DefaultRoleClass {
-    PrimaryCore,
-    SubCore,
-    PureSupport,
+impl KitBuildProfile {
+    #[inline]
+    pub fn damage_pool_elem(self, slot0_elem: Elem) -> Option<Elem> {
+        self.damage_pool_elem_fn.map(|f| f(slot0_elem))
+    }
 }
 
 #[derive(Clone, Copy, Debug)]
@@ -820,9 +753,68 @@ pub struct WorldView<'a> {
     pub target_fracture: bool,
     pub target_slowed: bool,
     pub target_attachments: &'a [TargetAttachment],
-    pub active_fields: &'a [ActiveFieldInstance],
+    pub active_field_keys: [&'static str; 4],
     pub target_damage_pool_remain_ms: u64,
     pub active_combo_prompt: Option<ComboPromptSummary>,
+}
+
+impl WorldView<'static> {
+    /// Construct an idealized static probe `WorldView` for metadata / move-contract inspection.
+    #[inline]
+    pub fn probe(
+        my_slot: u8,
+        controller_slot: u8,
+        slot0_elem: Elem,
+        report: &OperatorPanelReport,
+        ult_cost_milli: i64,
+        arts_intensity_f64: f64,
+    ) -> Self {
+        Self {
+            my_slot,
+            controller_slot,
+            slot0_elem,
+            combat_ms: 0,
+            sp_milli: 200_000,
+            my_energy_milli: ult_cost_milli,
+            my_ult_cost_milli: ult_cost_milli,
+            my_combo_cd_remain_ms: 0,
+            my_ult_cd_remain_ms: 0,
+            my_actor_busy_remain_ms: 0,
+            runtime_str: report.str_val,
+            runtime_agi: report.agi_val,
+            defense: report.def,
+            max_hp: report.hp,
+            shielded: false,
+            controller_hp_ratio: 1.0,
+            target_charging: false,
+            target_vuln_elem_mask: 0,
+            target_airborne: false,
+            runtime_wisd: report.wisd_val,
+            runtime_will: report.will_val,
+            runtime_crit_rate: report.crit_rate,
+            runtime_arts_intensity: arts_intensity_f64,
+            target_count: 1,
+            conditions: Default::default(),
+            link_stacks: 0,
+            cast_link_stacks: 0,
+            target_inflict_elem: None,
+            target_inflict_stacks: 0,
+            conduct_remaining_ms: 0,
+            target_break_stacks: 0,
+            target_staggered: false,
+            target_burning: false,
+            target_conduct_level: 0,
+            target_frozen: false,
+            target_corrupt: false,
+            secondary_auras: [TargetAuraView::default(); 3],
+            target_fracture: false,
+            target_slowed: false,
+            target_attachments: &[],
+            active_field_keys: [""; 4],
+            target_damage_pool_remain_ms: 0,
+            active_combo_prompt: None,
+        }
+    }
 }
 
 impl<'a> WorldView<'a> {
@@ -889,7 +881,7 @@ impl<'a> WorldView<'a> {
 
     #[inline]
     pub fn has_field(&self, key: &str) -> bool {
-        self.active_fields.iter().any(|f| f.key == key)
+        !key.is_empty() && self.active_field_keys.contains(&key)
     }
 
     #[inline]
@@ -976,25 +968,16 @@ impl DerivedPolicyFormMeta {
     }
 }
 
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash)]
-pub struct FinalStrikeCapability(pub u8);
+bitflags::bitflags! {
+    #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash)]
+    pub struct FinalStrikeCapability: u8 {
+        const DEALS_POISE = 1 << 0;
+        const CONSUMES_FIRE_INFLICTION = 1 << 1;
+        const APPLIES_CRYST_INFLICTION = 1 << 2;
+    }
+}
 
 impl FinalStrikeCapability {
-    pub const NONE: Self = Self(0);
-    pub const DEALS_POISE: Self = Self(1 << 0);
-    pub const CONSUMES_FIRE_INFLICTION: Self = Self(1 << 1);
-    pub const APPLIES_CRYST_INFLICTION: Self = Self(1 << 2);
-
-    #[inline]
-    pub const fn contains(self, flag: Self) -> bool {
-        (self.0 & flag.0) == flag.0
-    }
-
-    #[inline]
-    pub const fn union(self, other: Self) -> Self {
-        Self(self.0 | other.0)
-    }
-
     pub fn can_satisfy_combo_trigger(
         self,
         trigger: ComboTriggerKind,

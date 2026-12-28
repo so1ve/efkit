@@ -4,7 +4,7 @@ use crate::combat::api::{
     AttrKey, Elem, GearStatContributionReport, OperatorPanelReport, SlotLoadoutInput,
 };
 use crate::combat::catalog::CATALOG;
-use crate::combat::operators::{CompileView, DiscoveredOpIdx, compile_discovered_kit};
+use crate::combat::operators::{CompileView, OperatorId, compile_discovered_kit};
 
 use super::stats::{
     StatSink, apply_equip_mod, apply_suit_static_bonus, apply_weapon_permanent_stats,
@@ -212,7 +212,7 @@ impl StatSink for ContributionStatSink<'_> {
 
 pub fn populate_panel_gear_contributions(
     loadout: &SlotLoadoutInput,
-    op_idx: DiscoveredOpIdx,
+    op_idx: OperatorId,
     report: &mut OperatorPanelReport,
 ) {
     let catalog = &*CATALOG;

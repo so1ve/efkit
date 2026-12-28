@@ -1,16 +1,16 @@
-use crate::combat::api::{ComboTriggerKind, Elem, HudBadgeSpec};
+use crate::combat::api::{ComboTriggerKind, Elem, HudBadgeSpec, ResolvedRole};
 use crate::combat::catalog::{SkillSlotKey, bb_val};
 use crate::combat::operators::{
-    AttackChainSpec, BuffRequest, CombatFact, CompileView, DefaultRoleClass, EnergySourceTag,
-    FormId, HitOrder, HitSkillKind, LocalMoveBuilder, MoveEntry, MovePresentation, OperatorId,
-    OperatorKit, PhysAnomalyKind, ScenarioRequirements, ScopedEffectEmitter, StartView,
-    TeamStaticView, WorldEffect, WorldView, hash_remain_bucket,
+    AttackChainSpec, BuffRequest, CombatFact, CompileView, FormId, HitOrder, HitSkillKind,
+    LocalMoveBuilder, MoveEntry, MovePresentation, OperatorId, OperatorKit, PhysAnomalyKind,
+    ScenarioRequirements, ScopedEffectEmitter, StartView, TeamStaticView, TimedWindow, WorldEffect,
+    WorldView,
 };
 
 #[derive(Clone, Debug, PartialEq, Eq, Hash, Default)]
 pub struct State {
     pub slash_stacks: u8,
-    pub slash_expires_ms: u64,
+    pub slash: TimedWindow,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
@@ -71,8 +71,8 @@ impl OperatorKit for Kit {
         }
     }
 
-    fn default_role_class(&self, _view: TeamStaticView) -> DefaultRoleClass {
-        DefaultRoleClass::SubCore
+    fn default_role_class(&self, _view: TeamStaticView) -> ResolvedRole {
+        ResolvedRole::SubCore
     }
 
     fn scenario_requirements(&self) -> ScenarioRequirements {
@@ -98,13 +98,13 @@ impl OperatorKit for Kit {
         hasher: &mut rustc_hash::FxHasher,
     ) {
         use std::hash::Hash;
-        let live_stacks = if state.slash_expires_ms > now_ms {
+        let live_stacks = if state.slash.is_active(now_ms) {
             state.slash_stacks
         } else {
             0
         };
         live_stacks.hash(hasher);
-        hash_remain_bucket(state.slash_expires_ms, now_ms, hasher);
+        state.slash.hash_bucket(now_ms, hasher);
     }
 
     fn describe_moves(
@@ -182,14 +182,13 @@ impl OperatorKit for Kit {
                     forced: false,
                     from_battle: true,
                 });
-                let hit = HitOrder::new(
+                fx.hit(HitOrder::new(
                     Elem::Physical,
                     self.battle_mult,
                     HitSkillKind::Battle,
                     "battle",
                     10.0,
-                );
-                fx.emit(WorldEffect::DealHit(hit));
+                ));
             }
             Cue::ComboRiver => {
                 fx.emit(WorldEffect::PhysicalControl {
@@ -198,28 +197,23 @@ impl OperatorKit for Kit {
                     forced: false,
                     from_battle: false,
                 });
-                let hit = HitOrder::new(
+                fx.hit(HitOrder::new(
                     Elem::Physical,
                     self.combo_mult,
                     HitSkillKind::Combo,
                     "combo",
                     0.0,
-                );
-                fx.emit(WorldEffect::DealHit(hit));
-                fx.emit(WorldEffect::GrantSelfEnergy {
-                    amount_milli: (self.combo_usp * 1000.0).round() as i64,
-                    source: EnergySourceTag::Combo,
-                });
+                ));
+                fx.combo_energy((self.combo_usp * 1000.0).round() as i64);
             }
             Cue::UltFlurry(first) => {
-                let hit = HitOrder::new(
+                fx.hit(HitOrder::new(
                     Elem::Physical,
                     self.ult_flurry_mult,
                     HitSkillKind::Ultimate,
                     "chen_qianyu_ult_flurry",
                     if first { self.ult_poise[0] } else { 0.0 },
-                );
-                fx.emit(WorldEffect::DealHit(hit));
+                ));
             }
             Cue::UltFinisher => {
                 let mut hit = HitOrder::new(
@@ -231,7 +225,7 @@ impl OperatorKit for Kit {
                 );
                 hit.is_anchor_payoff = true;
                 hit.finishes_ultimate = true;
-                fx.emit(WorldEffect::DealHit(hit));
+                fx.hit(hit);
             }
         }
         if view.target_charging
@@ -239,13 +233,13 @@ impl OperatorKit for Kit {
             && matches!(cue, Cue::BattleUppercut | Cue::ComboRiver)
             && self.interrupt_poise > 0.0
         {
-            fx.emit(WorldEffect::DealHit(HitOrder::new(
+            fx.hit(HitOrder::new(
                 Elem::Physical,
                 0.0,
                 HitSkillKind::Other,
                 "interrupt",
                 self.interrupt_poise,
-            )));
+            ));
         }
         self.stack_slash(state, view.combat_ms, view.target_count, fx);
     }
@@ -264,25 +258,19 @@ impl OperatorKit for Kit {
         } = *fact
             && new_break_stacks > 0
         {
-            fx.emit(WorldEffect::OpenComboOpportunity {
-                trigger: ComboTriggerKind::TargetArmorBreak,
-                dur_combat_ms: 4000,
-                consumed_stacks: new_break_stacks,
-                elem: None,
-            });
+            fx.open_combo(ComboTriggerKind::TargetArmorBreak, 4000, new_break_stacks, None);
         }
     }
 
     fn hud_badges(&self, state: &Self::State, view: WorldView<'_>, out: &mut Vec<HudBadgeSpec>) {
-        if state.slash_stacks > 0 && state.slash_expires_ms > view.combat_ms {
-            let rem = (state.slash_expires_ms - view.combat_ms) as f64 / 1000.0;
+        if state.slash_stacks > 0 && state.slash.is_active(view.combat_ms) {
             out.push(HudBadgeSpec {
                 slot: view.my_slot,
                 badge_key: "chen_qianyu_edge".to_string(),
                 stacks: Some(state.slash_stacks),
                 max_stacks: Some(5),
                 secondary_stacks: None,
-                remain_sec: Some(rem),
+                remain_sec: Some(state.slash.remain_sec(view.combat_ms)),
                 value: None,
             });
         }
@@ -301,16 +289,16 @@ impl Kit {
             return;
         }
         let add = hit_targets.max(1);
-        state.slash_stacks = if state.slash_expires_ms > now_ms {
+        state.slash_stacks = if state.slash.is_active(now_ms) {
             state.slash_stacks.saturating_add(add).min(5)
         } else {
             add.min(5)
         };
-        state.slash_expires_ms = now_ms + 10_000;
-        fx.emit(WorldEffect::ApplyBuff(BuffRequest::self_atk(
+        state.slash.open(now_ms, 10_000);
+        fx.buff(BuffRequest::self_atk(
             "chen_qianyu_slashing_edge_atk",
             self.slash_atk_per_stack * (state.slash_stacks as f64),
             10_000,
-        )));
+        ));
     }
 }

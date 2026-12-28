@@ -1,11 +1,12 @@
-use crate::combat::api::{ComboTriggerKind, Elem, HudBadgeSpec};
+use crate::combat::api::{
+    BuffTarget, ComboTriggerKind, Elem, ElemFilter, HudBadgeSpec, ResolvedRole,
+};
 use crate::combat::catalog::{SkillSlotKey, bb_val};
 use crate::combat::operators::{
-    AttackChainSpec, BuffRequest, BuffStat, BuffTarget, CombatFact, CompileView, DefaultRoleClass,
-    ElemFilter, EnergySourceTag, FormId, HitOrder, HitSkillKind, LocalMoveBuilder, MoveEntry,
-    MovePresentation, OperatorId, OperatorKit, PhysAnomalyKind,
-    ScenarioRequirements, ScopedEffectEmitter, StartView, TeamStaticView, WorldEffect, WorldView,
-    hash_remain_bucket,
+    AttackChainSpec, BuffRequest, BuffStat, CombatFact, CompileView, EnergySourceTag, FormId,
+    HitOrder, HitSkillKind, LocalMoveBuilder, MoveEntry, MovePresentation, OperatorId, OperatorKit,
+    PhysAnomalyKind, ScenarioRequirements, ScopedEffectEmitter, StartView, TeamStaticView,
+    WorldEffect, WorldView, hash_remain_bucket,
 };
 
 #[derive(Clone, Debug, PartialEq, Eq, Hash, Default)]
@@ -93,8 +94,8 @@ impl OperatorKit for Kit {
         }
     }
 
-    fn default_role_class(&self, _view: TeamStaticView) -> DefaultRoleClass {
-        DefaultRoleClass::SubCore
+    fn default_role_class(&self, _view: TeamStaticView) -> ResolvedRole {
+        ResolvedRole::SubCore
     }
 
     fn scenario_requirements(&self) -> ScenarioRequirements {
@@ -330,7 +331,7 @@ impl Kit {
         fx.emit(WorldEffect::DealHit(hit));
         self.recover(state, self.oath_sp[usize::from(last)], fx);
         if self.teach_ally_buff_ms > 0 {
-            self.morale(super::BuffTarget::Slot(source), self.teach_ally_buff_ms, fx);
+            self.morale(BuffTarget::Slot(source), self.teach_ally_buff_ms, fx);
         }
     }
     fn recover(&self, state: &mut State, amount: f64, fx: &mut ScopedEffectEmitter<'_, Cue>) {

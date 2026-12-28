@@ -1,13 +1,13 @@
 use crate::combat::api::{
-    ComboTriggerKind, DerivedPolicyMeta, Elem, HudBadgeSpec, InstructionActionKind,
+    ComboTriggerKind, DerivedPolicyMeta, Elem, ElemFilter, HudBadgeSpec, InstructionActionKind,
+    ResolvedRole,
 };
 use crate::combat::catalog::{SkillSlotKey, bb_val};
 use crate::combat::operators::{
-    ArtsAnomalyKind, AttackChainSpec, BuffRequest, CombatFact, CompileView, DefaultRoleClass,
-    ElemFilter, EnergySourceTag, FormId, HitOrder, HitSkillKind, KitBuildProfile, LocalMoveBuilder,
-    MoveBlock, MoveEntry, MovePresentation, OperatorId, OperatorKit,
-    PaletteExtraMove, ScopedEffectEmitter, StartView, TargetScope, TeamStaticView, WorldEffect,
-    WorldView, hash_remain_bucket,
+    ArtsAnomalyKind, AttackChainSpec, BuffRequest, CombatFact, CompileView, EnergySourceTag,
+    FormId, HitOrder, HitSkillKind, KitBuildProfile, LocalMoveBuilder, MoveBlock, MoveEntry,
+    MovePresentation, OperatorId, OperatorKit, PaletteExtraMove, ScopedEffectEmitter, StartView,
+    TargetScope, TeamStaticView, WorldEffect, WorldView, hash_remain_bucket,
 };
 
 #[derive(Clone, Debug, PartialEq, Eq, Hash, Default)]
@@ -94,8 +94,8 @@ impl OperatorKit for Kit {
         }
     }
 
-    fn default_role_class(&self, _view: TeamStaticView) -> DefaultRoleClass {
-        DefaultRoleClass::PureSupport
+    fn default_role_class(&self, _view: TeamStaticView) -> ResolvedRole {
+        ResolvedRole::PureSupport
     }
 
     fn build_profile(&self) -> KitBuildProfile {

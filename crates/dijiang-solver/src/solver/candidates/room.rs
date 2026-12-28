@@ -1,10 +1,12 @@
 use rustc_hash::FxHashMap;
 
-use super::super::super::physics::{
+use crate::mask::OpMask;
+use crate::physics::{
     ASSIST_MOOD, EPS, RoomKind, RoomSpec, Timeline, crew_stats_mask, fast_clue_score_from_sigs,
     op_bonus_for_room, op_mood_down_for_room, resolve_clue_weights, shift_work_upper_bound,
 };
-use super::super::super::types::ResolvedOperator;
+use crate::types::{ResolvedOperator, Shift};
+
 use super::super::{RoomCandidate, effective_clue_speed_tol, is_strong_snipe};
 use super::expand::expand_assist_bucket;
 use super::{CrewMember, RoomCandidateQuery, SigGroup, SigPair, enumerate_subsets};
@@ -12,10 +14,10 @@ use super::{CrewMember, RoomCandidateQuery, SigGroup, SigPair, enumerate_subsets
 pub(in super::super) fn generate_room_candidates(
     query: &RoomCandidateQuery<'_>,
 ) -> Vec<Vec<RoomCandidate>> {
-    let max_assist = if query.allow_assist { 2usize } else { 0usize };
+    let max_assist = if query.allow_assist() { 2usize } else { 0usize };
     let slots = query.spec.slots as usize;
-    let forbidden = query.center_used | query.other_locked;
-    if (query.lock.lock_a & forbidden) != 0 || (query.lock.lock_b & forbidden) != 0 {
+    let forbidden = query.forbidden_mask();
+    if query.lock.lock_a.intersects(forbidden) || query.lock.lock_b.intersects(forbidden) {
         return vec![vec![]; max_assist + 1];
     }
 
@@ -27,25 +29,26 @@ pub(in super::super) fn generate_room_candidates(
     enumerate_subsets(&rel_pool, slots, query.lock.lock_b, &mut subs_b);
 
     let groups_a = build_sig_groups(
-        query.ops,
+        query.ops(),
         query.spec,
         &subs_a,
         query.allow_underfill,
         all_non_rel.len(),
     );
     let groups_b = build_sig_groups(
-        query.ops,
+        query.ops(),
         query.spec,
         &subs_b,
         query.allow_underfill,
         all_non_rel.len(),
     );
 
-    let symmetric_pair = query.lock.lock_a == 0
-        && query.lock.lock_b == 0
+    let timeline = query.timeline();
+    let symmetric_pair = query.lock.lock_a.is_empty()
+        && query.lock.lock_b.is_empty()
         && query.lock.hour.is_none()
-        && (query.timeline.u_a - query.timeline.u_b).abs() <= EPS
-        && query.timeline.h_center == 12;
+        && (timeline.u_a - timeline.u_b).abs() <= EPS
+        && timeline.h_center == 12;
 
     let mut sig_buckets = pair_sig_groups(query, &groups_a, &groups_b, max_assist, symmetric_pair);
 
@@ -64,19 +67,20 @@ pub(in super::super) fn generate_room_candidates(
     out_buckets
 }
 
-fn collect_relevant_pool(query: &RoomCandidateQuery<'_>, forbidden: u64) -> Vec<usize> {
+fn collect_relevant_pool(query: &RoomCandidateQuery<'_>, forbidden: OpMask) -> Vec<usize> {
     let is_guest = query.spec.kind == RoomKind::Guest;
-    let clue_weights = resolve_clue_weights(query.clue_policy);
+    let clue_policy = query.clue_policy();
+    let clue_weights = resolve_clue_weights(clue_policy);
+    let locked = query.lock.lock_a | query.lock.lock_b;
     query
-        .ops
+        .ops()
         .iter()
         .enumerate()
         .filter(|&(i, op)| {
-            let bit = 1u64 << i;
-            if (forbidden & bit) != 0 {
+            if forbidden.contains(i) {
                 return false;
             }
-            if ((query.lock.lock_a | query.lock.lock_b) & bit) != 0 {
+            if locked.contains(i) {
                 return true;
             }
             if op_mood_down_for_room(op, query.spec) > EPS {
@@ -91,38 +95,36 @@ fn collect_relevant_pool(query: &RoomCandidateQuery<'_>, forbidden: u64) -> Vec<
                 && (1..=7).contains(&op.clue_index)
                 && op.clue_tier > 0
                 && (query.allow_underfill
-                    || query.clue_policy.snipe_clues.contains(&op.clue_index)
+                    || clue_policy.snipe_clues.contains(&op.clue_index)
                     || clue_weights[(op.clue_index - 1) as usize] > EPS)
         })
         .map(|(i, _)| i)
         .collect()
 }
 
-fn collect_non_relevant_fillers(query: &RoomCandidateQuery<'_>, forbidden: u64) -> Vec<usize> {
+fn collect_non_relevant_fillers(query: &RoomCandidateQuery<'_>, forbidden: OpMask) -> Vec<usize> {
     let is_guest = query.spec.kind == RoomKind::Guest;
-    (0..query.ops.len())
-        .filter(|&i| {
-            let bit = 1u64 << i;
-            if ((forbidden | query.lock.lock_a | query.lock.lock_b) & bit) != 0 {
-                return false;
-            }
-            let op = &query.ops[i];
-            op_mood_down_for_room(op, query.spec) <= EPS
+    let excluded = forbidden | query.lock.lock_a | query.lock.lock_b;
+    query
+        .ops()
+        .iter()
+        .enumerate()
+        .filter(|&(i, op)| {
+            !excluded.contains(i)
+                && op_mood_down_for_room(op, query.spec) <= EPS
                 && (0..query.spec.num_kinds).all(|j| op_bonus_for_room(op, query.spec, j) <= EPS)
                 && (!is_guest || op.clue_index == 0)
         })
+        .map(|(i, _)| i)
         .collect()
 }
 
-fn clue_sig_of(ops: &[ResolvedOperator], mask: u64, is_guest: bool) -> u32 {
+fn clue_sig_of(ops: &[ResolvedOperator], mask: OpMask, is_guest: bool) -> u32 {
     if !is_guest {
         return 0;
     }
     let mut sig = 0u32;
-    let mut m = mask;
-    while m != 0 {
-        let i = m.trailing_zeros() as usize;
-        m &= m - 1;
+    for i in mask {
         let op = &ops[i];
         if (1..=7).contains(&op.clue_index) && op.clue_tier > 0 {
             let shift = ((op.clue_index - 1) * 2) as u32;
@@ -139,7 +141,7 @@ fn clue_sig_of(ops: &[ResolvedOperator], mask: u64, is_guest: bool) -> u32 {
 fn build_sig_groups(
     ops: &[ResolvedOperator],
     spec: &RoomSpec,
-    subs: &[u64],
+    subs: &[OpMask],
     allow_underfill: bool,
     max_non_rel: usize,
 ) -> Vec<SigGroup> {
@@ -148,7 +150,7 @@ fn build_sig_groups(
     let mut map: FxHashMap<(i64, i64, u8, u32), usize> = FxHashMap::default();
     let mut groups: Vec<SigGroup> = Vec::new();
     for &mask in subs {
-        let rel_n = mask.count_ones() as usize;
+        let rel_n = mask.len() as usize;
         let full_fill = slots - rel_n;
         let fill_start = if allow_underfill { 0 } else { full_fill };
         let fill_end = if allow_underfill {
@@ -181,19 +183,15 @@ fn build_sig_groups(
         }
     }
     for g in &mut groups {
-        g.members.sort_by_key(|m| {
-            (
-                m.mask.count_ones() + u32::from(m.fill),
-                m.mask.count_ones(),
-                m.mask,
-            )
-        });
+        g.members
+            .sort_by_key(|m| (m.mask.len() + u32::from(m.fill), m.mask.len(), m.mask));
         let mut pruned: Vec<CrewMember> = Vec::with_capacity(g.members.len());
         for m in g.members.drain(..) {
-            let m_total = m.mask.count_ones() + u32::from(m.fill);
-            if !pruned.iter().any(|p| {
-                (p.mask & m.mask) == p.mask && p.mask.count_ones() + u32::from(p.fill) <= m_total
-            }) {
+            let m_total = m.mask.len() + u32::from(m.fill);
+            if !pruned
+                .iter()
+                .any(|p| p.mask.is_subset_of(m.mask) && p.mask.len() + u32::from(p.fill) <= m_total)
+            {
                 pruned.push(m);
             }
         }
@@ -209,7 +207,7 @@ struct PairHourEval {
     ya: f64,
     yb: f64,
     frac_a: f64,
-    assist_on_a: bool,
+    assist_shift: Shift,
 }
 
 #[derive(Clone, Copy, PartialEq, Eq, Hash)]
@@ -223,8 +221,12 @@ struct UdKey {
     pts: u8,
 }
 
-type UdBestCache = FxHashMap<UdKey, PairHourEval>;
-type UdAllCache = FxHashMap<UdKey, Vec<PairHourEval>>;
+struct UdCacheEntry {
+    frontier: Vec<PairHourEval>,
+    best: PairHourEval,
+}
+
+type UdCache = FxHashMap<UdKey, UdCacheEntry>;
 
 /// Return only (ya, yb)-Pareto-nondominated shift hour evaluations.
 /// Since every clue's daily output is a non-negative linear combination of (ya, yb),
@@ -263,7 +265,7 @@ fn evaluate_nondominated_hours_for_sig_pair(
                 ya,
                 yb,
                 frac_a: if v > EPS { ya / v } else { 0.5 },
-                assist_on_a: true,
+                assist_shift: Shift::A,
             });
         } else {
             if ga.count > 0 {
@@ -278,7 +280,7 @@ fn evaluate_nondominated_hours_for_sig_pair(
                     ya: ya1,
                     yb: yb1,
                     frac_a: if v1 > EPS { ya1 / v1 } else { 0.5 },
-                    assist_on_a: true,
+                    assist_shift: Shift::A,
                 });
             }
             if gb.count > 0 {
@@ -293,7 +295,7 @@ fn evaluate_nondominated_hours_for_sig_pair(
                     ya: ya2,
                     yb: yb2,
                     frac_a: if v2 > EPS { ya2 / v2 } else { 0.5 },
-                    assist_on_a: false,
+                    assist_shift: Shift::B,
                 });
             }
         }
@@ -329,7 +331,7 @@ fn best_hour_from_evals(evals: &[PairHourEval], fallback_h: u8) -> PairHourEval 
         ya: 0.0,
         yb: 0.0,
         frac_a: 0.5,
-        assist_on_a: true,
+        assist_shift: Shift::A,
     };
     for &ev in evals {
         let better_ub = ev.ub > best.ub + 1e-6;
@@ -353,9 +355,10 @@ fn pair_sig_groups(
     symmetric_pair: bool,
 ) -> Vec<Vec<SigPair>> {
     let is_guest = query.spec.kind == RoomKind::Guest;
-    let strong_snipe = is_guest && is_strong_snipe(query.clue_policy);
+    let clue_policy = query.clue_policy();
+    let strong_snipe = is_guest && is_strong_snipe(clue_policy);
     let eff_tol = if is_guest {
-        effective_clue_speed_tol(query.clue_policy)
+        effective_clue_speed_tol(clue_policy)
     } else {
         0.0
     };
@@ -365,8 +368,7 @@ fn pair_sig_groups(
     };
 
     let mut sig_buckets: Vec<Vec<SigPair>> = vec![Vec::new(); max_assist + 1];
-    let mut ud_best_cache: UdBestCache = FxHashMap::default();
-    let mut ud_all_cache: UdAllCache = FxHashMap::default();
+    let mut ud_cache: UdCache = FxHashMap::default();
     let mut scored_buf: Vec<(PairHourEval, f64)> = Vec::with_capacity(48);
 
     for (ga_i, ga) in groups_a.iter().enumerate() {
@@ -387,21 +389,24 @@ fn pair_sig_groups(
                     count_b: gb.count,
                     pts: pts as u8,
                 };
+                let cached = ud_cache.entry(key).or_insert_with(|| {
+                    let frontier = evaluate_nondominated_hours_for_sig_pair(
+                        ga,
+                        gb,
+                        &hours,
+                        query.timeline(),
+                        pts,
+                    );
+                    let best = best_hour_from_evals(&frontier, hours[0]);
+                    UdCacheEntry { frontier, best }
+                });
 
                 if is_guest && ga.clue_sig != gb.clue_sig && hours.len() > 1 {
                     // Retain the 2D Pareto frontier of (total_output_ub, clue_score) over feasible
                     // shift hours within the active speed tolerance, so snipe & balance modes never
                     // discard a better shift hour tied or within tolerance on total output.
-                    let evals = ud_all_cache.entry(key).or_insert_with(|| {
-                        evaluate_nondominated_hours_for_sig_pair(
-                            ga,
-                            gb,
-                            &hours,
-                            query.timeline,
-                            pts,
-                        )
-                    });
-                    let max_ub = evals.iter().map(|e| e.ub).fold(0.0f64, f64::max);
+                    let evals = &cached.frontier;
+                    let max_ub = cached.best.ub;
                     let min_ub = if strong_snipe {
                         0.0
                     } else if eff_tol > EPS {
@@ -413,7 +418,7 @@ fn pair_sig_groups(
                     };
 
                     scored_buf.clear();
-                    for &ev in evals.iter() {
+                    for &ev in evals {
                         if ev.ub < min_ub {
                             continue;
                         }
@@ -422,7 +427,7 @@ fn pair_sig_groups(
                             gb.clue_sig,
                             ev.ub,
                             ev.frac_a,
-                            query.clue_policy,
+                            clue_policy,
                         );
                         scored_buf.push((ev, qc));
                     }
@@ -447,7 +452,7 @@ fn pair_sig_groups(
                                 ub: ev.ub,
                                 quick_clue: qc,
                                 best_h: ev.best_h,
-                                assist_on_a: ev.assist_on_a,
+                                assist_shift: ev.assist_shift,
                             });
                             pushed += 1;
                             if pushed >= max_frontier {
@@ -456,23 +461,14 @@ fn pair_sig_groups(
                         }
                     }
                 } else {
-                    let eval = *ud_best_cache.entry(key).or_insert_with(|| {
-                        let evals = evaluate_nondominated_hours_for_sig_pair(
-                            ga,
-                            gb,
-                            &hours,
-                            query.timeline,
-                            pts,
-                        );
-                        best_hour_from_evals(&evals, hours[0])
-                    });
+                    let eval = cached.best;
                     let quick_clue = if is_guest {
                         fast_clue_score_from_sigs(
                             ga.clue_sig,
                             gb.clue_sig,
                             eval.ub,
                             eval.frac_a,
-                            query.clue_policy,
+                            clue_policy,
                         )
                     } else {
                         0.0
@@ -483,7 +479,7 @@ fn pair_sig_groups(
                         ub: eval.ub,
                         quick_clue,
                         best_h: eval.best_h,
-                        assist_on_a: eval.assist_on_a,
+                        assist_shift: eval.assist_shift,
                     });
                 }
             }

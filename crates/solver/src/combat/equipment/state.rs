@@ -1,22 +1,5 @@
-use super::suits::{CompiledSuitPassive, SuitProcKind};
+use super::suits::CompiledSuitPassive;
 use super::weapons::CompiledWeaponPassive;
-
-#[derive(Clone, Copy, Debug, Default)]
-pub struct SlotDamageSensitivity {
-    pub d_flat_atk: f64,
-    pub d_atk_pct: f64,
-    pub d_ability_scalar: f64,
-    pub d_elem_dmg: [f64; 5],
-    pub d_spell_dmg: f64,
-    pub d_normal_dmg: f64,
-    pub d_battle_dmg: f64,
-    pub d_combo_dmg: f64,
-    pub d_ult_dmg: f64,
-    pub d_broken_dmg: f64,
-    pub d_crit_rate: f64,
-    pub d_crit_dmg: f64,
-    pub d_arts_intensity: f64,
-}
 
 #[inline]
 pub(super) fn clamp_ms(ms: u64) -> u32 {
@@ -385,23 +368,23 @@ pub enum SuitLocalState {
 
 impl SuitLocalState {
     pub fn for_passive(sp: &CompiledSuitPassive) -> Self {
-        match sp.kind {
-            SuitProcKind::Swordmancer => Self::Swordmancer { cd_until_ms: 0 },
-            SuitProcKind::Qingbo => Self::Qingbo {
+        match *sp {
+            CompiledSuitPassive::Swordmancer { .. } => Self::Swordmancer { cd_until_ms: 0 },
+            CompiledSuitPassive::Qingbo { .. } => Self::Qingbo {
                 stacks: FixedStacks::default(),
             },
-            SuitProcKind::DeepRampart => Self::DeepRampart {
+            CompiledSuitPassive::DeepRampart { .. } => Self::DeepRampart {
                 stacks: FixedStacks::default(),
                 icd_until_ms: 0,
             },
-            SuitProcKind::Xiranflow => Self::Xiranflow {
+            CompiledSuitPassive::Xiranflow { .. } => Self::Xiranflow {
                 stacks: FixedStacks::default(),
             },
-            SuitProcKind::Aethertech => Self::Aethertech {
+            CompiledSuitPassive::Aethertech { .. } => Self::Aethertech {
                 stacks: FixedStacks::default(),
                 extra_until_ms: 0,
             },
-            SuitProcKind::MiSecurity => Self::MiSecurity {
+            CompiledSuitPassive::MiSecurity { .. } => Self::MiSecurity {
                 stacks: WeightedStacks::default(),
             },
             _ => Self::None,

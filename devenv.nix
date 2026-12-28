@@ -21,6 +21,7 @@
     binaryen
     just
     nixd
+    python3
     wasm-bindgen-cli_0_2_130
     vscode-langservers-extracted
   ];

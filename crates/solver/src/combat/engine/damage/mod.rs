@@ -7,17 +7,34 @@ pub use self::hit_pipeline::{
 };
 pub use self::zones::{BuffOrigin, upsert_buff};
 
+#[derive(Clone, Copy, Debug, Default)]
+pub struct SlotDamageSensitivity {
+    pub d_flat_atk: f64,
+    pub d_atk_pct: f64,
+    pub d_ability_scalar: f64,
+    pub d_elem_dmg: [f64; 5],
+    pub d_spell_dmg: f64,
+    pub d_normal_dmg: f64,
+    pub d_battle_dmg: f64,
+    pub d_combo_dmg: f64,
+    pub d_ult_dmg: f64,
+    pub d_broken_dmg: f64,
+    pub d_crit_rate: f64,
+    pub d_crit_dmg: f64,
+    pub d_arts_intensity: f64,
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
     use crate::combat::api::{
         Elem, ElemResMap, ResolvedRole, RoleIntent, ScenarioMode, SlotLoadoutInput, TargetInput,
     };
+    use crate::combat::build::domain::PreCompiledSquadTemplate;
     use crate::combat::build::panel::compute_squad_panels;
     use crate::combat::catalog::CATALOG;
     use crate::combat::engine::observers::{EventLogSink, SensitivitySink, SimSink, Source};
-    use crate::combat::engine::world::{PreCompiledSquadTemplate, WorldState};
-    use crate::combat::equipment::SlotDamageSensitivity;
+    use crate::combat::engine::world::WorldState;
     use crate::combat::equipment::suits::CompiledSuitPassive;
     use crate::combat::equipment::weapons::CompiledWeaponPassive;
     use crate::combat::operators::{HitOrder, HitSkillKind};
@@ -26,7 +43,7 @@ mod tests {
     fn test_broken_dmg_bonus_is_additive_in_dmg_bonus_zone() {
         let cat = &*CATALOG;
         let op = cat
-            .operator_by_id(crate::combat::operators::OperatorId::ZhuangFangyi.as_char_id())
+            .resolve_operator(crate::combat::operators::OperatorId::ZhuangFangyi.as_char_id())
             .unwrap();
         let inputs = vec![SlotLoadoutInput {
             operator_id: op.id.clone(),

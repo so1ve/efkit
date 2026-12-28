@@ -7,9 +7,9 @@ pub(crate) use self::builder::*;
 pub(crate) use self::effects::*;
 pub(crate) use self::helpers::*;
 pub(crate) use self::types::*;
-pub use self::types::{ActionButton, BuffTarget, ElemFilter, FormId, SimCommand, WaitTarget};
+pub use self::types::{ActionButton, FormId, SimCommand, WaitTarget};
 
-use crate::combat::api::{ComboTriggerKind, DerivedPolicyMeta, HudBadgeSpec};
+use crate::combat::api::{ComboTriggerKind, DerivedPolicyMeta, HudBadgeSpec, ResolvedRole};
 
 pub(crate) trait OperatorKit: Sized {
     const OP: OperatorId;
@@ -60,8 +60,8 @@ pub(crate) trait OperatorKit: Sized {
         true
     }
 
-    fn default_role_class(&self, _view: TeamStaticView) -> DefaultRoleClass {
-        DefaultRoleClass::SubCore
+    fn default_role_class(&self, _view: TeamStaticView) -> ResolvedRole {
+        ResolvedRole::SubCore
     }
 
     fn build_profile(&self) -> KitBuildProfile {
@@ -77,7 +77,7 @@ pub(crate) trait OperatorKit: Sized {
         _state: &Self::State,
         _view: WorldView<'_>,
     ) -> FinalStrikeCapability {
-        FinalStrikeCapability::NONE
+        FinalStrikeCapability::empty()
     }
 
     fn state_tags(&self, _state: &Self::State, _now_ms: u64) -> StateTags {

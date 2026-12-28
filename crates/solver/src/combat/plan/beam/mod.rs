@@ -14,10 +14,11 @@ pub use self::state::{SlotChargeEnvelope, SynthesizedProgram};
 use crate::combat::api::{
     DerivedPolicyEntry, ProgramInstruction, ResolvedRole, ScenarioMode, TargetInput, TierKey,
 };
+use crate::combat::build::domain::UltimateChargeProfile;
+use crate::combat::engine::damage::SlotDamageSensitivity;
 use crate::combat::engine::observers::{NoopSink, SensitivitySink, SimSink};
 use crate::combat::engine::scheduler::{SimStepper, SimulationResult, execute_program_observed};
 use crate::combat::engine::world::SquadSlotStatic;
-use crate::combat::equipment::SlotDamageSensitivity;
 
 use self::burst::run_rollout_burst_beam;
 use self::charge_loop::run_stratified_charge_beam;
@@ -26,8 +27,8 @@ use self::rollout::calibrate_squad_potential;
 pub(super) use self::rollout::controller_probe;
 pub(super) use self::state::staged_combo_mask;
 use self::state::{
-    BeamCtx, EasyTierCtx, RolloutCtx, append_sustained_controller_closure,
-    finalize_synthesized_programs, prune_pareto_trajectories,
+    BeamCtx, RolloutCtx, append_sustained_controller_closure, finalize_synthesized_programs,
+    prune_pareto_trajectories,
 };
 pub(super) use self::state::{
     build_policy_map, squad_opening_setup_priorities, squad_supports_plunge,
@@ -116,28 +117,20 @@ fn run_hot_burst(ctx: &BeamCtx<'_>) -> Vec<SynthesizedProgram> {
     };
     let max_steps: usize = 26;
     let full_ctx = RolloutCtx {
-        scenario: ctx.scenario,
-        tier: ctx.tier,
+        beam: ctx,
         beam_width: bw,
         max_burst_steps: max_steps,
         allowed_ult_mask: ctx.full_mask,
         allow_inflight_combo_ult: false,
-        envelopes: ctx.envelopes,
-        calib: &ctx.calib,
-        policy_map: &ctx.policy_map,
     };
     let mut trajs = run_rollout_burst_beam(root.clone(), Vec::new(), &full_ctx);
     if ctx.core_mask != ctx.full_mask {
         let core_ctx = RolloutCtx {
-            scenario: ctx.scenario,
-            tier: ctx.tier,
+            beam: ctx,
             beam_width: (bw / 2).max(8),
             max_burst_steps: max_steps.saturating_sub(2).max(8),
             allowed_ult_mask: ctx.core_mask,
             allow_inflight_combo_ult: false,
-            envelopes: ctx.envelopes,
-            calib: &ctx.calib,
-            policy_map: &ctx.policy_map,
         };
         trajs.extend(run_rollout_burst_beam(root, Vec::new(), &core_ctx));
     }
@@ -151,7 +144,14 @@ pub fn synthesize_beam_programs(input: &BeamSearchInput<'_>) -> Vec<SynthesizedP
         return Vec::new();
     }
     let policy_map = tier_policy_map(input.squad, input.derived_policies, input.tier);
-    let calib = calibrate_squad_potential(input.squad, input.target, input.ctrl_slot, &policy_map);
+    let ult_profiles = UltimateChargeProfile::probe_squad(input.squad, input.ctrl_slot);
+    let calib = calibrate_squad_potential(
+        input.squad,
+        input.target,
+        input.ctrl_slot,
+        &policy_map,
+        &ult_profiles,
+    );
     let n_slots = input.squad.len().min(4);
     let full_mask = (1u8 << n_slots) - 1;
     let core_mask = {
@@ -165,7 +165,11 @@ pub fn synthesize_beam_programs(input: &BeamSearchInput<'_>) -> Vec<SynthesizedP
         }
         if m == 0 { full_mask } else { m }
     };
-    let include_plunge = squad_supports_plunge(input.squad, &policy_map);
+    let include_plunge = squad_supports_plunge(&ult_profiles, n_slots, &policy_map);
+    let mut max_effs = [1.0; 4];
+    for (i, slot_max) in max_effs.iter_mut().enumerate().take(n_slots) {
+        *slot_max = input.envelopes[i].max_eff;
+    }
 
     let ctx = BeamCtx {
         squad: input.squad,
@@ -175,6 +179,8 @@ pub fn synthesize_beam_programs(input: &BeamSearchInput<'_>) -> Vec<SynthesizedP
         ctrl_slot: input.ctrl_slot,
         tier: input.tier,
         envelopes: input.envelopes,
+        max_effs,
+        ult_profiles,
         calib,
         policy_map,
         include_plunge,
@@ -192,24 +198,7 @@ pub fn synthesize_beam_programs(input: &BeamSearchInput<'_>) -> Vec<SynthesizedP
     // 2. Easy tier uses a compact one-round loop followed by a burst beam.
     //    Only falls back to the free-form charging beam if NO feasible repeating template exists.
     if ctx.tier == TierKey::Easy && ctx.scenario == ScenarioMode::Sustained {
-        let mut max_effs = [1.0; 4];
-        for (i, slot_max) in max_effs.iter_mut().enumerate().take(ctx.n_slots) {
-            *slot_max = ctx.envelopes[i].max_eff;
-        }
-        let easy_ctx = EasyTierCtx {
-            squad: ctx.squad,
-            target: ctx.target,
-            scenario: ctx.scenario,
-            horizon_ms: ctx.horizon_ms,
-            ctrl_slot: ctx.ctrl_slot,
-            envelopes: ctx.envelopes,
-            calib: &ctx.calib,
-            policy_map: &ctx.policy_map,
-            include_plunge: ctx.include_plunge,
-            n_slots: ctx.n_slots,
-            max_effs,
-        };
-        let trajs = search_easy_repeating_trajectories(&easy_ctx);
+        let trajs = search_easy_repeating_trajectories(&ctx);
         return if trajs.is_empty() {
             Vec::new()
         } else {

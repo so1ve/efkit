@@ -1,22 +1,21 @@
-use crate::combat::api::{ComboTriggerKind, Elem, HudBadgeSpec};
+use crate::combat::api::{BuffTarget, ComboTriggerKind, Elem, ElemFilter, HudBadgeSpec, ResolvedRole};
 use crate::combat::catalog::{SkillSlotKey, bb_val};
 use crate::combat::operators::{
-    ArtsAnomalyKind, AttackChainSpec, BuffConsumeOn, BuffRequest, BuffStat, BuffTarget, CombatFact,
-    CompileView, DefaultRoleClass, ElemFilter, EnergySourceTag, FormId, HitOrder, HitSkillKind,
-    LocalMoveBuilder, MoveEntry, MovePresentation, OperatorId, OperatorKit, PhysAnomalyKind,
-    ScenarioRequirements, ScopedEffectEmitter, StartView, TargetScope, TeamStaticView, WorldEffect,
-    WorldView, hash_remain_bucket,
+    ArtsAnomalyKind, AttackChainSpec, BuffConsumeOn, BuffRequest, BuffStat, CombatFact,
+    CompileView, FormId, HitOrder, HitSkillKind, LocalMoveBuilder, MoveEntry, MovePresentation,
+    OperatorId, OperatorKit, PhysAnomalyKind, ScenarioRequirements, ScopedEffectEmitter, StartView,
+    TargetScope, TeamStaticView, TimedWindow, WorldEffect, WorldView,
 };
 
 const FORM_BENTING: FormId = FormId::DERIVED_0;
 
 #[derive(Clone, Debug, PartialEq, Eq, Hash, Default)]
 pub struct State {
-    pub enhanced_expires_ms: u64,
+    pub enhanced: TimedWindow,
     secondary_stacks: u8,
-    secondary_until: u64,
+    secondary: TimedWindow,
     pub sunderization_stacks: u8,
-    pub sunderization_expires_ms: u64,
+    pub sunderization: TimedWindow,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
@@ -108,8 +107,8 @@ impl OperatorKit for Kit {
         }
     }
 
-    fn default_role_class(&self, _view: TeamStaticView) -> DefaultRoleClass {
-        DefaultRoleClass::SubCore
+    fn default_role_class(&self, _view: TeamStaticView) -> ResolvedRole {
+        ResolvedRole::SubCore
     }
 
     fn scenario_requirements(&self) -> ScenarioRequirements {
@@ -135,16 +134,16 @@ impl OperatorKit for Kit {
         hasher: &mut rustc_hash::FxHasher,
     ) {
         use std::hash::Hash;
-        hash_remain_bucket(state.enhanced_expires_ms, now_ms, hasher);
-        let live_sunder = if state.sunderization_expires_ms > now_ms {
+        state.enhanced.hash_bucket(now_ms, hasher);
+        let live_sunder = if state.sunderization.is_active(now_ms) {
             state.sunderization_stacks
         } else {
             0
         };
         live_sunder.hash(hasher);
         state.secondary_stacks.hash(hasher);
-        hash_remain_bucket(state.secondary_until, now_ms, hasher);
-        hash_remain_bucket(state.sunderization_expires_ms, now_ms, hasher);
+        state.secondary.hash_bucket(now_ms, hasher);
+        state.sunderization.hash_bucket(now_ms, hasher);
     }
 
     fn describe_moves(
@@ -153,7 +152,7 @@ impl OperatorKit for Kit {
         view: WorldView<'_>,
         out: &mut LocalMoveBuilder<'_, Self::Cue>,
     ) {
-        if state.enhanced_expires_ms > view.combat_ms {
+        if state.enhanced.is_active(view.combat_ms) {
             let enh = MoveEntry::battle(
                 100_000,
                 320,
@@ -210,7 +209,7 @@ impl OperatorKit for Kit {
                 variant_key: Some("argent_flow_benting"),
                 elem_hint: Some(Elem::Pulse),
                 followup_parent_action: Some(crate::combat::api::InstructionActionKind::Combo),
-                window_remain_ms: Some((state.enhanced_expires_ms.saturating_sub(view.combat_ms)).min(u64::from(u32::MAX)) as u32),
+                window_remain_ms: Some(state.enhanced.remain_u32(view.combat_ms)),
                 followup_window_key: Some("argent_flow_yinlei"),
                 ..MovePresentation::new(
                     "argent_flow_benting",
@@ -249,22 +248,22 @@ impl OperatorKit for Kit {
                     forced: false,
                     from_battle: true,
                 });
-                fx.emit(WorldEffect::DealHit(HitOrder::new(
+                fx.hit(HitOrder::new(
                     Elem::Physical,
                     self.battle_mult,
                     HitSkillKind::Battle,
                     "battle",
                     10.0,
-                )));
+                ));
             }
             Cue::BattleEnhanced => {
-                state.enhanced_expires_ms = 0;
+                state.enhanced.clear();
                 if self.team_arts > 0.0 {
-                    fx.emit(WorldEffect::ApplyBuff(BuffRequest::team_arts(
+                    fx.buff(BuffRequest::team_arts(
                         "argent_flow_team_arts",
                         self.team_arts,
                         20_000,
-                    )));
+                    ));
                 }
                 let consumed_pulse = if view.target_inflict_elem == Some(Elem::Pulse) {
                     view.target_inflict_stacks
@@ -280,7 +279,7 @@ impl OperatorKit for Kit {
                         scope: TargetScope::AllTargets,
                     });
                     for _ in 0..total.min(self.pulse_cap) {
-                        fx.emit(WorldEffect::ApplyBuff(
+                        fx.buff(
                             BuffRequest::self_dmg(
                                 "argent_flow_p3_pulse",
                                 ElemFilter::Exact(Elem::Pulse),
@@ -292,7 +291,7 @@ impl OperatorKit for Kit {
                                     max_stacks: self.pulse_cap,
                                 },
                             ),
-                        ));
+                        );
                     }
                 }
                 let secondaries = view.secondaries();
@@ -317,13 +316,13 @@ impl OperatorKit for Kit {
                         from_battle: true,
                     });
                     if self.sunderization_mult > 0.0 {
-                        let prev = if state.secondary_until > view.combat_ms {
+                        let prev = if state.secondary.is_active(view.combat_ms) {
                             state.secondary_stacks
                         } else {
                             0
                         };
                         state.secondary_stacks = (prev + level).min(12);
-                        state.secondary_until = view.combat_ms + 60_000;
+                        state.secondary.open(view.combat_ms, 60_000);
                     }
                 }
                 fx.emit(WorldEffect::TriggerForcedArtsAnomaly {
@@ -342,49 +341,46 @@ impl OperatorKit for Kit {
                         crush_mult_scale: 1.0,
                     });
                 }
-                fx.emit(WorldEffect::DealHit(HitOrder::new(
+                fx.hit(HitOrder::new(
                     Elem::Pulse,
                     self.enhanced_mult,
                     HitSkillKind::Battle,
                     "argent_flow_benting",
                     10.0,
-                )));
+                ));
             }
-            Cue::ComboSlash => fx.emit(WorldEffect::DealHit(HitOrder::new(
+            Cue::ComboSlash => fx.hit(HitOrder::new(
                 Elem::Pulse,
                 self.combo_slash,
                 HitSkillKind::Combo,
                 "combo",
                 0.0,
-            ))),
+            )),
             Cue::ComboStarShift => {
-                state.enhanced_expires_ms = view.combat_ms + 20_000;
-                fx.emit(WorldEffect::DealHit(HitOrder::new(
+                state.enhanced.open(view.combat_ms, 20_000);
+                fx.hit(HitOrder::new(
                     Elem::Pulse,
                     self.combo_mult,
                     HitSkillKind::Combo,
                     "combo",
                     10.0,
-                )));
+                ));
                 fx.emit(WorldEffect::ApplyArtsInfliction {
                     reaction_override: None,
                     elem: Elem::Pulse,
                     from_battle: false,
                     scope: TargetScope::PrimaryOnly,
                 });
-                fx.emit(WorldEffect::GrantSelfEnergy {
-                    amount_milli: (self.combo_usp * 1000.0).round() as i64,
-                    source: EnergySourceTag::Combo,
-                });
+                fx.combo_energy((self.combo_usp * 1000.0).round() as i64);
             }
             Cue::UltDash(i) => {
-                fx.emit(WorldEffect::DealHit(HitOrder::new(
+                fx.hit(HitOrder::new(
                     Elem::Pulse,
                     self.ult_dash_mult,
                     HitSkillKind::Ultimate,
                     "argent_flow_ult_dash",
                     0.0,
-                )));
+                ));
                 if i < 6 {
                     fx.schedule_cue(50, Cue::UltDash(i + 1));
                 }
@@ -396,13 +392,13 @@ impl OperatorKit for Kit {
                     from_battle: false,
                     scope: TargetScope::PrimaryOnly,
                 });
-                fx.emit(WorldEffect::DealHit(HitOrder::new(
+                fx.hit(HitOrder::new(
                     Elem::Pulse,
                     self.ult_blade,
                     HitSkillKind::Ultimate,
                     "argent_flow_ult_dash",
                     0.0,
-                )));
+                ));
             }
             Cue::UltPulseCrush => {
                 fx.emit(WorldEffect::ApplyPhysAnomaly {
@@ -420,7 +416,7 @@ impl OperatorKit for Kit {
                 );
                 hit.is_anchor_payoff = true;
                 hit.finishes_ultimate = true;
-                fx.emit(WorldEffect::DealHit(hit));
+                fx.hit(hit);
             }
         }
     }
@@ -438,12 +434,12 @@ impl OperatorKit for Kit {
                 new_break_stacks,
                 ..
             } if new_break_stacks > 0 => {
-                fx.emit(WorldEffect::OpenComboOpportunity {
-                    trigger: ComboTriggerKind::TargetArmorBreak,
-                    dur_combat_ms: 4000,
-                    consumed_stacks: new_break_stacks,
-                    elem: None,
-                });
+                fx.open_combo(
+                    ComboTriggerKind::TargetArmorBreak,
+                    4000,
+                    new_break_stacks,
+                    None,
+                );
             }
             CombatFact::ArtsAnomalyApplied {
                 source_slot,
@@ -451,22 +447,22 @@ impl OperatorKit for Kit {
                 primary: true,
                 levels,
             } if source_slot == view.my_slot && self.sunderization_mult > 0.0 => {
-                fx.emit(WorldEffect::ApplyBuff(BuffRequest::new(
+                fx.buff(BuffRequest::new(
                     "argent_flow_conduct_omni",
                     BuffTarget::Enemy,
                     BuffStat::ConductOmni,
                     ElemFilter::All,
                     1.0,
                     view.conduct_remaining_ms,
-                )));
-                let prev = if state.sunderization_expires_ms > view.combat_ms {
+                ));
+                let prev = if state.sunderization.is_active(view.combat_ms) {
                     state.sunderization_stacks
                 } else {
                     0
                 };
                 state.sunderization_stacks = (prev + levels).min(12);
-                state.sunderization_expires_ms = view.combat_ms + 60_000;
-                fx.emit(WorldEffect::ApplyBuff(
+                state.sunderization.open(view.combat_ms, 60_000);
+                fx.buff(
                     BuffRequest::new(
                         "argent_flow_sunderization_crush",
                         BuffTarget::Enemy,
@@ -476,7 +472,7 @@ impl OperatorKit for Kit {
                         60_000,
                     )
                     .with_consume_on(BuffConsumeOn::NextCrush),
-                ));
+                );
             }
             CombatFact::PhysAnomalyApplied {
                 kind: PhysAnomalyKind::Crush,
@@ -484,31 +480,31 @@ impl OperatorKit for Kit {
                 ..
             } if consumed_break_stacks > 0
                 && state.sunderization_stacks > 0
-                && state.sunderization_expires_ms > view.combat_ms =>
+                && state.sunderization.is_active(view.combat_ms) =>
             {
                 let cnt = state.sunderization_stacks;
-                let splash = if state.secondary_until > view.combat_ms {
+                let splash = if state.secondary.is_active(view.combat_ms) {
                     f64::from(state.secondary_stacks)
                         * f64::from(view.extra_target_count())
                         * self.splash
                 } else {
                     0.0
                 };
-                state.secondary_until = 0;
+                state.secondary.clear();
                 state.secondary_stacks = 0;
                 state.sunderization_stacks = 0;
-                state.sunderization_expires_ms = 0;
+                state.sunderization.clear();
                 let mult = (f64::from(cnt) + splash)
                     * self.sunderization_mult
                     * (1.0 + view.runtime_arts_intensity * self.arts_sunderization_rate);
                 if mult > 0.0 {
-                    fx.emit(WorldEffect::DealHit(HitOrder::new(
+                    fx.hit(HitOrder::new(
                         Elem::Pulse,
                         mult,
                         HitSkillKind::Other,
                         "argent_flow_yinlei_crush",
                         0.0,
-                    )));
+                    ));
                 }
             }
             _ => {}
@@ -516,7 +512,7 @@ impl OperatorKit for Kit {
     }
 
     fn hud_badges(&self, state: &Self::State, view: WorldView<'_>, out: &mut Vec<HudBadgeSpec>) {
-        if state.sunderization_stacks > 0 && state.sunderization_expires_ms > view.combat_ms {
+        if state.sunderization_stacks > 0 && state.sunderization.is_active(view.combat_ms) {
             out.push(HudBadgeSpec {
                 slot: view.my_slot,
                 badge_key: "argent_flow_yinlei".to_string(),

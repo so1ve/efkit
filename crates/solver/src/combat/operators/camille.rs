@@ -1,22 +1,23 @@
 use crate::combat::api::{
-    ComboTriggerKind, DerivedPolicyMeta, Elem, HudBadgeSpec, InstructionActionKind,
+    ComboTriggerKind, DerivedPolicyMeta, Elem, ElemFilter, HudBadgeSpec, InstructionActionKind,
+    ResolvedRole,
 };
 use crate::combat::catalog::{SkillSlotKey, bb_val};
 use crate::combat::operators::{
-    AttackChainSpec, BuffRequest, CombatFact, CompileView, DefaultRoleClass, ElemFilter,
-    EnergySourceTag, FormId, HitOrder, HitSkillKind, LocalMoveBuilder, MoveBlock, MoveEntry,
-    MoveFlags, MovePresentation, OperatorId, OperatorKit, PaletteExtraMove, ScopedEffectEmitter,
-    StartView, TargetScope, TeamStaticView, WorldEffect, WorldView, hash_remain_bucket,
+    AttackChainSpec, BuffRequest, CombatFact, CompileView, FormId, HitOrder, HitSkillKind,
+    LocalMoveBuilder, MoveBlock, MoveEntry, MoveFlags, MovePresentation, OperatorId, OperatorKit,
+    PaletteExtraMove, ScopedEffectEmitter, StartView, TargetScope, TeamStaticView, TimedWindow,
+    WorldEffect, WorldView,
 };
 
 const FORM_HUNT: FormId = FormId::DERIVED_0;
 
 #[derive(Clone, Debug, PartialEq, Eq, Hash, Default)]
 pub struct State {
-    pub hunt_expires_ms: u64,
+    pub hunt: TimedWindow,
     pub blood_stacks: u8,
-    blood_until: u64,
-    pub mark_expires_ms: u64,
+    blood: TimedWindow,
+    pub mark: TimedWindow,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
@@ -111,8 +112,8 @@ impl OperatorKit for Kit {
         }
     }
 
-    fn default_role_class(&self, _view: TeamStaticView) -> DefaultRoleClass {
-        DefaultRoleClass::PureSupport
+    fn default_role_class(&self, _view: TeamStaticView) -> ResolvedRole {
+        ResolvedRole::PureSupport
     }
 
     fn combo_trigger(&self) -> ComboTriggerKind {
@@ -134,10 +135,10 @@ impl OperatorKit for Kit {
         hasher: &mut rustc_hash::FxHasher,
     ) {
         use std::hash::Hash;
-        hash_remain_bucket(state.hunt_expires_ms, now_ms, hasher);
+        state.hunt.hash_bucket(now_ms, hasher);
         state.blood_stacks.hash(hasher);
-        hash_remain_bucket(state.blood_until, now_ms, hasher);
-        hash_remain_bucket(state.mark_expires_ms, now_ms, hasher);
+        state.blood.hash_bucket(now_ms, hasher);
+        state.mark.hash_bucket(now_ms, hasher);
     }
 
     fn describe_moves(
@@ -146,7 +147,7 @@ impl OperatorKit for Kit {
         view: WorldView<'_>,
         out: &mut LocalMoveBuilder<'_, Self::Cue>,
     ) {
-        let hunt_live = state.hunt_expires_ms > view.combat_ms;
+        let hunt_live = state.hunt.is_active(view.combat_ms);
         out.push(MoveEntry::battle(
             100_000,
             280,
@@ -211,7 +212,7 @@ impl OperatorKit for Kit {
             FORM_HUNT => MovePresentation {
                 variant_key: Some("camille_hunt"),
                 followup_parent_action: Some(InstructionActionKind::Ultimate),
-                window_remain_ms: Some((state.hunt_expires_ms.saturating_sub(view.combat_ms)).min(u64::from(u32::MAX)) as u32),
+                window_remain_ms: Some(state.hunt.remain_u32(view.combat_ms)),
                 followup_window_key: Some("camille_hunt"),
                 ..MovePresentation::new("camille_hunt", "combo_icon", "free_hunt_sp")
             },
@@ -233,7 +234,7 @@ impl OperatorKit for Kit {
     ) {
         match cue {
             Cue::BattleBatMark => {
-                state.mark_expires_ms = view.combat_ms + self.mark_ms;
+                state.mark.open(view.combat_ms, self.mark_ms);
                 fx.emit(WorldEffect::Weaken {
                     rate: self.weak,
                     duration_ms: self.mark_ms,
@@ -244,25 +245,25 @@ impl OperatorKit for Kit {
                     from_battle: true,
                     scope: TargetScope::AllTargets,
                 });
-                fx.emit(WorldEffect::ApplyBuff(BuffRequest::enemy_vuln(
+                fx.buff(BuffRequest::enemy_vuln(
                     "camille_fire_vuln",
                     ElemFilter::Exact(Elem::Fire),
                     self.fire_vuln,
                     self.mark_ms,
-                )));
-                fx.emit(WorldEffect::DealHit(HitOrder::new(
+                ));
+                fx.hit(HitOrder::new(
                     Elem::Fire,
                     self.battle_mult,
                     HitSkillKind::Battle,
                     "battle",
                     10.0,
-                )));
+                ));
             }
             Cue::BattleFreeHunt | Cue::ComboSiphon => {
                 let hunt = cue == Cue::BattleFreeHunt;
-                let marked = state.mark_expires_ms > view.combat_ms;
+                let marked = state.mark.is_active(view.combat_ms);
                 let (scale, key, poise, atb, usp) = if hunt {
-                    state.hunt_expires_ms = 0;
+                    state.hunt.clear();
                     (
                         self.hunt_mult,
                         "camille_hunt",
@@ -281,7 +282,7 @@ impl OperatorKit for Kit {
                 };
                 let mut hit = HitOrder::new(Elem::Fire, scale, HitSkillKind::Combo, key, poise);
                 hit.hit_segments = if hunt { 4 } else { 3 };
-                fx.emit(WorldEffect::DealHit(hit));
+                fx.hit(hit);
                 if marked {
                     fx.schedule_cue(200, Cue::BatBurst);
                 }
@@ -299,20 +300,17 @@ impl OperatorKit for Kit {
                 fx.emit(WorldEffect::RecoverSkillSp {
                     sp_milli: (atb * 1000.0).round() as i64,
                 });
-                fx.emit(WorldEffect::GrantSelfEnergy {
-                    amount_milli: (usp * 1000.0).round() as i64,
-                    source: EnergySourceTag::Combo,
-                });
+                fx.combo_energy((usp * 1000.0).round() as i64);
             }
-            Cue::BatBurst => fx.emit(WorldEffect::DealHit(HitOrder::new(
+            Cue::BatBurst => fx.hit(HitOrder::new(
                 Elem::Fire,
                 self.combo_mark_bonus_mult,
                 HitSkillKind::Battle,
                 "camille_bat_burst",
                 0.0,
-            ))),
+            )),
             Cue::UltCrimsonJudgment => {
-                state.hunt_expires_ms = view.combat_ms + self.hunt_dur_ms;
+                state.hunt.open(view.combat_ms, self.hunt_dur_ms);
                 fx.emit(WorldEffect::ApplyArtsInfliction {
                     reaction_override: None,
                     elem: Elem::Fire,
@@ -327,7 +325,7 @@ impl OperatorKit for Kit {
                     15.0,
                 );
                 hit.finishes_ultimate = true;
-                fx.emit(WorldEffect::DealHit(hit));
+                fx.hit(hit);
                 fx.emit(WorldEffect::RecoverSkillSp {
                     sp_milli: (self.ult_atb * 1000.0).round() as i64,
                 });
@@ -351,24 +349,24 @@ impl OperatorKit for Kit {
             && slot == view.my_slot
             && self.blood_self_per_stack > 0.0
         {
-            if state.blood_until <= view.combat_ms {
+            if !state.blood.is_active(view.combat_ms) {
                 state.blood_stacks = 0;
             }
-            state.blood_until = view.combat_ms + self.blood_ms;
+            state.blood.open(view.combat_ms, self.blood_ms);
             state.blood_stacks = (state.blood_stacks + 1 + u8::from(was_full)).min(5);
             let bonus = self.blood_self_per_stack * f64::from(state.blood_stacks);
-            fx.emit(WorldEffect::ApplyBuff(BuffRequest::self_dmg(
+            fx.buff(BuffRequest::self_dmg(
                 "camille_self_fire",
                 ElemFilter::Exact(Elem::Fire),
                 bonus,
                 self.blood_ms,
-            )));
-            fx.emit(WorldEffect::ApplyBuff(BuffRequest::other_allies_dmg(
+            ));
+            fx.buff(BuffRequest::other_allies_dmg(
                 "camille_team_fire",
                 ElemFilter::Exact(Elem::Fire),
                 bonus * self.share,
                 self.blood_ms,
-            )));
+            ));
         }
         if matches!(
             fact,
@@ -377,25 +375,24 @@ impl OperatorKit for Kit {
                 ..
             }
         ) {
-            fx.emit(WorldEffect::OpenComboOpportunity {
-                trigger: ComboTriggerKind::FireInflictConsumed,
-                dur_combat_ms: 4000,
-                consumed_stacks: 1,
-                elem: Some(Elem::Fire),
-            });
+            fx.open_combo(
+                ComboTriggerKind::FireInflictConsumed,
+                4000,
+                1,
+                Some(Elem::Fire),
+            );
         }
     }
 
     fn hud_badges(&self, state: &Self::State, view: WorldView<'_>, out: &mut Vec<HudBadgeSpec>) {
-        if state.hunt_expires_ms > view.combat_ms {
-            let rem = (state.hunt_expires_ms - view.combat_ms) as f64 / 1000.0;
+        if state.hunt.is_active(view.combat_ms) {
             out.push(HudBadgeSpec {
                 slot: view.my_slot,
                 badge_key: "camille_hunt".to_string(),
                 stacks: Some(1),
                 max_stacks: Some(1),
                 secondary_stacks: None,
-                remain_sec: Some(rem),
+                remain_sec: Some(state.hunt.remain_sec(view.combat_ms)),
                 value: None,
             });
         }

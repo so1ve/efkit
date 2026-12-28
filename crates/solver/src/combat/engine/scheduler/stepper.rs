@@ -10,7 +10,7 @@ use crate::combat::engine::damage::{
     upsert_buff,
 };
 use crate::combat::engine::observers::{NoopSink, SimEvent, SimSink, Source, StatusChangeKind};
-use crate::combat::engine::world::{CastContext, MAX_SP_MILLI, SquadSlotStatic, WorldState};
+use crate::combat::engine::world::{CastContext, SquadSlotStatic, WorldState};
 use crate::combat::operators::{
     CombatFact, EffectEmitter, EnergySourceTag, HitOrder, HitSkillKind, LocalCueEnum, MoveList,
     StateTags,
@@ -552,6 +552,96 @@ impl<'a> SchedulerCtx<'a> {
         sink: &mut S,
     ) {
         let now = world.clock.combat_ms;
+        self.tick_forced_controller_expiry(world, now, sink);
+        self.tick_burning_dot(world, now, sink);
+        while let Some(top) = self.queue.peek() {
+            if top.at_combat_ms > now {
+                break;
+            }
+            let ev = self.queue.pop().unwrap();
+            match ev.payload {
+                EventPayload::TacticalItemFinish {
+                    slot,
+                    trigger_elapsed_ms,
+                    trigger_combat_ms,
+                    charge_index,
+                } => {
+                    self.fire_tactical_item_finish(
+                        world,
+                        now,
+                        slot,
+                        trigger_elapsed_ms,
+                        trigger_combat_ms,
+                        charge_index,
+                        sink,
+                    );
+                }
+                EventPayload::TeamHeal { healer, amount } => {
+                    self.fire_team_heal(world, healer, amount, sink);
+                }
+                EventPayload::EnemyCharge => self.fire_enemy_charge(world, now, sink),
+                EventPayload::EnemyAttack => self.fire_enemy_attack(world, now, sink),
+                payload @ EventPayload::AttackStageHit { .. } => {
+                    self.fire_attack_stage_hit(world, now, payload, sink);
+                }
+                EventPayload::AttackStageEnd { chain_gen } => {
+                    if chain_gen == self.controller_chain_gen {
+                        self.controller_swing_in_flight = false;
+                        self.ensure_controller_attacking(world);
+                    }
+                }
+                payload @ EventPayload::OperatorCue { .. } => {
+                    self.fire_operator_cue(world, payload, sink);
+                }
+                EventPayload::PlungeHit {
+                    slot,
+                    program_index,
+                } => {
+                    self.fire_plunge_hit(world, slot, program_index, sink);
+                }
+                EventPayload::FieldExpiry {
+                    program_index,
+                    press_slot,
+                    owner_slot,
+                    key,
+                    opened_combat_ms,
+                } => {
+                    self.fire_field_expiry(
+                        world,
+                        program_index,
+                        press_slot,
+                        owner_slot,
+                        key,
+                        opened_combat_ms,
+                        sink,
+                    );
+                }
+                EventPayload::DamagePoolExpiry {
+                    program_index,
+                    press_slot,
+                    owner_slot,
+                    opened_combat_ms,
+                } => {
+                    self.fire_damage_pool_expiry(
+                        world,
+                        program_index,
+                        press_slot,
+                        owner_slot,
+                        opened_combat_ms,
+                        sink,
+                    );
+                }
+            }
+        }
+        self.check_tactical_items(world);
+    }
+
+    fn tick_forced_controller_expiry<S: SimSink>(
+        &mut self,
+        world: &mut WorldState,
+        now: u64,
+        sink: &mut S,
+    ) {
         if world
             .forced_controller
             .is_some_and(|(_, until)| until <= now)
@@ -569,6 +659,9 @@ impl<'a> SchedulerCtx<'a> {
                 });
             }
         }
+    }
+
+    fn tick_burning_dot<S: SimSink>(&mut self, world: &mut WorldState, now: u64, sink: &mut S) {
         if let Some(tick) = world.target.burning.as_mut()
             && tick.next_tick_ms.get() == now
         {
@@ -602,474 +695,484 @@ impl<'a> SchedulerCtx<'a> {
             );
             sink.replace_source(prev);
         }
-        while let Some(top) = self.queue.peek() {
-            if top.at_combat_ms > now {
-                break;
-            }
-            let ev = self.queue.pop().unwrap();
-            match ev.payload {
-                EventPayload::TacticalItemFinish {
-                    slot,
-                    trigger_elapsed_ms,
-                    trigger_combat_ms,
-                    charge_index,
-                } => {
-                    let slot_idx = usize::from(slot);
-                    let holder = &self.squad[slot_idx];
-                    let item = holder
-                        .panel
-                        .tactical_item
-                        .expect("tactical item must be equipped");
-                    let sw = &mut world.active_slots_mut()[slot_idx];
-                    sw.stats.tactical_item_uses = sw.stats.tactical_item_uses.saturating_add(1);
-                    let rt = &mut world.tactical_items_mut().unwrap()[slot_idx];
-                    rt.in_flight = false;
-                    rt.cooldown_until_ms =
-                        (now + u64::from(item.cooldown_ms)).min(u64::from(u32::MAX)) as u32;
-                    if rt.charges_left == 0
-                        && item.recover_upper_count > 0
-                        && item.recover_time_ms > 0
-                    {
-                        rt.recover_at_ms =
-                            (now + u64::from(item.recover_time_ms)).min(u64::from(u32::MAX)) as u32;
-                    }
-                    let recipients = if item.is_team {
-                        0..self.squad.len()
-                    } else {
-                        slot_idx..slot_idx + 1
-                    };
-                    for i in recipients {
-                        if self.squad[i].accepts_sp_convert {
-                            let amount = world.active_slots()[i].ult_cost_milli
-                                * i64::from(item.energy_ratio_milli)
-                                / 1000;
-                            world.grant_energy(
-                                i,
-                                self.squad,
-                                amount,
-                                EnergySourceTag::TacticalItem,
-                            );
-                        }
-                    }
-                    if S::ENABLED {
-                        sink.status(
-                            world.clock,
-                            holder.slot,
-                            StatusChangeKind::TacticalItemTriggered(TacticalItemTriggerReport {
-                                slot: holder.slot,
-                                operator_id: holder.operator_id.to_string(),
-                                item_id: item.id.to_string(),
-                                trigger_elapsed_ms,
-                                trigger_combat_ms,
-                                land_elapsed_ms: world.clock.elapsed_ms,
-                                land_combat_ms: now,
-                                energy_ratio: f64::from(item.energy_ratio_milli) / 1000.0,
-                                is_team: item.is_team,
-                                charge_index,
-                                charges_max: item.max_charges,
-                            }),
-                        );
-                    }
-                }
-                EventPayload::TeamHeal { healer, amount } => {
-                    let mut facts = crate::combat::operators::FactList::new();
-                    for recipient in 0..self.squad.len() {
-                        self.heal(
-                            world,
-                            super::healing::Heal {
-                                healer,
-                                recipient,
-                                amount,
-                                source: None,
-                            },
-                            &mut facts,
-                            sink,
-                        );
-                    }
-                    self.broadcast_facts(world, Some(healer as u8), facts, sink);
-                }
-                EventPayload::EnemyCharge => {
-                    self.push_event(now + ENEMY_ATTACK_PERIOD_MS, 15, EventPayload::EnemyCharge);
-                    if world.target.can_attack(now) {
-                        world.target.charging = true;
-                        sink.defense(
-                            world.clock,
-                            world.formation_slot(world.current_controller_slot()),
-                            DefenseSupportKind::EnemyTelegraph,
-                        );
-                        self.broadcast_facts(
-                            world,
-                            None,
-                            smallvec::smallvec![CombatFact::EnemyCharging],
-                            sink,
-                        );
-                    } else {
-                        world.target.interrupted = true;
-                    }
-                }
-                EventPayload::EnemyAttack => {
-                    self.push_event(now + ENEMY_ATTACK_PERIOD_MS, 15, EventPayload::EnemyAttack);
-                    world.target.charging = false;
-                    if !std::mem::take(&mut world.target.interrupted)
-                        && world.target.can_attack(now)
-                    {
-                        let blocked = (0..self.squad.len())
-                            .any(|slot| self.guard_tags(slot, now).contains(StateTags::GUARDING));
-                        while let Some((slot, counter)) = self.counters.pop() {
-                            if self.guard_tags(slot, now).contains(StateTags::GUARDING) {
-                                if S::ENABLED
-                                    && let EventPayload::OperatorCue { program_index, .. } = counter
-                                {
-                                    sink.emit(SimEvent::DefenseAndSupport {
-                                        program_index,
-                                        slot: self.squad[slot].slot,
-                                        clock: world.clock,
-                                        kind: DefenseSupportKind::CounterTriggered,
-                                    });
-                                }
-                                self.push_event(now, 16, counter);
-                            }
-                        }
-                        let mut facts = crate::combat::operators::FactList::new();
-                        let controller = world.current_controller_slot() as usize;
-                        let before = world.health(controller).missing_hp;
-                        let damaged = !blocked && world.take_enemy_hit(self.squad, &mut facts);
-                        if S::ENABLED {
-                            if damaged {
-                                sink.defense(
-                                    world.clock,
-                                    self.squad[controller].slot,
-                                    DefenseSupportKind::ControllerDamaged {
-                                        amount: world.health(controller).missing_hp - before,
-                                    },
-                                );
-                            } else if facts
-                                .iter()
-                                .any(|fact| matches!(fact, CombatFact::AttackEvaded { .. }))
-                            {
-                                sink.defense(
-                                    world.clock,
-                                    self.squad[controller].slot,
-                                    DefenseSupportKind::Evaded,
-                                );
-                            }
-                        }
-                        if damaged {
-                            self.after_enemy_damage(world, &mut facts, sink);
-                        }
-                        facts.push(CombatFact::ControllerAttacked { blocked, damaged });
-                        self.broadcast_facts(world, None, facts, sink);
-                    }
-                }
-                EventPayload::AttackStageHit {
-                    chain_gen,
-                    slot,
-                    swing_started_combat_ms,
-                    enhanced_stage,
-                    next_stage_index,
-                    is_final_strike,
-                    elem,
-                    mult,
-                    poise,
-                    sp_gain_milli,
-                    extra_dmg_bonus,
-                    hit_segments,
-                    swing_started_elapsed_ms,
-                    duration_ms,
-                    total_stages,
-                    stage_index,
-                } => {
-                    if chain_gen != self.controller_chain_gen {
-                        continue;
-                    }
-                    let slot_idx = slot as usize;
+    }
 
-                    let attacker = &self.squad[slot_idx];
-                    let finisher = attacker
-                        .finisher_mult
-                        .filter(|_| world.target.finisher_ready);
-                    // Preserve controller_stage_idx across an interrupting stagger Finisher
-                    // so the active attack chain does not swallow its Final Strike stage.
-                    if finisher.is_none() {
-                        self.controller_stage_idx = next_stage_index;
-                    } else {
-                        let min_end_cb = swing_started_combat_ms + FINISHER_DURATION_MS;
-                        if min_end_cb > now {
-                            let new_gen = self.controller_chain_gen.wrapping_add(1);
-                            self.controller_chain_gen = new_gen;
-                            self.push_event(
-                                min_end_cb,
-                                30,
-                                EventPayload::AttackStageEnd { chain_gen: new_gen },
-                            );
-                        }
-                    }
-                    let (elem, mult, poise, is_final_strike, sp_gain_milli) =
-                        if let Some(power) = finisher {
-                            world.target.finisher_ready = false;
-                            let enemy = world.target.enemy;
-                            let scale = enemy.and_then(|e| e.finisher_scale).unwrap_or(1.0);
-                            let sp = enemy.map_or(0, |e| (e.break_atb * 1000.0).round() as i64);
-                            (attacker.plunge_elem, power * scale, 0.0, false, sp)
-                        } else {
-                            (elem, mult, poise, is_final_strike, sp_gain_milli)
-                        };
-                    if sp_gain_milli > 0 {
-                        let next_sp = world.sp_milli + sp_gain_milli;
-                        if next_sp > MAX_SP_MILLI {
-                            world.sp_overflow_total_milli += next_sp - MAX_SP_MILLI;
-                            world.sp_milli = MAX_SP_MILLI;
-                        } else {
-                            world.sp_milli = next_sp;
-                        }
-                        world.sp_recovered_total_milli += sp_gain_milli;
-                    }
-
-                    let mut hit = HitOrder::new(
-                        elem,
-                        mult,
-                        HitSkillKind::Attack,
-                        if finisher.is_some() {
-                            "attack_finisher"
-                        } else if is_final_strike {
-                            "attack_final_strike"
-                        } else {
-                            "attack_chain"
-                        },
-                        poise,
-                    );
-                    hit.is_final_strike = is_final_strike;
-                    if finisher.is_none() {
-                        hit.extra_dmg_bonus = extra_dmg_bonus;
-                        hit.hit_segments = hit_segments.max(1);
-                    }
-
-                    let mut facts = crate::combat::operators::FactList::new();
-                    let dmg = deal_hit_damage(
-                        world,
-                        slot_idx,
-                        self.squad,
-                        &hit,
-                        DamageKind::Direct,
-                        &mut facts,
-                        sink,
-                    );
-                    if S::ENABLED {
-                        let duration = if finisher.is_some() {
-                            FINISHER_DURATION_MS
-                        } else {
-                            u64::from(duration_ms)
-                        };
-                        sink.emit(SimEvent::BasicStageResolved {
-                            program_index: None,
-                            slot: attacker.slot,
-                            stage_index,
-                            total_stages,
-                            is_final_strike,
-                            is_enhanced: finisher.is_none() && enhanced_stage.is_some(),
-                            is_finisher: finisher.is_some(),
-                            is_aerial: false,
-                            damage: dmg,
-                            start_elapsed_ms: swing_started_elapsed_ms,
-                            end_elapsed_ms: world.clock.elapsed_ms
-                                + (swing_started_combat_ms + duration).saturating_sub(now),
-                            hit: world.clock,
-                        });
-                    }
-
-                    if is_final_strike {
-                        world.active_slots_mut()[slot_idx].stats.attack_chains += 1;
-                        self.final_strikes_completed += 1;
-                    } else if finisher.is_some() {
-                        facts.push(CombatFact::FinisherImpact);
-                    } else if let Some(stage) = enhanced_stage {
-                        facts.push(CombatFact::EnhancedAttackImpact { slot, stage });
-                    }
-                    if !facts.is_empty() {
-                        self.broadcast_facts(world, Some(slot), facts, sink);
-                    }
-                }
-                EventPayload::AttackStageEnd { chain_gen } => {
-                    if chain_gen != self.controller_chain_gen {
-                        continue;
-                    }
-                    self.controller_swing_in_flight = false;
-                    self.ensure_controller_attacking(world);
-                }
-                EventPayload::OperatorCue {
-                    slot,
-                    cue,
-                    press_slot,
-                    program_index,
-                    cast,
-                    pending_sp_convert_milli,
-                    named_timer,
-                    ..
-                } => {
-                    if let Some((tslot, gen_id)) = named_timer
-                        && self
-                            .named_timer_gen
-                            .get(slot as usize)
-                            .and_then(|arr| arr.get(tslot as usize))
-                            .copied()
-                            != Some(gen_id)
-                    {
-                        continue;
-                    }
-                    let slot_idx = slot as usize;
-                    let mut effects = crate::combat::operators::EffectList::new();
-                    {
-                        let mut local_state =
-                            std::mem::take(&mut world.active_slots_mut()[slot_idx].local_state);
-                        let mut view = world.make_world_view(slot_idx, self.squad);
-                        view.cast_link_stacks = cast.link_stacks;
-                        let mut emitter = EffectEmitter::new(&mut effects);
-                        self.squad[slot_idx].kit.resolve_cue(
-                            &mut local_state,
-                            cue,
-                            view,
-                            &mut emitter,
-                        );
-                        world.active_slots_mut()[slot_idx].local_state = local_state;
-                    }
-                    self.process_effects_and_facts(
-                        world,
-                        CueEffectBatch {
-                            origin_slot: slot_idx,
-                            press_slot,
-                            program_index,
-                            cast,
-                            pending_sp_convert_milli,
-                            effects,
-                        },
-                        sink,
-                    );
-                    if let Some(prog_idx) = program_index {
-                        world.emit_step_snapshot(self.squad, sink, prog_idx);
-                    }
-                    self.ensure_controller_attacking(world);
-                }
-                EventPayload::PlungeHit {
-                    slot,
-                    program_index,
-                } => {
-                    let slot_idx = slot as usize;
-                    let s = &self.squad[slot_idx];
-                    let consumed_field_key = world.plunge_field();
-                    let prev = self.set_source(
-                        sink,
-                        Source {
-                            program_index,
-                            press_slot: Some(slot),
-                        },
-                    );
-                    if let Some(key) = consumed_field_key {
-                        sink.status(world.clock, s.slot, StatusChangeKind::FieldClosed { key });
-                    }
-
-                    let hit = HitOrder::new(
-                        s.plunge_elem,
-                        s.plunge_mult,
-                        HitSkillKind::Attack,
-                        "plunge",
-                        5.0,
-                    );
-                    let mut facts =
-                        smallvec::smallvec![CombatFact::PlungeImpact { consumed_field_key }];
-                    deal_hit_damage(
-                        world,
-                        slot_idx,
-                        self.squad,
-                        &hit,
-                        DamageKind::Direct,
-                        &mut facts,
-                        sink,
-                    );
-                    self.broadcast_facts(world, Some(slot), facts, sink);
-                    if let Some(key) = consumed_field_key {
-                        world.close_field(key);
-                    }
-
-                    self.set_source(sink, prev);
-                    if let Some(prog_idx) = program_index {
-                        world.emit_step_snapshot(self.squad, sink, prog_idx);
-                    }
-                    self.ensure_controller_attacking(world);
-                }
-                EventPayload::FieldExpiry {
-                    program_index,
-                    press_slot,
-                    owner_slot,
-                    key,
-                    opened_combat_ms,
-                } => {
-                    if world.active_fields.iter().any(|f| {
-                        f.owner_slot == owner_slot
-                            && f.key == key
-                            && f.opened_combat_ms == opened_combat_ms
-                    }) {
-                        let prev = self.set_source(
-                            sink,
-                            Source {
-                                program_index,
-                                press_slot,
-                            },
-                        );
-                        self.broadcast_facts(
-                            world,
-                            Some(owner_slot),
-                            smallvec::smallvec![CombatFact::FieldExpired { owner_slot, key }],
-                            sink,
-                        );
-                        self.set_source(sink, prev);
-                        world.active_fields.retain(|f| {
-                            !(f.owner_slot == owner_slot
-                                && f.key == key
-                                && f.opened_combat_ms == opened_combat_ms)
-                        });
-                        self.ensure_controller_attacking(world);
-                    }
-                }
-                EventPayload::DamagePoolExpiry {
-                    program_index,
-                    press_slot,
-                    owner_slot,
-                    opened_combat_ms,
-                } => {
-                    if let Some(pos) = world.target.damage_pools.iter().position(|p| {
-                        p.owner_slot == owner_slot && p.opened_combat_ms == opened_combat_ms
-                    }) {
-                        let pool = world.target.damage_pools.remove(pos);
-                        self.pools_settled_completed += 1;
-                        let prev = self.set_source(
-                            sink,
-                            Source {
-                                program_index,
-                                press_slot,
-                            },
-                        );
-                        let mut facts = crate::combat::operators::FactList::new();
-                        settle_fixed_true_damage(
-                            world,
-                            owner_slot as usize,
-                            self.squad,
-                            FixedTrueDamageOrder {
-                                amount: pool.accumulated,
-                                poise: pool.expiry_poise,
-                                hit_key: pool.expiry_hit_key,
-                            },
-                            &mut facts,
-                            sink,
-                        );
-                        if !facts.is_empty() {
-                            self.broadcast_facts(world, Some(owner_slot), facts, sink);
-                        }
-                        self.set_source(sink, prev);
-                    }
-                }
+    #[allow(clippy::too_many_arguments)]
+    fn fire_tactical_item_finish<S: SimSink>(
+        &mut self,
+        world: &mut WorldState,
+        now: u64,
+        slot: u8,
+        trigger_elapsed_ms: u64,
+        trigger_combat_ms: u64,
+        charge_index: u8,
+        sink: &mut S,
+    ) {
+        let slot_idx = usize::from(slot);
+        let holder = &self.squad[slot_idx];
+        let item = holder
+            .panel
+            .tactical_item
+            .expect("tactical item must be equipped");
+        let sw = &mut world.active_slots_mut()[slot_idx];
+        sw.stats.tactical_item_uses = sw.stats.tactical_item_uses.saturating_add(1);
+        let rt = &mut world.tactical_items_mut().unwrap()[slot_idx];
+        rt.in_flight = false;
+        rt.cooldown_until_ms = (now + u64::from(item.cooldown_ms)).min(u64::from(u32::MAX)) as u32;
+        if rt.charges_left == 0 && item.recover_upper_count > 0 && item.recover_time_ms > 0 {
+            rt.recover_at_ms =
+                (now + u64::from(item.recover_time_ms)).min(u64::from(u32::MAX)) as u32;
+        }
+        let recipients = if item.is_team {
+            0..self.squad.len()
+        } else {
+            slot_idx..slot_idx + 1
+        };
+        for i in recipients {
+            if self.squad[i].accepts_sp_convert {
+                let amount = world.active_slots()[i].ult_cost_milli
+                    * i64::from(item.energy_ratio_milli)
+                    / 1000;
+                world.grant_energy(i, self.squad, amount, EnergySourceTag::TacticalItem);
             }
         }
-        self.check_tactical_items(world);
+        if S::ENABLED {
+            sink.status(
+                world.clock,
+                holder.slot,
+                StatusChangeKind::TacticalItemTriggered(TacticalItemTriggerReport {
+                    slot: holder.slot,
+                    operator_id: holder.operator_id.to_string(),
+                    item_id: item.id.to_string(),
+                    trigger_elapsed_ms,
+                    trigger_combat_ms,
+                    land_elapsed_ms: world.clock.elapsed_ms,
+                    land_combat_ms: now,
+                    energy_ratio: f64::from(item.energy_ratio_milli) / 1000.0,
+                    is_team: item.is_team,
+                    charge_index,
+                    charges_max: item.max_charges,
+                }),
+            );
+        }
+    }
+
+    fn fire_team_heal<S: SimSink>(
+        &mut self,
+        world: &mut WorldState,
+        healer: usize,
+        amount: f64,
+        sink: &mut S,
+    ) {
+        let mut facts = crate::combat::operators::FactList::new();
+        for recipient in 0..self.squad.len() {
+            self.heal(
+                world,
+                super::healing::Heal {
+                    healer,
+                    recipient,
+                    amount,
+                    source: None,
+                },
+                &mut facts,
+                sink,
+            );
+        }
+        self.broadcast_facts(world, Some(healer as u8), facts, sink);
+    }
+
+    fn fire_enemy_charge<S: SimSink>(&mut self, world: &mut WorldState, now: u64, sink: &mut S) {
+        self.push_event(now + ENEMY_ATTACK_PERIOD_MS, 15, EventPayload::EnemyCharge);
+        if world.target.can_attack(now) {
+            world.target.charging = true;
+            sink.defense(
+                world.clock,
+                world.formation_slot(world.current_controller_slot()),
+                DefenseSupportKind::EnemyTelegraph,
+            );
+            self.broadcast_facts(
+                world,
+                None,
+                smallvec::smallvec![CombatFact::EnemyCharging],
+                sink,
+            );
+        } else {
+            world.target.interrupted = true;
+        }
+    }
+
+    fn fire_enemy_attack<S: SimSink>(&mut self, world: &mut WorldState, now: u64, sink: &mut S) {
+        self.push_event(now + ENEMY_ATTACK_PERIOD_MS, 15, EventPayload::EnemyAttack);
+        world.target.charging = false;
+        if !std::mem::take(&mut world.target.interrupted) && world.target.can_attack(now) {
+            let blocked = (0..self.squad.len())
+                .any(|slot| self.guard_tags(slot, now).contains(StateTags::GUARDING));
+            while let Some((slot, counter)) = self.counters.pop() {
+                if self.guard_tags(slot, now).contains(StateTags::GUARDING) {
+                    if S::ENABLED
+                        && let EventPayload::OperatorCue { program_index, .. } = counter
+                    {
+                        sink.emit(SimEvent::DefenseAndSupport {
+                            program_index,
+                            slot: self.squad[slot].slot,
+                            clock: world.clock,
+                            kind: DefenseSupportKind::CounterTriggered,
+                        });
+                    }
+                    self.push_event(now, 16, counter);
+                }
+            }
+            let mut facts = crate::combat::operators::FactList::new();
+            let controller = world.current_controller_slot() as usize;
+            let before = world.health(controller).missing_hp;
+            let damaged = !blocked && world.take_enemy_hit(self.squad, &mut facts);
+            if S::ENABLED {
+                if damaged {
+                    sink.defense(
+                        world.clock,
+                        self.squad[controller].slot,
+                        DefenseSupportKind::ControllerDamaged {
+                            amount: world.health(controller).missing_hp - before,
+                        },
+                    );
+                } else if facts
+                    .iter()
+                    .any(|fact| matches!(fact, CombatFact::AttackEvaded { .. }))
+                {
+                    sink.defense(
+                        world.clock,
+                        self.squad[controller].slot,
+                        DefenseSupportKind::Evaded,
+                    );
+                }
+            }
+            if damaged {
+                self.after_enemy_damage(world, &mut facts, sink);
+            }
+            facts.push(CombatFact::ControllerAttacked { blocked, damaged });
+            self.broadcast_facts(world, None, facts, sink);
+        }
+    }
+
+    fn fire_attack_stage_hit<S: SimSink>(
+        &mut self,
+        world: &mut WorldState,
+        now: u64,
+        payload: EventPayload,
+        sink: &mut S,
+    ) {
+        let EventPayload::AttackStageHit {
+            chain_gen,
+            slot,
+            swing_started_combat_ms,
+            enhanced_stage,
+            next_stage_index,
+            is_final_strike,
+            elem,
+            mult,
+            poise,
+            sp_gain_milli,
+            extra_dmg_bonus,
+            hit_segments,
+            swing_started_elapsed_ms,
+            duration_ms,
+            total_stages,
+            stage_index,
+        } = payload
+        else {
+            unreachable!()
+        };
+        if chain_gen != self.controller_chain_gen {
+            return;
+        }
+        let slot_idx = slot as usize;
+        let attacker = &self.squad[slot_idx];
+        let finisher = attacker
+            .finisher_mult
+            .filter(|_| world.target.finisher_ready);
+        // Preserve controller_stage_idx across an interrupting stagger Finisher
+        // so the active attack chain does not swallow its Final Strike stage.
+        if finisher.is_none() {
+            self.controller_stage_idx = next_stage_index;
+        } else {
+            let min_end_cb = swing_started_combat_ms + FINISHER_DURATION_MS;
+            if min_end_cb > now {
+                let new_gen = self.controller_chain_gen.wrapping_add(1);
+                self.controller_chain_gen = new_gen;
+                self.push_event(
+                    min_end_cb,
+                    30,
+                    EventPayload::AttackStageEnd { chain_gen: new_gen },
+                );
+            }
+        }
+        let (elem, mult, poise, is_final_strike, sp_gain_milli) = if let Some(power) = finisher {
+            world.target.finisher_ready = false;
+            let enemy = world.target.enemy;
+            let scale = enemy.and_then(|e| e.finisher_scale).unwrap_or(1.0);
+            let sp = enemy.map_or(0, |e| (e.break_atb * 1000.0).round() as i64);
+            (attacker.plunge_elem, power * scale, 0.0, false, sp)
+        } else {
+            (elem, mult, poise, is_final_strike, sp_gain_milli)
+        };
+        if sp_gain_milli > 0 {
+            world.recover_sp(sp_gain_milli);
+        }
+
+        let mut hit = HitOrder::new(
+            elem,
+            mult,
+            HitSkillKind::Attack,
+            if finisher.is_some() {
+                "attack_finisher"
+            } else if is_final_strike {
+                "attack_final_strike"
+            } else {
+                "attack_chain"
+            },
+            poise,
+        );
+        hit.is_final_strike = is_final_strike;
+        if finisher.is_none() {
+            hit.extra_dmg_bonus = extra_dmg_bonus;
+            hit.hit_segments = hit_segments.max(1);
+        }
+
+        let mut facts = crate::combat::operators::FactList::new();
+        let dmg = deal_hit_damage(
+            world,
+            slot_idx,
+            self.squad,
+            &hit,
+            DamageKind::Direct,
+            &mut facts,
+            sink,
+        );
+        if S::ENABLED {
+            let duration = if finisher.is_some() {
+                FINISHER_DURATION_MS
+            } else {
+                u64::from(duration_ms)
+            };
+            sink.emit(SimEvent::BasicStageResolved {
+                program_index: None,
+                slot: attacker.slot,
+                stage_index,
+                total_stages,
+                is_final_strike,
+                is_enhanced: finisher.is_none() && enhanced_stage.is_some(),
+                is_finisher: finisher.is_some(),
+                is_aerial: false,
+                damage: dmg,
+                start_elapsed_ms: swing_started_elapsed_ms,
+                end_elapsed_ms: world.clock.elapsed_ms
+                    + (swing_started_combat_ms + duration).saturating_sub(now),
+                hit: world.clock,
+            });
+        }
+
+        if is_final_strike {
+            world.active_slots_mut()[slot_idx].stats.attack_chains += 1;
+            self.final_strikes_completed += 1;
+        } else if finisher.is_some() {
+            facts.push(CombatFact::FinisherImpact);
+        } else if let Some(stage) = enhanced_stage {
+            facts.push(CombatFact::EnhancedAttackImpact { slot, stage });
+        }
+        if !facts.is_empty() {
+            self.broadcast_facts(world, Some(slot), facts, sink);
+        }
+    }
+
+    fn fire_operator_cue<S: SimSink>(
+        &mut self,
+        world: &mut WorldState,
+        payload: EventPayload,
+        sink: &mut S,
+    ) {
+        let EventPayload::OperatorCue {
+            slot,
+            cue,
+            press_slot,
+            program_index,
+            cast,
+            pending_sp_convert_milli,
+            named_timer,
+            ..
+        } = payload
+        else {
+            unreachable!()
+        };
+        if let Some((tslot, gen_id)) = named_timer
+            && self
+                .named_timer_gen
+                .get(slot as usize)
+                .and_then(|arr| arr.get(tslot as usize))
+                .copied()
+                != Some(gen_id)
+        {
+            return;
+        }
+        let slot_idx = slot as usize;
+        let mut effects = crate::combat::operators::EffectList::new();
+        {
+            let mut local_state =
+                std::mem::take(&mut world.active_slots_mut()[slot_idx].local_state);
+            let mut view = world.make_world_view(slot_idx, self.squad);
+            view.cast_link_stacks = cast.link_stacks;
+            let mut emitter = EffectEmitter::new(&mut effects);
+            self.squad[slot_idx]
+                .kit
+                .resolve_cue(&mut local_state, cue, view, &mut emitter);
+            world.active_slots_mut()[slot_idx].local_state = local_state;
+        }
+        self.process_effects_and_facts(
+            world,
+            CueEffectBatch {
+                origin_slot: slot_idx,
+                press_slot,
+                program_index,
+                cast,
+                pending_sp_convert_milli,
+                effects,
+            },
+            sink,
+        );
+        if let Some(prog_idx) = program_index {
+            world.emit_step_snapshot(self.squad, sink, prog_idx);
+        }
+        self.ensure_controller_attacking(world);
+    }
+
+    fn fire_plunge_hit<S: SimSink>(
+        &mut self,
+        world: &mut WorldState,
+        slot: u8,
+        program_index: Option<usize>,
+        sink: &mut S,
+    ) {
+        let slot_idx = slot as usize;
+        let s = &self.squad[slot_idx];
+        let consumed_field_key = world.plunge_field();
+        let prev = self.set_source(
+            sink,
+            Source {
+                program_index,
+                press_slot: Some(slot),
+            },
+        );
+        if let Some(key) = consumed_field_key {
+            sink.status(world.clock, s.slot, StatusChangeKind::FieldClosed { key });
+        }
+
+        let hit = HitOrder::new(
+            s.plunge_elem,
+            s.plunge_mult,
+            HitSkillKind::Attack,
+            "plunge",
+            5.0,
+        );
+        let mut facts = smallvec::smallvec![CombatFact::PlungeImpact { consumed_field_key }];
+        deal_hit_damage(
+            world,
+            slot_idx,
+            self.squad,
+            &hit,
+            DamageKind::Direct,
+            &mut facts,
+            sink,
+        );
+        self.broadcast_facts(world, Some(slot), facts, sink);
+        if let Some(key) = consumed_field_key {
+            world.close_field(key);
+        }
+
+        self.set_source(sink, prev);
+        if let Some(prog_idx) = program_index {
+            world.emit_step_snapshot(self.squad, sink, prog_idx);
+        }
+        self.ensure_controller_attacking(world);
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    fn fire_field_expiry<S: SimSink>(
+        &mut self,
+        world: &mut WorldState,
+        program_index: Option<usize>,
+        press_slot: Option<u8>,
+        owner_slot: u8,
+        key: &'static str,
+        opened_combat_ms: u64,
+        sink: &mut S,
+    ) {
+        if world.active_fields.iter().any(|f| {
+            f.owner_slot == owner_slot && f.key == key && f.opened_combat_ms == opened_combat_ms
+        }) {
+            let prev = self.set_source(
+                sink,
+                Source {
+                    program_index,
+                    press_slot,
+                },
+            );
+            self.broadcast_facts(
+                world,
+                Some(owner_slot),
+                smallvec::smallvec![CombatFact::FieldExpired { owner_slot, key }],
+                sink,
+            );
+            self.set_source(sink, prev);
+            world.active_fields.retain(|f| {
+                !(f.owner_slot == owner_slot
+                    && f.key == key
+                    && f.opened_combat_ms == opened_combat_ms)
+            });
+            self.ensure_controller_attacking(world);
+        }
+    }
+
+    fn fire_damage_pool_expiry<S: SimSink>(
+        &mut self,
+        world: &mut WorldState,
+        program_index: Option<usize>,
+        press_slot: Option<u8>,
+        owner_slot: u8,
+        opened_combat_ms: u64,
+        sink: &mut S,
+    ) {
+        if let Some(pos) = world
+            .target
+            .damage_pools
+            .iter()
+            .position(|p| p.owner_slot == owner_slot && p.opened_combat_ms == opened_combat_ms)
+        {
+            let pool = world.target.damage_pools.remove(pos);
+            self.pools_settled_completed += 1;
+            let prev = self.set_source(
+                sink,
+                Source {
+                    program_index,
+                    press_slot,
+                },
+            );
+            let mut facts = crate::combat::operators::FactList::new();
+            settle_fixed_true_damage(
+                world,
+                owner_slot as usize,
+                self.squad,
+                FixedTrueDamageOrder {
+                    amount: pool.accumulated,
+                    poise: pool.expiry_poise,
+                    hit_key: pool.expiry_hit_key,
+                },
+                &mut facts,
+                sink,
+            );
+            if !facts.is_empty() {
+                self.broadcast_facts(world, Some(owner_slot), facts, sink);
+            }
+            self.set_source(sink, prev);
+        }
     }
 
     pub(super) fn poll_until_next_tick<S: SimSink>(

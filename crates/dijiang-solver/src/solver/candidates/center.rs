@@ -1,10 +1,10 @@
 use rustc_hash::{FxHashMap, FxHashSet};
 
-use super::super::super::physics::{EPS, Timeline};
-use super::super::super::types::{
-    CluePolicy, GrowAllocation, MfgKind, ResolvedOperator, RoomKey, SolveInput,
-};
-use super::super::{CenterCandidate, ParsedLock};
+use crate::mask::OpMask;
+use crate::physics::{EPS, Timeline};
+use crate::types::{CluePolicy, GrowAllocation, MfgKind, ResolvedOperator, RoomKey};
+
+use super::super::{CenterCandidate, ParsedLock, SearchPass, sum_center_recovery};
 use super::enumerate_subsets;
 
 fn center_opportunity_cost(
@@ -45,33 +45,33 @@ fn center_opportunity_cost(
     cost
 }
 
-pub(in super::super) fn enumerate_centers(
-    ops: &[ResolvedOperator],
-    input: &SolveInput,
-    clue_policy: &CluePolicy,
-    locks: &FxHashMap<RoomKey, ParsedLock>,
-    global_locked: u64,
-) -> Vec<CenterCandidate> {
-    let slots = input.levels.center.min(3) as usize;
-    let c_lock = locks
+pub(in super::super) fn enumerate_centers(pass: &SearchPass<'_>) -> Vec<CenterCandidate> {
+    let problem = pass.problem;
+    let slots = problem
+        .input
+        .levels
+        .slots_for(RoomKey::ControlCenter, problem.input.grow) as usize;
+    let c_lock = problem
+        .locks
         .get(&RoomKey::ControlCenter)
         .cloned()
         .unwrap_or_default();
-    let other_locked = global_locked & !(c_lock.lock_a | c_lock.lock_b);
-    let op_costs: Vec<f64> = ops
+    let c_lock_all = c_lock.lock_a | c_lock.lock_b;
+    let other_locked = problem.global_locked.difference(c_lock_all);
+    let op_costs: Vec<f64> = problem
+        .ops
         .iter()
-        .map(|op| center_opportunity_cost(op, input.mfg, input.grow, clue_policy))
+        .map(|op| {
+            center_opportunity_cost(op, problem.input.mfg, problem.input.grow, pass.clue_policy)
+        })
         .collect();
 
-    let rec_pool: Vec<usize> = ops
+    let rec_pool: Vec<usize> = problem
+        .ops
         .iter()
         .enumerate()
         .filter(|&(i, op)| {
-            let bit = 1u64 << i;
-            if (other_locked & bit) != 0 {
-                return false;
-            }
-            op.center_recovery > EPS || ((c_lock.lock_a | c_lock.lock_b) & bit) != 0
+            !other_locked.contains(i) && (op.center_recovery > EPS || c_lock_all.contains(i))
         })
         .map(|(i, _)| i)
         .collect();
@@ -81,7 +81,7 @@ pub(in super::super) fn enumerate_centers(
     enumerate_subsets(&rec_pool, slots, c_lock.lock_a, &mut subs_a);
     enumerate_subsets(&rec_pool, slots, c_lock.lock_b, &mut subs_b);
 
-    let by_key = collect_centers_by_key(ops, &op_costs, &c_lock, &subs_a, &subs_b);
+    let by_key = collect_centers_by_key(problem.ops, &op_costs, &c_lock, &subs_a, &subs_b);
     prune_and_stratify_centers(by_key)
 }
 
@@ -89,38 +89,22 @@ fn collect_centers_by_key(
     ops: &[ResolvedOperator],
     op_costs: &[f64],
     c_lock: &ParsedLock,
-    subs_a: &[u64],
-    subs_b: &[u64],
+    subs_a: &[OpMask],
+    subs_b: &[OpMask],
 ) -> FxHashMap<(u8, i64, i64), Vec<(f64, CenterCandidate)>> {
-    let mask_cost = |mut m: u64| -> f64 {
-        let mut s = 0.0;
-        while m != 0 {
-            let i = m.trailing_zeros() as usize;
-            m &= m - 1;
-            s += op_costs[i];
-        }
-        s
-    };
-    let sum_rec = |mut m: u64| -> f64 {
-        let mut s = 0.0;
-        while m != 0 {
-            let i = m.trailing_zeros() as usize;
-            m &= m - 1;
-            s += ops[i].center_recovery;
-        }
-        s
-    };
+    let mask_cost = |m: OpMask| -> f64 { m.iter().map(|i| op_costs[i]).sum() };
 
     let mut by_key: FxHashMap<(u8, i64, i64), Vec<(f64, CenterCandidate)>> = FxHashMap::default();
-    let symmetric_locks = c_lock.lock_a == 0 && c_lock.lock_b == 0 && c_lock.hour.is_none();
+    let symmetric_locks =
+        c_lock.lock_a.is_empty() && c_lock.lock_b.is_empty() && c_lock.hour.is_none();
 
     for &ma in subs_a {
-        let ua = sum_rec(ma);
+        let ua = sum_center_recovery(ops, ma);
         for &mb in subs_b {
-            if (ma & mb) != 0 {
+            if ma.intersects(mb) {
                 continue;
             }
-            let ub = sum_rec(mb);
+            let ub = sum_center_recovery(ops, mb);
             if symmetric_locks && ub > ua + EPS {
                 continue;
             }
@@ -143,10 +127,10 @@ fn collect_centers_by_key(
 
             for &h in hours {
                 let entry = by_key.entry((h, ua_q, ub_q)).or_default();
-                if entry.iter().any(|(_, e)| (e.used & used) == e.used) {
+                if entry.iter().any(|(_, e)| e.used.is_subset_of(used)) {
                     continue;
                 }
-                entry.retain(|(_, e)| (e.used & used) != used);
+                entry.retain(|(_, e)| !used.is_subset_of(e.used));
                 entry.push((
                     cost,
                     CenterCandidate {
@@ -183,7 +167,7 @@ fn prune_and_stratify_centers(
     for (_, mut list) in by_key {
         list.sort_by(|a, b| {
             a.0.total_cmp(&b.0)
-                .then_with(|| a.1.used.count_ones().cmp(&b.1.used.count_ones()))
+                .then_with(|| a.1.used.len().cmp(&b.1.used.len()))
         });
         if let Some(first) = list.first().cloned() {
             per_key.push(first.clone());
@@ -203,7 +187,7 @@ fn prune_and_stratify_centers(
         b.1.timeline.cum[24]
             .total_cmp(&a.1.timeline.cum[24])
             .then_with(|| a.0.total_cmp(&b.0))
-            .then_with(|| a.1.used.count_ones().cmp(&b.1.used.count_ones()))
+            .then_with(|| a.1.used.len().cmp(&b.1.used.len()))
             .then_with(|| {
                 (a.1.h_center as i32 - 12)
                     .abs()
@@ -215,8 +199,7 @@ fn prune_and_stratify_centers(
     let mut kept: Vec<(f64, CenterCandidate)> = Vec::new();
     for (cost, cand) in per_key {
         let dominated = kept.iter().any(|(_, prev)| {
-            (prev.used & cand.used) == prev.used
-                && dominates_timeline(&prev.timeline, &cand.timeline)
+            prev.used.is_subset_of(cand.used) && dominates_timeline(&prev.timeline, &cand.timeline)
         });
         if !dominated {
             kept.push((cost, cand));
@@ -225,7 +208,7 @@ fn prune_and_stratify_centers(
 
     // Stratify selection so top recovery tiers AND key low-cost tiers survive together.
     let mut out: Vec<CenterCandidate> = Vec::new();
-    let mut seen_masks: FxHashSet<(u8, u64)> = FxHashSet::default();
+    let mut seen_masks: FxHashSet<(u8, OpMask)> = FxHashSet::default();
     let mut push_unique = |c: CenterCandidate| {
         if seen_masks.insert((c.h_center, c.used)) {
             out.push(c);
@@ -236,10 +219,8 @@ fn prune_and_stratify_centers(
         push_unique(c.clone());
     }
     for cnt in (0..=5u32).rev() {
-        let mut tier: Vec<&(f64, CenterCandidate)> = kept
-            .iter()
-            .filter(|(_, c)| c.used.count_ones() == cnt)
-            .collect();
+        let mut tier: Vec<&(f64, CenterCandidate)> =
+            kept.iter().filter(|(_, c)| c.used.len() == cnt).collect();
         tier.sort_by(|a, b| {
             b.1.timeline.cum[24]
                 .total_cmp(&a.1.timeline.cum[24])
@@ -253,7 +234,7 @@ fn prune_and_stratify_centers(
     out.sort_by(|a, b| {
         b.timeline.cum[24]
             .total_cmp(&a.timeline.cum[24])
-            .then_with(|| a.used.count_ones().cmp(&b.used.count_ones()))
+            .then_with(|| a.used.len().cmp(&b.used.len()))
     });
     out
 }

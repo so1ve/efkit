@@ -64,7 +64,7 @@ pub fn mk_slot(
 ) -> SlotLoadoutInput {
     let c = cat();
     let op = c
-        .operator_by_id(op_id.as_char_id())
+        .resolve_operator(op_id.as_char_id())
         .unwrap_or_else(|| panic!("missing operator {op_id:?}"));
     let override_valid = override_weapon_id.filter(|id| c.raw.weapons.contains_key(*id));
     let weapon_id = if let Some(wid) = override_valid {

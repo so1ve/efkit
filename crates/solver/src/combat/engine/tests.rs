@@ -1460,14 +1460,14 @@ fn trace_polish_aerial_volley_tail_cap_and_substantive_wait_priority() {
     .report
     .unwrap();
     // Battle at #0 was reset at 560ms before its 580ms shot -> 0/1 shots attributed properly;
-    // neither player_op nor wait_before may ever exceed 5 shots, nor emit a 0-shot AerialVolleyWindow.
+    // neither player_ops nor wait_before may ever exceed 5 shots, nor emit a 0-shot AerialVolleyWindow.
     for cue in &rep_aerial.cues {
-        if let Some(PlayerOperationKind::AerialVolleyWindow {
+        if let Some(&PlayerOperationKind::AerialVolleyWindow {
             shots_fired,
             max_shots,
             duration_combat_ms,
             ..
-        }) = cue.player_op
+        }) = cue.player_ops.first()
         {
             assert!(
                 (1..=max_shots).contains(&shots_fired),
@@ -2111,7 +2111,7 @@ fn p1_7_and_p2_2_tables_solemn_phalanx_will_partition_and_timed_total_damage_ran
     let mut ardelia = maxed("ardelia");
     ardelia.weapon_id = "wpn_funnel_0016".into();
     let cat_ardelia = CATALOG.resolve_operator("ardelia").unwrap();
-    let ardelia_idx = find_op_idx_by_char_id(&cat_ardelia.id).unwrap();
+    let ardelia_idx = OperatorId::from_id_or_alias(&cat_ardelia.id).unwrap();
     let auras_single =
         crate::combat::build::panel::collect_team_panel_auras(std::slice::from_ref(&ardelia));
     let usp02_tuples = crate::combat::build::domain::enumerate_equip_tuples_for_suit(
@@ -2141,7 +2141,7 @@ fn p1_7_and_p2_2_tables_solemn_phalanx_will_partition_and_timed_total_damage_ran
     let equip_carry = |key: &str, suit_id: &str| -> SlotLoadoutInput {
         let mut s = maxed(key);
         let cat_op = CATALOG.resolve_operator(key).unwrap();
-        let idx = find_op_idx_by_char_id(&cat_op.id).unwrap();
+        let idx = OperatorId::from_id_or_alias(&cat_op.id).unwrap();
         let ca = crate::combat::build::panel::collect_team_panel_auras(std::slice::from_ref(&s));
         let tuples = crate::combat::build::domain::enumerate_equip_tuples_for_suit(
             &crate::combat::build::domain::EquipTupleQuery {
@@ -2278,10 +2278,10 @@ fn p2_3_and_p2_4_charge_ult_pickup_cap_and_role_controller_profile_finalization(
     // P2-4: UltimateChargeProfile finalizes against actual (ResolvedRole, is_controlled).
     let inputs = vec![input("rossi"), input("typhoeus")];
     let panels = compute_squad_panels(&inputs);
-    let tmpl = super::world::PreCompiledSquadTemplate::build(&inputs, &panels);
+    let tmpl = crate::combat::build::domain::PreCompiledSquadTemplate::build(&inputs, &panels);
 
     // 1) Rossi as PrimaryCore (slot 0, controlled) vs Typhoeus as SubCore (slot 1, off-controller):
-    let mut sq_off = tmpl.instantiate_with_roles(
+    let sq_off = tmpl.instantiate_with_roles(
         &panels,
         &[
             ResolvedRole::PrimaryCore,
@@ -2290,18 +2290,16 @@ fn p2_3_and_p2_4_charge_ult_pickup_cap_and_role_controller_profile_finalization(
             ResolvedRole::PureSupport,
         ],
     );
-    assert!(!sq_off[0].ult_charge_profile.seeds_reaction_or_infliction);
+    let prof_ctrl0 = tmpl.ult_profiles_for(&sq_off, 0);
+    assert!(!prof_ctrl0[0].seeds_reaction_or_infliction);
     assert_eq!(
-        sq_off[1].ult_charge_profile.convertible_sp_gain_milli, 0,
+        prof_ctrl0[1].convertible_sp_gain_milli, 0,
         "off-controller Typhoeus 5th shot does not recover 23 SP"
     );
 
     // Switching active controller to slot 1 (Typhoeus) enables Typhoeus's 23 SP 5th-shot profile.
-    super::world::set_squad_controller_slot(&mut sq_off, 1);
-    assert_eq!(
-        sq_off[1].ult_charge_profile.convertible_sp_gain_milli,
-        23_000
-    );
+    let prof_ctrl1 = tmpl.ult_profiles_for(&sq_off, 1);
+    assert_eq!(prof_ctrl1[1].convertible_sp_gain_milli, 23_000);
 
     // 2) Rossi manually set to SubCore unlocks seeds_reaction_or_infliction = true.
     let sq_rossi_sub = tmpl.instantiate_with_roles(
@@ -2314,9 +2312,7 @@ fn p2_3_and_p2_4_charge_ult_pickup_cap_and_role_controller_profile_finalization(
         ],
     );
     assert!(
-        sq_rossi_sub[0]
-            .ult_charge_profile
-            .seeds_reaction_or_infliction,
+        tmpl.ult_profiles_for(&sq_rossi_sub, 0)[0].seeds_reaction_or_infliction,
         "SubCore Rossi Ultimate must expose Fire infliction seeding"
     );
 }
@@ -2341,10 +2337,11 @@ fn purrchena_non_damaging_parry_reports_triggered_counter() {
         .unwrap();
         let cue = &report.cues[1];
         assert_eq!(cue.direct_damage, 0.0);
-        assert_eq!(cue.player_op.as_ref(), cue.player_ops.first());
-        assert!(
-            matches!(cue.player_op,Some(PlayerOperationKind::GuardCounterWindow{triggered_counter,..}) if triggered_counter==attacks)
-        );
+        assert!(matches!(
+            cue.player_ops.first(),
+            Some(PlayerOperationKind::GuardCounterWindow { triggered_counter, .. })
+                if *triggered_counter == attacks
+        ));
         assert_eq!(
             cue.defense_events
                 .iter()
@@ -2352,4 +2349,75 @@ fn purrchena_non_damaging_parry_reports_triggered_counter() {
             attacks
         );
     }
+}
+
+#[test]
+fn replay_tracks_global_combo_priority_order_and_flags_contradictions() {
+    let squad_inputs = vec![
+        input("laevatain"),
+        input("si"),
+        input("camille"),
+        input("gilberta"),
+    ];
+    let replay_with = |program: Vec<ProgramInstruction>| {
+        crate::combat::replay(&CombatReplayRequest {
+            tier: None,
+            resolved_roles: None,
+            squad: squad_inputs.clone(),
+            target: target(),
+            scenario: Sustained,
+            timed_seconds: 0.0,
+            main_control_operator_id: squad_inputs[0].operator_id.clone(),
+            program,
+            benchmark_program: None,
+        })
+        .report
+        .unwrap()
+    };
+
+    // Camille (slot 2) fires ahead of Si (slot 1) on the same Final Strike trigger -> 2 > 1.
+    let consistent = replay_with(vec![press(2, Battle), press(2, Combo), press(1, Combo)]);
+    assert!(consistent.combo_priority_constrained);
+    assert!(
+        !consistent
+            .issues
+            .iter()
+            .any(|i| i.code == AuditIssueCode::ComboPriorityConflict),
+        "consistent order should have no conflict: {:?}",
+        consistent.issues
+    );
+    let pos_cam = consistent
+        .combo_priority_slots
+        .iter()
+        .position(|&s| s == 2)
+        .unwrap();
+    let pos_si = consistent
+        .combo_priority_slots
+        .iter()
+        .position(|&s| s == 1)
+        .unwrap();
+    assert!(
+        pos_cam < pos_si,
+        "expected slot 2 before slot 1: {:?}",
+        consistent.combo_priority_slots
+    );
+
+    // Next trigger flips to Si (slot 1) ahead of Camille (slot 2) -> flags ComboPriorityConflict.
+    let conflicting = replay_with(vec![
+        press(2, Battle),
+        press(2, Combo),
+        press(1, Combo),
+        wait(18_000),
+        press(2, Battle),
+        press(1, Combo),
+        press(2, Combo),
+    ]);
+    assert!(
+        conflicting
+            .issues
+            .iter()
+            .any(|i| i.code == AuditIssueCode::ComboPriorityConflict),
+        "flipped simultaneous combo order must emit ComboPriorityConflict: {:?}",
+        conflicting.issues
+    );
 }

@@ -175,6 +175,14 @@ impl TimedWindow {
         self.expires_ms.saturating_sub(now_ms)
     }
 
+    pub fn remain_u32(self, now_ms: u64) -> u32 {
+        self.remain_ms(now_ms).min(u64::from(u32::MAX)) as u32
+    }
+
+    pub fn remain_sec(self, now_ms: u64) -> f64 {
+        self.remain_ms(now_ms) as f64 / 1000.0
+    }
+
     pub fn hash_bucket(self, now_ms: u64, hasher: &mut impl std::hash::Hasher) {
         hash_remain_bucket(self.expires_ms, now_ms, hasher);
     }

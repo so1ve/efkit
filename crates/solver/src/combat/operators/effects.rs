@@ -1,10 +1,9 @@
-use crate::combat::api::{ComboTriggerKind, Elem};
+use crate::combat::api::{BuffTarget, ComboTriggerKind, Elem, ElemFilter};
 
 use super::LocalCueEnum;
 use super::types::{
-    ArtsAnomalyKind, AttachmentConsumeOn, BuffConsumeOn, BuffStackMode, BuffStat, BuffTarget,
-    ElemFilter, EnergySourceTag, HitSkillKind, PhysAnomalyKind, SkillMask, StatusEffectKind,
-    TargetScope,
+    ArtsAnomalyKind, AttachmentConsumeOn, BuffConsumeOn, BuffStackMode, BuffStat, EnergySourceTag,
+    HitSkillKind, PhysAnomalyKind, SkillMask, StatusEffectKind, TargetScope,
 };
 
 #[derive(Clone, Debug)]
@@ -487,6 +486,40 @@ impl<'a, C: Copy> ScopedEffectEmitter<'a, C> {
     #[inline]
     pub fn emit(&mut self, fx: WorldEffect) {
         self.out.push(fx);
+    }
+
+    #[inline]
+    pub fn hit(&mut self, order: HitOrder) {
+        self.out.push(WorldEffect::DealHit(order));
+    }
+
+    #[inline]
+    pub fn buff(&mut self, request: BuffRequest) {
+        self.out.push(WorldEffect::ApplyBuff(request));
+    }
+
+    #[inline]
+    pub fn combo_energy(&mut self, amount_milli: i64) {
+        self.out.push(WorldEffect::GrantSelfEnergy {
+            amount_milli,
+            source: EnergySourceTag::Combo,
+        });
+    }
+
+    #[inline]
+    pub fn open_combo(
+        &mut self,
+        trigger: ComboTriggerKind,
+        dur_combat_ms: u64,
+        consumed_stacks: u8,
+        elem: Option<Elem>,
+    ) {
+        self.out.push(WorldEffect::OpenComboOpportunity {
+            trigger,
+            dur_combat_ms,
+            consumed_stacks,
+            elem,
+        });
     }
 
     #[inline]

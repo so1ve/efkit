@@ -308,6 +308,44 @@ const fn is_substantive_wait_kind(kind: &CueWaitKind) -> bool {
 }
 
 impl<'a> SimStepper<'a> {
+    /// Returns a bitmask of other internal slots (`v != cast_slot`) whose prompt-consuming
+    /// Combo Skill is simultaneously ready on the single in-game Combo button right now.
+    pub fn competing_ready_combo_mask(&self, cast_slot: usize) -> u8 {
+        let squad = self.ctx.squad;
+        let n = squad.len().min(4);
+        let mut mask = 0u8;
+        let mut moves = MoveList::default();
+        for v in 0..n {
+            if v == cast_slot
+                || self.world.active_prompt_for_slot(v as u8).is_none()
+                || self.world.combo_cd_remain_ms(v) > 0
+            {
+                continue;
+            }
+            let view = self.world.make_world_view(v, squad);
+            squad[v].kit.describe_moves(
+                &self.world.active_slots()[v].local_state,
+                view,
+                &mut moves,
+            );
+            apply_world_move_blocks(&self.world, &self.ctx, v, &mut moves);
+            let competes = moves.iter().any(|mv| {
+                mv.button == ActionButton::Combo
+                    && mv.flags.contains(MoveFlags::CONSUMES_COMBO_PROMPT)
+                    && matches!(mv.block, None | Some(MoveBlock::ActorBusy { .. }))
+            });
+            if competes {
+                mask |= 1u8 << v;
+            }
+        }
+        mask
+    }
+
+    pub fn would_combo_conflict_now(&self, slot_idx: usize) -> bool {
+        let mask = self.competing_ready_combo_mask(slot_idx);
+        mask != 0 && self.world.combo_precedence.would_conflict(slot_idx, mask)
+    }
+
     fn classify_wait_cause(
         &self,
         actor_ready: bool,
@@ -639,8 +677,7 @@ impl<'a> SimStepper<'a> {
                 chosen_move = Err(Some(MoveBlockReason::HorizonExceeded));
                 break;
             }
-            let now_el = self.world.clock.elapsed_ms;
-            let input_ready = now_el >= self.ctx.next_input_ready_elapsed_ms;
+            let input_ready = self.world.clock.elapsed_ms >= self.ctx.next_input_ready_elapsed_ms;
             let prelim_exec_slot = if form == FormId::PICKUP {
                 self.world.current_controller_slot() as usize
             } else {
@@ -649,23 +686,9 @@ impl<'a> SimStepper<'a> {
             let prelim_actor_ready =
                 now_cb >= self.world.active_slots()[prelim_exec_slot].actor_busy_until_ms;
 
-            // Ordinary battles cannot fail early while an event-based cue is pending.
-            // Traced replays also sample the move for a blocked cue's diagnostic label.
             let waiting_for_combat_event = button == ActionButton::Battle
                 && !is_explicit_derived_battle
-                && match inst.cue {
-                    CueConditionKind::AfterFinalStrike => {
-                        self.ctx.final_strikes_completed
-                            < baseline_fs + u32::from(inst.cue_value.max(1))
-                    }
-                    CueConditionKind::AtInflictStacks => {
-                        self.world.target.primary.inflict_stacks < inst.cue_value.clamp(1, 4)
-                    }
-                    CueConditionKind::AtBreakStacks => {
-                        self.world.target.break_stacks < inst.cue_value.clamp(1, 4)
-                    }
-                    _ => false,
-                };
+                && self.is_waiting_for_combat_event(inst, baseline_fs);
             let skip = (!input_ready || !prelim_actor_ready || waiting_for_combat_event)
                 && now_cb < deadline_cb;
             // Only diagnostics need the blocked move during a mandatory wait.
@@ -691,21 +714,14 @@ impl<'a> SimStepper<'a> {
             };
 
             if trace_enabled {
-                let has_substantive_block = !mv_opt
-                    .is_some_and(|m| matches!(m.block, None | Some(MoveBlock::ActorBusy { .. })))
-                    || cue_err.is_some();
-                if has_substantive_block {
-                    actor_lock_only_since_cb = None;
-                } else if !actor_ready {
-                    let since_cb = *actor_lock_only_since_cb.get_or_insert(now_cb);
-                    if now_cb.saturating_sub(since_cb) > 150 {
-                        last_wait_cause = Some(CueWaitKind::ActorAnimationLock);
-                    }
-                } else if let Some(since_cb) = actor_lock_only_since_cb.take()
-                    && now_cb.saturating_sub(since_cb) > 150
-                {
-                    last_wait_cause = Some(CueWaitKind::ActorAnimationLock);
-                }
+                update_actor_lock_wait_cause(
+                    now_cb,
+                    actor_ready,
+                    mv_opt,
+                    cue_err.as_ref(),
+                    &mut actor_lock_only_since_cb,
+                    &mut last_wait_cause,
+                );
             }
 
             let mut wake_at = deadline_cb;
@@ -716,157 +732,25 @@ impl<'a> SimStepper<'a> {
                     chosen_move = Ok(entry.expect("matched move"));
                     break;
                 }
-                let mk_err = |fallback: MoveBlockReason| -> Option<MoveBlockReason> {
-                    if trace_enabled {
-                        Some(
-                            mv_opt
-                                .and_then(|m| m.block.map(MoveBlock::to_reason))
-                                .or_else(|| cue_err.clone())
-                                .unwrap_or(fallback),
-                        )
-                    } else {
-                        None
-                    }
-                };
-                if inst.cue == CueConditionKind::Immediate {
-                    chosen_move = Err(mk_err(MoveBlockReason::DerivedUnavailable));
-                    break;
-                }
-
-                let pending_active = self.ctx.has_pending_active_cues();
-                let cur_block = mv_opt.and_then(|m| m.block);
-
-                if ((button == ActionButton::Context
-                    && (form != FormId::SWITCH_CONTROLLER
-                        || !pending_active && !waiting_for_control))
-                    || (mv_opt.is_some_and(|m| m.tags.contains(StateTags::TAKES_CONTROL))
-                        && self.world.control_tags().contains(StateTags::LOCK_SWITCH)
-                        && usize::from(self.world.current_controller_slot()) != slot_idx))
-                    && matches!(cur_block, Some(MoveBlock::AlreadyInStance { .. }))
-                {
-                    chosen_move = Err(mk_err(MoveBlockReason::PrerequisiteNotMet));
-                    break;
-                }
-
-                if is_explicit_derived_battle && !pending_active {
-                    let waiting_sp_or_cd = matches!(
-                        mv_opt.map(SimMove::disposition),
-                        Some(BlockDisposition::Waitable(
-                            UnlockEvent::TimeMs(_) | UnlockEvent::SpMilli(_)
-                        ))
-                    );
-                    if !waiting_sp_or_cd {
-                        let cap = wait_started_cb + 420;
-                        if now_cb >= cap {
-                            chosen_move = Err(mk_err(MoveBlockReason::PrerequisiteNotMet));
-                            break;
-                        }
-                        wake_at = wake_at.min(now_cb + sample_wait_ms(cap - now_cb));
-                    }
-                }
-
-                if ((button == ActionButton::Combo
-                    || matches!(form, FormId::PICKUP | FormId::PLUNGE))
-                    || mv_opt.is_some_and(SimMove::is_derived_ult))
-                    && !pending_active
-                {
-                    let block = mv_opt.and_then(|m| m.block);
-                    let can_wait_for_event = (button == ActionButton::Combo
-                        && matches!(
-                            block,
-                            Some(
-                                MoveBlock::SkillCooldown { .. }
-                                    | MoveBlock::StanceSwitchCooldown { .. }
-                                    | MoveBlock::ActorBusy { .. }
-                            )
-                        )
-                        && self.world.active_prompt_for_slot(slot_idx as u8).is_some())
-                        || matches!(block, Some(MoveBlock::ActorBusy { .. }))
-                        || (self.world.target.conditions.enemy_attacks
-                            && matches!(
-                                mv_opt.map(SimMove::disposition),
-                                Some(BlockDisposition::Waitable(
-                                    UnlockEvent::EnemyTelegraph | UnlockEvent::EnemyAttack
-                                ))
-                            ));
-
-                    if !can_wait_for_event {
-                        let cue_waits_for_chain = if matches!(
-                            inst.cue,
-                            CueConditionKind::AfterFinalStrike
-                                | CueConditionKind::AtInflictStacks
-                                | CueConditionKind::AtBreakStacks
-                        ) {
-                            inst.cue_value.max(1)
-                        } else {
-                            0
-                        };
-                        let indirect_fs = match (button, block) {
-                            (
-                                ActionButton::Combo,
-                                Some(MoveBlock::MissingComboPrompt { trigger, .. }),
-                            ) if self
-                                .world
-                                .controller_final_strike_can_trigger(squad, trigger) =>
-                            {
-                                1
-                            }
-                            (ActionButton::Combo, Some(MoveBlock::NeedsTargetState { .. }))
-                                if self.world.controller_final_strike_can_trigger(
-                                    squad,
-                                    squad[slot_idx].kit.combo_trigger(),
-                                ) =>
-                            {
-                                1
-                            }
-                            _ => 0,
-                        };
-                        let fs_remaining = match mv_opt.map(SimMove::disposition) {
-                            Some(BlockDisposition::Waitable(UnlockEvent::FinalStrikes(n))) => n,
-                            _ => 0,
-                        }
-                        .max(cue_waits_for_chain)
-                        .max(indirect_fs);
-                        let fast_cap_ms = if fs_remaining > 0 {
-                            (fs_remaining.clamp(1, 3) as u64) * 4_500
-                        } else if matches!(block, Some(MoveBlock::NeedsPriorState { .. })) {
-                            1_200
-                        } else {
-                            250
-                        };
-                        max_fast_cap_ms = max_fast_cap_ms.max(fast_cap_ms);
-                        if now_cb >= wait_started_cb + max_fast_cap_ms {
-                            chosen_move = Err(mk_err(MoveBlockReason::PrerequisiteNotMet));
-                            break;
-                        }
-                        wake_at = wake_at.min(
-                            now_cb + sample_wait_ms(wait_started_cb + max_fast_cap_ms - now_cb),
-                        );
-                    }
-                }
-
-                if mv_opt.is_some_and(|m| m.flags.contains(MoveFlags::SPENDS_ULT))
-                    && !pending_active
-                    && matches!(
-                        mv_opt.and_then(|m| m.block),
-                        Some(MoveBlock::InsufficientEnergy { .. })
-                    )
-                    && !self
-                        .ctx
-                        .has_pending_tactical_energy(&self.world, slot_idx, deadline_cb)
-                {
-                    self.world.record_blocked_ult_attempt(slot_idx);
-                    chosen_move = Err(if trace_enabled {
-                        let sw = &self.world.active_slots()[slot_idx];
-                        let deficit = (sw.ult_cost_milli - sw.energy_milli) as f64 / 1000.0;
-                        let shown_deficit = ((deficit * 10.0).ceil() / 10.0).max(0.1);
-                        Some(MoveBlockReason::InsufficientEnergy {
-                            required: (sw.ult_cost_milli as f64) / 1000.0,
-                            deficit: shown_deficit,
-                        })
-                    } else {
-                        None
-                    });
+                if let Some(early_err) = self.evaluate_early_block(
+                    EarlyBlockCtx {
+                        slot_idx,
+                        button,
+                        form,
+                        is_explicit_derived_battle,
+                        waiting_for_control,
+                        wait_started_cb,
+                        now_cb,
+                        deadline_cb,
+                        trace_enabled,
+                        inst,
+                        mv_opt,
+                        cue_err: cue_err.as_ref(),
+                    },
+                    &mut max_fast_cap_ms,
+                    &mut wake_at,
+                ) {
+                    chosen_move = Err(early_err);
                     break;
                 }
             }
@@ -890,7 +774,6 @@ impl<'a> SimStepper<'a> {
                 last_wait_cause = Some(cause);
             }
 
-            let block = mv_opt.and_then(|m| m.block);
             if skip
                 && self
                     .ctx
@@ -898,44 +781,20 @@ impl<'a> SimStepper<'a> {
             {
                 continue;
             }
-            let mut wake_after = match block {
-                Some(MoveBlock::InsufficientSp { required_milli }) => {
-                    let deficit = (required_milli - self.world.sp_milli).max(1) as u64;
-                    sample_wait_ms(deficit.div_ceil(NATURAL_SP_PER_COMBAT_MS as u64))
-                }
-                Some(
-                    MoveBlock::SkillCooldown {
-                        remain_combat_ms, ..
-                    }
-                    | MoveBlock::StanceSwitchCooldown { remain_combat_ms }
-                    | MoveBlock::ActorBusy { remain_combat_ms },
-                ) => sample_wait_ms(remain_combat_ms.max(1)),
-                // A form can change when a kit-local timer expires.
-                Some(MoveBlock::AlreadyInStance { .. }) if waiting_for_control => u64::MAX,
-                Some(MoveBlock::AlreadyInStance { .. } | MoveBlock::NeedsPriorState { .. }) => 50,
-                None if mv_opt.is_none() => 50,
-                _ => u64::MAX,
-            };
-            if !actor_ready {
-                let busy_rem = self.world.active_slots()[exec_slot]
-                    .actor_busy_until_ms
-                    .saturating_sub(now_cb);
-                if busy_rem > 0 {
-                    wake_after = wake_after.min(sample_wait_ms(busy_rem));
-                }
-            }
-            // An expired prompt can make the combo's fast cap binding
-            // while the skill is still on cooldown.
-            if button == ActionButton::Combo
-                && let Some(prompt) = self.world.active_prompt_for_slot(slot_idx as u8)
+            let next_target = self.compute_next_wake_ms(
+                slot_idx,
+                exec_slot,
+                button,
+                actor_ready,
+                waiting_for_control,
+                now_cb,
+                wake_at,
+                mv_opt,
+            );
+            if !self
+                .ctx
+                .advance_to_next_event(&mut self.world, next_target, sink)
             {
-                wake_at = wake_at.min(now_cb + sample_wait_ms(prompt.remain_combat_ms.max(1)));
-            }
-            if !self.ctx.advance_to_next_event(
-                &mut self.world,
-                wake_at.min(now_cb.saturating_add(wake_after)),
-                sink,
-            ) {
                 if mv_opt.is_some_and(|m| m.flags.contains(MoveFlags::SPENDS_ULT))
                     && self.world.effective_energy_milli(slot_idx)
                         < self.world.active_slots()[slot_idx].ult_cost_milli
@@ -973,6 +832,235 @@ impl<'a> SimStepper<'a> {
                 wait_info,
             }),
         }
+    }
+
+    fn is_waiting_for_combat_event(&self, inst: &StepRequest, baseline_fs: u32) -> bool {
+        match inst.cue {
+            CueConditionKind::AfterFinalStrike => {
+                self.ctx.final_strikes_completed < baseline_fs + u32::from(inst.cue_value.max(1))
+            }
+            CueConditionKind::AtInflictStacks => {
+                self.world.target.primary.inflict_stacks < inst.cue_value.clamp(1, 4)
+            }
+            CueConditionKind::AtBreakStacks => {
+                self.world.target.break_stacks < inst.cue_value.clamp(1, 4)
+            }
+            _ => false,
+        }
+    }
+
+    fn evaluate_early_block(
+        &mut self,
+        ctx: EarlyBlockCtx<'_>,
+        max_fast_cap_ms: &mut u64,
+        wake_at: &mut u64,
+    ) -> Option<Option<MoveBlockReason>> {
+        let mk_err = |fallback: MoveBlockReason| -> Option<MoveBlockReason> {
+            ctx.trace_enabled.then(|| {
+                ctx.mv_opt
+                    .and_then(|m| m.block.map(MoveBlock::to_reason))
+                    .or_else(|| ctx.cue_err.cloned())
+                    .unwrap_or(fallback)
+            })
+        };
+        if ctx.inst.cue == CueConditionKind::Immediate {
+            return Some(mk_err(MoveBlockReason::DerivedUnavailable));
+        }
+
+        let pending_active = self.ctx.has_pending_active_cues();
+        let cur_block = ctx.mv_opt.and_then(|m| m.block);
+        let stance_blocked_immediately = ((ctx.button == ActionButton::Context
+            && (ctx.form != FormId::SWITCH_CONTROLLER
+                || !pending_active && !ctx.waiting_for_control))
+            || (ctx
+                .mv_opt
+                .is_some_and(|m| m.tags.contains(StateTags::TAKES_CONTROL))
+                && self.world.control_tags().contains(StateTags::LOCK_SWITCH)
+                && usize::from(self.world.current_controller_slot()) != ctx.slot_idx))
+            && matches!(cur_block, Some(MoveBlock::AlreadyInStance { .. }));
+        if stance_blocked_immediately {
+            return Some(mk_err(MoveBlockReason::PrerequisiteNotMet));
+        }
+
+        if ctx.is_explicit_derived_battle && !pending_active {
+            let waiting_sp_or_cd = matches!(
+                ctx.mv_opt.map(SimMove::disposition),
+                Some(BlockDisposition::Waitable(
+                    UnlockEvent::TimeMs(_) | UnlockEvent::SpMilli(_)
+                ))
+            );
+            if !waiting_sp_or_cd {
+                let cap = ctx.wait_started_cb + 420;
+                if ctx.now_cb >= cap {
+                    return Some(mk_err(MoveBlockReason::PrerequisiteNotMet));
+                }
+                *wake_at = (*wake_at).min(ctx.now_cb + sample_wait_ms(cap - ctx.now_cb));
+            }
+        }
+
+        let is_fast_capped_move = (ctx.button == ActionButton::Combo
+            || matches!(ctx.form, FormId::PICKUP | FormId::PLUNGE))
+            || ctx.mv_opt.is_some_and(SimMove::is_derived_ult);
+        if is_fast_capped_move
+            && !pending_active
+            && self.check_combo_or_context_fast_cap(&ctx, max_fast_cap_ms, wake_at)
+        {
+            return Some(mk_err(MoveBlockReason::PrerequisiteNotMet));
+        }
+
+        if ctx
+            .mv_opt
+            .is_some_and(|m| m.flags.contains(MoveFlags::SPENDS_ULT))
+            && !pending_active
+            && matches!(cur_block, Some(MoveBlock::InsufficientEnergy { .. }))
+            && !self
+                .ctx
+                .has_pending_tactical_energy(&self.world, ctx.slot_idx, ctx.deadline_cb)
+        {
+            self.world.record_blocked_ult_attempt(ctx.slot_idx);
+            return Some(ctx.trace_enabled.then(|| {
+                let sw = &self.world.active_slots()[ctx.slot_idx];
+                let deficit = (sw.ult_cost_milli - sw.energy_milli) as f64 / 1000.0;
+                let shown_deficit = ((deficit * 10.0).ceil() / 10.0).max(0.1);
+                MoveBlockReason::InsufficientEnergy {
+                    required: (sw.ult_cost_milli as f64) / 1000.0,
+                    deficit: shown_deficit,
+                }
+            }));
+        }
+
+        None
+    }
+
+    fn check_combo_or_context_fast_cap(
+        &self,
+        ctx: &EarlyBlockCtx<'_>,
+        max_fast_cap_ms: &mut u64,
+        wake_at: &mut u64,
+    ) -> bool {
+        let squad = self.ctx.squad;
+        let block = ctx.mv_opt.and_then(|m| m.block);
+        let can_wait_for_event = (ctx.button == ActionButton::Combo
+            && matches!(
+                block,
+                Some(
+                    MoveBlock::SkillCooldown { .. }
+                        | MoveBlock::StanceSwitchCooldown { .. }
+                        | MoveBlock::ActorBusy { .. }
+                )
+            )
+            && self
+                .world
+                .active_prompt_for_slot(ctx.slot_idx as u8)
+                .is_some())
+            || matches!(block, Some(MoveBlock::ActorBusy { .. }))
+            || (self.world.target.conditions.enemy_attacks
+                && matches!(
+                    ctx.mv_opt.map(SimMove::disposition),
+                    Some(BlockDisposition::Waitable(
+                        UnlockEvent::EnemyTelegraph | UnlockEvent::EnemyAttack
+                    ))
+                ));
+        if can_wait_for_event {
+            return false;
+        }
+
+        let cue_waits_for_chain = if matches!(
+            ctx.inst.cue,
+            CueConditionKind::AfterFinalStrike
+                | CueConditionKind::AtInflictStacks
+                | CueConditionKind::AtBreakStacks
+        ) {
+            ctx.inst.cue_value.max(1)
+        } else {
+            0
+        };
+        let indirect_fs = match (ctx.button, block) {
+            (ActionButton::Combo, Some(MoveBlock::MissingComboPrompt { trigger, .. }))
+                if self
+                    .world
+                    .controller_final_strike_can_trigger(squad, trigger) =>
+            {
+                1
+            }
+            (ActionButton::Combo, Some(MoveBlock::NeedsTargetState { .. }))
+                if self.world.controller_final_strike_can_trigger(
+                    squad,
+                    squad[ctx.slot_idx].kit.combo_trigger(),
+                ) =>
+            {
+                1
+            }
+            _ => 0,
+        };
+        let fs_remaining = match ctx.mv_opt.map(SimMove::disposition) {
+            Some(BlockDisposition::Waitable(UnlockEvent::FinalStrikes(n))) => n,
+            _ => 0,
+        }
+        .max(cue_waits_for_chain)
+        .max(indirect_fs);
+        let fast_cap_ms = if fs_remaining > 0 {
+            (fs_remaining.clamp(1, 3) as u64) * 4_500
+        } else if matches!(block, Some(MoveBlock::NeedsPriorState { .. })) {
+            1_200
+        } else {
+            250
+        };
+        *max_fast_cap_ms = (*max_fast_cap_ms).max(fast_cap_ms);
+        if ctx.now_cb >= ctx.wait_started_cb + *max_fast_cap_ms {
+            return true;
+        }
+        *wake_at = (*wake_at)
+            .min(ctx.now_cb + sample_wait_ms(ctx.wait_started_cb + *max_fast_cap_ms - ctx.now_cb));
+        false
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    fn compute_next_wake_ms(
+        &self,
+        slot_idx: usize,
+        exec_slot: usize,
+        button: ActionButton,
+        actor_ready: bool,
+        waiting_for_control: bool,
+        now_cb: u64,
+        mut wake_at: u64,
+        mv_opt: Option<&SimMove>,
+    ) -> u64 {
+        let mut wake_after = match mv_opt.and_then(|m| m.block) {
+            Some(MoveBlock::InsufficientSp { required_milli }) => {
+                let deficit = (required_milli - self.world.sp_milli).max(1) as u64;
+                sample_wait_ms(deficit.div_ceil(NATURAL_SP_PER_COMBAT_MS as u64))
+            }
+            Some(
+                MoveBlock::SkillCooldown {
+                    remain_combat_ms, ..
+                }
+                | MoveBlock::StanceSwitchCooldown { remain_combat_ms }
+                | MoveBlock::ActorBusy { remain_combat_ms },
+            ) => sample_wait_ms(remain_combat_ms.max(1)),
+            // A form can change when a kit-local timer expires.
+            Some(MoveBlock::AlreadyInStance { .. }) if waiting_for_control => u64::MAX,
+            Some(MoveBlock::AlreadyInStance { .. } | MoveBlock::NeedsPriorState { .. }) => 50,
+            None if mv_opt.is_none() => 50,
+            _ => u64::MAX,
+        };
+        if !actor_ready {
+            let busy_rem = self.world.active_slots()[exec_slot]
+                .actor_busy_until_ms
+                .saturating_sub(now_cb);
+            if busy_rem > 0 {
+                wake_after = wake_after.min(sample_wait_ms(busy_rem));
+            }
+        }
+        // An expired prompt can make the combo's fast cap binding
+        // while the skill is still on cooldown.
+        if button == ActionButton::Combo
+            && let Some(prompt) = self.world.active_prompt_for_slot(slot_idx as u8)
+        {
+            wake_at = wake_at.min(now_cb + sample_wait_ms(prompt.remain_combat_ms.max(1)));
+        }
+        wake_at.min(now_cb.saturating_add(wake_after))
     }
 
     fn emit_blocked(
@@ -1052,6 +1140,69 @@ impl<'a> SimStepper<'a> {
         let squad = self.ctx.squad;
         let mv = entry.mv;
         let display = S::ENABLED.then(|| presentation(&self.world, squad, slot_idx, &mv));
+        let press = self.apply_move_press_state(slot_idx, &mv, &mut wait_info, sink);
+
+        let prev = sink.replace_source(Source {
+            program_index: Some(prog_idx),
+            press_slot: Some(slot_idx as u8),
+        });
+        if S::ENABLED {
+            self.emit_step_started_trace(
+                prog_idx,
+                slot_idx,
+                &mv,
+                display.as_ref().unwrap(),
+                wait_info,
+                &press,
+                sink,
+            );
+        }
+        if matches!(
+            press.cast_kind,
+            HitSkillKind::Battle | HitSkillKind::Combo | HitSkillKind::Ultimate
+        ) {
+            on_skill_cast_start(&mut self.world, slot_idx, squad, press.cast_kind, sink);
+        }
+        if press.cast_kind == HitSkillKind::Combo {
+            self.world.active_slots_mut()[slot_idx].combo_hit_pending = true;
+        }
+
+        self.ctx.check_tactical_items(&mut self.world);
+        if self
+            .world
+            .apply_cinematic_stop(u32::from(mv.cinematic_ms))
+            .is_some()
+            && S::ENABLED
+        {
+            for i in 0..squad.len() {
+                self.world.emit_combo_prompt_ready_update(squad, i, sink);
+            }
+        }
+
+        self.schedule_move_cues(prog_idx, slot_idx, entry, &press, sink);
+
+        sink.replace_source(prev);
+        self.ctx.ensure_controller_attacking(&self.world);
+        if S::ENABLED {
+            self.emit_step_finished_trace(
+                prog_idx,
+                slot_idx,
+                &mv,
+                display.expect("traced move"),
+                &press,
+                sink,
+            );
+        }
+    }
+
+    fn apply_move_press_state<S: SimSink>(
+        &mut self,
+        slot_idx: usize,
+        mv: &SimMove,
+        wait_info: &mut ResolvedWaitInfo,
+        sink: &mut S,
+    ) -> MovePressState {
+        let squad = self.ctx.squad;
         self.button_press_count += 1;
         let press_cb = self.world.clock.combat_ms;
         let sp_before = (self.world.sp_milli as f64) / 1000.0;
@@ -1101,6 +1252,12 @@ impl<'a> SimStepper<'a> {
                 press_cb + u64::from(mv.cd_ms);
         }
         let consumed_prompt = if mv.flags.contains(MoveFlags::CONSUMES_COMBO_PROMPT) {
+            let competing = self.competing_ready_combo_mask(slot_idx);
+            if competing != 0 {
+                self.world
+                    .combo_precedence
+                    .record_choice(slot_idx, competing);
+            }
             self.world
                 .consume_one_prompt_instance_for_slot(slot_idx as u8)
         } else {
@@ -1169,97 +1326,109 @@ impl<'a> SimStepper<'a> {
         } else {
             u64::from(mv.occupy_ms)
         };
-        let prev = sink.replace_source(Source {
-            program_index: Some(prog_idx),
-            press_slot: Some(slot_idx as u8),
-        });
-        if S::ENABLED {
-            let slot = squad[slot_idx].slot;
-            sink.emit(SimEvent::StepStarted(Box::new(StepStart {
-                program_index: prog_idx,
-                press_number: Some(self.button_press_count),
-                slot,
-                action: mv.action(),
-                form_id: Some(move_key(&squad[slot_idx], &mv)),
-                presentation: display.unwrap(),
-                wait_start: DualClock {
-                    elapsed_ms: wait_info.started_elapsed_ms,
-                    combat_ms: wait_info.started_combat_ms,
-                },
-                wait_controller_slot: wait_info.controller_slot,
-                wait_reason: wait_info.reason,
-                press: self.world.clock,
-                sp_before,
-                sp_cost: mv.sp_cost_milli as f64 / 1000.0,
-                is_off_field,
-                controller_slot: ctrl_before_fslot,
-                consumed_link_stacks: cast.link_stacks,
-                occupy_slot: squad[occupy_slot_idx].slot,
-                footwork_ms: is_footwork.then_some(footwork_ms),
-            })));
-            if switching {
-                sink.emit(SimEvent::ControllerChanged {
-                    program_index: Some(prog_idx),
-                    from_slot: ctrl_before_fslot,
-                    to_slot: slot,
-                    kind: ControllerSpanKind::ManualSwitch,
-                    clock: self.world.clock,
-                    forced_until_ms: None,
-                });
-            }
-            if cast.link_stacks > 0 {
-                sink.status(
-                    self.world.clock,
-                    slot,
-                    StatusChangeKind::BuffClosed {
-                        key: "link",
-                        owner: None,
-                    },
-                );
-            }
-            if let Some((key, _)) = cast.bonus {
-                sink.status(
-                    self.world.clock,
-                    slot,
-                    StatusChangeKind::BuffClosed {
-                        key,
-                        owner: Some(slot),
-                    },
-                );
-            }
-        }
-        if matches!(
+        MovePressState {
+            press_cb,
+            sp_before,
+            ctrl_before_fslot,
+            is_footwork,
+            occupy_slot_idx,
+            switching,
+            is_off_field,
+            convertible_sp,
+            consumed_prompt,
+            combo_source_slot,
             cast_kind,
-            HitSkillKind::Battle | HitSkillKind::Combo | HitSkillKind::Ultimate
-        ) {
-            on_skill_cast_start(&mut self.world, slot_idx, squad, cast_kind, sink);
+            cast,
+            footwork_ms,
+            occupy_cb,
         }
+    }
 
-        if cast_kind == HitSkillKind::Combo {
-            self.world.active_slots_mut()[slot_idx].combo_hit_pending = true;
+    #[allow(clippy::too_many_arguments)]
+    fn emit_step_started_trace<S: SimSink>(
+        &self,
+        prog_idx: usize,
+        slot_idx: usize,
+        mv: &SimMove,
+        display: &MovePresentation,
+        wait_info: ResolvedWaitInfo,
+        press: &MovePressState,
+        sink: &mut S,
+    ) {
+        let squad = self.ctx.squad;
+        let slot = squad[slot_idx].slot;
+        sink.emit(SimEvent::StepStarted(Box::new(StepStart {
+            program_index: prog_idx,
+            press_number: Some(self.button_press_count),
+            slot,
+            action: mv.action(),
+            form_id: Some(move_key(&squad[slot_idx], mv)),
+            presentation: *display,
+            wait_start: DualClock {
+                elapsed_ms: wait_info.started_elapsed_ms,
+                combat_ms: wait_info.started_combat_ms,
+            },
+            wait_controller_slot: wait_info.controller_slot,
+            wait_reason: wait_info.reason,
+            press: self.world.clock,
+            sp_before: press.sp_before,
+            sp_cost: mv.sp_cost_milli as f64 / 1000.0,
+            is_off_field: press.is_off_field,
+            controller_slot: press.ctrl_before_fslot,
+            consumed_link_stacks: press.cast.link_stacks,
+            occupy_slot: squad[press.occupy_slot_idx].slot,
+            footwork_ms: press.is_footwork.then_some(press.footwork_ms),
+        })));
+        if press.switching {
+            sink.emit(SimEvent::ControllerChanged {
+                program_index: Some(prog_idx),
+                from_slot: press.ctrl_before_fslot,
+                to_slot: slot,
+                kind: ControllerSpanKind::ManualSwitch,
+                clock: self.world.clock,
+                forced_until_ms: None,
+            });
         }
-
-        self.ctx.check_tactical_items(&mut self.world);
-        if self
-            .world
-            .apply_cinematic_stop(u32::from(mv.cinematic_ms))
-            .is_some()
-            && S::ENABLED
-        {
-            for i in 0..squad.len() {
-                self.world.emit_combo_prompt_ready_update(squad, i, sink);
-            }
+        if press.cast.link_stacks > 0 {
+            sink.status(
+                self.world.clock,
+                slot,
+                StatusChangeKind::BuffClosed {
+                    key: "link",
+                    owner: None,
+                },
+            );
         }
+        if let Some((key, _)) = press.cast.bonus {
+            sink.status(
+                self.world.clock,
+                slot,
+                StatusChangeKind::BuffClosed {
+                    key,
+                    owner: Some(slot),
+                },
+            );
+        }
+    }
 
+    fn schedule_move_cues<S: SimSink>(
+        &mut self,
+        prog_idx: usize,
+        slot_idx: usize,
+        entry: MoveEntry,
+        press: &MovePressState,
+        sink: &mut S,
+    ) {
+        let mv = entry.mv;
         if mv.tags.contains(StateTags::GUARDING) {
             sink.defense(
                 self.world.clock,
-                squad[slot_idx].slot,
+                self.ctx.squad[slot_idx].slot,
                 DefenseSupportKind::Guarded {
-                    window_combat_ms: occupy_cb as u32,
+                    window_combat_ms: press.occupy_cb as u32,
                 },
             );
-            self.ctx.guard_until_ms[slot_idx] = press_cb + occupy_cb;
+            self.ctx.guard_until_ms[slot_idx] = press.press_cb + press.occupy_cb;
             self.ctx.counters.retain(|(i, _)| *i != slot_idx);
             if let Some(cue) = entry.counter {
                 self.ctx.counters.push((
@@ -1269,7 +1438,7 @@ impl<'a> SimStepper<'a> {
                         slot: slot_idx as u8,
                         cue,
                         program_index: Some(prog_idx),
-                        cast,
+                        cast: press.cast,
                         opens_damage_pool: false,
                         pending_sp_convert_milli: 0,
                         drains_tail: true,
@@ -1278,15 +1447,14 @@ impl<'a> SimStepper<'a> {
                 ));
             }
         }
-        self.world.active_slots_mut()[occupy_slot_idx].actor_busy_until_ms = press_cb + occupy_cb;
+        self.world.active_slots_mut()[press.occupy_slot_idx].actor_busy_until_ms =
+            press.press_cb + press.occupy_cb;
         self.ctx.next_input_ready_elapsed_ms =
             self.world.clock.elapsed_ms + u64::from(mv.input_lock_ms);
 
-        let post_cin_el = self.world.clock.elapsed_ms;
-
         if mv.form == FormId::PLUNGE {
             self.ctx.push_event(
-                press_cb + 360,
+                press.press_cb + 360,
                 10,
                 EventPayload::PlungeHit {
                     slot: slot_idx as u8,
@@ -1294,146 +1462,208 @@ impl<'a> SimStepper<'a> {
                 },
             );
         } else {
-            let footwork_hit_off = if footwork_ms <= 150 {
-                footwork_ms / 2
+            let footwork_hit_off = if press.footwork_ms <= 150 {
+                press.footwork_ms / 2
             } else {
-                footwork_ms - 150
+                press.footwork_ms - 150
             };
             for (cidx, (off_ms, cue)) in entry.cues.into_iter().enumerate() {
-                let eff_off_ms = if is_footwork {
+                let eff_off_ms = if press.is_footwork {
                     footwork_hit_off
                 } else {
                     off_ms
                 };
                 self.ctx.push_event(
-                    press_cb + u64::from(eff_off_ms),
+                    press.press_cb + u64::from(eff_off_ms),
                     10,
                     EventPayload::OperatorCue {
                         press_slot: Some(slot_idx as u8),
                         slot: slot_idx as u8,
                         cue,
                         program_index: Some(prog_idx),
-                        cast,
+                        cast: press.cast,
                         opens_damage_pool: mv.flags.contains(MoveFlags::OPENS_DAMAGE_POOL)
                             && cidx == 0,
-                        pending_sp_convert_milli: if cidx == 0 { convertible_sp } else { 0 },
+                        pending_sp_convert_milli: if cidx == 0 { press.convertible_sp } else { 0 },
                         drains_tail: true,
                         named_timer: None,
                     },
                 );
             }
         }
+    }
 
-        sink.replace_source(prev);
-        self.ctx.ensure_controller_attacking(&self.world);
-        if S::ENABLED {
-            let display = display.expect("traced move");
-            let controller_slot_after = if mv.tags.contains(StateTags::TAKES_CONTROL) {
-                squad[slot_idx].slot
-            } else {
+    fn emit_step_finished_trace<S: SimSink>(
+        &self,
+        prog_idx: usize,
+        slot_idx: usize,
+        mv: &SimMove,
+        display: MovePresentation,
+        press: &MovePressState,
+        sink: &mut S,
+    ) {
+        let squad = self.ctx.squad;
+        let controller_slot_after = if mv.tags.contains(StateTags::TAKES_CONTROL) {
+            squad[slot_idx].slot
+        } else {
+            self.world
+                .formation_slot(self.world.current_controller_slot())
+        };
+        let active_stance_owner_slot = if mv.tags.contains(StateTags::ENHANCED_BASIC) {
+            Some(squad[slot_idx].slot)
+        } else {
+            (0..squad.len()).find_map(|i| {
                 self.world
-                    .formation_slot(self.world.current_controller_slot())
-            };
-            let active_stance_owner_slot = if mv.tags.contains(StateTags::ENHANCED_BASIC) {
-                Some(squad[slot_idx].slot)
-            } else {
-                (0..squad.len()).find_map(|i| {
+                    .active_stance_until_ms(i, squad)
+                    .map(|_| squad[i].slot)
+            })
+        };
+
+        let linkage = if let Some(p) = press.consumed_prompt {
+            Some(CueLinkageKind::ComboFromTrigger {
+                trigger: p.trigger,
+                source_slot: press.combo_source_slot,
+                source_program_index: p.source_program_index(),
+                trigger_event_seq: p.trigger_seq(),
+            })
+        } else if mv.form == FormId::PLUNGE {
+            self.world
+                .active_fields
+                .iter()
+                .find(|f| f.consume_on_plunge && f.expires_combat_ms > press.press_cb)
+                .or_else(|| {
                     self.world
-                        .active_stance_until_ms(i, squad)
-                        .map(|_| squad[i].slot)
+                        .active_fields
+                        .iter()
+                        .find(|f| f.expires_combat_ms > press.press_cb)
                 })
-            };
-
-            let linkage = if let Some(p) = consumed_prompt {
-                Some(CueLinkageKind::ComboFromTrigger {
-                    trigger: p.trigger,
-                    source_slot: combo_source_slot,
-                    source_program_index: p.source_program_index(),
-                    trigger_event_seq: p.trigger_seq(),
+                .map(|f| CueLinkageKind::FieldInteraction {
+                    field_key: f.key.to_string(),
+                    field_owner_slot: self.world.formation_slot(f.owner_slot),
+                    field_program_index: None,
+                    remain_combat_ms: (f.expires_combat_ms - press.press_cb)
+                        .min(u64::from(u32::MAX)) as u32,
                 })
-            } else if mv.form == FormId::PLUNGE {
-                self.world
-                    .active_fields
-                    .iter()
-                    .find(|f| f.consume_on_plunge && f.expires_combat_ms > press_cb)
-                    .or_else(|| {
-                        self.world
-                            .active_fields
-                            .iter()
-                            .find(|f| f.expires_combat_ms > press_cb)
-                    })
-                    .map(|f| CueLinkageKind::FieldInteraction {
-                        field_key: f.key.to_string(),
-                        field_owner_slot: self.world.formation_slot(f.owner_slot),
-                        field_program_index: None,
-                        remain_combat_ms: (f.expires_combat_ms - press_cb).min(u64::from(u32::MAX))
-                            as u32,
-                    })
-            } else if display.followup_window_key.is_some()
-                || mv.form == FormId::PICKUP
-                || self.last_derived_policy.is_some_and(|(_, starts)| !starts)
-            {
-                let win_rem = display.window_remain_ms;
-                Some(CueLinkageKind::DerivedFollowUp {
-                    parent_program_index: None,
-                    window_key: if sink.wants_step_details() {
-                        display
-                            .followup_window_key
-                            .unwrap_or_else(|| move_key(&squad[slot_idx], &mv))
-                            .into()
-                    } else {
-                        String::new()
-                    },
-                    is_precise_timing: mv.precise_subwindow_ms.is_some(),
-                    window_remain_ms: win_rem,
-                })
-            } else if mv.button == ActionButton::Combo {
-                Some(CueLinkageKind::ComboFromTrigger {
-                    trigger: squad[slot_idx].kit.combo_trigger(),
-                    source_slot: None,
-                    source_program_index: None,
-                    trigger_event_seq: u32::from(self.world.next_combo_trigger_seq.max(1)),
-                })
-            } else {
-                None
-            };
-
-            if let Some(kind) = linkage {
-                sink.emit(SimEvent::CausalLinkRecorded {
-                    consumer_program_index: prog_idx,
-                    kind,
-                });
-            }
-            let details = sink.wants_step_details();
-            sink.emit(SimEvent::StepFinished(Box::new(StepEnd {
-                program_index: prog_idx,
-                release: DualClock {
-                    elapsed_ms: post_cin_el + occupy_cb,
-                    combat_ms: press_cb + occupy_cb,
-                },
-                cinematic_ms: u32::from(mv.cinematic_ms),
-                sp_after: self.world.sp_milli as f64 / 1000.0,
-                ult_pct_after: snapshot_ult_pct(&self.world, squad),
-                controller_slot: controller_slot_after,
-                active_stance_owner_slot,
-                blocked_reason: None,
-                covered_buffs: if details {
-                    snapshot_covered_buffs(
-                        &self.world,
-                        slot_idx as u8,
-                        squad[slot_idx].panel.report.element,
-                    )
+        } else if display.followup_window_key.is_some()
+            || mv.form == FormId::PICKUP
+            || self.last_derived_policy.is_some_and(|(_, starts)| !starts)
+        {
+            Some(CueLinkageKind::DerivedFollowUp {
+                parent_program_index: None,
+                window_key: if sink.wants_step_details() {
+                    display
+                        .followup_window_key
+                        .unwrap_or_else(|| move_key(&squad[slot_idx], mv))
+                        .into()
                 } else {
-                    Vec::new()
+                    String::new()
                 },
-                enemy_badges: if details {
-                    snapshot_enemy_badges(&self.world)
-                } else {
-                    Vec::new()
-                },
-            })));
-            self.world.emit_step_snapshot(squad, sink, prog_idx);
+                is_precise_timing: mv.precise_subwindow_ms.is_some(),
+                window_remain_ms: display.window_remain_ms,
+            })
+        } else if mv.button == ActionButton::Combo {
+            Some(CueLinkageKind::ComboFromTrigger {
+                trigger: squad[slot_idx].kit.combo_trigger(),
+                source_slot: None,
+                source_program_index: None,
+                trigger_event_seq: u32::from(self.world.next_combo_trigger_seq.max(1)),
+            })
+        } else {
+            None
+        };
+
+        if let Some(kind) = linkage {
+            sink.emit(SimEvent::CausalLinkRecorded {
+                consumer_program_index: prog_idx,
+                kind,
+            });
         }
+        let details = sink.wants_step_details();
+        sink.emit(SimEvent::StepFinished(Box::new(StepEnd {
+            program_index: prog_idx,
+            release: DualClock {
+                elapsed_ms: self.world.clock.elapsed_ms + press.occupy_cb,
+                combat_ms: press.press_cb + press.occupy_cb,
+            },
+            cinematic_ms: u32::from(mv.cinematic_ms),
+            sp_after: self.world.sp_milli as f64 / 1000.0,
+            ult_pct_after: snapshot_ult_pct(&self.world, squad),
+            controller_slot: controller_slot_after,
+            active_stance_owner_slot,
+            blocked_reason: None,
+            covered_buffs: if details {
+                snapshot_covered_buffs(
+                    &self.world,
+                    slot_idx as u8,
+                    squad[slot_idx].panel.report.element,
+                )
+            } else {
+                Vec::new()
+            },
+            enemy_badges: if details {
+                snapshot_enemy_badges(&self.world)
+            } else {
+                Vec::new()
+            },
+        })));
+        self.world.emit_step_snapshot(squad, sink, prog_idx);
+    }
+}
+
+struct EarlyBlockCtx<'a> {
+    slot_idx: usize,
+    button: ActionButton,
+    form: FormId,
+    is_explicit_derived_battle: bool,
+    waiting_for_control: bool,
+    wait_started_cb: u64,
+    now_cb: u64,
+    deadline_cb: u64,
+    trace_enabled: bool,
+    inst: &'a StepRequest,
+    mv_opt: Option<&'a SimMove>,
+    cue_err: Option<&'a MoveBlockReason>,
+}
+
+struct MovePressState {
+    press_cb: u64,
+    sp_before: f64,
+    ctrl_before_fslot: u8,
+    is_footwork: bool,
+    occupy_slot_idx: usize,
+    switching: bool,
+    is_off_field: bool,
+    convertible_sp: i64,
+    consumed_prompt: Option<crate::combat::engine::world::ComboOpportunityInstance>,
+    combo_source_slot: Option<u8>,
+    cast_kind: HitSkillKind,
+    cast: CastContext,
+    footwork_ms: u32,
+    occupy_cb: u64,
+}
+
+fn update_actor_lock_wait_cause(
+    now_cb: u64,
+    actor_ready: bool,
+    mv_opt: Option<&SimMove>,
+    cue_err: Option<&MoveBlockReason>,
+    actor_lock_only_since_cb: &mut Option<u64>,
+    last_wait_cause: &mut Option<CueWaitKind>,
+) {
+    let has_substantive_block = !mv_opt
+        .is_some_and(|m| matches!(m.block, None | Some(MoveBlock::ActorBusy { .. })))
+        || cue_err.is_some();
+    if has_substantive_block {
+        *actor_lock_only_since_cb = None;
+    } else if !actor_ready {
+        let since_cb = *actor_lock_only_since_cb.get_or_insert(now_cb);
+        if now_cb.saturating_sub(since_cb) > 150 {
+            *last_wait_cause = Some(CueWaitKind::ActorAnimationLock);
+        }
+    } else if let Some(since_cb) = actor_lock_only_since_cb.take()
+        && now_cb.saturating_sub(since_cb) > 150
+    {
+        *last_wait_cause = Some(CueWaitKind::ActorAnimationLock);
     }
 }
 

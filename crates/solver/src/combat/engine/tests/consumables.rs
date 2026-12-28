@@ -290,7 +290,6 @@ fn sustained_replay_reports_when_the_limiting_ult_depends_on_tactical_charges() 
     assert_eq!(charge.ult_casts, 1);
     assert_eq!(charge.tactical_item_uses, 2);
     near(charge.tactical_item_energy, 64.0);
-    assert_eq!(response.tactical_item_events.len(), 3);
     assert_eq!(report.tactical_item_events.len(), 3);
     let issue = report
         .issues
@@ -374,7 +373,6 @@ fn auto_consumables_default_matches_explicit_disabled_solve() {
 
 #[test]
 fn auto_consumables_improve_real_squads_without_replacing_locked_gear() {
-    use crate::combat::plan::report_primary_metric;
     for (scenario, operators) in [
         (
             Sustained,
@@ -414,18 +412,18 @@ fn auto_consumables_improve_real_squads_without_replacing_locked_gear() {
             eprintln!(
                 "{:?}: {:.1} -> {:.1}, primary potion {:?}",
                 tier.tier,
-                report_primary_metric(scenario, base),
-                report_primary_metric(scenario, tier),
+                scenario.report_primary_metric(base),
+                scenario.report_primary_metric(tier),
                 tier.squad_loadout[0].prebattle_potion_id
             );
             assert_eq!(tier.tier, base.tier);
             assert!(!base.feasible || tier.feasible);
             assert!(
-                report_primary_metric(scenario, tier) >= report_primary_metric(scenario, base),
+                scenario.report_primary_metric(tier) >= scenario.report_primary_metric(base),
                 "{scenario:?} {:?}: {} < {}",
                 tier.tier,
-                report_primary_metric(scenario, tier),
-                report_primary_metric(scenario, base),
+                scenario.report_primary_metric(tier),
+                scenario.report_primary_metric(base),
             );
             let [primary, empty_lock, item_lock, _] = tier.squad_loadout.as_slice() else {
                 panic!("expected four occupied slots");
@@ -449,8 +447,8 @@ fn auto_consumables_improve_real_squads_without_replacing_locked_gear() {
                 .zip(&baseline.tiers)
                 .any(|(tier, base)| {
                     tier.squad_loadout[0].prebattle_potion_id.is_some()
-                        && report_primary_metric(scenario, tier)
-                            > report_primary_metric(scenario, base)
+                        && scenario.report_primary_metric(tier)
+                            > scenario.report_primary_metric(base)
                 }),
             "{scenario:?} should select a beneficial potion"
         );
@@ -459,7 +457,6 @@ fn auto_consumables_improve_real_squads_without_replacing_locked_gear() {
 
 #[test]
 fn auto_consumables_compete_with_unlocked_equipment() {
-    use crate::combat::plan::report_primary_metric;
     let mut request = solve_request(
         &["endministrator", "pogranichnik", "chen_qianyu", "da_pan"],
         Sustained,
@@ -488,7 +485,7 @@ fn auto_consumables_compete_with_unlocked_equipment() {
     );
     for (tier, base) in assisted.tiers.iter().zip(&baseline.tiers) {
         assert!(!base.feasible || tier.feasible);
-        assert!(report_primary_metric(Sustained, tier) >= report_primary_metric(Sustained, base));
+        assert!(Sustained.report_primary_metric(tier) >= Sustained.report_primary_metric(base));
         assert_eq!(&tier.squad_loadout[0].equip_ids[0], body_piece);
         assert!(tier.squad_loadout.iter().all(|slot| !slot.changed_weapon));
     }

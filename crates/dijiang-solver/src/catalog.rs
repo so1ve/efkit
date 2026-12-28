@@ -1,9 +1,7 @@
 use std::sync::LazyLock;
 
-use rustc_hash::{FxHashMap, FxHashSet};
+use endfield_operators::OperatorId;
 use serde::Deserialize;
-
-use crate::combat::operators::OperatorId;
 
 use super::types::{MfgKind, OperatorRosterInput, ResolvedOperator};
 
@@ -56,7 +54,7 @@ pub(crate) struct FacilitySkillSpec {
 #[derive(Debug, Clone, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub(crate) struct DijiangOperatorSpec {
-    pub id: String,
+    pub id: OperatorId,
     pub skills: Vec<FacilitySkillSpec>,
 }
 
@@ -67,16 +65,16 @@ struct RawDijiangSolverCatalog {
 
 pub(crate) struct DijiangCatalog {
     operators: Vec<DijiangOperatorSpec>,
-    index_by_id: FxHashMap<String, usize>,
+    index_by_id: [Option<usize>; OperatorId::COUNT],
 }
 
 impl DijiangCatalog {
     fn from_raw_json(raw_json: &str) -> Result<Self, String> {
         let raw: RawDijiangSolverCatalog = serde_json::from_str(raw_json)
             .map_err(|e| format!("invalid dijiang-solver.json: {e}"))?;
-        let mut index_by_id = FxHashMap::default();
+        let mut index_by_id = [None; OperatorId::COUNT];
         for (idx, op) in raw.operators.iter().enumerate() {
-            index_by_id.insert(op.id.clone(), idx);
+            index_by_id[op.id as usize] = Some(idx);
         }
         Ok(Self {
             operators: raw.operators,
@@ -84,39 +82,29 @@ impl DijiangCatalog {
         })
     }
 
-    fn lookup(&self, raw_id: &str) -> Option<&DijiangOperatorSpec> {
-        let trimmed = raw_id.trim();
-        if trimmed.is_empty() {
-            return None;
-        }
-        if let Some(&idx) = self.index_by_id.get(trimmed) {
-            return Some(&self.operators[idx]);
-        }
-        OperatorId::from_id_or_alias(trimmed)
-            .and_then(|op| self.index_by_id.get(op.as_char_id()))
-            .map(|&idx| &self.operators[idx])
+    fn lookup(&self, op: OperatorId) -> Option<&DijiangOperatorSpec> {
+        self.index_by_id[op as usize].map(|idx| &self.operators[idx])
     }
 
     pub(crate) fn resolve_roster(&self, roster: &[OperatorRosterInput]) -> Vec<ResolvedOperator> {
-        let mut seen: FxHashSet<&str> = FxHashSet::default();
+        let mut seen = [false; OperatorId::COUNT];
         let mut out = Vec::with_capacity(roster.len());
 
         for entry in roster {
             if !entry.owned {
                 continue;
             }
-            let Some(spec) = self.lookup(&entry.id) else {
+            let Some(spec) = self.lookup(entry.id) else {
                 continue;
             };
-            if !seen.insert(spec.id.as_str()) {
+            let slot = spec.id as usize;
+            if seen[slot] {
                 continue;
             }
+            seen[slot] = true;
 
             let elite = entry.elite.min(4);
-            let mut resolved = ResolvedOperator {
-                id: spec.id.clone(),
-                ..Default::default()
-            };
+            let mut resolved = ResolvedOperator::new(spec.id);
 
             for sk in &spec.skills {
                 if sk.unlock > elite {
@@ -207,6 +195,6 @@ impl DijiangCatalog {
 }
 
 pub(crate) static DIJIANG_CATALOG: LazyLock<DijiangCatalog> = LazyLock::new(|| {
-    DijiangCatalog::from_raw_json(include_str!("../../data/dijiang-solver.json"))
+    DijiangCatalog::from_raw_json(include_str!("../data/dijiang-solver.json"))
         .expect("embedded dijiang-solver.json must parse")
 });

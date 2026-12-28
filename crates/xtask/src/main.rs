@@ -19,7 +19,7 @@ fn print_usage() {
         "Usage: cargo xtask <command> [options]\n\n\
          Commands:\n  \
            ts-bindings [--check]   Generate or verify Rust -> TypeScript API bindings\n  \
-           build-wasm              Build multi-threaded WASM solver into src/lib/wasm"
+           build-wasm              Build combat (MT) and dijiang (ST) WASM solvers into src/lib/wasm"
     );
 }
 

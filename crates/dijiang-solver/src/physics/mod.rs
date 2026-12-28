@@ -2,7 +2,8 @@ mod clues;
 mod facility;
 mod mood_trace;
 
-use super::types::{
+use crate::mask::round_scaled;
+use crate::types::{
     Category, DijiangGoalKey, FacilityLevels, GrowAllocation, GrowGradeKey, GrowOutputItem,
     MfgKind, ProductionSummary, RoomKey, RoomResult, TimelineSegment,
 };
@@ -11,9 +12,9 @@ pub(crate) use clues::{
     evaluate_clue_distribution, fast_clue_score_from_sigs, resolve_clue_weights,
 };
 pub(crate) use facility::{
-    AssistPlanInternal, RoomSchedule, SimOutcome, assist_to_result, build_assist_plan,
+    AssistPlanInternal, RoomSchedule, SimOutcome, SimScratch, assist_to_result, build_assist_plan,
     crew_stats_mask, op_bonus_for_room, op_mood_down_for_room, shift_assist_avg_mood,
-    shift_work_upper_bound, simulate_facility,
+    shift_work_upper_bound, simulate_facility, simulate_facility_with_scratch,
 };
 pub(crate) use mood_trace::{trace_center_mood_curves, trace_facility_mood_curves};
 
@@ -170,7 +171,7 @@ pub(crate) fn build_room_specs(
             key: RoomKey::Reception,
             category: Category::Clue,
             level: levels.guest,
-            slots: levels.guest,
+            slots: levels.slots_for(RoomKey::Reception, grow),
             weights: [1.0, 0.0, 0.0],
             num_kinds: 1,
         });
@@ -184,7 +185,7 @@ pub(crate) fn build_room_specs(
         key: RoomKey::Manufacture1,
         category: mfg_cat(mfg[0]),
         level: levels.mfg1,
-        slots: levels.mfg1,
+        slots: levels.slots_for(RoomKey::Manufacture1, grow),
         weights: [1.0, 0.0, 0.0],
         num_kinds: 1,
     });
@@ -193,17 +194,18 @@ pub(crate) fn build_room_specs(
         key: RoomKey::Manufacture2,
         category: mfg_cat(mfg[1]),
         level: levels.mfg2,
-        slots: levels.mfg2,
+        slots: levels.slots_for(RoomKey::Manufacture2, grow),
         weights: [1.0, 0.0, 0.0],
         num_kinds: 1,
     });
-    if levels.grow > 0 && grow.total() > 0 {
+    let grow_slots = levels.slots_for(RoomKey::GrowthChamber, grow);
+    if grow_slots > 0 {
         specs.push(RoomSpec {
             kind: RoomKind::Grow,
             key: RoomKey::GrowthChamber,
             category: Category::Grow,
             level: levels.grow,
-            slots: levels.grow,
+            slots: grow_slots,
             weights: [grow.crystal as f64, grow.fungus as f64, grow.mineral as f64],
             num_kinds: 3,
         });
@@ -268,8 +270,8 @@ pub(crate) fn build_production_summary(
                         kind,
                         grade,
                         slots,
-                        eq_hours: (eq_h * 100.0).round() / 100.0,
-                        daily_units: (units * 1000.0).round() / 1000.0,
+                        eq_hours: round_scaled(eq_h, 100.0),
+                        daily_units: round_scaled(units, 1000.0),
                     });
                 }
             }
@@ -279,12 +281,12 @@ pub(crate) fn build_production_summary(
     let op_exp_sanity = op_exp_daily / EXP_PER_SANITY;
     let wp_exp_sanity = wp_exp_daily / EXP_PER_SANITY;
     ProductionSummary {
-        op_exp_daily: (op_exp_daily * 100.0).round() / 100.0,
-        op_exp_sanity: (op_exp_sanity * 100.0).round() / 100.0,
-        wp_exp_daily: (wp_exp_daily * 100.0).round() / 100.0,
-        wp_exp_sanity: (wp_exp_sanity * 100.0).round() / 100.0,
-        total_exp_sanity: ((op_exp_sanity + wp_exp_sanity) * 100.0).round() / 100.0,
-        clue_daily: (clue_daily * 1000.0).round() / 1000.0,
+        op_exp_daily: round_scaled(op_exp_daily, 100.0),
+        op_exp_sanity: round_scaled(op_exp_sanity, 100.0),
+        wp_exp_daily: round_scaled(wp_exp_daily, 100.0),
+        wp_exp_sanity: round_scaled(wp_exp_sanity, 100.0),
+        total_exp_sanity: round_scaled(op_exp_sanity + wp_exp_sanity, 100.0),
+        clue_daily: round_scaled(clue_daily, 1000.0),
         grow_items,
     }
 }

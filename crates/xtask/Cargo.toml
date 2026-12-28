@@ -5,5 +5,9 @@ edition = "2024"
 publish = false
 
 [dependencies]
-endfield_solver = { path = "../solver", features = ["ts-export"] }
-ts-rs = "12.0.1"
+endfield_dijiang_solver = { workspace = true, features = ["ts-export"] }
+endfield_solver = { workspace = true, features = ["ts-export"] }
+ts-rs = { workspace = true }
+
+[lints]
+workspace = true

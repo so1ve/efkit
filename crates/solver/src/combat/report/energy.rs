@@ -31,22 +31,12 @@ pub fn tight_charge_factor(count: u8, cushion: f64) -> f64 {
     let penalty = if cushion > 0.04 { 0.88_f64 } else { 0.94_f64 };
     penalty.powi(i32::from(count))
 }
-fn required_eff(cost: i64, acc: &SpendIntervalAcc) -> Option<f64> {
-    let needed = cost - i64::from(acc.start_milli) - i64::from(acc.flat_milli);
-    let base = acc.total_base_milli();
-    if needed <= 0 {
-        Some(1.0)
-    } else {
-        (base > 0).then(|| (needed as f64 / base as f64).max(1.0))
-    }
-}
-
 fn limiting_completed_interval(
     sw: &SlotWorldState,
 ) -> Option<(&CompletedSpendInterval, Option<f64>)> {
     sw.ult_intervals
         .iter()
-        .map(|iv| (iv, required_eff(i64::from(iv.ult_cost_milli), &iv.acc)))
+        .map(|iv| (iv, iv.acc.required_eff(i64::from(iv.ult_cost_milli))))
         .max_by(|a, b| {
             a.1.unwrap_or(f64::INFINITY)
                 .total_cmp(&b.1.unwrap_or(f64::INFINITY))
@@ -62,13 +52,11 @@ pub(super) fn tactical_dependent_interval(
         if acc.tactical_item_milli <= 0 {
             return None;
         }
-        let req = required_eff(
-            cost,
-            &SpendIntervalAcc {
-                flat_milli: acc.flat_milli - acc.tactical_item_milli,
-                ..*acc
-            },
-        );
+        let req = SpendIntervalAcc {
+            flat_milli: acc.flat_milli - acc.tactical_item_milli,
+            ..*acc
+        }
+        .required_eff(cost);
         req.is_none_or(|eff| eff > actual_eff + 1e-6)
             .then_some((cast, acc.tactical_item_uses, req))
     };
@@ -201,7 +189,7 @@ pub fn program_charge_intervals<'a>(
                 (
                     &sw.spend_acc,
                     LimitingCastKind::FirstCycle,
-                    required_eff(sw.ult_cost_milli, &sw.spend_acc),
+                    sw.spend_acc.required_eff(sw.ult_cost_milli),
                 )
             } else {
                 (&sw.spend_acc, LimitingCastKind::None, Some(1.0))

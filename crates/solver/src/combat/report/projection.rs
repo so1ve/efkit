@@ -3,8 +3,24 @@ use crate::combat::engine::clock::DualClock;
 use crate::combat::engine::observers::*;
 use crate::combat::engine::world::SquadSlotStatic;
 use crate::combat::operators::{
-    BuffConsumeOn, BuffStackMode, BuffStat, BuffTarget, ElemFilter, MovePresentation, SkillMask,
+    BuffConsumeOn, BuffStackMode, BuffStat, MovePresentation, SkillMask,
 };
+
+#[derive(Clone, Copy, Debug, Default)]
+pub struct WaitChainCounts {
+    pub basic_stages: u8,
+    pub final_strikes: u8,
+    pub enhanced_attacks: u8,
+    pub aerial_attacks: u8,
+    pub had_finisher: bool,
+}
+
+#[derive(Clone, Copy, Debug)]
+pub struct AerialVolleySummary {
+    pub shots_fired: u8,
+    pub ended_with_controller_heavy: bool,
+    pub actual_duration_combat_ms: u32,
+}
 
 pub struct ExecutedCueRecord {
     pub press_number: Option<u32>,
@@ -21,6 +37,7 @@ pub struct ExecutedCueRecord {
     pub wait_started_combat_ms: u64,
     pub wait_controller_slot: u8,
     pub wait_reason: Option<CueWaitKind>,
+    pub wait_chains: WaitChainCounts,
     pub linkage: Option<CueLinkageKind>,
     pub consumed_link_stacks: u8,
     pub controller_slot_at_press: u8,
@@ -55,6 +72,7 @@ pub struct StepDamageBucket {
     pub combo_cd_reduced_ms: u32,
     pub seeded_reaction: bool,
     pub opened_plunge_field: Option<(&'static str, u32)>,
+    pub aerial_volley: Option<AerialVolleySummary>,
     pub defense_events: Vec<StepDefenseSupportEvent>,
     pub hud_badges: Vec<HudBadgeSpec>,
     pub secondary_summary: Option<SecondaryTargetSummary>,
@@ -69,7 +87,6 @@ pub struct ProjectedTrace {
     pub cue_records: Vec<ExecutedCueRecord>,
     pub step_buckets: Vec<StepDamageBucket>,
     pub controller_chains: Vec<ChainStageSpan>,
-    pub chain_source_program: Vec<Option<usize>>,
     pub actor_spans: Vec<ActorActionSpan>,
     pub cinematic_spans: Vec<CinematicSpan>,
     pub hits: Vec<HitTickReport>,
@@ -128,7 +145,7 @@ impl ProjectedTrace {
     }
     fn record_corrosion(&mut self, clock: DualClock, owner: u8, until: u64, initial_shred: f64) {
         use crate::combat::api::{BuffCategory, BuffScope, BuffStatKind};
-        use crate::combat::operators::{BuffTarget, ElemFilter};
+        use crate::combat::api::{BuffTarget, ElemFilter};
 
         self.close_buff_span("status_corrupt", None, clock);
         self.buff_spans.push(BuffCoverageSpan {
@@ -159,6 +176,88 @@ impl ProjectedTrace {
             span.end_combat_ms = clock.combat_ms;
             span.end_elapsed_ms = clock.elapsed_ms;
             span.damage_window_end = span.damage_window_end.map(|_| DamageWindowEnd::Removal);
+        }
+    }
+
+    fn upsert_buff_span(
+        &mut self,
+        owner_fslot: u8,
+        clock: DualClock,
+        req: &crate::combat::operators::BuffRequest,
+        operator: bool,
+        independent: Option<u8>,
+        eff_value: f64,
+    ) {
+        let now = clock.combat_ms;
+        let elapsed_now = clock.elapsed_ms;
+        let exp = now + req.dur_combat_ms;
+        let target = req.target;
+        let span_key = if let Some(index) = independent {
+            format!("{}_{}_{}_{}", req.key, owner_fslot, now, index)
+        } else if let BuffTarget::Slot(i) = req.target {
+            format!("{}_{}_to_{}", req.key, owner_fslot, i)
+        } else if let ElemFilter::Exact(e) = req.elem_filter
+            && req.stack_mode == BuffStackMode::SharedAura
+        {
+            format!("{}_{}_{}", req.key, owner_fslot, e.idx())
+        } else {
+            format!("{}_{}", req.key, owner_fslot)
+        };
+        let element = match req.elem_filter {
+            ElemFilter::Exact(e) => Some(e),
+            _ => None,
+        };
+        let (cat, is_damage_window) = match req.stat {
+            BuffStat::Vuln | BuffStat::ConductOmni => (BuffCategory::Vuln, true),
+            BuffStat::Amp => (BuffCategory::Amp, true),
+            BuffStat::IgnoreRes => (BuffCategory::Shred, true),
+            BuffStat::AtkPct
+            | BuffStat::CritRate
+            | BuffStat::CritDmg
+            | BuffStat::DmgBonus(SkillMask::ALL) => (BuffCategory::Buff, true),
+            _ => (BuffCategory::Buff, false),
+        };
+        let damage_window_end = (operator
+            && !matches!(req.target, BuffTarget::SelfOnly)
+            && is_damage_window
+            && req.consume_on == BuffConsumeOn::Never)
+            .then_some(DamageWindowEnd::Expiry);
+        if let Some(live_span) = self
+            .buff_spans
+            .iter_mut()
+            .rev()
+            .find(|sp| sp.key == span_key && sp.end_combat_ms >= now)
+        {
+            if exp > live_span.end_combat_ms {
+                live_span.end_combat_ms = exp;
+                live_span.end_elapsed_ms = elapsed_now + (exp - now);
+            }
+            live_span.stat = req.stat.api_kind();
+            live_span.category = cat;
+            live_span.scope = req.target.scope();
+            live_span.elem_filter = req.elem_filter;
+            live_span.element = element;
+            live_span.target = target;
+            live_span.damage_window_end = damage_window_end;
+            live_span.value = eff_value;
+        } else {
+            self.buff_spans.push(BuffCoverageSpan {
+                key: span_key,
+                buff_key: req.key.to_string(),
+                category: cat,
+                scope: req.target.scope(),
+                stat: req.stat.api_kind(),
+                owner_slot: Some(owner_fslot),
+                element,
+                elem_filter: req.elem_filter,
+                target,
+                damage_window_end,
+                value: eff_value,
+                start_elapsed_ms: elapsed_now,
+                end_elapsed_ms: elapsed_now + req.dur_combat_ms,
+                start_combat_ms: now,
+                end_combat_ms: exp,
+            });
         }
     }
 
@@ -195,78 +294,14 @@ impl ProjectedTrace {
                 operator,
                 independent,
                 value: eff_value,
-            } => {
-                let req = request;
-                let exp = now + req.dur_combat_ms;
-                let target = req.target;
-                let span_key = if let Some(index) = independent {
-                    format!("{}_{}_{}_{}", req.key, owner_fslot, now, index)
-                } else if let BuffTarget::Slot(i) = req.target {
-                    format!("{}_{}_to_{}", req.key, owner_fslot, i)
-                } else if let ElemFilter::Exact(e) = req.elem_filter
-                    && req.stack_mode == BuffStackMode::SharedAura
-                {
-                    format!("{}_{}_{}", req.key, owner_fslot, e.idx())
-                } else {
-                    format!("{}_{}", req.key, owner_fslot)
-                };
-                let element = match req.elem_filter {
-                    ElemFilter::Exact(e) => Some(e),
-                    _ => None,
-                };
-                let (cat, is_damage_window) = match req.stat {
-                    BuffStat::Vuln | BuffStat::ConductOmni => (BuffCategory::Vuln, true),
-                    BuffStat::Amp => (BuffCategory::Amp, true),
-                    BuffStat::IgnoreRes => (BuffCategory::Shred, true),
-                    BuffStat::AtkPct
-                    | BuffStat::CritRate
-                    | BuffStat::CritDmg
-                    | BuffStat::DmgBonus(SkillMask::ALL) => (BuffCategory::Buff, true),
-                    _ => (BuffCategory::Buff, false),
-                };
-                let damage_window_end = (operator
-                    && !matches!(req.target, BuffTarget::SelfOnly)
-                    && is_damage_window
-                    && req.consume_on == BuffConsumeOn::Never)
-                    .then_some(DamageWindowEnd::Expiry);
-                if let Some(live_span) = self
-                    .buff_spans
-                    .iter_mut()
-                    .rev()
-                    .find(|sp| sp.key == span_key && sp.end_combat_ms >= now)
-                {
-                    if exp > live_span.end_combat_ms {
-                        live_span.end_combat_ms = exp;
-                        live_span.end_elapsed_ms = elapsed_now + (exp - now);
-                    }
-                    live_span.stat = req.stat.api_kind();
-                    live_span.category = cat;
-                    live_span.scope = req.target.scope();
-                    live_span.elem_filter = req.elem_filter;
-                    live_span.element = element;
-                    live_span.target = target;
-                    live_span.damage_window_end = damage_window_end;
-                    live_span.value = eff_value;
-                } else {
-                    self.buff_spans.push(BuffCoverageSpan {
-                        key: span_key,
-                        buff_key: req.key.to_string(),
-                        category: cat,
-                        scope: req.target.scope(),
-                        stat: req.stat.api_kind(),
-                        owner_slot: Some(owner_fslot),
-                        element,
-                        elem_filter: req.elem_filter,
-                        target,
-                        damage_window_end,
-                        value: eff_value,
-                        start_elapsed_ms: elapsed_now,
-                        end_elapsed_ms: elapsed_now + req.dur_combat_ms,
-                        start_combat_ms: now,
-                        end_combat_ms: exp,
-                    });
-                }
-            }
+            } => self.upsert_buff_span(
+                owner_fslot,
+                clock,
+                request,
+                operator,
+                independent,
+                eff_value,
+            ),
             BuffClosed { key, owner } => self.close_buff_span(key, owner, clock),
             CorrosionApplied {
                 until,
@@ -606,6 +641,7 @@ impl ProjectedTrace {
             wait_started_combat_ms: start.wait_start.combat_ms,
             wait_controller_slot: start.wait_controller_slot,
             wait_reason: start.wait_reason.clone(),
+            wait_chains: WaitChainCounts::default(),
             linkage,
             consumed_link_stacks: start.consumed_link_stacks,
             controller_slot_at_press: start.controller_slot,
@@ -698,6 +734,126 @@ impl ProjectedTrace {
             *slot_ref = None;
         }
     }
+
+    fn finalize_wait_chains(&mut self, aerial_sources: &[(usize, Option<usize>)]) {
+        for (idx, rec) in self.cue_records.iter_mut().enumerate() {
+            if rec.wait_reason.is_none() {
+                continue;
+            }
+            let wait_combat_ms = rec
+                .press_combat_ms
+                .saturating_sub(rec.wait_started_combat_ms);
+            let wait_elapsed_ms = rec
+                .press_elapsed_ms
+                .saturating_sub(rec.wait_started_elapsed_ms);
+            if wait_combat_ms == 0 && wait_elapsed_ms == 0 {
+                continue;
+            }
+            let mut counts = WaitChainCounts::default();
+            for (k, ch) in self.controller_chains.iter().enumerate() {
+                if ch.hit_combat_ms <= rec.wait_started_combat_ms
+                    || ch.hit_combat_ms > rec.press_combat_ms
+                {
+                    continue;
+                }
+                if ch.is_aerial {
+                    let src_prog = aerial_sources
+                        .binary_search_by_key(&k, |&(ci, _)| ci)
+                        .ok()
+                        .and_then(|pos| aerial_sources[pos].1);
+                    if ch.slot != rec.wait_controller_slot || src_prog.is_some_and(|p| p + 1 < idx)
+                    {
+                        continue;
+                    }
+                    if ch.damage > 0.0 && counts.aerial_attacks < 5 {
+                        counts.aerial_attacks = counts.aerial_attacks.saturating_add(1);
+                        if ch.is_final_strike {
+                            counts.final_strikes = counts.final_strikes.saturating_add(1);
+                        }
+                    }
+                } else if ch.slot == rec.wait_controller_slot {
+                    if ch.is_finisher {
+                        counts.had_finisher = true;
+                    } else if ch.damage > 0.0 {
+                        if ch.is_enhanced_form {
+                            counts.enhanced_attacks = counts.enhanced_attacks.saturating_add(1);
+                        } else {
+                            counts.basic_stages = counts.basic_stages.saturating_add(1);
+                        }
+                        if ch.is_final_strike {
+                            counts.final_strikes = counts.final_strikes.saturating_add(1);
+                        }
+                    }
+                }
+            }
+            rec.wait_chains = counts;
+        }
+    }
+
+    fn finalize_aerial_volleys(&mut self, aerial_sources: &[(usize, Option<usize>)]) {
+        for (idx, rec) in self.cue_records.iter().enumerate() {
+            if rec.blocked_reason.is_some() {
+                continue;
+            }
+            let Some((_, max_shots, duration_combat_ms)) = rec.display.opens_aerial_volley else {
+                continue;
+            };
+            let span_idx = self.stance_spans.iter().position(|sp| {
+                sp.source_program_index == Some(idx) && sp.kind == StanceWindowKind::AerialVolley
+            });
+            let mut shots_fired = 0u8;
+            let mut ended_with_controller_heavy = false;
+            let mut first_shot: Option<(u64, u64, u64)> = None;
+            let mut last_shot: Option<(u64, u64)> = None;
+            for &(chain_idx, src_prog) in aerial_sources {
+                if src_prog != Some(idx) {
+                    continue;
+                }
+                let ch = &self.controller_chains[chain_idx];
+                if ch.slot == rec.resolved_slot && ch.is_aerial {
+                    shots_fired = shots_fired.saturating_add(1);
+                    if ch.is_final_strike {
+                        ended_with_controller_heavy = true;
+                    }
+                    let shot_dur = ch
+                        .end_elapsed_ms
+                        .saturating_sub(ch.start_elapsed_ms)
+                        .max(380);
+                    if first_shot.is_none() {
+                        first_shot = Some((ch.hit_combat_ms, ch.hit_elapsed_ms, shot_dur));
+                    }
+                    last_shot = Some((ch.hit_combat_ms, ch.hit_elapsed_ms));
+                }
+            }
+            if shots_fired == 0 {
+                if let Some(sp) = span_idx.and_then(|i| self.stance_spans.get_mut(i)) {
+                    sp.end_combat_ms = sp.start_combat_ms;
+                    sp.end_elapsed_ms = sp.start_elapsed_ms;
+                }
+                continue;
+            }
+            let (first_cb, first_el, first_dur) =
+                first_shot.unwrap_or((rec.press_combat_ms, rec.press_elapsed_ms, 380));
+            let (last_cb, last_el) = last_shot.unwrap_or((first_cb, first_el));
+            let start_cb = first_cb.saturating_sub(first_dur).max(rec.press_combat_ms);
+            let start_el = first_el.saturating_sub(first_dur).max(rec.press_elapsed_ms);
+            let end_cb = last_cb.max(start_cb);
+            let end_el = last_el.max(start_el);
+            if let Some(sp) = span_idx.and_then(|i| self.stance_spans.get_mut(i)) {
+                sp.start_combat_ms = start_cb;
+                sp.end_combat_ms = end_cb;
+                sp.start_elapsed_ms = start_el;
+                sp.end_elapsed_ms = end_el;
+            }
+            let actual_duration_combat_ms =
+                (end_cb - start_cb).min(u64::from(duration_combat_ms)) as u32;
+            self.step_buckets[idx].aerial_volley = Some(AerialVolleySummary {
+                shots_fired: shots_fired.min(max_shots),
+                ended_with_controller_heavy,
+                actual_duration_combat_ms,
+            });
+        }
+    }
 }
 
 /// Consume events in settlement order. Only the projected spans are extended
@@ -717,6 +873,7 @@ pub fn project_events(
     let mut current = None;
     let mut press = None;
     let mut linkage = None;
+    let mut aerial_sources: Vec<(usize, Option<usize>)> = Vec::new();
     for event in &log.events {
         match *event {
             SimEvent::StepStarted(ref start) => {
@@ -843,7 +1000,9 @@ pub fn project_events(
                 {
                     continue;
                 }
-                trace.chain_source_program.push(program_index);
+                if is_aerial {
+                    aerial_sources.push((trace.controller_chains.len(), program_index));
+                }
                 trace.controller_chains.push(ChainStageSpan {
                     slot,
                     operator_id: member(slot).operator_id.into(),
@@ -863,25 +1022,21 @@ pub fn project_events(
             SimEvent::TargetStatusChanged {
                 program_index,
                 slot,
-                target_index,
                 clock,
                 ref change,
             } => {
-                if target_index == 0 {
-                    trace.status(
-                        slot,
-                        member(slot).panel.report.element,
-                        clock,
-                        program_index,
-                        change,
-                    );
-                }
+                trace.status(
+                    slot,
+                    member(slot).panel.report.element,
+                    clock,
+                    program_index,
+                    change,
+                );
             }
             SimEvent::HitDealt {
                 program_index,
                 press_slot,
                 slot,
-                target_index,
                 hit_key,
                 elem,
                 kind,
@@ -892,9 +1047,6 @@ pub fn project_events(
                 ref active_coverages,
                 breakdown_idx,
             } => {
-                if target_index != 0 {
-                    continue;
-                }
                 let is_reaction = matches!(
                     kind,
                     HitEventKind::ArtsReaction | HitEventKind::PhysReaction
@@ -950,5 +1102,10 @@ pub fn project_events(
             sp.end_elapsed_ms = sp.end_elapsed_ms.min(end.elapsed_ms);
         }
     }
+    trace.finalize_wait_chains(&aerial_sources);
+    trace.finalize_aerial_volleys(&aerial_sources);
+    trace
+        .stance_spans
+        .retain(|s| s.end_combat_ms > s.start_combat_ms);
     trace
 }

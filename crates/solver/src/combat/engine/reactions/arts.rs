@@ -530,16 +530,16 @@ mod tests {
     use crate::combat::api::{
         ElemResMap, ResolvedRole, RoleIntent, ScenarioMode, SlotLoadoutInput, TargetInput,
     };
+    use crate::combat::build::domain::PreCompiledSquadTemplate;
     use crate::combat::build::panel::compute_squad_panels;
     use crate::combat::catalog::CATALOG;
-    use crate::combat::engine::world::PreCompiledSquadTemplate;
     use crate::combat::equipment::suits::CompiledSuitPassive;
 
     #[test]
     fn test_xiranflow_stacks_only_on_conduct_or_corrupt_consume() {
         let cat = &*CATALOG;
         let op = cat
-            .operator_by_id(crate::combat::operators::OperatorId::ZhuangFangyi.as_char_id())
+            .resolve_operator(crate::combat::operators::OperatorId::ZhuangFangyi.as_char_id())
             .unwrap();
         let inputs = vec![SlotLoadoutInput {
             operator_id: op.id.clone(),
@@ -613,7 +613,13 @@ mod tests {
                 &mut sw.weapon_rt,
                 &sw.suit_rt,
             );
-            (mods.dmg_bonus / squad[0].panel.suit_passive.val1).round() as u8
+            let CompiledSuitPassive::Xiranflow {
+                spell_dmg_per_stack,
+            } = squad[0].panel.suit_passive
+            else {
+                unreachable!()
+            };
+            (mods.dmg_bonus / spell_dmg_per_stack).round() as u8
         };
 
         // 1. Ordinary arts infliction consume must NOT grant Xiranflow stacks.

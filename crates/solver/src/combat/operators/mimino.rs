@@ -1,14 +1,13 @@
 use crate::combat::api::{
-    AttrKey, ComboTriggerKind, DerivedPolicyMeta, Elem, HudBadgeSpec, InstructionActionKind,
-    TargetStateReq,
+    AttrKey, BuffTarget, ComboTriggerKind, DerivedPolicyMeta, Elem, ElemFilter, HudBadgeSpec,
+    InstructionActionKind, ResolvedRole, TargetStateReq,
 };
 use crate::combat::catalog::{SkillSlotKey, bb_val};
 use crate::combat::operators::{
-    AttackChainSpec, BuffRequest, CombatFact, CompileView, DefaultRoleClass, ElemFilter,
-    EnergySourceTag, FormId, HitOrder, HitSkillKind, KitBuildProfile, LocalMoveBuilder, MoveBlock,
-    MoveEntry, MoveFlags, MovePresentation, OperatorId, OperatorKit, PaletteExtraMove,
-    PhysAnomalyKind, ScopedEffectEmitter, StartView, TeamStaticView, TimedWindow, WorldEffect,
-    WorldView,
+    AttackChainSpec, BuffRequest, CombatFact, CompileView, EnergySourceTag, FormId, HitOrder,
+    HitSkillKind, KitBuildProfile, LocalMoveBuilder, MoveBlock, MoveEntry, MoveFlags,
+    MovePresentation, OperatorId, OperatorKit, PaletteExtraMove, PhysAnomalyKind,
+    ScopedEffectEmitter, StartView, TeamStaticView, TimedWindow, WorldEffect, WorldView,
 };
 
 const FORM_CANCEL: FormId = FormId::DERIVED_0;
@@ -92,8 +91,8 @@ impl OperatorKit for Kit {
         }
     }
 
-    fn default_role_class(&self, _view: TeamStaticView) -> DefaultRoleClass {
-        DefaultRoleClass::PureSupport
+    fn default_role_class(&self, _view: TeamStaticView) -> ResolvedRole {
+        ResolvedRole::PureSupport
     }
 
     fn build_profile(&self) -> KitBuildProfile {
@@ -277,7 +276,7 @@ impl OperatorKit for Kit {
                 )));
                 fx.emit(WorldEffect::ApplyBuff(BuffRequest::new(
                     "mimino_shelter",
-                    super::BuffTarget::AllAllies,
+                    BuffTarget::AllAllies,
                     super::BuffStat::Shelter,
                     ElemFilter::All,
                     self.shelter[usize::from(enhanced)],

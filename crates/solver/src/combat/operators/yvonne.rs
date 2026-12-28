@@ -1,17 +1,19 @@
-use crate::combat::api::{ComboTriggerKind, Elem, HudBadgeSpec};
+use crate::combat::api::{
+    BuffTarget, ComboTriggerKind, Elem, ElemFilter, HudBadgeSpec, ResolvedRole,
+};
 use crate::combat::catalog::{SkillSlotKey, bb_val};
 use crate::combat::operators::{
-    ArtsAnomalyKind, AttackChainSpec, AttackStageSpec, BuffRequest, BuffStat, BuffTarget,
-    CombatFact, CompileView, DefaultRoleClass, ElemFilter, EnergySourceTag, FormId, HitOrder,
-    HitSkillKind, LocalMoveBuilder, MoveBlock, MoveEntry, MovePresentation, OperatorId,
-    OperatorKit, ScenarioRequirements, ScopedEffectEmitter, StanceMetadata, StartView, StateTags,
-    TargetScope, TeamStaticView, WorldEffect, WorldView, hash_remain_bucket,
+    ArtsAnomalyKind, AttackChainSpec, AttackStageSpec, BuffRequest, BuffStat, CombatFact,
+    CompileView, EnergySourceTag, FormId, HitOrder, HitSkillKind, KitBuildProfile,
+    LocalMoveBuilder, MoveBlock, MoveEntry, MovePresentation, OperatorId, OperatorKit,
+    ScenarioRequirements, ScopedEffectEmitter, StanceMetadata, StartView, StateTags, TargetScope,
+    TeamStaticView, TimedWindow, WorldEffect, WorldView,
 };
 
 #[derive(Clone, Debug, PartialEq, Eq, Hash, Default)]
 pub struct State {
     pub instant_heavy_armed: bool,
-    pub shooter_expires_ms: u64,
+    pub shooter: TimedWindow,
     pub shooter_stacks: u8,
 }
 
@@ -137,8 +139,16 @@ impl OperatorKit for Kit {
         }
     }
 
-    fn default_role_class(&self, _view: TeamStaticView) -> DefaultRoleClass {
-        DefaultRoleClass::PrimaryCore
+    fn default_role_class(&self, _view: TeamStaticView) -> ResolvedRole {
+        ResolvedRole::PrimaryCore
+    }
+
+    fn build_profile(&self) -> KitBuildProfile {
+        KitBuildProfile {
+            ult_enhanced_stance_ms: self.ult_dur_ms as u32,
+            ult_stance_has_auto_finisher: true,
+            ..Default::default()
+        }
     }
 
     fn scenario_requirements(&self) -> ScenarioRequirements {
@@ -150,10 +160,10 @@ impl OperatorKit for Kit {
     }
 
     fn attack_chain_spec(&self, state: &Self::State, now_ms: u64) -> AttackChainSpec {
-        if state.shooter_expires_ms > now_ms {
+        if state.shooter.is_active(now_ms) {
             let mut spec = self.shooter_volley_chain;
             if now_ms + u64::from(spec.stages[0].hit_offset_combat_ms)
-                >= state.shooter_expires_ms.saturating_sub(650)
+                >= state.shooter.expires_ms.saturating_sub(650)
             {
                 spec.stage_count = 0;
             }
@@ -177,7 +187,10 @@ impl OperatorKit for Kit {
     }
 
     fn active_stance_until_ms(&self, state: &Self::State, now_ms: u64) -> Option<u64> {
-        (state.shooter_expires_ms > now_ms).then_some(state.shooter_expires_ms)
+        state
+            .shooter
+            .is_active(now_ms)
+            .then_some(state.shooter.expires_ms)
     }
 
     fn stance_block_key(&self, state: &Self::State, now_ms: u64) -> Option<&'static str> {
@@ -198,7 +211,7 @@ impl OperatorKit for Kit {
     ) {
         use std::hash::Hash;
         state.instant_heavy_armed.hash(hasher);
-        hash_remain_bucket(state.shooter_expires_ms, now_ms, hasher);
+        state.shooter.hash_bucket(now_ms, hasher);
         state.shooter_stacks.hash(hasher);
     }
 
@@ -208,7 +221,7 @@ impl OperatorKit for Kit {
         view: WorldView<'_>,
         out: &mut LocalMoveBuilder<'_, Self::Cue>,
     ) {
-        let in_ult = state.shooter_expires_ms > view.combat_ms;
+        let in_ult = state.shooter.is_active(view.combat_ms);
 
         let battle_block = if in_ult {
             Some(MoveBlock::AlreadyInStance { key: "yvonne_ult" })
@@ -310,7 +323,7 @@ impl OperatorKit for Kit {
                         emit_consume_fact: true,
                         scope: TargetScope::PrimaryOnly,
                     });
-                    if self.instant_unlocked && state.shooter_expires_ms <= view.combat_ms {
+                    if self.instant_unlocked && !state.shooter.is_active(view.combat_ms) {
                         state.instant_heavy_armed = true;
                     }
                     fx.emit(WorldEffect::TriggerForcedArtsAnomaly {
@@ -323,44 +336,40 @@ impl OperatorKit for Kit {
                     });
                     let mult = self.battle_consume_base_mult
                         + (layers as f64) * self.battle_per_layer_mult;
-                    let hit = HitOrder::new(
+                    fx.hit(HitOrder::new(
                         Elem::Cryst,
                         mult,
                         HitSkillKind::Battle,
                         "yvonne_battle_freeze",
                         10.0,
-                    );
-                    fx.emit(WorldEffect::DealHit(hit));
+                    ));
                     let usp = self.usp_base + (layers as f64) * self.usp_per_layer;
                     fx.emit(WorldEffect::GrantSelfEnergy {
                         amount_milli: (usp * 1000.0).round() as i64,
                         source: EnergySourceTag::Battle,
                     });
                 } else {
-                    fx.emit(WorldEffect::DealHit(HitOrder::new(
+                    fx.hit(HitOrder::new(
                         Elem::Cryst,
                         self.battle_no_consume_mult,
                         HitSkillKind::Battle,
                         "battle",
                         10.0,
-                    )));
+                    ));
                 }
             }
             Cue::ComboDeviceTick(idx) => {
                 if idx == 1 {
                     fx.schedule_cue(self.device_ms, Cue::ComboDeviceBoom);
-                    fx.emit(WorldEffect::GrantSelfEnergy {
-                        amount_milli: (self.combo_usp * 1000.0).round() as i64,
-                        source: EnergySourceTag::Combo,
-                    });
+                    fx.combo_energy((self.combo_usp * 1000.0).round() as i64);
                 }
-                fx.emit(WorldEffect::DealHit(HitOrder::new(
+                fx.hit(HitOrder::new(
                     Elem::Cryst,
                     self.combo_tick_mult,
                     HitSkillKind::Combo,
                     "yvonne_combo_tick",
                     0.0,
-                )));
+                ));
                 if idx < self.tick_count {
                     fx.schedule_cue(self.tick_interval, Cue::ComboDeviceTick(idx + 1));
                 }
@@ -374,17 +383,17 @@ impl OperatorKit for Kit {
                     from_battle: false,
                     scope: TargetScope::AllTargets,
                 });
-                fx.emit(WorldEffect::DealHit(HitOrder::new(
+                fx.hit(HitOrder::new(
                     Elem::Cryst,
                     self.combo_boom_mult,
                     HitSkillKind::Combo,
                     "yvonne_combo_boom",
                     10.0,
-                )));
+                ));
             }
             Cue::UltEnterShooter => {
-                let until = view.combat_ms + self.ult_dur_ms;
-                state.shooter_expires_ms = until;
+                state.shooter.open(view.combat_ms, self.ult_dur_ms);
+                let until = state.shooter.expires_ms;
                 state.shooter_stacks = 0;
                 state.instant_heavy_armed = false;
                 fx.emit(WorldEffect::SetForcedController {
@@ -394,27 +403,27 @@ impl OperatorKit for Kit {
                     until_combat_ms: until,
                 });
                 if self.ult_attack > 0.0 {
-                    fx.emit(WorldEffect::ApplyBuff(BuffRequest::self_atk(
+                    fx.buff(BuffRequest::self_atk(
                         "yvonne_shooter_atk",
                         self.ult_attack,
                         self.ult_dur_ms,
-                    )));
-                    fx.emit(WorldEffect::ApplyBuff(BuffRequest::new(
+                    ));
+                    fx.buff(BuffRequest::new(
                         "yvonne_shooter_crit",
                         BuffTarget::SelfOnly,
                         BuffStat::CritDmg,
                         ElemFilter::All,
                         self.ult_p5_crit_dmg,
                         self.ult_dur_ms,
-                    )));
+                    ));
                 }
                 fx.schedule_cue(self.ult_dur_ms - 650, Cue::ShooterFinisher);
             }
             Cue::ShooterFinisher => {
                 if view.my_actor_busy_remain_ms > 0 {
                     let finish_at = view.combat_ms + view.my_actor_busy_remain_ms;
-                    if finish_at > state.shooter_expires_ms {
-                        state.shooter_expires_ms = finish_at;
+                    if finish_at > state.shooter.expires_ms {
+                        state.shooter.expires_ms = finish_at;
                         fx.emit(WorldEffect::SetForcedController {
                             until_combat_ms: finish_at,
                         });
@@ -435,7 +444,7 @@ impl OperatorKit for Kit {
                 fin.is_final_strike = true;
                 fin.is_anchor_payoff = true;
                 fin.finishes_ultimate = !view.target_frozen;
-                fx.emit(WorldEffect::DealHit(fin));
+                fx.hit(fin);
                 if view.target_frozen {
                     let mut bonus = HitOrder::new(
                         Elem::Cryst,
@@ -445,7 +454,7 @@ impl OperatorKit for Kit {
                         0.0,
                     );
                     bonus.finishes_ultimate = true;
-                    fx.emit(WorldEffect::DealHit(bonus));
+                    fx.hit(bonus);
                     fx.emit(WorldEffect::ConsumeArtsAnomalies {
                         scope: TargetScope::PrimaryOnly,
                         burning: false,
@@ -468,28 +477,28 @@ impl OperatorKit for Kit {
         match *fact {
             CombatFact::EnhancedAttackImpact { slot, .. }
                 if slot == view.my_slot
-                    && state.shooter_expires_ms > view.combat_ms
+                    && state.shooter.is_active(view.combat_ms)
                     && state.shooter_stacks < self.stack_limit =>
             {
                 state.shooter_stacks += 1;
-                let remaining = state.shooter_expires_ms - view.combat_ms;
-                fx.emit(WorldEffect::ApplyBuff(BuffRequest::new(
+                let remaining = state.shooter.remain_ms(view.combat_ms);
+                fx.buff(BuffRequest::new(
                     "yvonne_shooter_rate",
                     BuffTarget::SelfOnly,
                     BuffStat::CritRate,
                     ElemFilter::All,
                     self.rate_per_shot * f64::from(state.shooter_stacks),
                     remaining,
-                )));
+                ));
                 if state.shooter_stacks == self.stack_limit {
-                    fx.emit(WorldEffect::ApplyBuff(BuffRequest::new(
+                    fx.buff(BuffRequest::new(
                         "yvonne_max_crit",
                         BuffTarget::SelfOnly,
                         BuffStat::CritDmg,
                         ElemFilter::All,
                         self.full_crit,
                         remaining,
-                    )));
+                    ));
                 }
             }
             CombatFact::FinalStrikeImpact {
@@ -501,12 +510,12 @@ impl OperatorKit for Kit {
                     state.instant_heavy_armed = false;
                 }
                 if frozen {
-                    fx.emit(WorldEffect::OpenComboOpportunity {
-                        trigger: ComboTriggerKind::FinalStrikeFrozenTarget,
-                        dur_combat_ms: 4000,
-                        consumed_stacks: 1,
-                        elem: Some(Elem::Cryst),
-                    });
+                    fx.open_combo(
+                        ComboTriggerKind::FinalStrikeFrozenTarget,
+                        4000,
+                        1,
+                        Some(Elem::Cryst),
+                    );
                 }
             }
             _ => {}
@@ -514,15 +523,14 @@ impl OperatorKit for Kit {
     }
 
     fn hud_badges(&self, state: &Self::State, view: WorldView<'_>, out: &mut Vec<HudBadgeSpec>) {
-        if state.shooter_expires_ms > view.combat_ms {
-            let rem = (state.shooter_expires_ms - view.combat_ms) as f64 / 1000.0;
+        if state.shooter.is_active(view.combat_ms) {
             out.push(HudBadgeSpec {
                 slot: view.my_slot,
                 badge_key: "yvonne_rapid".to_string(),
                 stacks: Some(state.shooter_stacks),
                 max_stacks: Some(10),
                 secondary_stacks: None,
-                remain_sec: Some(rem),
+                remain_sec: Some(state.shooter.remain_sec(view.combat_ms)),
                 value: None,
             });
         } else if state.instant_heavy_armed {

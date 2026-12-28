@@ -1,9 +1,11 @@
-use crate::combat::api::{ComboTriggerKind, DummyTriggerKind, Elem};
+use crate::combat::api::{
+    BuffTarget, ComboTriggerKind, DummyTriggerKind, Elem, ElemFilter, ResolvedRole,
+};
 use crate::combat::catalog::{SkillSlotKey, bb_val};
 use crate::combat::operators::{
-    AttackChainSpec, CompileView, DefaultRoleClass, EnergySourceTag, FormId, HitOrder,
-    HitSkillKind, LocalMoveBuilder, MoveBlock, MoveEntry, MovePresentation, OperatorId,
-    OperatorKit, ScenarioRequirements, ScopedEffectEmitter, StartView, StateTags, StatusEffectKind,
+    AttackChainSpec, CompileView, EnergySourceTag, FormId, HitOrder, HitSkillKind,
+    LocalMoveBuilder, MoveBlock, MoveEntry, MovePresentation, OperatorId, OperatorKit,
+    ScenarioRequirements, ScopedEffectEmitter, StartView, StateTags, StatusEffectKind,
     TeamStaticView, WorldEffect, WorldView,
 };
 
@@ -106,8 +108,8 @@ impl OperatorKit for Kit {
         }
     }
 
-    fn default_role_class(&self, _view: TeamStaticView) -> DefaultRoleClass {
-        DefaultRoleClass::PureSupport
+    fn default_role_class(&self, _view: TeamStaticView) -> ResolvedRole {
+        ResolvedRole::PureSupport
     }
 
     fn scenario_requirements(&self) -> ScenarioRequirements {
@@ -310,7 +312,7 @@ impl OperatorKit for Kit {
                 fx.emit(WorldEffect::DealHit(hit));
                 fx.emit(WorldEffect::ApplyBuff(super::BuffRequest::enemy_vuln(
                     "purrchena_special",
-                    super::ElemFilter::AllSpell,
+                    ElemFilter::AllSpell,
                     self.vuln * (1.0 - (1.0 - p).powi(3)),
                     self.vuln_ms,
                 )));
@@ -362,9 +364,9 @@ impl Kit {
     fn shelter(&self, state: &State, view: WorldView<'_>, fx: &mut ScopedEffectEmitter<'_, Cue>) {
         fx.emit(WorldEffect::ApplyBuff(super::BuffRequest::new(
             "purrchena_guard",
-            super::BuffTarget::AllAllies,
+            BuffTarget::AllAllies,
             super::BuffStat::Shelter,
-            super::ElemFilter::All,
+            ElemFilter::All,
             self.shelter[usize::from(state.blocks)],
             state.guard_end - view.combat_ms,
         )));

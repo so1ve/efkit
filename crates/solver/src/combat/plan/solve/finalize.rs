@@ -1,15 +1,10 @@
 use crate::combat::api::{
-    AuditSeverity, CombatError, CombatErrorCode, CombatReplayRequest, CombatReplayResponse,
-    CycleSummaryKind, ProgramInstruction, ResolvedRole, RoleIntent, ScenarioMode, SlotLoadoutInput,
-    SlotRoleReport, TierKey, TierSolutionReport,
+    AuditSeverity, CycleSummaryKind, ProgramInstruction, ResolvedRole, RoleIntent, ScenarioMode,
+    SlotLoadoutInput, TierKey, TierSolutionReport,
 };
 use crate::combat::build::panel::compute_squad_panels;
-use crate::combat::build::roles::{resolve_slot_role_badge, resolve_squad_roles};
-use crate::combat::engine::world::{SquadSlotStatic, compile_squad_static};
-use crate::combat::operators::OperatorId;
-use crate::combat::plan::{report_primary_metric, scenario_horizon_ms};
-use crate::combat::report::audit::compare_manual_vs_benchmark;
 use crate::combat::report::energy::reserve_factor;
+use crate::combat::report::replay::role_reports_for_squad;
 use crate::combat::report::trace::{TierReportInput, build_tier_solution_report};
 
 use super::context::SolveContext;
@@ -22,6 +17,20 @@ pub(super) struct ProgSigKey {
     pub hyp_idx: u8,
     pub ctrl_slot: u8,
     pub program: Vec<ProgramInstruction>,
+}
+
+impl ProgSigKey {
+    pub(super) fn new(hyp_idx: usize, ctrl_slot: u8, program: Vec<ProgramInstruction>) -> Self {
+        Self {
+            hyp_idx: hyp_idx as u8,
+            ctrl_slot,
+            program,
+        }
+    }
+}
+
+pub(super) fn is_periodic_report(report: &TierSolutionReport) -> bool {
+    report.charge_repeat_count >= 2 && !report.has_tail_variation
 }
 
 #[derive(Clone)]
@@ -82,54 +91,90 @@ pub(super) fn explicit_subcore_ult_count(report: &TierSolutionReport) -> usize {
         .count()
 }
 
+pub(super) fn explicit_subcore_multiplier(tier: TierKey, count: usize) -> f64 {
+    if tier == TierKey::Limit {
+        1.0
+    } else {
+        1.0 + 0.14 * count as f64
+    }
+}
+
 pub(super) fn tier_selection_metric(
     tier: TierKey,
     scenario: ScenarioMode,
     report: &TierSolutionReport,
 ) -> f64 {
-    let base = report_primary_metric(scenario, report);
-    if tier == TierKey::Limit {
-        base
-    } else {
-        base * (1.0 + 0.14 * explicit_subcore_ult_count(report) as f64)
-    }
+    scenario.report_primary_metric(report)
+        * explicit_subcore_multiplier(tier, explicit_subcore_ult_count(report))
 }
 
-pub(super) fn is_prefix_isomorphic_charge_loop(program: &[ProgramInstruction]) -> bool {
+pub(super) fn easy_sustained_tier_multiplier(
+    program: &[ProgramInstruction],
+    charge_repeat_count: u8,
+    has_tail_variation: bool,
+    ctrl_is_pure_support_uncountered: bool,
+    uncast_subcore_count: usize,
+) -> f64 {
+    let mut mult = if !is_memorizable_easy_charge(program, charge_repeat_count, has_tail_variation)
+    {
+        0.82
+    } else if !is_isomorphic_easy_loop(program, charge_repeat_count, has_tail_variation) {
+        0.94
+    } else {
+        1.0
+    };
+    if ctrl_is_pure_support_uncountered {
+        mult *= 0.82;
+    }
+    if uncast_subcore_count > 0 {
+        mult *= 0.90_f64.powi(uncast_subcore_count as i32);
+    }
+    mult
+}
+
+fn same_charge_step(a: &ProgramInstruction, b: &ProgramInstruction) -> bool {
+    a.slot == b.slot
+        && a.operator_id == b.operator_id
+        && a.action == b.action
+        && a.form_id == b.form_id
+}
+
+fn extract_charge_rounds(
+    program: &[ProgramInstruction],
+) -> Option<(Vec<&ProgramInstruction>, u8, Vec<&ProgramInstruction>)> {
     if program
         .iter()
         .any(|p| p.section == crate::combat::api::SectionKind::ChargeTail)
     {
-        return false;
+        return None;
     }
     let charge: Vec<&ProgramInstruction> = program
         .iter()
         .filter(|p| p.section == crate::combat::api::SectionKind::ChargeLoop && p.loop_round >= 1)
         .collect();
-    let Some(max_round) = charge.last().map(|p| p.loop_round).filter(|&r| r >= 2) else {
-        return false;
-    };
-    let same_step = |a: &ProgramInstruction, b: &ProgramInstruction| {
-        a.slot == b.slot
-            && a.operator_id == b.operator_id
-            && a.action == b.action
-            && a.form_id == b.form_id
-    };
+    let max_round = charge.last().map(|p| p.loop_round).filter(|&r| r >= 2)?;
     let r1: Vec<&ProgramInstruction> = charge
         .iter()
         .copied()
         .filter(|p| p.loop_round == 1)
         .collect();
     if r1.is_empty() {
-        return false;
+        return None;
     }
+    Some((charge, max_round, r1))
+}
+
+pub(super) fn is_prefix_isomorphic_charge_loop(program: &[ProgramInstruction]) -> bool {
+    let Some((charge, max_round, r1)) = extract_charge_rounds(program) else {
+        return false;
+    };
     for r in 2..max_round {
         let rk: Vec<&ProgramInstruction> = charge
             .iter()
             .copied()
             .filter(|p| p.loop_round == r)
             .collect();
-        if rk.len() != r1.len() || !rk.iter().zip(&r1).all(|(a, b)| same_step(a, b)) {
+        if rk.len() != r1.len() || !rk.iter().zip(&r1).all(|(a, b)| same_charge_step(a, b)) {
             return false;
         }
     }
@@ -146,44 +191,20 @@ pub(super) fn is_prefix_isomorphic_charge_loop(program: &[ProgramInstruction]) -
     !rlast.is_empty()
         && rlast.len() <= r1.len()
         && rlast.len() * 2 >= r1.len()
-        && rlast.iter().zip(&r1).all(|(a, b)| same_step(a, b))
+        && rlast.iter().zip(&r1).all(|(a, b)| same_charge_step(a, b))
 }
 
 fn has_strictly_isomorphic_charge_rounds(program: &[ProgramInstruction]) -> bool {
-    if program
-        .iter()
-        .any(|p| p.section == crate::combat::api::SectionKind::ChargeTail)
-    {
-        return false;
-    }
-    let charge: Vec<&ProgramInstruction> = program
-        .iter()
-        .filter(|p| p.section == crate::combat::api::SectionKind::ChargeLoop && p.loop_round >= 1)
-        .collect();
-    let Some(max_round) = charge.last().map(|p| p.loop_round).filter(|&r| r >= 2) else {
+    let Some((charge, max_round, r1)) = extract_charge_rounds(program) else {
         return false;
     };
-    let same_step = |a: &ProgramInstruction, b: &ProgramInstruction| {
-        a.slot == b.slot
-            && a.operator_id == b.operator_id
-            && a.action == b.action
-            && a.form_id == b.form_id
-    };
-    let r1: Vec<&ProgramInstruction> = charge
-        .iter()
-        .copied()
-        .filter(|p| p.loop_round == 1)
-        .collect();
-    if r1.is_empty() {
-        return false;
-    }
     (2..=max_round).all(|r| {
         let rk: Vec<&ProgramInstruction> = charge
             .iter()
             .copied()
             .filter(|p| p.loop_round == r)
             .collect();
-        rk.len() == r1.len() && rk.iter().zip(&r1).all(|(a, b)| same_step(a, b))
+        rk.len() == r1.len() && rk.iter().zip(&r1).all(|(a, b)| same_charge_step(a, b))
     })
 }
 
@@ -362,9 +383,6 @@ pub(super) fn tier_objective_score(
                             r.resolved == ResolvedRole::PureSupport
                                 && r.intent != RoleIntent::PrimaryCore
                         });
-                if ctrl_is_pure_support && !counters_attack(report) {
-                    score *= 0.82;
-                }
                 let uncast_subcores = report
                     .resolved_roles
                     .iter()
@@ -376,22 +394,13 @@ pub(super) fn tier_objective_score(
                                 .any(|o| o.slot == r.slot && o.ult_casts > 0)
                     })
                     .count();
-                if uncast_subcores > 0 {
-                    score *= 0.90_f64.powi(uncast_subcores as i32);
-                }
-                if !is_memorizable_easy_charge(
+                score *= easy_sustained_tier_multiplier(
                     &report.program,
                     report.charge_repeat_count,
                     report.has_tail_variation,
-                ) {
-                    score *= 0.82;
-                } else if !is_isomorphic_easy_loop(
-                    &report.program,
-                    report.charge_repeat_count,
-                    report.has_tail_variation,
-                ) {
-                    score *= 0.94;
-                }
+                    ctrl_is_pure_support && !counters_attack(report),
+                    uncast_subcores,
+                );
             }
             // In a repeating loop a successful guard also covers an enemy attack.
             if counters_attack(report) {
@@ -405,23 +414,6 @@ pub(super) fn tier_objective_score(
         TierKey::Limit => {}
     }
     score
-}
-
-pub(super) fn role_reports_for_squad(
-    squad: &[SquadSlotStatic],
-    inputs: &[SlotLoadoutInput],
-) -> Vec<SlotRoleReport> {
-    squad
-        .iter()
-        .map(|s| SlotRoleReport {
-            slot: s.slot,
-            operator_id: s.operator_id.to_string(),
-            intent: inputs[s.slot as usize].role_intent,
-            resolved: s.role,
-            badge: s.role_badge,
-            combo_trigger: s.kit.combo_trigger(),
-        })
-        .collect()
 }
 
 pub(super) fn build_final_tier_report(
@@ -449,90 +441,4 @@ pub(super) fn build_final_tier_report(
         include_details: true,
         require_primary_ult_closure: true,
     })
-}
-
-pub(crate) fn replay_combat(req: &CombatReplayRequest) -> CombatReplayResponse {
-    let panels = compute_squad_panels(&req.squad);
-    let roles = if let Some(resolved) = &req.resolved_roles {
-        if resolved.len() != panels.iter().take(4).flatten().count() {
-            return CombatReplayResponse::err(CombatError::invalid_input(
-                "Expected one resolved role per occupied squad slot",
-            ));
-        }
-        let mut roles = resolved.iter().copied();
-        panels
-            .iter()
-            .take(4)
-            .map(|panel| match panel {
-                Some(panel) => {
-                    let role = roles.next().unwrap();
-                    (role, resolve_slot_role_badge(panel, role))
-                }
-                None => (ResolvedRole::PureSupport, None),
-            })
-            .collect()
-    } else {
-        resolve_squad_roles(&req.squad, &panels).0
-    };
-    let squad = compile_squad_static(&req.squad, &panels, &roles);
-    if squad.is_empty() {
-        return CombatReplayResponse::err(CombatError::simple(CombatErrorCode::EmptySquad));
-    }
-
-    let role_reports = role_reports_for_squad(&squad, &req.squad);
-    let horizon_ms = scenario_horizon_ms(req.scenario, req.timed_seconds);
-
-    let ctrl_key = req.main_control_operator_id.trim();
-    let ctrl_slot = squad
-        .iter()
-        .position(|s| {
-            !ctrl_key.is_empty()
-                && (s.operator_id == ctrl_key
-                    || OperatorId::from_id_or_alias(ctrl_key)
-                        .is_some_and(|op| op.as_char_id() == s.operator_id))
-        })
-        .unwrap_or(0) as u8;
-
-    let report = build_tier_solution_report(TierReportInput {
-        tier: req.tier.unwrap_or_default(),
-        squad: &squad,
-        incumbent_inputs: &req.squad,
-        chosen_inputs: &req.squad,
-        role_reports: &role_reports,
-        target: &req.target,
-        scenario: req.scenario,
-        horizon_combat_ms: horizon_ms,
-        controller_slot: ctrl_slot,
-        program: req.program.clone(),
-        include_details: true,
-        require_primary_ult_closure: false,
-    });
-
-    let comparison = req.benchmark_program.as_ref().and_then(|bench_prog| {
-        let bench_report = build_tier_solution_report(TierReportInput {
-            tier: req.tier.unwrap_or_default(),
-            squad: &squad,
-            incumbent_inputs: &req.squad,
-            chosen_inputs: &req.squad,
-            role_reports: &role_reports,
-            target: &req.target,
-            scenario: req.scenario,
-            horizon_combat_ms: horizon_ms,
-            controller_slot: ctrl_slot,
-            program: bench_prog.clone(),
-            include_details: false,
-            require_primary_ult_closure: false,
-        });
-        bench_report
-            .feasible
-            .then(|| compare_manual_vs_benchmark(&report, &bench_report))
-    });
-
-    CombatReplayResponse {
-        ok: true,
-        error: None,
-        tactical_item_events: report.tactical_item_events.clone(),
-        report: Some(report),
-        comparison,
-    }
 }

@@ -1,10 +1,10 @@
-use crate::combat::api::{ComboTriggerKind, DummyTriggerKind, Elem};
+use crate::combat::api::{ComboTriggerKind, DummyTriggerKind, Elem, ResolvedRole};
 use crate::combat::catalog::{SkillSlotKey, bb_val};
 use crate::combat::operators::{
-    ArtsAnomalyKind, AttackChainSpec, CompileView, DefaultRoleClass, EnergySourceTag, FormId,
-    HitOrder, HitSkillKind, LocalMoveBuilder, MoveBlock, MoveEntry, MovePresentation, OperatorId,
-    OperatorKit, ScenarioRequirements, ScopedEffectEmitter, StartView, StateTags, StatusEffectKind,
-    TargetScope, TeamStaticView, WorldEffect, WorldView,
+    ArtsAnomalyKind, AttackChainSpec, CompileView, EnergySourceTag, FormId, HitOrder, HitSkillKind,
+    LocalMoveBuilder, MoveBlock, MoveEntry, MovePresentation, OperatorId, OperatorKit,
+    ScenarioRequirements, ScopedEffectEmitter, StartView, StateTags, StatusEffectKind, TargetScope,
+    TeamStaticView, WorldEffect, WorldView,
 };
 
 #[derive(Clone, Debug, PartialEq, Eq, Hash, Default)]
@@ -87,8 +87,8 @@ impl OperatorKit for Kit {
         }
     }
 
-    fn default_role_class(&self, _view: TeamStaticView) -> DefaultRoleClass {
-        DefaultRoleClass::PureSupport
+    fn default_role_class(&self, _view: TeamStaticView) -> ResolvedRole {
+        ResolvedRole::PureSupport
     }
 
     fn scenario_requirements(&self) -> ScenarioRequirements {

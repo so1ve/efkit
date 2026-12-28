@@ -82,7 +82,6 @@ pub(super) fn record_hit(
         program_index,
         press_slot,
         slot: ctx.slot_static.slot,
-        target_index: 0,
         hit_key: ctx.hit.hit_key,
         elem: ctx.hit.elem,
         kind,

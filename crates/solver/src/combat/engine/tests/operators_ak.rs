@@ -93,7 +93,7 @@ fn akekuri_two_thrusts_and_three_pulses_stack_with_distinct_expiries() {
         .unwrap();
     near(atk.value, 0.5);
     assert_eq!(atk.stacks, 5);
-    assert_eq!(sim.world.link_expiries[0], started + 5900);
+    assert_eq!(u64::from(sim.world.link_expiries[0]), started + 5900);
     let (_, trace) = run(&team, &target, Some(1200), &[press(0, Ultimate)]);
     assert!(
         trace

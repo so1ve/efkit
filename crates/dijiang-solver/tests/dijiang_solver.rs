@@ -1,15 +1,15 @@
 use std::time::Instant;
 
-use endfield_solver::combat::operators::OperatorId;
-use endfield_solver::dijiang::solver::{evaluate_manual, solve};
-use endfield_solver::dijiang::types::*;
+use endfield_dijiang_solver::solver::{evaluate_manual, solve};
+use endfield_dijiang_solver::types::*;
+use endfield_operators::OperatorId;
 
 fn load_real_operators() -> Vec<OperatorRosterInput> {
     OperatorId::ALL
         .iter()
         .filter(|&&op| op != OperatorId::Endministrator)
         .map(|&op| OperatorRosterInput {
-            id: op.as_char_id().to_string(),
+            id: op,
             owned: true,
             elite: 4,
             active_skill_ids: None,
@@ -56,8 +56,8 @@ fn test_full_roster_maxed_and_clue7_avoided() {
         35,
         "Should include all 35 schedulable operators including Kay & Mimino"
     );
-    assert!(ops.iter().any(|o| o.id == OperatorId::Kay.as_char_id()));
-    assert!(ops.iter().any(|o| o.id == OperatorId::Mimino.as_char_id()));
+    assert!(ops.iter().any(|o| o.id == OperatorId::Kay));
+    assert!(ops.iter().any(|o| o.id == OperatorId::Mimino));
 
     let input = default_full_input(ops);
 
@@ -315,7 +315,6 @@ fn solve_output_to_manual(input: &SolveInput, out: &SolveOutput) -> EvaluateInpu
         levels: input.levels,
         mfg: input.mfg,
         grow: input.grow,
-        priority: input.priority.clone(),
         assist: input.assist,
         clue_policy: input.clue_policy.clone(),
         assignments,
@@ -438,12 +437,7 @@ fn test_evaluate_manual_rejects_over_capacity_rooms_and_center_before_simulating
 
     // Exceeding 6 total crew in a room must reject cleanly without panicking
     let mut over_six = solve_output_to_manual(&base, &solved);
-    let extra_ids: Vec<String> = base
-        .operators
-        .iter()
-        .take(7)
-        .map(|o| o.id.clone())
-        .collect();
+    let extra_ids: Vec<OperatorId> = base.operators.iter().take(7).map(|o| o.id).collect();
     if let Some(mfg1) = over_six
         .assignments
         .iter_mut()
@@ -601,13 +595,13 @@ fn test_strong_snipe_retains_non_dominated_reception_shift_hours() {
     // Repro D02: Reception Lv.1, A locked Arclight (Clue 6 booster), B locked Perlica, no assist, Strong snipe Clue 6.
     let ops = vec![
         OperatorRosterInput {
-            id: OperatorId::Arclight.as_char_id().to_string(),
+            id: OperatorId::Arclight,
             owned: true,
             elite: 4,
             active_skill_ids: None,
         },
         OperatorRosterInput {
-            id: OperatorId::Perlica.as_char_id().to_string(),
+            id: OperatorId::Perlica,
             owned: true,
             elite: 4,
             active_skill_ids: None,
@@ -645,8 +639,8 @@ fn test_strong_snipe_retains_non_dominated_reception_shift_hours() {
         locks: vec![RoomLock {
             room_key: RoomKey::Reception,
             hour: None,
-            locked_a: vec![OperatorId::Arclight.as_char_id().to_string()],
-            locked_b: vec![OperatorId::Perlica.as_char_id().to_string()],
+            locked_a: vec![OperatorId::Arclight],
+            locked_b: vec![OperatorId::Perlica],
         }],
         max_nodes: 200_000,
     };
@@ -667,12 +661,6 @@ fn test_strong_snipe_retains_non_dominated_reception_shift_hours() {
             levels,
             mfg: [MfgKind::OpExp, MfgKind::WpExp],
             grow: GrowAllocation::default(),
-            priority: vec![
-                Category::Clue,
-                Category::OpExp,
-                Category::WpExp,
-                Category::Grow,
-            ],
             assist: false,
             clue_policy: clue_policy.clone(),
             assignments: vec![
@@ -686,8 +674,8 @@ fn test_strong_snipe_retains_non_dominated_reception_shift_hours() {
                 ManualRoomAssignment {
                     room_key: RoomKey::Reception,
                     hour: h,
-                    a: vec![OperatorId::Arclight.as_char_id().to_string()],
-                    b: vec![OperatorId::Perlica.as_char_id().to_string()],
+                    a: vec![OperatorId::Arclight],
+                    b: vec![OperatorId::Perlica],
                     assist: None,
                 },
             ],
@@ -708,13 +696,13 @@ fn test_friend_assist_clue_distribution_accumulates_actual_shift_output() {
     // Repro D03: Reception Lv.1, A=Arclight 16h with 1 assist point, B=Perlica 8h -> Clue 6 must be 0.295 (not 0.290).
     let ops = vec![
         OperatorRosterInput {
-            id: OperatorId::Arclight.as_char_id().to_string(),
+            id: OperatorId::Arclight,
             owned: true,
             elite: 4,
             active_skill_ids: None,
         },
         OperatorRosterInput {
-            id: OperatorId::Perlica.as_char_id().to_string(),
+            id: OperatorId::Perlica,
             owned: true,
             elite: 4,
             active_skill_ids: None,
@@ -731,12 +719,6 @@ fn test_friend_assist_clue_distribution_accumulates_actual_shift_output() {
         },
         mfg: [MfgKind::OpExp, MfgKind::WpExp],
         grow: GrowAllocation::default(),
-        priority: vec![
-            Category::Clue,
-            Category::OpExp,
-            Category::WpExp,
-            Category::Grow,
-        ],
         assist: true,
         clue_policy: CluePolicy::default(),
         assignments: vec![
@@ -750,12 +732,12 @@ fn test_friend_assist_clue_distribution_accumulates_actual_shift_output() {
             ManualRoomAssignment {
                 room_key: RoomKey::Reception,
                 hour: 16,
-                a: vec![OperatorId::Arclight.as_char_id().to_string()],
-                b: vec![OperatorId::Perlica.as_char_id().to_string()],
+                a: vec![OperatorId::Arclight],
+                b: vec![OperatorId::Perlica],
                 assist: Some(AssistResult {
                     points: 1,
-                    shift: "A".to_string(),
-                    cycle: vec![vec![OperatorId::Arclight.as_char_id().to_string()]],
+                    shift: Shift::A,
+                    cycle: vec![vec![OperatorId::Arclight]],
                 }),
             },
         ],
@@ -780,19 +762,19 @@ fn test_multiday_assist_rotation_b_shift_overnight_mood_is_continuous() {
     // Repro D04: Empty center, h=5, B shift = 3 E0 ops rotating 1 assist point.
     let ops = vec![
         OperatorRosterInput {
-            id: OperatorId::Perlica.as_char_id().to_string(),
+            id: OperatorId::Perlica,
             owned: true,
             elite: 0,
             active_skill_ids: None,
         },
         OperatorRosterInput {
-            id: OperatorId::ChenQianyu.as_char_id().to_string(),
+            id: OperatorId::ChenQianyu,
             owned: true,
             elite: 0,
             active_skill_ids: None,
         },
         OperatorRosterInput {
-            id: OperatorId::Wulfgard.as_char_id().to_string(),
+            id: OperatorId::Wulfgard,
             owned: true,
             elite: 0,
             active_skill_ids: None,
@@ -809,12 +791,6 @@ fn test_multiday_assist_rotation_b_shift_overnight_mood_is_continuous() {
         },
         mfg: [MfgKind::OpExp, MfgKind::WpExp],
         grow: GrowAllocation::default(),
-        priority: vec![
-            Category::OpExp,
-            Category::WpExp,
-            Category::Clue,
-            Category::Grow,
-        ],
         assist: true,
         clue_policy: CluePolicy::default(),
         assignments: vec![
@@ -830,17 +806,17 @@ fn test_multiday_assist_rotation_b_shift_overnight_mood_is_continuous() {
                 hour: 5,
                 a: vec![],
                 b: vec![
-                    OperatorId::Perlica.as_char_id().to_string(),
-                    OperatorId::ChenQianyu.as_char_id().to_string(),
-                    OperatorId::Wulfgard.as_char_id().to_string(),
+                    OperatorId::Perlica,
+                    OperatorId::ChenQianyu,
+                    OperatorId::Wulfgard,
                 ],
                 assist: Some(AssistResult {
                     points: 1,
-                    shift: "B".to_string(),
+                    shift: Shift::B,
                     cycle: vec![
-                        vec![OperatorId::Perlica.as_char_id().to_string()],
-                        vec![OperatorId::ChenQianyu.as_char_id().to_string()],
-                        vec![OperatorId::Wulfgard.as_char_id().to_string()],
+                        vec![OperatorId::Perlica],
+                        vec![OperatorId::ChenQianyu],
+                        vec![OperatorId::Wulfgard],
                     ],
                 }),
             },
@@ -873,7 +849,7 @@ fn test_multiday_assist_rotation_b_shift_overnight_mood_is_continuous() {
     let perlica = mfg1
         .mood_curves
         .iter()
-        .find(|c| c.operator_id == OperatorId::Perlica.as_char_id())
+        .find(|c| c.operator_id == OperatorId::Perlica)
         .unwrap();
     assert!(
         perlica.hourly[0] < 0.25 && (perlica.hourly[5] - perlica.hourly[0] - 0.60).abs() < 0.02,
@@ -887,13 +863,13 @@ fn test_small_roster_partial_staffing_succeeds_across_sizes() {
     // Repro D06: 2 E0 operators on maxed 30-slot facilities must succeed and staff Reception A/B for ~1.375 clues/day.
     let two_e0 = vec![
         OperatorRosterInput {
-            id: OperatorId::Perlica.as_char_id().to_string(),
+            id: OperatorId::Perlica,
             owned: true,
             elite: 0,
             active_skill_ids: None,
         },
         OperatorRosterInput {
-            id: OperatorId::ChenQianyu.as_char_id().to_string(),
+            id: OperatorId::ChenQianyu,
             owned: true,
             elite: 0,
             active_skill_ids: None,
@@ -946,13 +922,13 @@ fn test_parse_locks_rejects_duplicate_room_and_unowned_locked_operator() {
             RoomLock {
                 room_key: RoomKey::Reception,
                 hour: Some(13),
-                locked_a: vec![OperatorId::Arclight.as_char_id().to_string()],
+                locked_a: vec![OperatorId::Arclight],
                 locked_b: vec![],
             },
             RoomLock {
                 room_key: RoomKey::Reception,
                 hour: Some(8),
-                locked_a: vec![OperatorId::Perlica.as_char_id().to_string()],
+                locked_a: vec![OperatorId::Perlica],
                 locked_b: vec![],
             },
         ],
@@ -967,13 +943,13 @@ fn test_parse_locks_rejects_duplicate_room_and_unowned_locked_operator() {
     // Unowned locked operator must be rejected explicitly with UnknownRosterOperator
     let without_arclight: Vec<OperatorRosterInput> = ops
         .into_iter()
-        .filter(|o| o.id != OperatorId::Arclight.as_char_id())
+        .filter(|o| o.id != OperatorId::Arclight)
         .collect();
     let unowned_lock = SolveInput {
         locks: vec![RoomLock {
             room_key: RoomKey::Reception,
             hour: Some(12),
-            locked_a: vec![OperatorId::Arclight.as_char_id().to_string()],
+            locked_a: vec![OperatorId::Arclight],
             locked_b: vec![],
         }],
         ..default_full_input(without_arclight)
@@ -982,10 +958,7 @@ fn test_parse_locks_rejects_duplicate_room_and_unowned_locked_operator() {
     assert!(!out_unowned.ok);
     let err_unowned = out_unowned.error.as_ref().unwrap();
     assert_eq!(err_unowned.code, DijiangErrorCode::UnknownRosterOperator);
-    assert_eq!(
-        err_unowned.operator_id.as_deref(),
-        Some(OperatorId::Arclight.as_char_id())
-    );
+    assert_eq!(err_unowned.operator_id, Some(OperatorId::Arclight));
 }
 
 #[test]
@@ -999,12 +972,12 @@ fn test_mood_curves_half_open_shift_intervals_no_overlap_at_swap() {
     let a_curve = center
         .mood_curves
         .iter()
-        .find(|c| c.shift == "A")
+        .find(|c| c.shift == Shift::A)
         .expect("center shift A curve");
     let b_curve = center
         .mood_curves
         .iter()
-        .find(|c| c.shift == "B")
+        .find(|c| c.shift == Shift::B)
         .expect("center shift B curve");
 
     let state_at = |curve: &OperatorMoodCurve, target_t: f64| -> MoodState {
@@ -1032,7 +1005,7 @@ fn test_p0_6_evaluate_manual_rejects_cross_shift_and_cross_room_duplicates_and_i
     let solved = solve(&base);
     assert!(solved.ok && solved.verified);
 
-    let perlica = OperatorId::Perlica.as_char_id().to_string();
+    let perlica = OperatorId::Perlica;
 
     // 1. Same operator in Shift A and Shift B of the same facility room -> DuplicateLockedOperator
     let mut same_room_ab = solve_output_to_manual(&base, &solved);
@@ -1045,8 +1018,8 @@ fn test_p0_6_evaluate_manual_rejects_cross_shift_and_cross_room_duplicates_and_i
         .iter_mut()
         .find(|a| a.room_key == RoomKey::Manufacture1)
         .unwrap();
-    mfg1.a = vec![perlica.clone()];
-    mfg1.b = vec![perlica.clone()];
+    mfg1.a = vec![perlica];
+    mfg1.b = vec![perlica];
     let out_same_room = evaluate_manual(&same_room_ab);
     assert!(!out_same_room.ok);
     let err_same_room = out_same_room.error.as_ref().unwrap();
@@ -1055,7 +1028,7 @@ fn test_p0_6_evaluate_manual_rejects_cross_shift_and_cross_room_duplicates_and_i
         DijiangErrorCode::DuplicateLockedOperator
     );
     assert_eq!(err_same_room.room, Some(RoomKey::Manufacture1));
-    assert_eq!(err_same_room.operator_id.as_deref(), Some(perlica.as_str()));
+    assert_eq!(err_same_room.operator_id, Some(perlica));
 
     // 2. Same operator in Control Center Shift A and Control Center Shift B -> DuplicateLockedOperator
     let mut center_ab = same_room_ab.clone();
@@ -1068,8 +1041,8 @@ fn test_p0_6_evaluate_manual_rejects_cross_shift_and_cross_room_duplicates_and_i
         .iter_mut()
         .find(|a| a.room_key == RoomKey::ControlCenter)
         .unwrap();
-    cc.a = vec![perlica.clone()];
-    cc.b = vec![perlica.clone()];
+    cc.a = vec![perlica];
+    cc.b = vec![perlica];
     let out_center_ab = evaluate_manual(&center_ab);
     assert!(!out_center_ab.ok);
     let err_center_ab = out_center_ab.error.as_ref().unwrap();
@@ -1090,13 +1063,13 @@ fn test_p0_6_evaluate_manual_rejects_cross_shift_and_cross_room_duplicates_and_i
         .iter_mut()
         .find(|a| a.room_key == RoomKey::ControlCenter)
         .unwrap()
-        .a = vec![perlica.clone()];
+        .a = vec![perlica];
     cross_room
         .assignments
         .iter_mut()
         .find(|a| a.room_key == RoomKey::Reception)
         .unwrap()
-        .b = vec![perlica.clone()];
+        .b = vec![perlica];
     let out_cross_room = evaluate_manual(&cross_room);
     assert!(!out_cross_room.ok);
     let err_cross_room = out_cross_room.error.as_ref().unwrap();
@@ -1129,9 +1102,9 @@ fn test_p0_6_evaluate_manual_rejects_cross_shift_and_cross_room_duplicates_and_i
 
 #[test]
 fn test_p0_7_zero_plot_growth_chamber_ignores_stale_locks_without_blacklisting_operators() {
-    let perlica = OperatorId::Perlica.as_char_id().to_string();
+    let perlica = OperatorId::Perlica;
     let single_op = vec![OperatorRosterInput {
-        id: perlica.clone(),
+        id: perlica,
         owned: true,
         elite: 4,
         active_skill_ids: None,
@@ -1153,7 +1126,7 @@ fn test_p0_7_zero_plot_growth_chamber_ignores_stale_locks_without_blacklisting_o
         locks: vec![RoomLock {
             room_key: RoomKey::GrowthChamber,
             hour: Some(12),
-            locked_a: vec![perlica.clone()],
+            locked_a: vec![perlica],
             locked_b: vec![],
         }],
         ..base_zero_grow
@@ -1181,11 +1154,8 @@ fn test_p0_7_zero_plot_growth_chamber_ignores_stale_locks_without_blacklisting_o
         locks: vec![RoomLock {
             room_key: RoomKey::GrowthChamber,
             hour: None,
-            locked_a: vec![
-                OperatorId::Arclight.as_char_id().to_string(),
-                OperatorId::Perlica.as_char_id().to_string(),
-            ],
-            locked_b: vec![OperatorId::Laevatain.as_char_id().to_string()],
+            locked_a: vec![OperatorId::Arclight, OperatorId::Perlica],
+            locked_b: vec![OperatorId::Laevatain],
         }],
         ..full_zero_grow
     });
@@ -1201,5 +1171,76 @@ fn test_p0_7_zero_plot_growth_chamber_ignores_stale_locks_without_blacklisting_o
         "stale GrowthChamber locks with grow.total() == 0 must not degrade active production: {:?} vs {:?}",
         full_stale_lock_out.production,
         full_base_out.production
+    );
+}
+
+#[test]
+fn test_json_ffi_operator_id_and_shift_serialization() {
+    let ops = vec![
+        OperatorRosterInput {
+            id: OperatorId::Arclight,
+            owned: true,
+            elite: 4,
+            active_skill_ids: None,
+        },
+        OperatorRosterInput {
+            id: OperatorId::Perlica,
+            owned: true,
+            elite: 4,
+            active_skill_ids: None,
+        },
+    ];
+    let eval_in = EvaluateInput {
+        operators: ops,
+        levels: FacilityLevels {
+            center: 1,
+            mfg1: 1,
+            mfg2: 1,
+            grow: 0,
+            guest: 1,
+        },
+        mfg: [MfgKind::OpExp, MfgKind::WpExp],
+        grow: GrowAllocation::default(),
+        assist: true,
+        clue_policy: CluePolicy::default(),
+        assignments: vec![
+            ManualRoomAssignment {
+                room_key: RoomKey::ControlCenter,
+                hour: 12,
+                a: vec![],
+                b: vec![],
+                assist: None,
+            },
+            ManualRoomAssignment {
+                room_key: RoomKey::Reception,
+                hour: 16,
+                a: vec![OperatorId::Arclight],
+                b: vec![OperatorId::Perlica],
+                assist: Some(AssistResult {
+                    points: 1,
+                    shift: Shift::A,
+                    cycle: vec![vec![OperatorId::Arclight]],
+                }),
+            },
+        ],
+    };
+
+    let req_json = serde_json::to_string(&eval_in).unwrap();
+    assert!(req_json.contains("\"chr_0007_ikut\""));
+    assert!(req_json.contains("\"shift\":\"A\""));
+
+    let resp_json = endfield_dijiang_solver::evaluate_manual_json(&req_json);
+    assert!(resp_json.contains("\"chr_0007_ikut\""));
+    assert!(resp_json.contains("\"shift\":\"A\""));
+    let parsed: SolveOutput = serde_json::from_str(&resp_json).unwrap();
+    assert!(parsed.ok && parsed.verified);
+
+    let invalid_json = r#"{"operators":[{"id":"bad_operator_id","owned":true,"elite":4}]}"#;
+    let err_out: SolveOutput =
+        serde_json::from_str(&endfield_dijiang_solver::solve_json(invalid_json)).unwrap();
+    assert!(!err_out.ok);
+    assert_eq!(
+        err_out.error.as_ref().map(|e| e.code),
+        Some(DijiangErrorCode::InvalidInput)
     );
 }

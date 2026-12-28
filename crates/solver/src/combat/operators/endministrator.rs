@@ -1,9 +1,10 @@
-use crate::combat::api::{ComboTriggerKind, Elem, HudBadgeSpec};
+use crate::combat::api::{ComboTriggerKind, Elem, ElemFilter, HudBadgeSpec, ResolvedRole};
 use crate::combat::catalog::{SkillSlotKey, bb_val};
 use crate::combat::operators::{
-    AttachmentConsumeOn, AttackChainSpec, BuffRequest, CombatFact, CompileView, DefaultRoleClass,
-    EnergySourceTag, FormId, HitOrder, HitSkillKind, LocalMoveBuilder, MoveEntry, MovePresentation, OperatorId, OperatorKit, PhysAnomalyKind, ScopedEffectEmitter, StartView,
-    TeamStaticView, WorldEffect, WorldView,
+    AttachmentConsumeOn, AttackChainSpec, BuffRequest, CombatFact, CompileView, EnergySourceTag,
+    FormId, HitOrder, HitSkillKind, LocalMoveBuilder, MoveEntry, MovePresentation, OperatorId,
+    OperatorKit, PhysAnomalyKind, ScopedEffectEmitter, StartView, TeamStaticView, WorldEffect,
+    WorldView,
 };
 
 #[derive(Clone, Debug, PartialEq, Eq, Hash, Default)]
@@ -62,8 +63,8 @@ impl OperatorKit for Kit {
         }
     }
 
-    fn default_role_class(&self, _view: TeamStaticView) -> DefaultRoleClass {
-        DefaultRoleClass::PrimaryCore
+    fn default_role_class(&self, _view: TeamStaticView) -> ResolvedRole {
+        ResolvedRole::PrimaryCore
     }
 
     fn combo_trigger(&self) -> ComboTriggerKind {
@@ -171,7 +172,7 @@ impl OperatorKit for Kit {
                     consume_on: AttachmentConsumeOn::PhysAnomaly,
                     dur_combat_ms: self.crystal_duration_ms,
                     status_taken: Some((
-                        super::ElemFilter::Exact(Elem::Physical),
+                        ElemFilter::Exact(Elem::Physical),
                         self.crystal_taken,
                     )),
                     immobilizes: true,

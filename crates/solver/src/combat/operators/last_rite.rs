@@ -1,11 +1,12 @@
-use crate::combat::api::{ComboTriggerKind, Elem, HudBadgeSpec, TargetStateReq};
+use crate::combat::api::{
+    BuffTarget, ComboTriggerKind, Elem, ElemFilter, HudBadgeSpec, ResolvedRole, TargetStateReq,
+};
 use crate::combat::catalog::{SkillSlotKey, bb_val};
 use crate::combat::operators::{
-    AttackChainSpec, BuffRequest, BuffStat, BuffTarget, CombatFact, CompileView, DefaultRoleClass,
-    ElemFilter, EnergySourceTag, FinalStrikeCapability, FormId, HitOrder, HitSkillKind,
-    LocalMoveBuilder, MoveBlock, MoveEntry, MovePresentation, OperatorId, OperatorKit,
-    ScenarioRequirements, ScopedEffectEmitter, StartView, StateTags, TargetScope, TeamStaticView,
-    TimedWindow, WorldEffect, WorldView,
+    AttackChainSpec, BuffRequest, BuffStat, CombatFact, CompileView, EnergySourceTag,
+    FinalStrikeCapability, FormId, HitOrder, HitSkillKind, LocalMoveBuilder, MoveBlock, MoveEntry,
+    MovePresentation, OperatorId, OperatorKit, ScenarioRequirements, ScopedEffectEmitter,
+    StartView, StateTags, TargetScope, TeamStaticView, TimedWindow, WorldEffect, WorldView,
 };
 
 #[derive(Clone, Debug, PartialEq, Eq, Hash, Default)]
@@ -92,8 +93,8 @@ impl OperatorKit for Kit {
         false
     }
 
-    fn default_role_class(&self, _view: TeamStaticView) -> DefaultRoleClass {
-        DefaultRoleClass::PrimaryCore
+    fn default_role_class(&self, _view: TeamStaticView) -> ResolvedRole {
+        ResolvedRole::PrimaryCore
     }
 
     fn scenario_requirements(&self) -> ScenarioRequirements {
@@ -116,7 +117,7 @@ impl OperatorKit for Kit {
         if state.infusion.is_active(view.combat_ms) {
             FinalStrikeCapability::APPLIES_CRYST_INFLICTION
         } else {
-            FinalStrikeCapability::NONE
+            FinalStrikeCapability::empty()
         }
     }
 

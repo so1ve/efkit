@@ -3,25 +3,24 @@ use arrayvec::ArrayVec;
 use rustc_hash::{FxHashMap, FxHashSet};
 
 use crate::combat::api::{
-    CueConditionKind, DerivedPolicyEntry, InstructionActionKind, ProgramInstruction, ResolvedRole,
-    ScenarioMode, SectionKind, TargetInput, TierKey,
+    BuffTarget, CueConditionKind, DerivedPolicyEntry, InstructionActionKind, ProgramInstruction,
+    ResolvedRole, ScenarioMode, SectionKind, TargetInput, TierKey,
 };
+use crate::combat::build::domain::UltimateChargeProfile;
 use crate::combat::engine::observers::NoopSink;
 use crate::combat::engine::scheduler::SimStepper;
-use crate::combat::engine::world::SquadSlotStatic;
-use crate::combat::operators::{
-    BlockDisposition, BuffStat, BuffTarget, MoveFlags, MoveList, UnlockEvent,
-};
-use crate::combat::plan::scenario_primary_metric;
+use crate::combat::engine::world::{ComboPrecedence, SquadSlotStatic};
+use crate::combat::operators::{BlockDisposition, BuffStat, MoveFlags, MoveList, UnlockEvent};
 
 use super::rollout::{RolloutScratch, calibrate_squad_potential, rollout_burst_completion};
 use super::state::{
-    ActionSpace, BurstBeamNode, CompletedTrajectory, RawActionStep, RolloutCtx, SlotChargeEnvelope,
-    allows_burst_ultimate, append_sustained_controller_closure, cast_edge,
-    charge_borrow_cost_damage, compute_charge_profile_bucket, copy_stepper,
-    has_unclosed_energy_locked_followup, impact_states, include_impact_unlocks,
+    ActionSpace, BeamCtx, BeamProbeScratch, BurstBeamNode, CompletedTrajectory, RawActionStep,
+    RolloutCtx, SlotChargeEnvelope, allows_burst_ultimate, append_sustained_controller_closure,
+    cast_edge, charge_borrow_cost_damage, compute_charge_profile_bucket, copy_stepper,
+    enumerate_legal_edges, has_unclosed_energy_locked_followup, impact_states,
     make_program_instruction, preferred_controller_switch_targets, preferred_steps_bonus,
-    prune_pareto_trajectories, squad_supports_plunge, sustained_controller_closed, used_in_burst,
+    prune_pareto_trajectories, squad_opening_setup_priorities, squad_supports_plunge,
+    sustained_controller_closed, used_in_burst,
 };
 
 #[derive(Clone, Copy, Debug)]
@@ -31,6 +30,7 @@ struct DomEntry {
     energy_milli: [i32; 4],
     peak_req_eff_x100: [u16; 4],
     buff_area: f32,
+    combo_precedence: ComboPrecedence,
 }
 
 impl DomEntry {
@@ -47,6 +47,7 @@ impl DomEntry {
             energy_milli,
             peak_req_eff_x100,
             buff_area: short_window_team_buff_area(st) as f32,
+            combo_precedence: st.world.combo_precedence,
         }
     }
 
@@ -54,6 +55,7 @@ impl DomEntry {
         self.elapsed_ms <= other.elapsed_ms
             && self.total_damage >= other.total_damage
             && self.buff_area >= other.buff_area
+            && self.combo_precedence.dominates(&other.combo_precedence)
             && (0..4).all(|i| {
                 self.energy_milli[i] >= other.energy_milli[i]
                     && self.peak_req_eff_x100[i] <= other.peak_req_eff_x100[i]
@@ -89,6 +91,7 @@ fn canonical_state_hash(st: &SimStepper<'_>, space: ActionSpace) -> u64 {
         w.link_stacks,
         space,
         w.controller_switch_cd_remain_ms() / 250,
+        w.combo_precedence.after_bits(),
     )
         .hash(&mut h);
     let t = &w.target;
@@ -214,23 +217,26 @@ fn score_burst_sim(
             .slot_peak_required_eff(i)
             .max(sim_stepper_after.world.slot_peak_required_eff(i));
     }
-    let cushion = ctx.tier.charge_cushion();
+    let cushion = ctx.beam.tier.charge_cushion();
     let mut tight_cnt = 0u8;
-    if ctx.scenario == ScenarioMode::Sustained && ctx.tier == TierKey::Easy {
+    if ctx.beam.scenario == ScenarioMode::Sustained && ctx.beam.tier == TierKey::Easy {
         for (i, &req) in req_effs.iter().enumerate().take(n_slots) {
             if sim.world.active_slots()[i].stats.ult_casts > 0
                 && crate::combat::report::energy::charge_target(req, cushion)
-                    > ctx.envelopes[i].max_eff + 1e-4
+                    > ctx.beam.envelopes[i].max_eff + 1e-4
             {
                 tight_cnt += 1;
             }
         }
     }
     let borrow_pen =
-        charge_borrow_cost_damage(squad, ctx.envelopes, &req_effs, sim.world.total_damage);
-    let pref_bonus = preferred_steps_bonus(steps, ctx.calib.ref_dps) * 10.0;
+        charge_borrow_cost_damage(squad, ctx.beam.envelopes, &req_effs, sim.world.total_damage);
+    let pref_bonus = preferred_steps_bonus(steps, ctx.beam.calib.ref_dps) * 10.0;
     let eff_dmg = (sim.world.total_damage + pref_bonus - borrow_pen).max(0.0);
-    let mut obj = scenario_primary_metric(ctx.scenario, eff_dmg, sim.world.clock.elapsed_ms);
+    let mut obj = ctx
+        .beam
+        .scenario
+        .primary_metric(eff_dmg, sim.world.clock.elapsed_ms);
     if tight_cnt > 0 {
         obj *= crate::combat::report::energy::tight_charge_factor(tight_cnt, cushion);
     }
@@ -242,7 +248,7 @@ fn primary_ult_requirement_met(
     squad: &[SquadSlotStatic],
     world: &crate::combat::engine::world::WorldState,
 ) -> bool {
-    if ctx.scenario != ScenarioMode::Sustained {
+    if ctx.beam.scenario != ScenarioMode::Sustained {
         return true;
     }
     let n_slots = squad.len().min(4);
@@ -266,7 +272,7 @@ fn push_finished_trajectory(
     out: &mut Vec<CompletedTrajectory>,
 ) {
     let n_slots = sim.squad().len().min(4);
-    let bucket = compute_charge_profile_bucket(&req_effs, ctx.envelopes, n_slots);
+    let bucket = compute_charge_profile_bucket(&req_effs, ctx.beam.envelopes, n_slots);
     let ult_cnt = sim
         .world
         .active_slots()
@@ -306,7 +312,7 @@ fn record_burst_terminal<'a>(
     }
     let term = copy_stepper(scratch, st);
     let mut closed_steps = steps.to_vec();
-    if ctx.scenario == ScenarioMode::Sustained {
+    if ctx.beam.scenario == ScenarioMode::Sustained {
         let mut mscratch = MoveList::default();
         if has_unclosed_energy_locked_followup(st, &mut mscratch) {
             return;
@@ -322,7 +328,9 @@ fn record_burst_terminal<'a>(
     }
     term.finish_in_place(&mut NoopSink);
     if !term.any_blocked
-        && (ctx.scenario != ScenarioMode::Sustained || sustained_controller_closed(&term.world))
+        && !term.world.combo_precedence.has_conflict()
+        && (ctx.beam.scenario != ScenarioMode::Sustained
+            || sustained_controller_closed(&term.world))
     {
         let score = score_burst_sim(ctx, st, &closed_steps, term);
         push_finished_trajectory(ctx, closed_steps, term, score, out);
@@ -337,12 +345,14 @@ fn record_burst_rollout(
     out: &mut Vec<CompletedTrajectory>,
 ) {
     if sim.any_blocked
+        || sim.world.combo_precedence.has_conflict()
         || !primary_ult_requirement_met(ctx, sim.squad(), &sim.world)
-        || (ctx.scenario == ScenarioMode::Sustained && !sustained_controller_closed(&sim.world))
+        || (ctx.beam.scenario == ScenarioMode::Sustained
+            && !sustained_controller_closed(&sim.world))
     {
         return;
     }
-    if ctx.scenario == ScenarioMode::Sustained {
+    if ctx.beam.scenario == ScenarioMode::Sustained {
         let mut mscratch = MoveList::default();
         if has_unclosed_energy_locked_followup(sim, &mut mscratch) {
             score.0 *= 0.65;
@@ -355,11 +365,7 @@ fn record_burst_rollout(
 struct BurstScratch<'a> {
     dominance: DominanceTable,
     rollout: RolloutScratch<'a>,
-    child: Option<SimStepper<'a>>,
-    preview: Option<SimStepper<'a>>,
-    impacts: [Option<SimStepper<'a>>; 3],
-    moves: MoveList,
-    pending: MoveList,
+    probe: BeamProbeScratch<'a>,
     candidates: Vec<RawActionStep>,
     sim_steps: usize,
 }
@@ -372,11 +378,11 @@ fn collect_burst_candidates<'a>(
 ) {
     let st = &node.stepper;
     let w = &st.world;
-    let impacts = impact_states(st, &mut scratch.impacts);
+    let impacts = impact_states(st, &mut scratch.probe.impacts);
     let edges = &mut scratch.candidates;
     edges.clear();
     let prev = node.steps.last();
-    let settled = ctx.scenario == ScenarioMode::Sustained
+    let settled = ctx.beam.scenario == ScenarioMode::Sustained
         && !needs_completion(st, ctx, node.space)
         && node.steps.iter().any(RawActionStep::is_base_ult);
     if let Some(step) = super::state::find_immediate_precise_followup(
@@ -384,9 +390,9 @@ fn collect_burst_candidates<'a>(
         impacts,
         prev,
         SectionKind::BurstPayoff,
-        ctx.policy_map,
-        &mut scratch.moves,
-        &mut scratch.pending,
+        &ctx.beam.policy_map,
+        &mut scratch.probe.moves,
+        &mut scratch.probe.probe_list,
     ) {
         edges.push(step);
         return;
@@ -396,10 +402,17 @@ fn collect_burst_candidates<'a>(
         edges.push(first.clone());
     }
     for (i, slot) in st.squad().iter().enumerate() {
-        st.describe_slot_moves(i, plunge, &mut scratch.moves);
-        include_impact_unlocks(i, plunge, &mut scratch.moves, impacts, &mut scratch.pending);
-        for mv in scratch.moves.iter() {
-            let Some(step) = cast_edge(st, i, mv, SectionKind::BurstPayoff, ctx.policy_map) else {
+        enumerate_legal_edges(
+            st,
+            i,
+            plunge,
+            impacts,
+            &mut scratch.probe.moves,
+            &mut scratch.probe.probe_list,
+        );
+        for mv in scratch.probe.moves.iter() {
+            let Some(step) = cast_edge(st, i, mv, SectionKind::BurstPayoff, &ctx.beam.policy_map)
+            else {
                 continue;
             };
             if step
@@ -411,9 +424,9 @@ fn collect_burst_candidates<'a>(
             }
             if mv.form == FormId::ULTIMATE {
                 if ctx.allowed_ult_mask & (1 << i) == 0
-                    || (ctx.scenario == ScenarioMode::Sustained
+                    || (ctx.beam.scenario == ScenarioMode::Sustained
                         && w.active_slots()[i].stats.ult_casts > 0
-                        && !allows_burst_ultimate(st, i))
+                        && !allows_burst_ultimate(st, i, &ctx.beam.ult_profiles[i]))
                 {
                     continue;
                 }
@@ -427,7 +440,7 @@ fn collect_burst_candidates<'a>(
                 }
             }
             if let BlockDisposition::Waitable(UnlockEvent::TimeMs(rem)) = mv.disposition() {
-                if rem > 3500 && ctx.scenario == ScenarioMode::Sustained {
+                if rem > 3500 && ctx.beam.scenario == ScenarioMode::Sustained {
                     continue;
                 }
                 if mv.button == ActionButton::Combo
@@ -457,7 +470,7 @@ fn collect_burst_candidates<'a>(
                 if let BlockDisposition::Waitable(UnlockEvent::SpMilli(cost)) = mv.disposition()
                     && i64::from(cost) - w.sp_milli > 55_000
                     && mv.form == FormId::BATTLE
-                    && ctx.scenario == ScenarioMode::Sustained
+                    && ctx.beam.scenario == ScenarioMode::Sustained
                     && w.active_stance_until_ms(i, st.squad()).is_none()
                 {
                     continue;
@@ -530,7 +543,7 @@ fn optimistic_score(st: &SimStepper<'_>, ctx: &RolloutCtx<'_>, remaining: usize)
     let mut extra = 0.0;
     for (i, sw) in w.active_slots().iter().enumerate() {
         if ctx.allowed_ult_mask & (1 << i) != 0 && sw.stats.ult_casts == 0 {
-            extra += ctx.calib.slot_ult_value[i];
+            extra += ctx.beam.calib.slot_ult_value[i];
         }
     }
     let pool: f64 = w
@@ -545,15 +558,14 @@ fn optimistic_score(st: &SimStepper<'_>, ctx: &RolloutCtx<'_>, remaining: usize)
             .iter()
             .enumerate()
             .any(|(i, _)| w.active_stance_until_ms(i, st.squad()).is_some());
-    let future =
-        ctx.calib.burst_total_dmg * (remaining as f64 / 6.0).min(if open { 1.5 } else { 0.65 });
-    scenario_primary_metric(
-        ctx.scenario,
+    let future = ctx.beam.calib.burst_total_dmg
+        * (remaining as f64 / 6.0).min(if open { 1.5 } else { 0.65 });
+    ctx.beam.scenario.primary_metric(
         w.total_damage
             + extra
             + pool
             + future
-            + w.sp_milli.max(0) as f64 * ctx.calib.sp_unit_value_per_milli,
+            + w.sp_milli.max(0) as f64 * ctx.beam.calib.sp_unit_value_per_milli,
         w.clock.elapsed_ms,
     )
 }
@@ -570,8 +582,9 @@ fn evaluate_rollout<'a>(
         scratch,
         ctx.allowed_ult_mask,
         plunge,
-        ctx.tier,
-        ctx.policy_map,
+        ctx.beam.tier,
+        &ctx.beam.policy_map,
+        &ctx.beam.ult_profiles,
         &node.steps,
     );
     let mut full = node.steps.clone();
@@ -617,16 +630,17 @@ fn expand_burst_layer<'a>(
             if scratch.sim_steps + scratch.rollout.sim_steps >= budget {
                 break;
             }
-            let child = copy_stepper(&mut scratch.child, st);
+            let child = copy_stepper(&mut scratch.probe.child, st);
             scratch.sim_steps += 1;
-            if !child.step_request(parent.steps.len(), &step.request(), &mut scratch.moves)
+            if !child.step_request(parent.steps.len(), &step.request(), &mut scratch.probe.exec)
                 || child.any_blocked
+                || child.world.combo_precedence.has_conflict()
             {
                 continue;
             }
             step.press_combat_ms = child.world.clock.combat_ms;
             child.flush_now();
-            let mut space = ActionSpace::at(child, &mut scratch.moves);
+            let mut space = ActionSpace::at(child, &mut scratch.probe.moves);
             let key = canonical_state_hash(child, space);
             let entry = DomEntry::new(child);
             if dominated(&mut scratch.dominance, key, entry) {
@@ -638,9 +652,9 @@ fn expand_burst_layer<'a>(
                 .pending_active_cue_offsets_ms(super::state::MAX_INFLIGHT_PROBE_MS)
                 .last()
             {
-                let impact = copy_stepper(&mut scratch.preview, child);
+                let impact = copy_stepper(&mut scratch.probe.preview, child);
                 impact.advance_by_combat_ms(at);
-                let after = ActionSpace::at(impact, &mut scratch.moves);
+                let after = ActionSpace::at(impact, &mut scratch.probe.moves);
                 space.reachable_forms_mask |= after.reachable_forms_mask;
                 space.tags |= after.tags;
                 partial = impact.world.total_damage;
@@ -662,9 +676,9 @@ fn expand_burst_layer<'a>(
                 scored.push(next);
             } else {
                 let value = partial
-                    + ctx.calib.ref_dps
+                    + ctx.beam.calib.ref_dps
                         * (f64::from(entry.buff_area) - entry.elapsed_ms as f64 / 1000.0)
-                    + preferred_steps_bonus(&next.steps, ctx.calib.ref_dps);
+                    + preferred_steps_bonus(&next.steps, ctx.beam.calib.ref_dps);
                 screened.push((value, next));
             }
         }
@@ -706,7 +720,7 @@ fn expand_burst_layer<'a>(
             &node.stepper,
             &node.steps,
             completed,
-            &mut scratch.preview,
+            &mut scratch.probe.preview,
         );
     }
     selected
@@ -719,10 +733,10 @@ pub(super) fn run_rollout_burst_beam<'a>(
 ) -> Vec<CompletedTrajectory> {
     let mut scratch = BurstScratch::default();
     let mut completed = Vec::new();
-    let plunge = squad_supports_plunge(entry_stepper.squad(), ctx.policy_map);
+    let plunge = ctx.beam.include_plunge;
     entry_stepper.flush_now();
     let mut root = BurstBeamNode {
-        space: ActionSpace::at(&entry_stepper, &mut scratch.moves),
+        space: ActionSpace::at(&entry_stepper, &mut scratch.probe.moves),
         delta: ActionSpace::default(),
         stepper: entry_stepper,
         steps: prefix_steps,
@@ -736,25 +750,26 @@ pub(super) fn run_rollout_burst_beam<'a>(
         &root.stepper,
         &root.steps,
         &mut completed,
-        &mut scratch.preview,
+        &mut scratch.probe.preview,
     );
     // Equipped stance rotations and bounded scenarios need enough steps to
     // evaluate repeated attacks through the end of the damage window.
     let equipped_stance = ctx
+        .beam
         .envelopes
         .iter()
         .all(|env| env.max_eff == env.free_0chg_eff)
         && root.stepper.squad().iter().enumerate().any(|(i, s)| {
             s.role == ResolvedRole::PrimaryCore && {
                 root.stepper
-                    .describe_slot_moves(i, false, &mut scratch.moves);
-                scratch.moves.iter().any(|m| {
+                    .describe_slot_moves(i, false, &mut scratch.probe.moves);
+                scratch.probe.moves.iter().any(|m| {
                     m.form == FormId::ULTIMATE && m.tags.contains(StateTags::ENHANCED_BASIC)
                 })
             }
         });
     let budget = ctx.beam_width
-        * if ctx.scenario != ScenarioMode::Sustained || equipped_stance {
+        * if ctx.beam.scenario != ScenarioMode::Sustained || equipped_stance {
             540
         } else {
             150
@@ -800,7 +815,14 @@ pub fn polish_program_burst_on_squad(
         return None;
     }
     let policy_map = super::tier_policy_map(input.squad, input.derived_policies, input.tier);
-    let calib = calibrate_squad_potential(squad, input.target, input.ctrl_slot, &policy_map);
+    let ult_profiles = UltimateChargeProfile::probe_squad(squad, input.ctrl_slot);
+    let calib = calibrate_squad_potential(
+        squad,
+        input.target,
+        input.ctrl_slot,
+        &policy_map,
+        &ult_profiles,
+    );
     let n_slots = squad.len().min(4);
 
     // Envelopes locked to the actual equipped charge efficiency of `squad`!
@@ -851,7 +873,10 @@ pub fn polish_program_burst_on_squad(
             |s| s.operator_id,
         )
         .unwrap_or(0);
-        if !stepper.step_instruction(idx, inst, &mut scratch) || stepper.any_blocked {
+        if !stepper.step_instruction(idx, inst, &mut scratch)
+            || stepper.any_blocked
+            || stepper.world.combo_precedence.has_conflict()
+        {
             return None;
         }
         // Preserve prefix `ProgramInstruction`s verbatim
@@ -873,16 +898,31 @@ pub fn polish_program_burst_on_squad(
     }
 
     let full_mask = (1u8 << n_slots) - 1;
-    let rollout_ctx = RolloutCtx {
+    let include_plunge = squad_supports_plunge(&ult_profiles, n_slots, &policy_map);
+    let beam_ctx = BeamCtx {
+        squad,
+        target: input.target,
         scenario: input.scenario,
+        horizon_ms: input.horizon_ms,
+        ctrl_slot: input.ctrl_slot,
         tier: input.tier,
+        envelopes: &locked_envelopes,
+        max_effs: exact_effs,
+        ult_profiles,
+        calib,
+        policy_map,
+        opening_priorities: squad_opening_setup_priorities(squad),
+        include_plunge,
+        n_slots,
+        full_mask,
+        core_mask: full_mask,
+    };
+    let rollout_ctx = RolloutCtx {
+        beam: &beam_ctx,
         beam_width: 12,
         max_burst_steps: 26,
         allowed_ult_mask: full_mask,
         allow_inflight_combo_ult: input.allow_inflight_combo_ult,
-        envelopes: &locked_envelopes,
-        calib: &calib,
-        policy_map: &policy_map,
     };
     let trajs = run_rollout_burst_beam(stepper, prefix_raw.clone(), &rollout_ctx);
     let best = trajs.into_iter().next()?;
@@ -914,6 +954,7 @@ mod tests {
             energy_milli: [5000, 5000, 0, 0],
             peak_req_eff_x100: [120, 100, 100, 100],
             buff_area: 0.5,
+            combo_precedence: super::ComboPrecedence::default(),
         };
         let mut table = DominanceTable::default();
         assert!(!dominated(&mut table, 1, earlier));

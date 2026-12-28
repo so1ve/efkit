@@ -2,22 +2,23 @@ use crate::combat::operators::{ActionButton, FormId};
 use rustc_hash::FxHashMap;
 
 use crate::combat::api::{
-    CueConditionKind, DerivedMovePolicyMode, InstructionActionKind, ResolvedRole, ScenarioMode,
-    SectionKind, TargetInput, TierKey,
+    BuffTarget, CueConditionKind, DerivedMovePolicyMode, InstructionActionKind, ResolvedRole,
+    ScenarioMode, SectionKind, TargetInput, TierKey,
 };
+use crate::combat::build::domain::UltimateChargeProfile;
 use crate::combat::engine::observers::NoopSink;
 use crate::combat::engine::scheduler::SimStepper;
 use crate::combat::engine::world::{MAX_SP_MILLI, SquadSlotStatic};
 use crate::combat::operators::{
-    BlockDisposition, BuffStat, BuffTarget, MoveBlock, MoveFlags, MoveList, StateTags,
+    BlockDisposition, BuffStat, MoveBlock, MoveFlags, MoveList, StateTags,
 };
 
 use super::state::{
-    RawActionStep, SquadPotentialCalibration, allows_burst_ultimate,
+    BeamProbeScratch, RawActionStep, SquadPotentialCalibration, allows_burst_ultimate,
     append_sustained_controller_closure, available_link_window,
-    controller_final_strike_unlocks_combo, copy_stepper, estimate_controller_sp_per_sec,
-    impact_states, include_impact_unlocks, missing_opening_setup_with_priority, once_policy,
-    slot_has_active_non_pool_chain_continuation, squad_supports_plunge, used_in_burst,
+    controller_final_strike_unlocks_combo, copy_stepper, enumerate_legal_edges,
+    estimate_controller_sp_per_sec, impact_states, missing_opening_setup_with_priority,
+    once_policy, slot_has_active_non_pool_chain_continuation, squad_supports_plunge, used_in_burst,
 };
 
 /// Detects slots whose Ultimate enters an on-field carry stance, returning `Some(is_forced)`
@@ -106,6 +107,7 @@ struct RolloutPickCfg<'a> {
     human_sustained_closure: bool,
     is_calibration: bool,
     policy_map: &'a FxHashMap<&'a str, DerivedMovePolicyMode>,
+    ult_profiles: &'a [UltimateChargeProfile; 4],
     active_takeover: Option<(u8, u64, bool)>,
     has_pending_takeover_ult: bool,
     pending_stance_dur_ms: Option<u32>,
@@ -117,13 +119,11 @@ struct RolloutPickCfg<'a> {
 fn pick_rollout_step<'a>(
     stepper: &SimStepper<'a>,
     cfg: &RolloutPickCfg<'_>,
-    move_scratch: &mut MoveList,
-    probe_list: &mut MoveList,
-    probe_steppers: &mut [Option<SimStepper<'a>>; 3],
+    probe: &mut BeamProbeScratch<'a>,
 ) -> Option<RawActionStep> {
     let squad = stepper.squad();
     let n_slots = squad.len().min(4);
-    let probes = impact_states(stepper, probe_steppers);
+    let probes = impact_states(stepper, &mut probe.impacts);
 
     if let Some(step) = super::state::find_immediate_precise_followup(
         stepper,
@@ -131,8 +131,8 @@ fn pick_rollout_step<'a>(
         cfg.tail.last().or_else(|| cfg.prefix.last()),
         SectionKind::BurstPayoff,
         cfg.policy_map,
-        move_scratch,
-        probe_list,
+        &mut probe.moves,
+        &mut probe.probe_list,
     ) {
         return Some(step);
     }
@@ -244,8 +244,8 @@ fn pick_rollout_step<'a>(
         if stepper.world.active_slots()[i].stats.ult_casts == 0 {
             continue;
         }
-        stepper.describe_slot_moves(i, false, probe_list);
-        for m in probe_list.iter() {
+        stepper.describe_slot_moves(i, false, &mut probe.probe_list);
+        for m in probe.probe_list.iter() {
             if !m.is_derived_ult() {
                 continue;
             }
@@ -281,6 +281,8 @@ fn pick_rollout_step<'a>(
         || !stepper.world.target.damage_pools.is_empty()
         || stepper.world.has_any_active_field();
 
+    let move_scratch = &mut probe.moves;
+    let probe_list = &mut probe.probe_list;
     for (slot_idx, slot_static) in squad.iter().enumerate().take(n_slots) {
         let active_enhanced_form = enhanced_form_until(stepper, cfg.active_takeover, slot_idx);
         let has_active_chain_cont = slot_has_active_non_pool_chain_continuation(
@@ -289,12 +291,12 @@ fn pick_rollout_step<'a>(
             probe_list,
             cfg.policy_map,
         );
-        stepper.describe_slot_moves(slot_idx, cfg.include_plunge, move_scratch);
-        include_impact_unlocks(
+        enumerate_legal_edges(
+            stepper,
             slot_idx,
             cfg.include_plunge,
-            move_scratch,
             probes,
+            move_scratch,
             probe_list,
         );
 
@@ -437,15 +439,13 @@ fn pick_rollout_step<'a>(
                     }
                 }
                 ActionButton::Ultimate => {
+                    let ult_prof = &cfg.ult_profiles[slot_idx];
                     let post_core_empty_support_buff = sustained_ults_concluded
                         && slot_static.role == ResolvedRole::PureSupport
                         && !stepper.world.has_any_active_field()
-                        && slot_static
-                            .ult_charge_profile
-                            .short_burst_window_ms
-                            .is_some()
-                        && slot_static.ult_charge_profile.convertible_sp_gain_milli == 0
-                        && !slot_static.ult_charge_profile.plunge_field;
+                        && ult_prof.short_burst_window_ms.is_some()
+                        && ult_prof.convertible_sp_gain_milli == 0
+                        && !ult_prof.plunge_field;
                     if has_active_chain_cont
                         || post_core_empty_support_buff
                         || (post_core_tail_link
@@ -465,7 +465,7 @@ fn pick_rollout_step<'a>(
                         continue;
                     }
                     if (cfg.allowed_ult_mask & (1u8 << slot_idx)) != 0
-                        && allows_burst_ultimate(stepper, slot_idx)
+                        && allows_burst_ultimate(stepper, slot_idx, ult_prof)
                         && (mv.block.is_none()
                             || matches!(mv.block, Some(MoveBlock::ActorBusy { .. })))
                     {
@@ -476,7 +476,7 @@ fn pick_rollout_step<'a>(
                         // inside an imminent long carry stance right before its enhanced Battle.
                         let opens_carry_stance = !mv.tags.contains(StateTags::ALLOW_OFF_FIELD)
                             || mv.tags.contains(StateTags::ENHANCED_BASIC);
-                        let short_win_ms = slot_static.ult_charge_profile.short_burst_window_ms;
+                        let short_win_ms = ult_prof.short_burst_window_ms;
                         let defer_into_imminent_stance =
                             mv.tags.contains(StateTags::ALLOW_OFF_FIELD)
                                 && !opens_carry_stance
@@ -489,7 +489,7 @@ fn pick_rollout_step<'a>(
                                 && !opens_carry_stance
                                 && core_followup_needs_two_fs
                                 && short_win_ms.is_some_and(|w| w <= 6_000)
-                                && !slot_static.ult_charge_profile.plunge_field;
+                                && !ult_prof.plunge_field;
                         let role_prio = if opens_carry_stance || defer_for_core_followup_fs {
                             7
                         } else if defer_into_imminent_stance {
@@ -512,9 +512,7 @@ fn pick_rollout_step<'a>(
                         } else {
                             match slot_static.role {
                                 ResolvedRole::PureSupport if link_active_for_core => 13,
-                                ResolvedRole::PureSupport
-                                    if slot_static.ult_charge_profile.plunge_field =>
-                                {
+                                ResolvedRole::PureSupport if ult_prof.plunge_field => {
                                     if in_short_team_buff {
                                         5
                                     } else {
@@ -523,23 +521,17 @@ fn pick_rollout_step<'a>(
                                 }
                                 ResolvedRole::PureSupport => 2,
                                 ResolvedRole::SubCore
-                                    if short_win_ms.is_some()
-                                        && !slot_static.ult_charge_profile.plunge_field =>
+                                    if short_win_ms.is_some() && !ult_prof.plunge_field =>
                                 {
                                     3
                                 }
                                 ResolvedRole::SubCore
-                                    if in_short_team_buff
-                                        && slot_static.ult_charge_profile.plunge_field =>
+                                    if in_short_team_buff && ult_prof.plunge_field =>
                                 {
                                     5
                                 }
                                 ResolvedRole::SubCore => 4,
-                                ResolvedRole::PrimaryCore
-                                    if slot_static.ult_charge_profile.has_derived_ult_form =>
-                                {
-                                    2
-                                }
+                                ResolvedRole::PrimaryCore if ult_prof.has_derived_ult_form => 2,
                                 ResolvedRole::PrimaryCore if in_short_team_buff => 4,
                                 ResolvedRole::PrimaryCore => 5,
                             }
@@ -557,6 +549,12 @@ fn pick_rollout_step<'a>(
                 }
                 ActionButton::Combo => {
                     if has_active_chain_cont && !mv.precise_subwindow_ms.is_some() {
+                        continue;
+                    }
+                    if mv.flags.contains(MoveFlags::CONSUMES_COMBO_PROMPT)
+                        && matches!(mv.block, None | Some(MoveBlock::ActorBusy { .. }))
+                        && stepper.would_combo_conflict_now(slot_idx)
+                    {
                         continue;
                     }
                     let is_free_followup_combo = mv.form.explicit().is_some()
@@ -643,7 +641,11 @@ fn pick_rollout_step<'a>(
                         let self_primary_ult_ready = slot_static.role == ResolvedRole::PrimaryCore
                             && (cfg.allowed_ult_mask & (1u8 << slot_idx)) != 0
                             && stepper.world.active_slots()[slot_idx].stats.ult_casts == 0
-                            && allows_burst_ultimate(stepper, slot_idx)
+                            && allows_burst_ultimate(
+                                stepper,
+                                slot_idx,
+                                &cfg.ult_profiles[slot_idx],
+                            )
                             && stepper.world.effective_energy_milli(slot_idx)
                                 >= stepper.world.active_slots()[slot_idx].ult_cost_milli;
                         let self_ult_opens_stance = self_primary_ult_ready
@@ -655,7 +657,7 @@ fn pick_rollout_step<'a>(
                         let self_ult_opens_fs_window = self_primary_ult_ready
                             && move_scratch.iter().any(|m| {
                                 m.form == FormId::ULTIMATE
-                                    && slot_static.ult_charge_profile.has_derived_ult_form
+                                    && cfg.ult_profiles[slot_idx].has_derived_ult_form
                             });
                         let prio = if !indirect && is_free_followup_combo && self_primary_ult_ready
                         {
@@ -875,15 +877,13 @@ fn pick_rollout_step<'a>(
 #[derive(Default)]
 pub(super) struct RolloutScratch<'a> {
     stepper: Option<SimStepper<'a>>,
-    step_trial: Option<SimStepper<'a>>,
-    probe_steppers: [Option<SimStepper<'a>>; 3],
-    move_scratch: MoveList,
-    probe_list: MoveList,
+    probe: BeamProbeScratch<'a>,
     steps: Vec<RawActionStep>,
     pub sim_steps: usize,
     pub step_limit: Option<usize>,
 }
 
+#[allow(clippy::too_many_arguments)]
 pub(super) fn rollout_burst_completion<'s, 'a>(
     source: &SimStepper<'a>,
     scratch: &'s mut RolloutScratch<'a>,
@@ -891,6 +891,7 @@ pub(super) fn rollout_burst_completion<'s, 'a>(
     include_plunge: bool,
     tier: TierKey,
     policy_map: &FxHashMap<&str, DerivedMovePolicyMode>,
+    ult_profiles: &[UltimateChargeProfile; 4],
     prefix: &[RawActionStep],
 ) -> (&'s SimStepper<'a>, &'s [RawActionStep]) {
     rollout_burst_completion_inner(
@@ -901,6 +902,7 @@ pub(super) fn rollout_burst_completion<'s, 'a>(
         tier,
         false,
         policy_map,
+        ult_profiles,
         prefix,
     )
 }
@@ -914,6 +916,7 @@ fn rollout_burst_completion_inner<'s, 'a>(
     tier: TierKey,
     is_calibration: bool,
     policy_map: &FxHashMap<&str, DerivedMovePolicyMode>,
+    ult_profiles: &[UltimateChargeProfile; 4],
     prefix: &[RawActionStep],
 ) -> (&'s SimStepper<'a>, &'s [RawActionStep]) {
     let stepper = copy_stepper(&mut scratch.stepper, source);
@@ -921,7 +924,7 @@ fn rollout_burst_completion_inner<'s, 'a>(
     roll_steps.clear();
     let squad = stepper.squad();
     let n_slots = squad.len().min(4);
-    let takeover_ult_slots = detect_takeover_ult_slots(stepper, n_slots, &mut scratch.move_scratch);
+    let takeover_ult_slots = detect_takeover_ult_slots(stepper, n_slots, &mut scratch.probe.moves);
 
     let max_iters = stepper
         .horizon_combat_ms()
@@ -959,19 +962,12 @@ fn rollout_burst_completion_inner<'s, 'a>(
                         && stepper.world.active_slots()[i].stats.ult_casts == 0
                         && energy_ready
                     {
-                        let display = squad[i].kit.describe_move_presentation(
-                            &stepper.world.active_slots()[i].local_state,
-                            stepper.world.make_world_view(i, squad),
-                            FormId::ULTIMATE,
-                        );
-                        if let Some(dur) = display
-                            .opens_enhanced_stance_meta
-                            .map(|m| m.duration_combat_ms)
+                        let prof = squad[i].kit.build_profile();
+                        if let Some(dur) = (prof.ult_enhanced_stance_ms > 0)
+                            .then_some(prof.ult_enhanced_stance_ms)
                             .or_else(|| {
-                                display
-                                    .opens_final_strike_window_meta
-                                    .filter(|_| is_primary)
-                                    .map(|(_, _, ms)| ms)
+                                (is_primary && prof.ult_final_strike_window_ms > 0)
+                                    .then_some(prof.ult_final_strike_window_ms)
                             })
                         {
                             max_dur = max_dur.max(dur);
@@ -1001,6 +997,7 @@ fn rollout_burst_completion_inner<'s, 'a>(
             human_sustained_closure: !is_calibration && tier != TierKey::Limit,
             is_calibration,
             policy_map,
+            ult_profiles,
             active_takeover,
             has_pending_takeover_ult,
             pending_stance_dur_ms,
@@ -1008,13 +1005,7 @@ fn rollout_burst_completion_inner<'s, 'a>(
             prefix,
             tail: roll_steps,
         };
-        let Some(mut chosen) = pick_rollout_step(
-            stepper,
-            &cfg,
-            &mut scratch.move_scratch,
-            &mut scratch.probe_list,
-            &mut scratch.probe_steppers,
-        ) else {
+        let Some(mut chosen) = pick_rollout_step(stepper, &cfg, &mut scratch.probe) else {
             break;
         };
         let parent_stance_until = (!is_calibration
@@ -1023,7 +1014,7 @@ fn rollout_burst_completion_inner<'s, 'a>(
             .then(|| enhanced_form_until(stepper, active_takeover, usize::from(chosen.slot_idx)))
             .flatten();
         let inst = chosen.request();
-        let trial = copy_stepper(&mut scratch.step_trial, stepper);
+        let trial = copy_stepper(&mut scratch.probe.child, stepper);
         if scratch
             .step_limit
             .is_some_and(|limit| scratch.sim_steps >= limit)
@@ -1034,8 +1025,9 @@ fn rollout_burst_completion_inner<'s, 'a>(
         if !trial.step_request(
             prefix.len() + roll_steps.len(),
             &inst,
-            &mut scratch.move_scratch,
+            &mut scratch.probe.exec,
         ) || trial.any_blocked
+            || trial.world.combo_precedence.has_conflict()
         {
             break;
         }
@@ -1059,7 +1051,7 @@ fn rollout_burst_completion_inner<'s, 'a>(
             stepper,
             next_idx,
             |s| roll_steps.push(s),
-            &mut scratch.move_scratch,
+            &mut scratch.probe.exec,
         );
     }
     stepper.finish_in_place(&mut NoopSink);
@@ -1120,6 +1112,8 @@ fn run_cold_start_pilot<'a>(
             if let Some(cm) = scratch
                 .iter()
                 .find(|m| m.button == ActionButton::Combo && m.block.is_none())
+                && (!cm.flags.contains(MoveFlags::CONSUMES_COMBO_PROMPT)
+                    || !cold_stepper.would_combo_conflict_now(si))
             {
                 let f = cm.form.explicit();
                 picked = Some(RawActionStep {
@@ -1201,9 +1195,10 @@ pub(super) fn calibrate_squad_potential(
     target: &TargetInput,
     ctrl_slot: u8,
     policy_map: &FxHashMap<&str, DerivedMovePolicyMode>,
+    ult_profiles: &[UltimateChargeProfile; 4],
 ) -> SquadPotentialCalibration {
-    let include_plunge = squad_supports_plunge(squad, policy_map);
     let n = squad.len().min(4);
+    let include_plunge = squad_supports_plunge(ult_profiles, n, policy_map);
     let full_mask = (1u8 << n) - 1;
 
     let mut base_hot = SimStepper::new(squad, target, ScenarioMode::HotBurst, None, ctrl_slot);
@@ -1217,6 +1212,7 @@ pub(super) fn calibrate_squad_potential(
         TierKey::Limit,
         true,
         policy_map,
+        ult_profiles,
         &[],
     );
     let full_damage = full_res.world.total_damage;
@@ -1232,6 +1228,7 @@ pub(super) fn calibrate_squad_potential(
         include_plunge,
         TierKey::Limit,
         policy_map,
+        ult_profiles,
         &[],
     );
     let pilot_sec = (pilot_res.world.clock.elapsed_ms.max(8_000) as f64) / 1000.0;
@@ -1253,6 +1250,7 @@ pub(super) fn calibrate_squad_potential(
             TierKey::Limit,
             true,
             policy_map,
+            ult_profiles,
             &[],
         );
         let sub_sec = (sub_res.world.clock.elapsed_ms.max(4_000) as f64) / 1000.0;

@@ -7,12 +7,12 @@ use crate::combat::api::{
     ProgramInstruction, ResolvedRole, ScenarioMode, SectionKind, TargetInput, TierKey,
 };
 pub use crate::combat::build::domain::SlotChargeEnvelope;
+use crate::combat::build::domain::UltimateChargeProfile;
 use crate::combat::engine::scheduler::SimStepper;
 use crate::combat::engine::world::{NATURAL_SP_PER_COMBAT_MS, SquadSlotStatic};
 use crate::combat::operators::{
     BlockDisposition, MoveBlock, MoveFlags, MoveList, SimMove, StartView, StateTags, UnlockEvent,
 };
-use crate::combat::plan::{slot_can_accelerate_mid_charge, slot_dual_purpose_lead_in_ms};
 
 pub(in crate::combat::plan) const BURST_LEAD_IN_MIN_PRIMARY_PROGRESS: f64 = 0.50;
 pub(in crate::combat::plan) const MAX_INFLIGHT_PROBE_MS: u64 = 3_500;
@@ -92,6 +92,8 @@ pub(super) struct BeamCtx<'a> {
     pub ctrl_slot: u8,
     pub tier: TierKey,
     pub envelopes: &'a [SlotChargeEnvelope; 4],
+    pub max_effs: [f64; 4],
+    pub ult_profiles: [UltimateChargeProfile; 4],
     pub calib: SquadPotentialCalibration,
     pub policy_map: FxHashMap<&'a str, DerivedMovePolicyMode>,
     pub opening_priorities: [Option<u8>; 4],
@@ -102,29 +104,11 @@ pub(super) struct BeamCtx<'a> {
 }
 
 pub(super) struct RolloutCtx<'a> {
-    pub scenario: ScenarioMode,
-    pub tier: TierKey,
+    pub beam: &'a BeamCtx<'a>,
     pub beam_width: usize,
     pub max_burst_steps: usize,
     pub allowed_ult_mask: u8,
     pub allow_inflight_combo_ult: bool,
-    pub envelopes: &'a [SlotChargeEnvelope; 4],
-    pub calib: &'a SquadPotentialCalibration,
-    pub policy_map: &'a FxHashMap<&'a str, DerivedMovePolicyMode>,
-}
-
-pub(super) struct EasyTierCtx<'a> {
-    pub squad: &'a [SquadSlotStatic],
-    pub target: &'a TargetInput,
-    pub scenario: ScenarioMode,
-    pub horizon_ms: Option<u64>,
-    pub ctrl_slot: u8,
-    pub envelopes: &'a [SlotChargeEnvelope; 4],
-    pub calib: &'a SquadPotentialCalibration,
-    pub policy_map: &'a FxHashMap<&'a str, DerivedMovePolicyMode>,
-    pub include_plunge: bool,
-    pub n_slots: usize,
-    pub max_effs: [f64; 4],
 }
 
 pub(in crate::combat::plan) fn make_program_instruction(
@@ -172,13 +156,13 @@ pub(in crate::combat::plan) fn build_policy_map(
 }
 
 pub(in crate::combat::plan) fn squad_supports_plunge(
-    squad: &[SquadSlotStatic],
+    ult_profiles: &[UltimateChargeProfile; 4],
+    n_slots: usize,
     policy_map: &FxHashMap<&str, DerivedMovePolicyMode>,
 ) -> bool {
-    squad.iter().any(|s| {
-        s.ult_charge_profile.plunge_field
-            && s.ult_charge_profile
-                .plunge_policy_key
+    ult_profiles.iter().take(n_slots).any(|p| {
+        p.plunge_field
+            && p.plunge_policy_key
                 .is_none_or(|key| policy_map.get(key) != Some(&DerivedMovePolicyMode::Forbid))
     })
 }
@@ -317,6 +301,7 @@ pub(in crate::combat::plan) fn primary_core_max_progress(
 pub(in crate::combat::plan) fn allows_burst_ultimate(
     stepper: &SimStepper<'_>,
     slot_idx: usize,
+    ult_profile: &UltimateChargeProfile,
 ) -> bool {
     let slot = &stepper.squad()[slot_idx];
     if stepper.scenario() != ScenarioMode::Sustained || slot.role == ResolvedRole::PrimaryCore {
@@ -331,7 +316,8 @@ pub(in crate::combat::plan) fn allows_burst_ultimate(
     if sw.stats.ult_casts == 0 {
         open_ok
     } else {
-        (slot_can_accelerate_mid_charge(slot) || slot_dual_purpose_lead_in_ms(slot).is_some())
+        (ult_profile.can_accelerate_mid_charge()
+            || ult_profile.dual_purpose_lead_in_window_ms().is_some())
             && stepper.world.clock.combat_ms >= sw.ult_cd_until_ms
             && open_ok
     }
@@ -542,6 +528,7 @@ pub(super) fn slot_charge_checkpoint_fulfilled(
     stepper: &SimStepper<'_>,
     slot_idx: usize,
     max_eff: f64,
+    ult_profile: &UltimateChargeProfile,
 ) -> bool {
     if current_open_interval_req_eff(stepper, slot_idx) <= max_eff + 1e-4 {
         return true;
@@ -553,11 +540,11 @@ pub(super) fn slot_charge_checkpoint_fulfilled(
         return false;
     }
     let slot = &stepper.squad()[slot_idx];
-    if slot_can_accelerate_mid_charge(slot) || slot.role == ResolvedRole::PrimaryCore {
+    if ult_profile.can_accelerate_mid_charge() || slot.role == ResolvedRole::PrimaryCore {
         return true;
     }
     let now = stepper.world.clock.combat_ms;
-    slot_dual_purpose_lead_in_ms(slot).is_some()
+    ult_profile.dual_purpose_lead_in_window_ms().is_some()
         && stepper
             .world
             .buffs
@@ -668,14 +655,15 @@ pub(super) fn preferred_controller_switch_targets(
         out.push(init_ctrl);
     }
     let cur_fs_caps = stepper.world.controller_final_strike_effects(squad);
-    let cur_kit_fs = squad.get(cur_ctrl).map_or(0, |s| {
-        s.kit
-            .controller_final_strike_effects(
+    let cur_kit_fs = squad.get(cur_ctrl).map_or(
+        crate::combat::operators::FinalStrikeCapability::empty(),
+        |s| {
+            s.kit.controller_final_strike_effects(
                 &stepper.world.active_slots()[cur_ctrl].local_state,
                 stepper.world.make_world_view(cur_ctrl, squad),
             )
-            .0
-    });
+        },
+    );
     for (i, s) in squad.iter().enumerate().take(n) {
         if i == cur_ctrl || out.contains(&(i as u8)) || !stepper.can_switch_controller_to(i) {
             continue;
@@ -684,8 +672,8 @@ pub(super) fn preferred_controller_switch_targets(
         let caps = s
             .kit
             .controller_final_strike_effects(&stepper.world.active_slots()[i].local_state, view);
-        let unlocks_ally_combo = caps.0 != 0
-            && cur_kit_fs == 0
+        let unlocks_ally_combo = !caps.is_empty()
+            && cur_kit_fs.is_empty()
             && (0..n).any(|ally| {
                 stepper.world.combo_cd_remain_ms(ally) <= 2_500
                     && caps.can_satisfy_combo_trigger(squad[ally].kit.combo_trigger(), &view)
@@ -717,6 +705,7 @@ pub(super) fn available_link_window(
             .link_expiries
             .get(usize::from(best_links - 1))
             .copied()
+            .map(u64::from)
             .unwrap_or(0)
     } else {
         0
@@ -730,6 +719,7 @@ pub(super) fn available_link_window(
                 .link_expiries
                 .get(usize::from(l - 1))
                 .copied()
+                .map(u64::from)
                 .unwrap_or(0);
         }
     }
@@ -739,13 +729,8 @@ pub(super) fn available_link_window(
 fn slot_ult_has_auto_finisher(stepper: &SimStepper<'_>, slot_idx: usize) -> bool {
     stepper.squad()[slot_idx]
         .kit
-        .describe_move_presentation(
-            &stepper.world.active_slots()[slot_idx].local_state,
-            stepper.world.make_world_view(slot_idx, stepper.squad()),
-            FormId::ULTIMATE,
-        )
-        .opens_enhanced_stance_meta
-        .is_some_and(|m| m.has_auto_finisher)
+        .build_profile()
+        .ult_stance_has_auto_finisher
 }
 
 pub(super) fn step_wasted_link_penalty(
@@ -990,18 +975,7 @@ pub(super) fn current_open_interval_req_eff(stepper: &SimStepper<'_>, slot_idx: 
     let Some(sw) = stepper.world.slot(slot_idx) else {
         return 9.99;
     };
-    let needed = (sw.ult_cost_milli
-        - i64::from(sw.spend_acc.start_milli)
-        - i64::from(sw.spend_acc.flat_milli))
-    .max(0);
-    let base = sw.spend_acc.total_base_milli();
-    if needed == 0 {
-        1.0
-    } else if base > 0 {
-        ((needed as f64) / (base as f64)).max(1.0)
-    } else {
-        9.99
-    }
+    sw.spend_acc.required_eff(sw.ult_cost_milli).unwrap_or(9.99)
 }
 
 #[inline]
@@ -1012,6 +986,28 @@ pub(super) fn preferred_steps_bonus(steps: &[RawActionStep], ref_dps: f64) -> f6
         .count()
         .min(3);
     (cnt as f64) * (ref_dps * 2.4)
+}
+
+#[derive(Default)]
+pub(super) struct BeamProbeScratch<'a> {
+    pub(super) impacts: [Option<SimStepper<'a>>; 3],
+    pub(super) preview: Option<SimStepper<'a>>,
+    pub(super) child: Option<SimStepper<'a>>,
+    pub(super) moves: MoveList,
+    pub(super) probe_list: MoveList,
+    pub(super) exec: MoveList,
+}
+
+pub(super) fn enumerate_legal_edges(
+    st: &SimStepper<'_>,
+    slot_idx: usize,
+    include_plunge: bool,
+    impacts: [Option<&SimStepper<'_>>; 3],
+    moves: &mut MoveList,
+    probe_list: &mut MoveList,
+) {
+    st.describe_slot_moves(slot_idx, include_plunge, moves);
+    include_impact_unlocks(slot_idx, include_plunge, moves, impacts, probe_list);
 }
 
 // Sample the scheduled impacts themselves. Keep the unadvanced parent for

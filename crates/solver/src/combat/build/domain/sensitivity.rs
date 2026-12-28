@@ -1,12 +1,44 @@
-use crate::combat::api::{ResolvedRole, SlotLoadoutInput, StanceId};
+use crate::combat::api::{Elem, ResolvedRole, SlotLoadoutInput, StanceId};
 use crate::combat::build::panel::{
     CompiledSlotPanel, FastTuplePanel, SlotPreGearBase, resolve_active_suit,
     score_panel_damage_proxy,
 };
 use crate::combat::catalog::{CATALOG, CatalogOperator, SuitStaticBonus};
-use crate::combat::equipment::SlotDamageSensitivity;
+use crate::combat::engine::damage::SlotDamageSensitivity;
 use crate::combat::equipment::suits::CompiledSuitPassive;
 use crate::combat::operators::{TeamPanelAura, query_operator_stances};
+
+#[inline]
+pub(super) fn estimate_suit_sensitivity_bonus(
+    suit: &CompiledSuitPassive,
+    sens: &SlotDamageSensitivity,
+    role: ResolvedRole,
+    team_total_damage: f64,
+) -> f64 {
+    let w = suit.expected_bonuses();
+    let other_share = if role == ResolvedRole::PrimaryCore {
+        0.25
+    } else {
+        0.78
+    };
+    let mut sum = 0.0;
+    for e_idx in 0..5 {
+        sum += sens.d_elem_dmg[e_idx] * w.elem_dmg[e_idx];
+    }
+    if w.pulse_natural_dmg != 0.0 {
+        sum += (sens.d_elem_dmg[Elem::Pulse.idx()] + sens.d_elem_dmg[Elem::Natural.idx()])
+            * w.pulse_natural_dmg;
+    }
+    sum += sens.d_spell_dmg * w.spell_dmg
+        + sens.d_battle_dmg * w.battle_dmg
+        + sens.d_combo_dmg * w.combo_dmg
+        + (sens.d_battle_dmg + sens.d_combo_dmg + sens.d_ult_dmg) * w.all_skill_dmg
+        + sens.d_atk_pct * w.atk_pct
+        + sens.d_crit_rate * w.crit_rate
+        + sens.d_arts_intensity * w.arts_intensity
+        + team_total_damage * other_share * w.team_dmg_factor;
+    sum
+}
 
 use super::candidates::{
     EQUIP_VEC_DIMS, SlotEquipUniverse, compute_exact_piece_vector_with_mask,
@@ -51,9 +83,7 @@ pub fn score_panel_with_sensitivity(
     }
 
     // Runtime 3-piece active suit contribution weighted by real trajectory derivatives
-    val += panel
-        .suit_passive
-        .estimate_sensitivity_bonus(sens, role, team_total_damage);
+    val += estimate_suit_sensitivity_bonus(&panel.suit_passive, sens, role, team_total_damage);
 
     // Fallback tie-breaker when a pure buffer dealt near-zero direct hits on the probe
     if val.abs() < 1.0 {
@@ -132,10 +162,12 @@ pub(super) fn eval_fast_tuple_sum(
             .pre
             .eval_fast_equip_vec(ctx.op, ctx.has_multi_stance, &suit_adj.static_bonus, v);
 
-    let bonus =
-        suit_adj
-            .suit_passive
-            .estimate_sensitivity_bonus(ctx.sens, ctx.role, ctx.team_total_damage);
+    let bonus = estimate_suit_sensitivity_bonus(
+        &suit_adj.suit_passive,
+        ctx.sens,
+        ctx.role,
+        ctx.team_total_damage,
+    );
     score_fast_panel(ctx, bonus, &p)
 }
 
@@ -317,11 +349,6 @@ impl SlotEquipUniverse {
         query: &ShortlistQuery<'_>,
         selection: TupleSelection,
     ) -> Vec<[String; 4]> {
-        let best_only = matches!(
-            selection,
-            TupleSelection::Best | TupleSelection::LowestCharge
-        );
-        let lowest_charge_only = selection == TupleSelection::LowestCharge;
         if self.is_fully_locked || self.compact_by_suit.is_empty() {
             return vec![query.base_slot.equip_ids.clone()];
         }
@@ -335,15 +362,10 @@ impl SlotEquipUniverse {
             return vec![query.base_slot.equip_ids.clone()];
         };
         let has_multi_stance = query_operator_stances(self.op_idx).len() > 1;
-
-        let mut chosen = Vec::new();
-        let mut best = None;
-        let mut best_lowest_charge: Option<(i32, f64, [u16; 4])> = None;
-        let mut any_met_req = false;
-        let mut best_deficit_fallback: Option<(f64, f64, [u16; 4])> = None;
-        let mut best_global_will_over_wisd: Option<(f64, [u16; 4])> = None;
-        let retain_below = !best_only && query.include_below_req_eff;
-
+        let best_only = matches!(
+            selection,
+            TupleSelection::Best | TupleSelection::LowestCharge
+        );
         let eval_ctx = FastEvalCtx {
             op,
             has_multi_stance,
@@ -353,223 +375,328 @@ impl SlotEquipUniverse {
             role: query.role,
             team_total_damage: query.team_total_damage,
         };
-        let has_seed_weapon = query.weapon_id == self.baseline_0charge_loadout.weapon_id;
-        let seed_potion_id = self.baseline_0charge_loadout.prebattle_potion_id.as_deref();
-        let potion_id = query.base_slot.prebattle_potion_id.as_deref();
-        let mut seed_base = None;
-        let use_seed_panels = has_seed_weapon
-            && if potion_id == seed_potion_id {
-                true
-            } else {
-                let attrs = |id: Option<&str>| {
-                    id.and_then(|id| catalog.prebattle_potion_by_id(id))
-                        .map_or(0.0, |pot| pot.all_attrs)
-                };
-                if attrs(potion_id) == attrs(seed_potion_id) {
-                    seed_base = FastNoEquipBase::from_slot(
-                        op,
-                        &self.baseline_0charge_loadout,
-                        query.weapon_id,
-                        query.team_auras,
-                    );
-                }
-                seed_base.is_some()
-            };
+        let seed_mode = self.resolve_seed_panel_mode(op, query);
+        let mut state = ShortlistAcc::new(selection, query.include_below_req_eff);
+
         for bucket in &self.compact_by_suit {
-            let suit_adj = &bucket.suit_adj;
-            let tuples = &bucket.tuples;
-            let mut leaders = Vec::new();
-            let mut best_below_score: Option<(f64, [u16; 4])> = None;
-            let mut lowest_eff_below: Option<(i32, f64, [u16; 4])> = None;
-            let mut max_will = None;
-            let mut max_wisd = None;
-            let mut best_will_over_wisd: Option<(f64, [u16; 4])> = None;
-            let mut consider = |arr: &[u16; 4], ev: FastEvalOut| {
-                if lowest_charge_only {
-                    let eff_bucket = (ev.ult_charge_eff * 100.0).round() as i32;
-                    if best_lowest_charge.as_ref().is_none_or(|&(be, bs, _)| {
-                        eff_bucket < be || (eff_bucket == be && ev.sens_score > bs)
-                    }) {
-                        best_lowest_charge = Some((eff_bucket, ev.sens_score, *arr));
-                    }
-                    return;
-                }
-                if ev.ult_charge_eff + 1e-4 >= query.req_eff {
-                    any_met_req = true;
-                    let entry = (ev.sens_score, *arr);
-                    if best_only {
-                        if best.is_none_or(|(score, _): (f64, _)| {
-                            ev.sens_score.total_cmp(&score).is_gt()
-                        }) {
-                            best = Some(entry);
-                        }
-                        return;
-                    }
-                    let pos = leaders.partition_point(|&(score, _)| score >= ev.sens_score);
-                    if pos < query.per_suit_cap {
-                        leaders.insert(pos, entry);
-                        leaders.truncate(query.per_suit_cap);
-                    }
-                    if max_will.is_none_or(|(value, (score, _))| {
-                        ev.will_val > value || (ev.will_val == value && ev.sens_score > score)
-                    }) {
-                        max_will = Some((ev.will_val, entry));
-                    }
-                    if has_multi_stance
-                        && max_wisd.is_none_or(|(value, (score, _))| {
-                            ev.wisd_val > value || (ev.wisd_val == value && ev.sens_score > score)
-                        })
-                    {
-                        max_wisd = Some((ev.wisd_val, entry));
-                    }
-                    if ev.will_val > ev.wisd_val
-                        && best_will_over_wisd.is_none_or(|(score, _)| ev.sens_score > score)
-                    {
-                        best_will_over_wisd = Some(entry);
-                    }
-                    if retain_below {
-                        let eff_bucket = (ev.ult_charge_eff * 100.0).round() as i32;
-                        if lowest_eff_below.as_ref().is_none_or(|&(be, bs, _)| {
-                            eff_bucket < be || (eff_bucket == be && ev.sens_score > bs)
-                        }) {
-                            lowest_eff_below = Some((eff_bucket, ev.sens_score, *arr));
-                        }
-                    }
-                } else {
-                    if best_deficit_fallback
-                        .as_ref()
-                        .is_none_or(|&(be, bs, _)| (ev.ult_charge_eff, ev.sens_score) > (be, bs))
-                    {
-                        best_deficit_fallback = Some((ev.ult_charge_eff, ev.sens_score, *arr));
-                    }
-                    if retain_below {
-                        if best_below_score
-                            .as_ref()
-                            .is_none_or(|&(bs, _)| ev.sens_score > bs)
-                        {
-                            best_below_score = Some((ev.sens_score, *arr));
-                        }
-                        let eff_bucket = (ev.ult_charge_eff * 100.0).round() as i32;
-                        if lowest_eff_below.as_ref().is_none_or(|&(be, bs, _)| {
-                            eff_bucket < be || (eff_bucket == be && ev.sens_score > bs)
-                        }) {
-                            lowest_eff_below = Some((eff_bucket, ev.sens_score, *arr));
-                        }
-                    }
-                }
-            };
-            let bonus = suit_adj.suit_passive.estimate_sensitivity_bonus(
+            let bonus = estimate_suit_sensitivity_bonus(
+                &bucket.suit_adj.suit_passive,
                 query.sens,
                 query.role,
                 query.team_total_damage,
             );
-            if use_seed_panels {
-                for (arr, panel) in &bucket.seed_panels {
-                    if let Some(seed) = seed_base {
-                        let pre = &fast_base.pre;
-                        let seed = &seed.pre;
-                        let mut panel = *panel;
-                        panel.perm_atk_pct += pre.permanent_atk_pct - seed.permanent_atk_pct;
-                        panel.flat_atk += pre.flat_atk - seed.flat_atk;
-                        panel.crit_rate += pre.crit_rate - seed.crit_rate;
-                        panel.all_dmg += pre.all_dmg_bonus - seed.all_dmg_bonus;
-                        panel.elem_dmg[0] += pre.elem_dmg[0] - seed.elem_dmg[0];
-                        panel.ult_charge_eff += pre.ult_charge_eff - seed.ult_charge_eff;
-                        panel.panel_atk = ((pre.base_op_atk + pre.base_weapon_atk)
-                            * (1.0 + panel.perm_atk_pct)
-                            + panel.flat_atk)
-                            * (1.0 + panel.ability_atk_scalar);
-                        consider(arr, score_fast_panel(&eval_ctx, bonus, &panel));
-                    } else {
-                        consider(arr, score_fast_panel(&eval_ctx, bonus, panel));
+            let mut bucket_acc = BucketAcc::default();
+            match seed_mode {
+                SeedPanelMode::Direct => {
+                    for (arr, panel) in &bucket.seed_panels {
+                        state.record(
+                            &mut bucket_acc,
+                            arr,
+                            score_fast_panel(&eval_ctx, bonus, panel),
+                            query,
+                            has_multi_stance,
+                        );
                     }
                 }
-            } else {
-                for (arr, sum_v) in tuples {
-                    let panel = fast_base.pre.eval_fast_equip_vec(
-                        op,
-                        has_multi_stance,
-                        &suit_adj.static_bonus,
-                        sum_v,
-                    );
-                    let ev = score_fast_panel(&eval_ctx, bonus, &panel);
-                    if query
-                        .force_stance
-                        .is_none_or(|stance| ev.stance_id == stance)
-                    {
-                        consider(arr, ev);
+                SeedPanelMode::Adjusted(ref seed) => {
+                    for (arr, panel) in &bucket.seed_panels {
+                        let adjusted =
+                            adjust_seed_panel_for_potion(*panel, &fast_base.pre, &seed.pre);
+                        state.record(
+                            &mut bucket_acc,
+                            arr,
+                            score_fast_panel(&eval_ctx, bonus, &adjusted),
+                            query,
+                            has_multi_stance,
+                        );
+                    }
+                }
+                SeedPanelMode::Recompute => {
+                    for (arr, sum_v) in &bucket.tuples {
+                        let panel = fast_base.pre.eval_fast_equip_vec(
+                            op,
+                            has_multi_stance,
+                            &bucket.suit_adj.static_bonus,
+                            sum_v,
+                        );
+                        let ev = score_fast_panel(&eval_ctx, bonus, &panel);
+                        if query.force_stance.is_none_or(|st| ev.stance_id == st) {
+                            state.record(&mut bucket_acc, arr, ev, query, has_multi_stance);
+                        }
                     }
                 }
             }
-
-            if best_only {
-                continue;
-            }
-            if let Some(entry) = best_will_over_wisd
-                && best_global_will_over_wisd.is_none_or(|(score, _)| entry.0 > score)
-            {
-                best_global_will_over_wisd = Some(entry);
-            }
-            for entry in [
-                max_will.map(|(_, e)| e),
-                max_wisd.map(|(_, e)| e),
-                best_will_over_wisd,
-                best_below_score,
-                lowest_eff_below.map(|(_, score, arr)| (score, arr)),
-            ]
-            .into_iter()
-            .flatten()
-            {
-                if !leaders.iter().any(|(_, arr)| *arr == entry.1) {
-                    leaders.push(entry);
+            if !best_only {
+                state.finish_bucket(bucket_acc);
+                if selection == TupleSelection::First
+                    && query.weapon_id == query.base_slot.weapon_id
+                    && !state.chosen.is_empty()
+                {
+                    state.chosen.truncate(1);
+                    break;
                 }
-            }
-            chosen.extend(leaders);
-            if selection == TupleSelection::First
-                && query.weapon_id == query.base_slot.weapon_id
-                && !chosen.is_empty()
-            {
-                chosen.truncate(1);
-                break;
             }
         }
 
-        if let Some((_, score, arr)) = best_lowest_charge {
-            chosen.push((score, arr));
-        } else if let Some(entry) = best {
-            chosen.push(entry);
+        state.into_equip_ids(query, best_only)
+    }
+
+    fn resolve_seed_panel_mode(
+        &self,
+        op: &CatalogOperator,
+        query: &ShortlistQuery<'_>,
+    ) -> SeedPanelMode {
+        if query.weapon_id != self.baseline_0charge_loadout.weapon_id {
+            return SeedPanelMode::Recompute;
         }
-        if !lowest_charge_only
-            && !any_met_req
-            && let Some((_, score, arr)) = best_deficit_fallback
-            && !chosen.iter().any(|(_, existing)| *existing == arr)
+        let seed_potion = self.baseline_0charge_loadout.prebattle_potion_id.as_deref();
+        let query_potion = query.base_slot.prebattle_potion_id.as_deref();
+        if query_potion == seed_potion {
+            return SeedPanelMode::Direct;
+        }
+        let potion_attrs = |id: Option<&str>| {
+            id.and_then(|id| CATALOG.prebattle_potion_by_id(id))
+                .map_or(0.0, |pot| pot.all_attrs)
+        };
+        if potion_attrs(query_potion) == potion_attrs(seed_potion)
+            && let Some(seed_base) = FastNoEquipBase::from_slot(
+                op,
+                &self.baseline_0charge_loadout,
+                query.weapon_id,
+                query.team_auras,
+            )
         {
-            chosen.push((score, arr));
+            return SeedPanelMode::Adjusted(Box::new(seed_base));
         }
-        if chosen.is_empty() {
+        SeedPanelMode::Recompute
+    }
+}
+
+enum SeedPanelMode {
+    Direct,
+    Adjusted(Box<FastNoEquipBase>),
+    Recompute,
+}
+
+#[inline]
+fn adjust_seed_panel_for_potion(
+    mut panel: FastTuplePanel,
+    pre: &SlotPreGearBase,
+    seed: &SlotPreGearBase,
+) -> FastTuplePanel {
+    panel.perm_atk_pct += pre.permanent_atk_pct - seed.permanent_atk_pct;
+    panel.flat_atk += pre.flat_atk - seed.flat_atk;
+    panel.crit_rate += pre.crit_rate - seed.crit_rate;
+    panel.all_dmg += pre.all_dmg_bonus - seed.all_dmg_bonus;
+    panel.elem_dmg[0] += pre.elem_dmg[0] - seed.elem_dmg[0];
+    panel.ult_charge_eff += pre.ult_charge_eff - seed.ult_charge_eff;
+    panel.panel_atk = ((pre.base_op_atk + pre.base_weapon_atk) * (1.0 + panel.perm_atk_pct)
+        + panel.flat_atk)
+        * (1.0 + panel.ability_atk_scalar);
+    panel
+}
+
+#[derive(Default)]
+struct BucketAcc {
+    leaders: Vec<(f64, [u16; 4])>,
+    best_below_score: Option<(f64, [u16; 4])>,
+    lowest_eff_below: Option<(i32, f64, [u16; 4])>,
+    max_will: Option<(i32, (f64, [u16; 4]))>,
+    max_wisd: Option<(i32, (f64, [u16; 4]))>,
+    best_will_over_wisd: Option<(f64, [u16; 4])>,
+}
+
+struct ShortlistAcc {
+    selection: TupleSelection,
+    retain_below: bool,
+    chosen: Vec<(f64, [u16; 4])>,
+    best: Option<(f64, [u16; 4])>,
+    best_lowest_charge: Option<(i32, f64, [u16; 4])>,
+    any_met_req: bool,
+    best_deficit_fallback: Option<(f64, f64, [u16; 4])>,
+    best_global_will_over_wisd: Option<(f64, [u16; 4])>,
+}
+
+impl ShortlistAcc {
+    fn new(selection: TupleSelection, include_below_req_eff: bool) -> Self {
+        let best_only = matches!(
+            selection,
+            TupleSelection::Best | TupleSelection::LowestCharge
+        );
+        Self {
+            selection,
+            retain_below: !best_only && include_below_req_eff,
+            chosen: Vec::new(),
+            best: None,
+            best_lowest_charge: None,
+            any_met_req: false,
+            best_deficit_fallback: None,
+            best_global_will_over_wisd: None,
+        }
+    }
+
+    fn record(
+        &mut self,
+        bucket: &mut BucketAcc,
+        arr: &[u16; 4],
+        ev: FastEvalOut,
+        query: &ShortlistQuery<'_>,
+        has_multi_stance: bool,
+    ) {
+        if self.selection == TupleSelection::LowestCharge {
+            update_lowest_eff(
+                &mut self.best_lowest_charge,
+                ev.ult_charge_eff,
+                ev.sens_score,
+                *arr,
+            );
+            return;
+        }
+        let best_only = self.selection == TupleSelection::Best;
+        if ev.ult_charge_eff + 1e-4 >= query.req_eff {
+            self.any_met_req = true;
+            let entry = (ev.sens_score, *arr);
+            if best_only {
+                if self
+                    .best
+                    .is_none_or(|(score, _)| ev.sens_score.total_cmp(&score).is_gt())
+                {
+                    self.best = Some(entry);
+                }
+                return;
+            }
+            let pos = bucket
+                .leaders
+                .partition_point(|&(score, _)| score >= ev.sens_score);
+            if pos < query.per_suit_cap {
+                bucket.leaders.insert(pos, entry);
+                bucket.leaders.truncate(query.per_suit_cap);
+            }
+            if bucket.max_will.is_none_or(|(value, (score, _))| {
+                ev.will_val > value || (ev.will_val == value && ev.sens_score > score)
+            }) {
+                bucket.max_will = Some((ev.will_val, entry));
+            }
+            if has_multi_stance
+                && bucket.max_wisd.is_none_or(|(value, (score, _))| {
+                    ev.wisd_val > value || (ev.wisd_val == value && ev.sens_score > score)
+                })
+            {
+                bucket.max_wisd = Some((ev.wisd_val, entry));
+            }
+            if ev.will_val > ev.wisd_val
+                && bucket
+                    .best_will_over_wisd
+                    .is_none_or(|(score, _)| ev.sens_score > score)
+            {
+                bucket.best_will_over_wisd = Some(entry);
+            }
+            if self.retain_below {
+                update_lowest_eff(
+                    &mut bucket.lowest_eff_below,
+                    ev.ult_charge_eff,
+                    ev.sens_score,
+                    *arr,
+                );
+            }
+        } else {
+            if self
+                .best_deficit_fallback
+                .as_ref()
+                .is_none_or(|&(be, bs, _)| (ev.ult_charge_eff, ev.sens_score) > (be, bs))
+            {
+                self.best_deficit_fallback = Some((ev.ult_charge_eff, ev.sens_score, *arr));
+            }
+            if self.retain_below {
+                if bucket
+                    .best_below_score
+                    .as_ref()
+                    .is_none_or(|&(bs, _)| ev.sens_score > bs)
+                {
+                    bucket.best_below_score = Some((ev.sens_score, *arr));
+                }
+                update_lowest_eff(
+                    &mut bucket.lowest_eff_below,
+                    ev.ult_charge_eff,
+                    ev.sens_score,
+                    *arr,
+                );
+            }
+        }
+    }
+
+    fn finish_bucket(&mut self, mut bucket: BucketAcc) {
+        if let Some(entry) = bucket.best_will_over_wisd
+            && self
+                .best_global_will_over_wisd
+                .is_none_or(|(score, _)| entry.0 > score)
+        {
+            self.best_global_will_over_wisd = Some(entry);
+        }
+        for entry in [
+            bucket.max_will.map(|(_, e)| e),
+            bucket.max_wisd.map(|(_, e)| e),
+            bucket.best_will_over_wisd,
+            bucket.best_below_score,
+            bucket.lowest_eff_below.map(|(_, score, arr)| (score, arr)),
+        ]
+        .into_iter()
+        .flatten()
+        {
+            if !bucket.leaders.iter().any(|(_, arr)| *arr == entry.1) {
+                bucket.leaders.push(entry);
+            }
+        }
+        self.chosen.extend(bucket.leaders);
+    }
+
+    fn into_equip_ids(mut self, query: &ShortlistQuery<'_>, best_only: bool) -> Vec<[String; 4]> {
+        if let Some((_, score, arr)) = self.best_lowest_charge {
+            self.chosen.push((score, arr));
+        } else if let Some(entry) = self.best {
+            self.chosen.push(entry);
+        }
+        if self.selection != TupleSelection::LowestCharge
+            && !self.any_met_req
+            && let Some((_, score, arr)) = self.best_deficit_fallback
+            && !self.chosen.iter().any(|(_, existing)| *existing == arr)
+        {
+            self.chosen.push((score, arr));
+        }
+        if self.chosen.is_empty() {
             return Vec::new();
         }
         if !best_only && query.weapon_id != query.base_slot.weapon_id {
-            chosen.sort_by(|a, b| b.0.total_cmp(&a.0));
+            self.chosen.sort_by(|a, b| b.0.total_cmp(&a.0));
             if weapon_has_wisd_will_threshold(query.weapon_id)
-                && let Some(entry) = best_global_will_over_wisd
-                && chosen.first().is_none_or(|first| first.1 != entry.1)
+                && let Some(entry) = self.best_global_will_over_wisd
+                && self.chosen.first().is_none_or(|first| first.1 != entry.1)
             {
-                chosen.retain(|c| c.1 != entry.1);
-                chosen.insert(chosen.len().min(1), entry);
+                self.chosen.retain(|c| c.1 != entry.1);
+                self.chosen.insert(self.chosen.len().min(1), entry);
             }
         }
-        chosen
+        let equips = &CATALOG.raw.t4_equips;
+        self.chosen
             .into_iter()
-            .map(|(_, arr)| {
-                [
-                    catalog.raw.t4_equips[arr[0] as usize].id.clone(),
-                    catalog.raw.t4_equips[arr[1] as usize].id.clone(),
-                    catalog.raw.t4_equips[arr[2] as usize].id.clone(),
-                    catalog.raw.t4_equips[arr[3] as usize].id.clone(),
-                ]
-            })
+            .map(|(_, arr)| arr.map(|idx| equips[idx as usize].id.clone()))
             .collect()
+    }
+}
+
+#[inline]
+fn update_lowest_eff(
+    slot: &mut Option<(i32, f64, [u16; 4])>,
+    ult_charge_eff: f64,
+    sens_score: f64,
+    arr: [u16; 4],
+) {
+    let eff_bucket = (ult_charge_eff * 100.0).round() as i32;
+    if slot
+        .as_ref()
+        .is_none_or(|&(be, bs, _)| eff_bucket < be || (eff_bucket == be && sens_score > bs))
+    {
+        *slot = Some((eff_bucket, sens_score, arr));
     }
 }
 

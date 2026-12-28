@@ -7,21 +7,23 @@ edition = "2024"
 crate-type = ["cdylib", "rlib"]
 
 [dependencies]
-rayon = "1.10"
-serde = { version = "1.0", features = ["derive"] }
-serde_json = { version = "1.0", features = ["float_roundtrip"] }
-wasm-bindgen = "=0.2.130"
-rustc-hash = "2.1"
-smallvec = "1.15"
-ts-rs = { version = "12.0.1", optional = true }
-bitflags = "2.13.2"
-arrayvec = "0.7.9"
+arrayvec = { workspace = true }
+bitflags = { workspace = true }
+endfield_operators = { workspace = true }
+rayon = { workspace = true }
+rustc-hash = { workspace = true }
+serde = { workspace = true }
+serde_json = { workspace = true }
+smallvec = { workspace = true }
+ts-rs = { workspace = true, optional = true }
+wasm-bindgen = { workspace = true }
 
 [target.'cfg(target_arch = "wasm32")'.dependencies]
-wasm-bindgen-rayon = "1.3"
+wasm-bindgen-rayon = { workspace = true }
 
 [features]
-ts-export = ["dep:ts-rs"]
+ts-export = ["dep:ts-rs", "endfield_operators/ts-export"]
+bench-support = []
 
 [dev-dependencies]
 divan = "0.1.21"
@@ -31,3 +33,7 @@ proptest = "1.12.0"
 [[bench]]
 name = "solver_bench"
 harness = false
+required-features = ["bench-support"]
+
+[lints]
+workspace = true

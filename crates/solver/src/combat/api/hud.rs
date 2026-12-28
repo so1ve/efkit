@@ -1,7 +1,9 @@
 use serde::{Deserialize, Serialize};
 
-use super::{BuffCategory, BuffScope, BuffStatKind, ComboTriggerKind, Elem, InstructionActionKind};
-use crate::combat::operators::{BuffTarget, ElemFilter};
+use super::{
+    BuffCategory, BuffScope, BuffStatKind, BuffTarget, ComboTriggerKind, Elem, ElemFilter,
+    InstructionActionKind,
+};
 
 #[derive(Clone, Debug, Serialize, Deserialize)]
 #[cfg_attr(feature = "ts-export", derive(ts_rs::TS))]

@@ -378,7 +378,6 @@ pub fn settle_fixed_true_damage<S: SimSink>(
             program_index: source.program_index,
             press_slot: source.press_slot.map(|s| world.formation_slot(s)),
             slot: squad[slot_idx].slot,
-            target_index: 0,
             hit_key: order.hit_key,
             elem: squad[slot_idx].panel.report.element,
             kind: HitEventKind::FixedTrue,

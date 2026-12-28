@@ -2,9 +2,14 @@ use std::cmp::Ordering;
 
 use rustc_hash::FxHashMap;
 
-use super::super::physics::{EPS, RoomKind, RoomSpec, mfg_exp_per_eq_hour};
-use super::super::types::{Category, ObjectiveMode, ObjectiveWeights, RoomKey};
-use super::{BestSolution, CenterCandidate, ParsedLock, RoomCandidate, StepGroup, StepRooms};
+use crate::mask::OpMask;
+use crate::physics::{EPS, RoomKind, RoomSpec, mfg_exp_per_eq_hour};
+use crate::types::{Category, ObjectiveMode, ObjectiveWeights, RoomKey};
+
+use super::{
+    BestSolution, CenterCandidate, DijiangProblem, ParsedLock, RoomCandidate, SearchPass,
+    StepGroup, StepRooms,
+};
 
 pub(super) struct SearchProgress {
     pub best: Option<BestSolution>,
@@ -14,37 +19,31 @@ pub(super) struct SearchProgress {
     pub max_nodes: u64,
 }
 
+#[derive(Clone, Copy)]
+pub(super) struct ClueCompareConfig {
+    pub speed_tol: f64,
+    pub strong_snipe: bool,
+}
+
 pub(super) struct DfsContext<'a> {
-    pub specs: &'a [RoomSpec],
-    pub step_groups: &'a [StepGroup],
+    pub pass: &'a SearchPass<'a>,
+    pub center: &'a CenterCandidate,
     pub spec_cands: &'a [Vec<Vec<RoomCandidate>>],
     pub step_ub: &'a [[f64; 3]],
     pub step_symmetric: &'a [bool],
-    pub priority: [Category; 4],
-    pub objective: ObjectiveMode,
-    pub weights: &'a ObjectiveWeights,
-    pub clue_speed_tol: f64,
-    pub strong_snipe: bool,
+    pub clue_cfg: ClueCompareConfig,
     pub clue_score_ub: f64,
-    pub min_cat_scores: [f64; 4],
-    pub min_mfg_daily: Option<(f64, f64)>,
-    pub n_ops: u32,
-    pub center: &'a CenterCandidate,
 }
 
-#[derive(Clone, Copy)]
-struct ClueCompareConfig {
-    speed_tol: f64,
-    strong_snipe: bool,
-}
-
-impl DfsContext<'_> {
+impl<'a> DfsContext<'a> {
     #[inline]
-    fn clue_cfg(&self) -> ClueCompareConfig {
-        ClueCompareConfig {
-            speed_tol: self.clue_speed_tol,
-            strong_snipe: self.strong_snipe,
-        }
+    fn problem(&self) -> &'a DijiangProblem<'a> {
+        self.pass.problem
+    }
+
+    #[inline]
+    fn n_ops(&self) -> u32 {
+        self.problem().ops.len() as u32
     }
 }
 
@@ -58,7 +57,7 @@ struct DfsState<'a> {
 #[derive(Clone, Copy)]
 struct StepCursor {
     step: usize,
-    used: u64,
+    used: OpMask,
     fillers_used: u32,
     assist_left: usize,
     cur_clue: f64,
@@ -72,7 +71,7 @@ struct PairedChoice {
     fillers: u32,
     i1: usize,
     i2: usize,
-    comb_mask: u64,
+    comb_mask: OpMask,
 }
 
 pub(super) fn compute_step_symmetry(
@@ -143,8 +142,8 @@ pub(super) fn search_center(
     progress: &mut SearchProgress,
     max_assist: usize,
 ) {
-    for (si, group) in ctx.step_groups.iter().enumerate() {
-        if ctx.step_ub[si][max_assist] < ctx.min_cat_scores[group.priority_idx] {
+    for (si, group) in ctx.problem().step_groups.iter().enumerate() {
+        if ctx.step_ub[si][max_assist] < ctx.pass.min_cat_scores[group.priority_idx] {
             return;
         }
     }
@@ -177,17 +176,18 @@ fn can_beat_incumbent_for_center(
     inc: &BestSolution,
     max_assist: usize,
 ) -> bool {
-    match ctx.objective {
+    let problem = ctx.problem();
+    match problem.input.objective {
         ObjectiveMode::Lexicographic => {
-            let Some(first) = ctx.step_groups.first() else {
+            let Some(first) = problem.step_groups.first() else {
                 return true;
             };
-            if first.category == Category::Clue && ctx.strong_snipe {
+            if first.category == Category::Clue && ctx.clue_cfg.strong_snipe {
                 return true;
             }
             let pi = first.priority_idx;
             let tol = if first.category == Category::Clue {
-                inc.cat_scores[pi] * ctx.clue_speed_tol
+                inc.cat_scores[pi] * ctx.clue_cfg.speed_tol
             } else {
                 1e-5
             };
@@ -195,10 +195,15 @@ fn can_beat_incumbent_for_center(
         }
         ObjectiveMode::Weighted => {
             let mut ub_scores = [0.0f64; 4];
-            for (si, group) in ctx.step_groups.iter().enumerate() {
+            for (si, group) in problem.step_groups.iter().enumerate() {
                 ub_scores[group.priority_idx] = ctx.step_ub[si][max_assist];
             }
-            let w_ub = weighted_value(&ub_scores, &ctx.priority, ctx.weights, ctx.clue_score_ub);
+            let w_ub = weighted_value(
+                &ub_scores,
+                &problem.priority,
+                &problem.input.weights,
+                ctx.clue_score_ub,
+            );
             w_ub >= inc.weighted_score - 1e-5
         }
     }
@@ -211,7 +216,8 @@ fn dfs(ctx: &DfsContext<'_>, state: &mut DfsState<'_>, cur: StepCursor) {
     }
     state.progress.nodes_visited += 1;
 
-    if cur.step == ctx.step_groups.len() {
+    let step_groups = ctx.problem().step_groups;
+    if cur.step == step_groups.len() {
         maybe_update_best(ctx, state, cur.cur_clue);
         return;
     }
@@ -220,7 +226,7 @@ fn dfs(ctx: &DfsContext<'_>, state: &mut DfsState<'_>, cur: StepCursor) {
         return;
     }
 
-    let group = ctx.step_groups[cur.step];
+    let group = step_groups[cur.step];
     match group.rooms {
         StepRooms::Single(s_idx) => branch_single_room(ctx, state, cur, group, s_idx),
         StepRooms::Pair(s1, s2) => branch_paired_rooms(ctx, state, cur, group, s1, s2),
@@ -228,16 +234,17 @@ fn dfs(ctx: &DfsContext<'_>, state: &mut DfsState<'_>, cur: StepCursor) {
 }
 
 fn maybe_update_best(ctx: &DfsContext<'_>, state: &mut DfsState<'_>, cur_clue: f64) {
-    for (i, &floor) in ctx.min_cat_scores.iter().enumerate() {
+    let problem = ctx.problem();
+    for (i, &floor) in ctx.pass.min_cat_scores.iter().enumerate() {
         if state.cur_scores[i] < floor {
             return;
         }
     }
-    if let Some((min_op, min_wp)) = ctx.min_mfg_daily {
+    if let Some((min_op, min_wp)) = ctx.pass.min_mfg_daily {
         let mut op_daily = 0.0;
         let mut wp_daily = 0.0;
         for &(si, pts, ci) in &state.cur_picks {
-            let spec = &ctx.specs[si];
+            let spec = &problem.specs[si];
             let val = ctx.spec_cands[si][pts][ci].value;
             match spec.category {
                 Category::OpExp => op_daily += val * mfg_exp_per_eq_hour(spec.level),
@@ -249,18 +256,23 @@ fn maybe_update_best(ctx: &DfsContext<'_>, state: &mut DfsState<'_>, cur_clue: f
             return;
         }
     }
-    let w_score = weighted_value(&state.cur_scores, &ctx.priority, ctx.weights, cur_clue);
+    let w_score = weighted_value(
+        &state.cur_scores,
+        &problem.priority,
+        &problem.input.weights,
+        cur_clue,
+    );
     let is_better = match state.progress.best.as_ref() {
         None => true,
-        Some(inc) => match ctx.objective {
+        Some(inc) => match problem.input.objective {
             ObjectiveMode::Lexicographic => {
                 compare_lex(
                     &state.cur_scores,
                     cur_clue,
                     &inc.cat_scores,
                     inc.clue_score,
-                    &ctx.priority,
-                    ctx.clue_cfg(),
+                    &problem.priority,
+                    ctx.clue_cfg,
                 ) == Ordering::Greater
             }
             ObjectiveMode::Weighted => w_score > inc.weighted_score + 1e-6,
@@ -283,26 +295,27 @@ fn maybe_update_best(ctx: &DfsContext<'_>, state: &mut DfsState<'_>, cur_clue: f
 }
 
 fn is_pruned_at_step(ctx: &DfsContext<'_>, state: &DfsState<'_>, cur: StepCursor) -> bool {
-    for (s, group) in ctx.step_groups.iter().enumerate().skip(cur.step) {
-        if ctx.step_ub[s][cur.assist_left] < ctx.min_cat_scores[group.priority_idx] {
+    let problem = ctx.problem();
+    for (s, group) in problem.step_groups.iter().enumerate().skip(cur.step) {
+        if ctx.step_ub[s][cur.assist_left] < ctx.pass.min_cat_scores[group.priority_idx] {
             return true;
         }
     }
     let Some(inc) = state.progress.best.as_ref() else {
         return false;
     };
-    match ctx.objective {
+    match problem.input.objective {
         ObjectiveMode::Lexicographic => {
             match compare_lex_prefix(ctx, cur.step, &state.cur_scores, cur.cur_clue, inc) {
                 Ordering::Less => true,
                 Ordering::Greater => false,
                 Ordering::Equal => {
-                    let group = ctx.step_groups[cur.step];
+                    let group = problem.step_groups[cur.step];
                     let ub_ord = compare_lex_category(
                         group.category,
                         (ctx.step_ub[cur.step][cur.assist_left], ctx.clue_score_ub),
                         (inc.cat_scores[group.priority_idx], inc.clue_score),
-                        ctx.clue_cfg(),
+                        ctx.clue_cfg,
                     );
                     ub_ord == Ordering::Less
                 }
@@ -310,13 +323,13 @@ fn is_pruned_at_step(ctx: &DfsContext<'_>, state: &DfsState<'_>, cur: StepCursor
         }
         ObjectiveMode::Weighted => {
             let mut rem_scores = state.cur_scores;
-            for (s, group) in ctx.step_groups.iter().enumerate().skip(cur.step) {
+            for (s, group) in problem.step_groups.iter().enumerate().skip(cur.step) {
                 rem_scores[group.priority_idx] = ctx.step_ub[s][cur.assist_left];
             }
             let ub_w = weighted_value(
                 &rem_scores,
-                &ctx.priority,
-                ctx.weights,
+                &problem.priority,
+                &problem.input.weights,
                 ctx.clue_score_ub.max(cur.cur_clue),
             );
             ub_w <= inc.weighted_score + 1e-6
@@ -333,6 +346,7 @@ fn branch_single_room(
 ) {
     let cat = group.category;
     let pi = group.priority_idx;
+    let n_ops = ctx.n_ops();
 
     // Try assist allocations in descending order of best candidate value (zero heap allocation).
     let mut assist_order = [0usize; 3];
@@ -353,17 +367,14 @@ fn branch_single_room(
     });
 
     for &p in &assist_order[..n_assist] {
-        let min_req = ctx.min_cat_scores[pi];
+        let min_req = ctx.pass.min_cat_scores[pi];
         for (ci, cand) in ctx.spec_cands[s_idx][p].iter().enumerate() {
-            if cand.value < min_req {
-                continue;
-            }
-            if (cur.used & cand.used) != 0 {
+            if cand.value < min_req || cur.used.intersects(cand.used) {
                 continue;
             }
             let new_used = cur.used | cand.used;
-            let new_fill = cur.fillers_used + cand.fill_a as u32 + cand.fill_b as u32;
-            if new_used.count_ones() + new_fill > ctx.n_ops {
+            let new_fill = cur.fillers_used + u32::from(cand.fill_a) + u32::from(cand.fill_b);
+            if new_used.len() + new_fill > n_ops {
                 continue;
             }
 
@@ -403,6 +414,7 @@ fn collect_pareto_pairs(
     min_req: f64,
 ) -> Vec<PairedChoice> {
     let use_symmetry = ctx.step_symmetric[cur.step];
+    let n_ops = ctx.n_ops();
     let mut pairs: Vec<PairedChoice> = Vec::new();
     let mut best_sum_seen = -1.0f64;
 
@@ -421,7 +433,7 @@ fn collect_pareto_pairs(
                 if best_sum_seen > 0.0 && c1.value + max2 < best_sum_seen - 12.0 {
                     break;
                 }
-                if (cur.used & c1.used) != 0 {
+                if cur.used.intersects(c1.used) {
                     continue;
                 }
                 let u1 = cur.used | c1.used;
@@ -434,16 +446,16 @@ fn collect_pareto_pairs(
                     if best_sum_seen > 0.0 && sum_val < best_sum_seen - 12.0 {
                         break;
                     }
-                    if (u1 & c2.used) != 0 {
+                    if u1.intersects(c2.used) {
                         continue;
                     }
                     let u2 = u1 | c2.used;
                     let fillers = cur.fillers_used
-                        + c1.fill_a as u32
-                        + c1.fill_b as u32
-                        + c2.fill_a as u32
-                        + c2.fill_b as u32;
-                    if u2.count_ones() + fillers > ctx.n_ops {
+                        + u32::from(c1.fill_a)
+                        + u32::from(c1.fill_b)
+                        + u32::from(c2.fill_a)
+                        + u32::from(c2.fill_b);
+                    if u2.len() + fillers > n_ops {
                         continue;
                     }
                     if sum_val > best_sum_seen {
@@ -467,11 +479,11 @@ fn collect_pareto_pairs(
     let mut kept_pairs: Vec<PairedChoice> = Vec::new();
     for item in pairs {
         let comb_pts = item.p1 + item.p2;
-        let item_total = item.comb_mask.count_ones() + item.fillers;
+        let item_total = item.comb_mask.len() + item.fillers;
         if kept_pairs.iter().any(|k| {
-            (k.comb_mask & item.comb_mask) == k.comb_mask
+            k.comb_mask.is_subset_of(item.comb_mask)
                 && (k.p1 + k.p2) <= comb_pts
-                && k.comb_mask.count_ones() + k.fillers <= item_total
+                && k.comb_mask.len() + k.fillers <= item_total
                 && k.sum_val >= item.sum_val - 1e-5
         }) {
             continue;
@@ -493,7 +505,7 @@ fn branch_paired_rooms(
     s2: usize,
 ) {
     let pi = group.priority_idx;
-    let kept_pairs = collect_pareto_pairs(ctx, cur, s1, s2, ctx.min_cat_scores[pi]);
+    let kept_pairs = collect_pareto_pairs(ctx, cur, s1, s2, ctx.pass.min_cat_scores[pi]);
     for item in kept_pairs {
         if is_candidate_lex_pruned(ctx, state, cur, group, item.sum_val, cur.cur_clue) {
             continue;
@@ -527,7 +539,7 @@ fn is_candidate_lex_pruned(
     cand_val: f64,
     cand_clue: f64,
 ) -> bool {
-    if ctx.objective != ObjectiveMode::Lexicographic {
+    if ctx.problem().input.objective != ObjectiveMode::Lexicographic {
         return false;
     }
     let Some(inc) = state.progress.best.as_ref() else {
@@ -539,7 +551,7 @@ fn is_candidate_lex_pruned(
             group.category,
             (cand_val, cand_clue),
             (inc.cat_scores[group.priority_idx], inc.clue_score),
-            ctx.clue_cfg(),
+            ctx.clue_cfg,
         ) == Ordering::Less
 }
 
@@ -581,12 +593,12 @@ fn compare_lex_prefix(
     cur_clue: f64,
     inc: &BestSolution,
 ) -> Ordering {
-    for prev in &ctx.step_groups[..step] {
+    for prev in &ctx.problem().step_groups[..step] {
         let ord = compare_lex_category(
             prev.category,
             (cur_scores[prev.priority_idx], cur_clue),
             (inc.cat_scores[prev.priority_idx], inc.clue_score),
-            ctx.clue_cfg(),
+            ctx.clue_cfg,
         );
         if ord != Ordering::Equal {
             return ord;

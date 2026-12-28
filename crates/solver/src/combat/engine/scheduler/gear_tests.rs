@@ -5,7 +5,9 @@ mod weapons_on_support;
 
 use super::SimStepper;
 use super::effects::CueEffectBatch;
-use crate::combat::api::{DamageBreakdownReport, Elem, ScenarioMode::HotBurst, TargetInput};
+use crate::combat::api::{
+    BuffTarget, DamageBreakdownReport, Elem, ElemFilter, ScenarioMode::HotBurst, TargetInput,
+};
 use crate::combat::build::panel::{compute_squad_panels, populate_panel_gear_contributions};
 use crate::combat::catalog::CATALOG;
 use crate::combat::engine::damage::{DamageKind, deal_hit_damage};

@@ -1,10 +1,9 @@
 use super::hooks::GearBuffBuf;
 use super::state::{WeaponLocalState, clamp_ms};
 use super::weapons::{AtkTriggerCondition, CompiledWeaponPassive};
-use crate::combat::api::Elem;
+use crate::combat::api::{BuffTarget, Elem, ElemFilter};
 use crate::combat::operators::{
-    ArtsAnomalyKind, BuffRequest, BuffStat, BuffTarget, ElemFilter, HitSkillKind, PhysicalControl,
-    SkillMask,
+    ArtsAnomalyKind, BuffRequest, BuffStat, HitSkillKind, PhysicalControl, SkillMask,
 };
 
 #[derive(Clone, Copy)]
@@ -193,130 +192,251 @@ pub struct WeaponContext<I> {
     pub weapon: CompiledWeaponPassive,
 }
 
-pub fn trigger(
-    ctx: WeaponContext<impl Iterator<Item = Elem>>,
-    event: WeaponEvent,
+/// Declarative specification for single-buff weapon procs.
+#[derive(Clone, Copy)]
+struct BuffProcSpec {
+    key: &'static str,
+    target: BuffTarget,
+    stat: BuffStat,
+    filter: ElemFilter,
+    value: f64,
+    dur_ms: u64,
+    is_shared: bool,
+}
+
+impl BuffProcSpec {
+    const fn self_atk(key: &'static str, value: f64, dur_ms: u64) -> Self {
+        Self {
+            key,
+            target: BuffTarget::SelfOnly,
+            stat: BuffStat::AtkPct,
+            filter: ElemFilter::All,
+            value,
+            dur_ms,
+            is_shared: false,
+        }
+    }
+
+    const fn self_dmg(key: &'static str, filter: ElemFilter, value: f64, dur_ms: u64) -> Self {
+        Self {
+            key,
+            target: BuffTarget::SelfOnly,
+            stat: BuffStat::DmgBonus(SkillMask::ALL),
+            filter,
+            value,
+            dur_ms,
+            is_shared: false,
+        }
+    }
+
+    const fn personal(
+        key: &'static str,
+        stat: BuffStat,
+        filter: ElemFilter,
+        value: f64,
+        dur_ms: u64,
+    ) -> Self {
+        Self {
+            key,
+            target: BuffTarget::SelfOnly,
+            stat,
+            filter,
+            value,
+            dur_ms,
+            is_shared: false,
+        }
+    }
+
+    const fn team_dmg(key: &'static str, filter: ElemFilter, value: f64, dur_ms: u64) -> Self {
+        Self {
+            key,
+            target: BuffTarget::AllAllies,
+            stat: BuffStat::DmgBonus(SkillMask::ALL),
+            filter,
+            value,
+            dur_ms,
+            is_shared: true,
+        }
+    }
+
+    const fn team_atk(key: &'static str, value: f64, dur_ms: u64) -> Self {
+        Self {
+            key,
+            target: BuffTarget::AllAllies,
+            stat: BuffStat::AtkPct,
+            filter: ElemFilter::All,
+            value,
+            dur_ms,
+            is_shared: true,
+        }
+    }
+
+    const fn enemy_vuln(key: &'static str, filter: ElemFilter, value: f64, dur_ms: u64) -> Self {
+        Self {
+            key,
+            target: BuffTarget::Enemy,
+            stat: BuffStat::Vuln,
+            filter,
+            value,
+            dur_ms,
+            is_shared: true,
+        }
+    }
+
+    const fn to_request(self) -> BuffRequest {
+        if self.is_shared {
+            BuffRequest::shared_gear(
+                self.key,
+                self.target,
+                self.stat,
+                self.filter,
+                self.value,
+                self.dur_ms,
+            )
+        } else {
+            BuffRequest::new(
+                self.key,
+                self.target,
+                self.stat,
+                self.filter,
+                self.value,
+                self.dur_ms,
+            )
+        }
+    }
+}
+
+#[derive(Clone, Copy)]
+struct EventFlags {
+    now: u64,
+    owner: u8,
+    cast: Option<HitSkillKind>,
+    wisdom_stance: bool,
+}
+
+impl EventFlags {
+    #[inline]
+    fn battle(self) -> bool {
+        self.cast == Some(HitSkillKind::Battle)
+    }
+
+    #[inline]
+    fn combo(self) -> bool {
+        self.cast == Some(HitSkillKind::Combo)
+    }
+
+    #[inline]
+    fn battle_or_ult(self) -> bool {
+        matches!(
+            self.cast,
+            Some(HitSkillKind::Battle | HitSkillKind::Ultimate)
+        )
+    }
+}
+
+#[inline]
+fn emit_spec(out: &mut GearBuffBuf, owner: u8, spec: BuffProcSpec) {
+    out.push((owner, spec.to_request()));
+}
+
+fn on_cast_event(
+    weapon: CompiledWeaponPassive,
+    kind: HitSkillKind,
+    flags: EventFlags,
+    owner_element: Elem,
+    elements: impl Iterator<Item = Elem>,
     state: &mut WeaponLocalState,
     out: &mut GearBuffBuf,
 ) {
-    use ArtsAnomalyKind::{Burning, Conduct, Corrupt, Frozen};
-    use BuffStat::{
-        AllAttrPct, ArtsIntensity, AtkPct, CritRate, DefensePct, DmgBonus, HealOutput, Vuln,
-    };
-    use BuffTarget::{AllAllies, Enemy, OtherAllies, SelfOnly, Slot};
+    use BuffStat::{ArtsIntensity, AtkPct, DmgBonus};
     use CompiledWeaponPassive::*;
-    use Elem::{Cryst, Fire, Natural, Physical, Pulse};
-    use ElemFilter::{All, AllSpell, Exact, Pair};
+    use Elem::Pulse;
+    use ElemFilter::{All, AllSpell, Exact};
     use HitSkillKind::{Battle, Combo, Ultimate};
-    use WeaponEvent::*;
 
-    let WeaponContext {
-        now,
-        owner,
-        cast,
-        wisdom_stance,
-        element: owner_element,
-        elements,
-        weapon,
-    } = ctx;
-    let cast = match event {
-        Anomaly(_, true)
-        | Infliction(_, _, true)
-        | Break {
-            from_battle: true, ..
-        } => Some(Battle),
-        _ => cast,
-    };
-    let battle = cast == Some(Battle);
-    let combo = cast == Some(Combo);
-    let battle_or_ult = matches!(cast, Some(Battle | Ultimate));
-    let mut push = |req| out.push(owner, req);
-    let shared = BuffRequest::shared_gear;
-    let personal =
-        |key, stat, value, duration| BuffRequest::new(key, SelfOnly, stat, All, value, duration);
-    let damage = BuffRequest::self_dmg;
-    let team = |key, filter, value, duration| {
-        shared(
-            key,
-            AllAllies,
-            DmgBonus(SkillMask::ALL),
-            filter,
-            value,
-            duration,
-        )
-    };
-    let taken = |key, filter, value, duration| shared(key, Enemy, Vuln, filter, value, duration);
-    let attack = BuffRequest::self_atk;
-    match (weapon, event) {
-        (
-            ConditionalAtk {
-                trigger: AtkTriggerCondition::BattleHit,
-                attack: value,
-                dur_ms,
-            },
-            Hit { kind: Battle, .. },
-        ) => push(attack("wpn_battle_hit_atk", value, u64::from(dur_ms))),
+    if let Some(spec) = match (weapon, kind) {
         (
             ConditionalAtk {
                 trigger: AtkTriggerCondition::ComboCast,
-                attack: value,
+                attack,
                 dur_ms,
             },
-            Cast(Combo),
-        ) => push(attack("wpn_combo_cast_atk", value, u64::from(dur_ms))),
-        (
-            ConditionalAtk {
-                trigger: AtkTriggerCondition::FinalStrike,
-                attack: value,
-                dur_ms,
-            },
-            Hit {
-                final_strike: true, ..
-            },
-        ) => push(attack("wpn_final_strike_atk", value, u64::from(dur_ms))),
-        (Stanza { attack }, Cast(Ultimate)) => {
-            for (i, element) in elements.enumerate() {
-                if element != owner_element {
-                    push(shared(
-                        "wpn_stanza",
-                        Slot(i as u8),
-                        AtkPct,
-                        All,
-                        attack,
-                        20_000,
-                    ));
-                }
-            }
+            Combo,
+        ) => Some(BuffProcSpec::self_atk(
+            "wpn_combo_cast_atk",
+            attack,
+            u64::from(dur_ms),
+        )),
+        (Jet { battle, .. }, Battle) => Some(BuffProcSpec::self_dmg(
+            "wpn_jet_b",
+            AllSpell,
+            battle,
+            15_000,
+        )),
+        (Jet { combo, .. }, Combo) => {
+            Some(BuffProcSpec::self_dmg("wpn_jet_c", AllSpell, combo, 15_000))
         }
-        (Jet { battle, .. }, Cast(Battle)) => push(damage("wpn_jet_b", AllSpell, battle, 15_000)),
-        (Jet { combo, .. }, Cast(Combo)) => push(damage("wpn_jet_c", AllSpell, combo, 15_000)),
-        (Oblivion { ultimate, .. }, Cast(Ultimate)) => {
-            push(damage("wpn_oblivion_u", AllSpell, ultimate, 15_000))
-        }
-        (Oblivion { combo, .. }, Cast(Combo)) => {
-            push(damage("wpn_oblivion_c", AllSpell, combo, 15_000))
-        }
-        (ForgebornScathe { damage }, Cast(Ultimate)) => push(personal(
+        (Oblivion { ultimate, .. }, Ultimate) => Some(BuffProcSpec::self_dmg(
+            "wpn_oblivion_u",
+            AllSpell,
+            ultimate,
+            15_000,
+        )),
+        (Oblivion { combo, .. }, Combo) => Some(BuffProcSpec::self_dmg(
+            "wpn_oblivion_c",
+            AllSpell,
+            combo,
+            15_000,
+        )),
+        (ForgebornScathe { damage }, Ultimate) => Some(BuffProcSpec::personal(
             "wpn_forgeborn_scathe_norm",
             DmgBonus(SkillMask::ATTACK),
+            All,
             damage,
             20_000,
         )),
-        (LoneBarge { ultimate, .. }, Cast(Ultimate)) => push(BuffRequest::new(
+        (LoneBarge { ultimate, .. }, Ultimate) => Some(BuffProcSpec::personal(
             "wpn_lone_barge_ultimate",
-            SelfOnly,
             DmgBonus(SkillMask::BATTLE),
             Exact(Pulse),
             ultimate,
             25_000,
         )),
-        (Wedge { battle, .. }, Cast(Battle)) => {
-            push(damage("wpn_wedge_battle", AllSpell, battle, 15_000))
+        (Wedge { battle, .. }, Battle) => Some(BuffProcSpec::self_dmg(
+            "wpn_wedge_battle",
+            AllSpell,
+            battle,
+            15_000,
+        )),
+        _ => Option::None,
+    } {
+        emit_spec(out, flags.owner, spec);
+        return;
+    }
+
+    match (weapon, kind) {
+        (Stanza { attack }, Ultimate) => {
+            for (i, element) in elements.enumerate() {
+                if element != owner_element {
+                    out.push((
+                        flags.owner,
+                        BuffRequest::shared_gear(
+                            "wpn_stanza",
+                            BuffTarget::Slot(i as u8),
+                            AtkPct,
+                            All,
+                            attack,
+                            20_000,
+                        ),
+                    ));
+                }
+            }
         }
-        (HomeLonging { .. }, Cast(Combo)) => state.add(now, 2, 20_000, 0),
-        (CohesiveTraction { .. }, Cast(Combo)) => state.add(now, 3, 30_000, 0),
-        (PhantomPain { .. }, Cast(Battle | Combo)) => state.add(now, 3, 20_000, 100),
-        (FrigidEventide { arts, .. }, Cast(Battle)) => {
+        (HomeLonging { .. }, Combo) => state.add(flags.now, 2, 20_000, 0),
+        (CohesiveTraction { .. }, Combo) => state.add(flags.now, 3, 30_000, 0),
+        (PhantomPain { .. }, Battle | Combo) => state.add(flags.now, 3, 20_000, 100),
+        (JadeVessel { .. }, Ultimate) => state.add(flags.now, 1, 20_000, 0),
+        (FrigidEventide { arts, .. }, Battle) => {
             let WeaponLocalState::Wind {
                 remaining,
                 until_ms,
@@ -326,203 +446,421 @@ pub fn trigger(
                 unreachable!()
             };
             *remaining = 4;
-            *until_ms = clamp_ms(now + 15_000);
-            push(personal(
-                "wpn_umbra_of_frigid_eventide_arts",
-                ArtsIntensity,
-                arts,
-                15_000,
-            ));
+            *until_ms = clamp_ms(flags.now + 15_000);
+            emit_spec(
+                out,
+                flags.owner,
+                BuffProcSpec::personal(
+                    "wpn_umbra_of_frigid_eventide_arts",
+                    ArtsIntensity,
+                    All,
+                    arts,
+                    15_000,
+                ),
+            );
         }
-        (JadeVessel { taken: value, .. }, Immobilize | Cast(Ultimate)) => {
-            if matches!(event, Immobilize) {
-                push(taken("wpn_jade_vessel_vuln", All, value, 30_000));
-            }
-            state.add(now, 1, 20_000, 0);
-        }
-        (
-            Exemplar { .. },
-            Hit {
-                kind: Battle | Ultimate,
-                ..
-            },
-        ) => state.add(now, 3, 30_000, 100),
-        (
-            SunderedPrince { attack: value, .. },
-            Hit {
-                final_strike: true,
-                controller,
-                ..
-            },
-        ) => push(attack(
+        _ => {}
+    }
+}
+
+fn on_hit_event(
+    weapon: CompiledWeaponPassive,
+    event: WeaponEvent,
+    flags: EventFlags,
+    state: &mut WeaponLocalState,
+    out: &mut GearBuffBuf,
+) {
+    use CompiledWeaponPassive::*;
+    use HitSkillKind::{Battle, Combo, Ultimate};
+
+    let WeaponEvent::Hit {
+        kind,
+        final_strike,
+        controller,
+        cold,
+    } = event
+    else {
+        return;
+    };
+
+    if matches!(weapon, Exemplar { .. }) && matches!(kind, Battle | Ultimate) {
+        state.add(flags.now, 3, 30_000, 100);
+        return;
+    }
+    let spec = match weapon {
+        ConditionalAtk {
+            trigger: AtkTriggerCondition::BattleHit,
+            attack,
+            dur_ms,
+        } if kind == Battle => Some(BuffProcSpec::self_atk(
+            "wpn_battle_hit_atk",
+            attack,
+            u64::from(dur_ms),
+        )),
+        ConditionalAtk {
+            trigger: AtkTriggerCondition::FinalStrike,
+            attack,
+            dur_ms,
+        } if final_strike => Some(BuffProcSpec::self_atk(
+            "wpn_final_strike_atk",
+            attack,
+            u64::from(dur_ms),
+        )),
+        SunderedPrince { attack, .. } if final_strike => Some(BuffProcSpec::self_atk(
             "wpn_sundered_prince",
-            value * if controller { 2.0 } else { 1.0 },
+            attack * if controller { 2.0 } else { 1.0 },
             8_000,
         )),
-        (GoldenAge { healing, .. }, Hit { kind: Combo, .. }) => {
-            push(personal("wpn_golden_age_heal", HealOutput, healing, 15_000))
+        GoldenAge { healing, .. } if kind == Combo => Some(BuffProcSpec::personal(
+            "wpn_golden_age_heal",
+            BuffStat::HealOutput,
+            ElemFilter::All,
+            healing,
+            15_000,
+        )),
+        Khravengger { combo, .. } if kind == Combo && cold => Some(BuffProcSpec::self_dmg(
+            "wpn_khravengger_combo",
+            ElemFilter::Exact(Elem::Cryst),
+            combo,
+            15_000,
+        )),
+        _ => Option::None,
+    };
+    if let Some(spec) = spec {
+        emit_spec(out, flags.owner, spec);
+    }
+}
+
+fn on_heal_event(
+    weapon: CompiledWeaponPassive,
+    recipient: u8,
+    combo: bool,
+    flags: EventFlags,
+    state: &mut WeaponLocalState,
+    out: &mut GearBuffBuf,
+) {
+    use CompiledWeaponPassive::*;
+    match weapon {
+        GoldenAge { spell, .. } if combo && recipient != flags.owner => {
+            emit_spec(
+                out,
+                flags.owner,
+                BuffProcSpec::team_dmg("wpn_golden_age_team", ElemFilter::AllSpell, spell, 20_000),
+            );
         }
-        (
-            Khravengger { combo, .. },
-            Hit {
-                kind: Combo,
-                cold: true,
-                ..
-            },
-        ) => push(damage("wpn_khravengger_combo", Exact(Cryst), combo, 15_000)),
-        (
-            GoldenAge { spell, .. },
-            Healed {
-                recipient,
-                combo: true,
-            },
-        ) if recipient != owner => push(team("wpn_golden_age_team", AllSpell, spell, 20_000)),
-        (NightDebut { .. }, Healed { recipient, .. }) if recipient != owner => {
+        NightDebut { .. } if recipient != flags.owner => {
             let WeaponLocalState::NightDebut { recipients } = state else {
                 unreachable!()
             };
-            recipients[recipient as usize].add_stack(4, now, now + 20_000);
+            recipients[recipient as usize].add_stack(4, flags.now, flags.now + 20_000);
         }
-        (
-            DessertMoment { arts, spell },
-            Healed {
-                recipient,
-                combo: true,
-            },
-        ) => {
-            push(shared(
-                "wpn_dessert_arts",
-                Slot(recipient),
-                ArtsIntensity,
-                All,
-                arts,
-                20_000,
+        DessertMoment { arts, spell } if combo => {
+            out.push((
+                flags.owner,
+                BuffRequest::shared_gear(
+                    "wpn_dessert_arts",
+                    BuffTarget::Slot(recipient),
+                    BuffStat::ArtsIntensity,
+                    ElemFilter::All,
+                    arts,
+                    20_000,
+                ),
             ));
-            push(shared(
-                "wpn_dessert_spell",
-                Slot(recipient),
-                DmgBonus(SkillMask::ALL),
+            out.push((
+                flags.owner,
+                BuffRequest::shared_gear(
+                    "wpn_dessert_spell",
+                    BuffTarget::Slot(recipient),
+                    BuffStat::DmgBonus(SkillMask::ALL),
+                    ElemFilter::AllSpell,
+                    spell,
+                    20_000,
+                ),
+            ));
+        }
+        ChivalricVirtues { attack } => {
+            emit_spec(
+                out,
+                flags.owner,
+                BuffProcSpec::team_atk("wpn_chivalric_virtues_team_atk", attack, 15_000),
+            );
+        }
+        _ => {}
+    }
+}
+
+fn on_resource_and_status_event(
+    weapon: CompiledWeaponPassive,
+    event: WeaponEvent,
+    flags: EventFlags,
+    state: &mut WeaponLocalState,
+    out: &mut GearBuffBuf,
+) {
+    use CompiledWeaponPassive::*;
+    use WeaponEvent::*;
+
+    match (weapon, event) {
+        (Carmine { attack, .. }, SkillSp) => emit_spec(
+            out,
+            flags.owner,
+            BuffProcSpec::team_atk("wpn_blessing_of_lustrous_carmine_atk", attack, 20_000),
+        ),
+        (RaidComet { spell, .. }, SkillSp) => emit_spec(
+            out,
+            flags.owner,
+            BuffProcSpec::team_dmg("wpn_raid_comet_spell", ElemFilter::AllSpell, spell, 20_000),
+        ),
+        (NeverRest { .. }, SkillSp) => state.add(flags.now, 5, 30_000, 100),
+        (SweetDeal { .. }, SkillSp) => state.add(flags.now, 3, 30_000, 100),
+        (ThermiteCutter { .. }, SkillSp | Link) => state.add(flags.now, 2, 20_000, 0),
+        (EdgeOfLightness { .. }, SkillSp) => state.add(flags.now, 3, 20_000, 0),
+        (LongHeritage { spell, .. }, SpellAmpToAlly) => emit_spec(
+            out,
+            flags.owner,
+            BuffProcSpec::team_dmg(
+                "wpn_long_heritage_team",
+                ElemFilter::AllSpell,
+                spell,
+                20_000,
+            ),
+        ),
+        (Flickers { .. }, AmpReceived(ElemFilter::Exact(Elem::Pulse))) => {
+            state.add(flags.now, 3, 30_000, 100);
+        }
+        (JadeVessel { taken, .. }, Immobilize) => {
+            emit_spec(
+                out,
+                flags.owner,
+                BuffProcSpec::enemy_vuln("wpn_jade_vessel_vuln", ElemFilter::All, taken, 30_000),
+            );
+            state.add(flags.now, 1, 20_000, 0);
+        }
+        (HeavyBurden { defense }, Weaken) => emit_spec(
+            out,
+            flags.owner,
+            BuffProcSpec::personal(
+                "wpn_heavy_burden",
+                BuffStat::DefensePct,
+                ElemFilter::All,
+                defense,
+                15_000,
+            ),
+        ),
+        (
+            GrandVision { .. },
+            TargetAttached {
+                key: "originium_crystal",
+            },
+        ) => state.add(flags.now, 1, 20_000, 0),
+        _ => {}
+    }
+}
+
+fn on_elemental_event(
+    weapon: CompiledWeaponPassive,
+    event: WeaponEvent,
+    flags: EventFlags,
+    state: &mut WeaponLocalState,
+    out: &mut GearBuffBuf,
+) {
+    use ArtsAnomalyKind::{Burning, Conduct, Corrupt, Frozen};
+    use BuffStat::{AllAttrPct, ArtsIntensity, CritRate, DmgBonus};
+    use CompiledWeaponPassive::*;
+    use Elem::{Cryst, Fire, Natural, Physical, Pulse};
+    use ElemFilter::{All, AllSpell, Exact, Pair};
+    use WeaponEvent::*;
+
+    if let Some(spec) = match (weapon, event) {
+        (SolemnPhalanx { spell, .. }, Infliction(..)) if flags.wisdom_stance => {
+            Some(BuffProcSpec::self_dmg(
+                "wpn_type42_solemn_phalanx_self_spell",
                 AllSpell,
                 spell,
                 20_000,
-            ));
+            ))
         }
-        (ChivalricVirtues { attack }, Healed { .. }) => push(shared(
-            "wpn_chivalric_virtues_team_atk",
-            AllAllies,
-            AtkPct,
-            All,
-            attack,
-            15_000,
-        )),
-        (Carmine { attack, .. }, SkillSp) => push(shared(
-            "wpn_blessing_of_lustrous_carmine_atk",
-            AllAllies,
-            AtkPct,
-            All,
-            attack,
-            20_000,
-        )),
-        (RaidComet { spell, .. }, SkillSp) => {
-            push(team("wpn_raid_comet_spell", AllSpell, spell, 20_000))
-        }
-        (NeverRest { .. }, SkillSp) => state.add(now, 5, 30_000, 100),
-        (SweetDeal { .. }, SkillSp) => state.add(now, 3, 30_000, 100),
-        (ThermiteCutter { .. }, SkillSp | Link) => state.add(now, 2, 20_000, 0),
-        (EdgeOfLightness { .. }, SkillSp) => state.add(now, 3, 20_000, 0),
-        (LongHeritage { spell, .. }, SpellAmpToAlly) => {
-            push(team("wpn_long_heritage_team", AllSpell, spell, 20_000))
-        }
-        (Flickers { .. }, AmpReceived(Exact(Pulse))) => state.add(now, 3, 30_000, 100),
-        (SolemnPhalanx { spell, .. }, Infliction(..)) if wisdom_stance => push(damage(
-            "wpn_type42_solemn_phalanx_self_spell",
-            AllSpell,
-            spell,
-            20_000,
-        )),
-        (SolemnPhalanx { attack: value, .. }, Vulnerability(filter))
-            if wisdom_stance && filter.matches_any_spell() =>
+        (SolemnPhalanx { attack, .. }, Vulnerability(filter))
+            if flags.wisdom_stance && filter.matches_any_spell() =>
         {
-            push(attack("wpn_type42_self_atk", value, 20_000))
+            Some(BuffProcSpec::self_atk(
+                "wpn_type42_self_atk",
+                attack,
+                20_000,
+            ))
         }
-        (SolemnPhalanx { burst, .. }, Burst(_)) if !wisdom_stance => {
-            push(taken("wpn_type42_burst", AllSpell, burst, 25_000))
-        }
+        (SolemnPhalanx { burst, .. }, Burst(_)) if !flags.wisdom_stance => Some(
+            BuffProcSpec::enemy_vuln("wpn_type42_burst", AllSpell, burst, 25_000),
+        ),
         (SolemnPhalanx { vulnerable, .. }, Vulnerability(filter)) if filter.matches_any_spell() => {
-            push(taken(
+            Some(BuffProcSpec::enemy_vuln(
                 "wpn_type42_vulnerability",
                 AllSpell,
                 vulnerable,
                 25_000,
             ))
         }
-        (MountainBearer { vulnerable, .. }, Vulnerability(Exact(Physical))) if battle => {
-            push(personal(
+        (MountainBearer { vulnerable, .. }, Vulnerability(Exact(Physical))) if flags.battle() => {
+            Some(BuffProcSpec::personal(
                 "wpn_mountain_bearer_vuln_attr",
                 AllAttrPct,
+                All,
                 vulnerable,
                 15_000,
             ))
         }
-        (AmaranthineTassel { arts, .. }, Vulnerability(Exact(Physical))) => push(personal(
-            "wpn_amaranthine_arts",
-            ArtsIntensity,
-            arts,
-            20_000,
+        (AmaranthineTassel { arts, .. }, Vulnerability(Exact(Physical))) => Some(
+            BuffProcSpec::personal("wpn_amaranthine_arts", ArtsIntensity, All, arts, 20_000),
+        ),
+        (BeaconOfDuty { team, .. }, Vulnerability(Exact(Fire))) => Some(BuffProcSpec::team_dmg(
+            "wpn_beacon_team",
+            Pair(Physical, Fire),
+            team,
+            30_000,
         )),
-        (BeaconOfDuty { team: value, .. }, Vulnerability(Exact(Fire))) => {
-            push(team("wpn_beacon_team", Pair(Physical, Fire), value, 30_000))
-        }
-        (BrigandsCalling { taken: value, .. }, Vulnerability(filter))
-            if battle_or_ult && filter.matches_any_spell() =>
+        (BrigandsCalling { taken, .. }, Vulnerability(filter))
+            if flags.battle_or_ult() && filter.matches_any_spell() =>
         {
-            push(taken("wpn_brigands_calling_vuln", AllSpell, value, 20_000))
+            Some(BuffProcSpec::enemy_vuln(
+                "wpn_brigands_calling_vuln",
+                AllSpell,
+                taken,
+                20_000,
+            ))
         }
-        (BrigandsCalling { frost, .. }, Infliction(Cryst, _, _)) if battle_or_ult => push(damage(
-            "wpn_brigands_calling_cryst",
-            Exact(Cryst),
-            frost,
+        (BrigandsCalling { frost, .. }, Infliction(Cryst, _, _)) if flags.battle_or_ult() => Some(
+            BuffProcSpec::self_dmg("wpn_brigands_calling_cryst", Exact(Cryst), frost, 20_000),
+        ),
+        (StarOfTomorrow { damage }, Infliction(..)) => Some(BuffProcSpec::team_dmg(
+            "wpn_star_of_tomorrow_team",
+            All,
+            damage,
             20_000,
         )),
-        (JunctionPoint { .. }, Vulnerability(filter)) if combo && filter.matches_any_spell() => {
-            state.add(now, 2, 20_000, 0)
-        }
-        (JunctionPoint { .. }, Infliction(..)) if combo => state.add(now, 2, 20_000, 0),
-        (StarOfTomorrow { damage }, Break { .. } | Infliction(..)) => {
-            push(team("wpn_star_of_tomorrow_team", All, damage, 20_000))
-        }
-        (Khravengger { battle: value, .. }, Infliction(Cryst, _, _)) if battle => {
-            push(damage("wpn_khravengger_cryst", Exact(Cryst), value, 15_000))
-        }
-        (Carmine { fire, .. }, Infliction(Fire, _, _)) => push(team(
+        (Khravengger { battle, .. }, Infliction(Cryst, _, _)) if flags.battle() => Some(
+            BuffProcSpec::self_dmg("wpn_khravengger_cryst", Exact(Cryst), battle, 15_000),
+        ),
+        (Carmine { fire, .. }, Infliction(Fire, _, _)) => Some(BuffProcSpec::team_dmg(
             "wpn_blessing_of_lustrous_carmine_fire",
             Exact(Fire),
             fire,
             20_000,
         )),
-        (LongHeritage { frost, .. }, Infliction(Cryst | Fire, _, _)) if battle => push(damage(
-            "wpn_long_heritage_frost",
-            Exact(Cryst),
-            frost,
-            20_000,
-        )),
-        (EtchFigure { base, per_target }, Infliction(Natural, count, _)) if battle => push(shared(
-            "wpn_etch_figure",
-            OtherAllies,
-            DmgBonus(SkillMask::ALL),
-            AllSpell,
-            base + per_target * f64::from(count.min(3)),
-            15_000,
-        )),
-        (BeaconOfDuty { damage: value, .. }, Infliction(Fire, _, _)) => push(damage(
+        (LongHeritage { frost, .. }, Infliction(Cryst | Fire, _, _)) if flags.battle() => Some(
+            BuffProcSpec::self_dmg("wpn_long_heritage_frost", Exact(Cryst), frost, 20_000),
+        ),
+        (BeaconOfDuty { damage, .. }, Infliction(Fire, _, _)) => Some(BuffProcSpec::self_dmg(
             "wpn_beacon_self",
             Pair(Physical, Fire),
-            value,
+            damage,
             20_000,
         )),
-        (ComplexedIndustry { arts, pulse }, Infliction(Pulse, _, _)) if combo => {
-            push(personal("wpn_industry_arts", ArtsIntensity, arts, 15_000));
-            push(damage("wpn_industry_pulse", Exact(Pulse), pulse, 15_000));
+        (RaidComet { nature, .. }, Burst(Natural)) => Some(BuffProcSpec::self_dmg(
+            "wpn_raid_comet_nat",
+            Exact(Natural),
+            nature,
+            20_000,
+        )),
+        (SweetDeal { spell, .. }, Burst(_)) => Some(BuffProcSpec::team_dmg(
+            "wpn_sweet_deal_spell",
+            AllSpell,
+            spell,
+            15_000,
+        )),
+        (DetonationUnit { taken }, Burst(_)) => Some(BuffProcSpec::enemy_vuln(
+            "wpn_detonation_unit",
+            AllSpell,
+            taken,
+            15_000,
+        )),
+        (ArtsIdentifier { damage }, Burst(_)) if flags.combo() => Some(BuffProcSpec::team_dmg(
+            "wpn_obj_arts_identifier_team",
+            Pair(Fire, Pulse),
+            damage,
+            15_000,
+        )),
+        (RationalFarewell { attack }, Burst(_) | Anomaly(Burning, _)) if flags.combo() => Some(
+            BuffProcSpec::self_atk("wpn_rational_farewell", attack, 15_000),
+        ),
+        (Wedge { anomaly, .. }, Anomaly(_, _)) if flags.battle() => Some(BuffProcSpec::self_dmg(
+            "wpn_wedge_anomaly",
+            AllSpell,
+            anomaly,
+            15_000,
+        )),
+        (WildWanderer { damage }, Anomaly(Conduct, _)) => Some(BuffProcSpec::team_dmg(
+            "wpn_wild_wanderer",
+            Pair(Physical, Pulse),
+            damage,
+            15_000,
+        )),
+        (LunarCalling { attack, .. }, Anomaly(Conduct, _)) => Some(BuffProcSpec::team_atk(
+            "wpn_lunar_calling_atk",
+            attack,
+            20_000,
+        )),
+        (Finchaser { taken }, Anomaly(Frozen, _)) if flags.battle() => Some(
+            BuffProcSpec::enemy_vuln("wpn_finchaser_30_vuln", Exact(Cryst), taken, 15_000),
+        ),
+        (LunarCalling { pulse, .. }, ConsumeInfliction(_)) => Some(BuffProcSpec::self_dmg(
+            "wpn_lunar_calling_pulse",
+            Exact(Pulse),
+            pulse,
+            20_000,
+        )),
+        (Velocitous { damage }, ConsumeInfliction(n)) => Some(BuffProcSpec::self_dmg(
+            "wpn_velocitous",
+            Exact(Natural),
+            damage * f64::from(n),
+            20_000,
+        )),
+        (Razorhorn { attack, .. }, ConsumeAnomaly(Frozen)) => {
+            Some(BuffProcSpec::self_atk("wpn_razorhorn_atk", attack, 15_000))
+        }
+        (StarryBeach { taken }, ConsumeAnomaly(Corrupt)) => Some(BuffProcSpec::enemy_vuln(
+            "wpn_starry_beach",
+            AllSpell,
+            taken,
+            25_000,
+        )),
+        _ => Option::None,
+    } {
+        emit_spec(out, flags.owner, spec);
+        return;
+    }
+
+    match (weapon, event) {
+        (JunctionPoint { .. }, Vulnerability(filter))
+            if flags.combo() && filter.matches_any_spell() =>
+        {
+            state.add(flags.now, 2, 20_000, 0);
+        }
+        (JunctionPoint { .. }, Infliction(..)) if flags.combo() => {
+            state.add(flags.now, 2, 20_000, 0);
+        }
+        (EtchFigure { base, per_target }, Infliction(Natural, count, _)) if flags.battle() => {
+            out.push((
+                flags.owner,
+                BuffRequest::shared_gear(
+                    "wpn_etch_figure",
+                    BuffTarget::OtherAllies,
+                    DmgBonus(SkillMask::ALL),
+                    AllSpell,
+                    base + per_target * f64::from(count.min(3)),
+                    15_000,
+                ),
+            ));
+        }
+        (ComplexedIndustry { arts, pulse }, Infliction(Pulse, _, _)) if flags.combo() => {
+            emit_spec(
+                out,
+                flags.owner,
+                BuffProcSpec::personal("wpn_industry_arts", ArtsIntensity, All, arts, 15_000),
+            );
+            emit_spec(
+                out,
+                flags.owner,
+                BuffProcSpec::self_dmg("wpn_industry_pulse", Exact(Pulse), pulse, 15_000),
+            );
         }
         (FrigidEventide { .. }, Burst(_)) => {
             let WeaponLocalState::Wind {
@@ -534,117 +872,61 @@ pub fn trigger(
             else {
                 unreachable!()
             };
-            if *remaining > 0 && *until_ms > clamp_ms(now) && *ready_ms <= clamp_ms(now) {
+            if *remaining > 0 && *until_ms > clamp_ms(flags.now) && *ready_ms <= clamp_ms(flags.now)
+            {
                 *remaining -= 1;
-                *ready_ms = clamp_ms(now + 100);
-                stacks.add_stack(4, now, now + 30_000);
+                *ready_ms = clamp_ms(flags.now + 100);
+                stacks.add_stack(4, flags.now, flags.now + 30_000);
             }
         }
-        (RaidComet { nature, .. }, Burst(Natural)) => {
-            push(damage("wpn_raid_comet_nat", Exact(Natural), nature, 20_000))
-        }
-        (SweetDeal { spell, .. }, Burst(_)) => {
-            push(team("wpn_sweet_deal_spell", AllSpell, spell, 15_000))
-        }
-        (SufferingsEnd { .. }, Burst(_)) => state.add(now, 4, 25_000, 100),
-        (Seeker { .. }, Burst(_)) => state.add(now, 3, 30_000, 100),
-        (DetonationUnit { taken: value }, Burst(_)) => {
-            push(taken("wpn_detonation_unit", AllSpell, value, 15_000))
-        }
-        (ArtsIdentifier { damage }, Burst(_) | PhysicalAnomaly) if combo => push(team(
-            "wpn_obj_arts_identifier_team",
-            Pair(Fire, Pulse),
-            damage,
-            15_000,
-        )),
-        (RationalFarewell { attack: value }, Burst(_) | Anomaly(Burning, _)) if combo => {
-            push(attack("wpn_rational_farewell", value, 15_000))
-        }
-        (Wedge { anomaly, .. }, Anomaly(_, _)) if battle => {
-            push(damage("wpn_wedge_anomaly", AllSpell, anomaly, 15_000))
-        }
-        (Living { .. }, Anomaly(_, _)) => state.add(now, 2, 20_000, 100),
-        (
-            Navigator {
-                damage: value,
-                crit,
-            },
-            FieldAnomaly(Frozen | Corrupt, own),
-        ) => {
+        (SufferingsEnd { .. }, Burst(_)) => state.add(flags.now, 4, 25_000, 100),
+        (Seeker { .. }, Burst(_)) => state.add(flags.now, 3, 30_000, 100),
+        (Living { .. }, Anomaly(_, _)) => state.add(flags.now, 2, 20_000, 100),
+        (Navigator { damage, crit }, FieldAnomaly(Frozen | Corrupt, own)) => {
             let factor = if own { 2.0 } else { 1.0 };
-            push(damage(
-                "wpn_navigator",
-                Pair(Cryst, Natural),
-                value * factor,
-                15_000,
-            ));
-            push(personal(
-                "wpn_navigator_crit",
-                CritRate,
-                crit * factor,
-                15_000,
-            ));
+            emit_spec(
+                out,
+                flags.owner,
+                BuffProcSpec::self_dmg(
+                    "wpn_navigator",
+                    Pair(Cryst, Natural),
+                    damage * factor,
+                    15_000,
+                ),
+            );
+            emit_spec(
+                out,
+                flags.owner,
+                BuffProcSpec::personal("wpn_navigator_crit", CritRate, All, crit * factor, 15_000),
+            );
         }
-        (UmbralTorch { .. }, FieldAnomaly(Burning | Corrupt, _)) => state.add(now, 2, 20_000, 100),
-        (
-            GrandVision { .. },
-            Anomaly(Frozen, _)
-            | TargetAttached {
-                key: "originium_crystal",
-            },
-        ) => state.add(now, 1, 20_000, 0),
+        (UmbralTorch { .. }, FieldAnomaly(Burning | Corrupt, _)) => {
+            state.add(flags.now, 2, 20_000, 100);
+        }
+        (GrandVision { .. }, Anomaly(Frozen, _)) => state.add(flags.now, 1, 20_000, 0),
         (WhiteNightNova { spell, arts }, Anomaly(Burning | Conduct, _)) => {
-            push(damage(
-                "wpn_white_night_nova_spell",
-                AllSpell,
-                spell,
-                15_000,
-            ));
-            push(personal(
-                "wpn_white_night_nova_arts",
-                ArtsIntensity,
-                arts,
-                15_000,
-            ));
+            emit_spec(
+                out,
+                flags.owner,
+                BuffProcSpec::self_dmg("wpn_white_night_nova_spell", AllSpell, spell, 15_000),
+            );
+            emit_spec(
+                out,
+                flags.owner,
+                BuffProcSpec::personal(
+                    "wpn_white_night_nova_arts",
+                    ArtsIntensity,
+                    All,
+                    arts,
+                    15_000,
+                ),
+            );
         }
-        (WildWanderer { damage }, Anomaly(Conduct, _)) => push(team(
-            "wpn_wild_wanderer",
-            Pair(Physical, Pulse),
-            damage,
-            15_000,
-        )),
-        (LunarCalling { attack, .. }, Anomaly(Conduct, _)) => push(shared(
-            "wpn_lunar_calling_atk",
-            AllAllies,
-            AtkPct,
-            All,
-            attack,
-            20_000,
-        )),
-        (Finchaser { taken: value }, Anomaly(Frozen, _)) if battle => {
-            push(taken("wpn_finchaser_30_vuln", Exact(Cryst), value, 15_000))
+        (TwelveQuestions { .. }, ConsumeAnomaly(_)) => state.add(flags.now, 2, 20_000, 0),
+        (LoneBarge { .. }, ConsumeAnomaly(_)) if flags.battle() => {
+            state.add(flags.now, 2, 20_000, 100);
         }
-        (LunarCalling { pulse, .. }, ConsumeInfliction(_)) => push(damage(
-            "wpn_lunar_calling_pulse",
-            Exact(Pulse),
-            pulse,
-            20_000,
-        )),
-        (Velocitous { damage: value }, ConsumeInfliction(n)) => push(damage(
-            "wpn_velocitous",
-            Exact(Natural),
-            value * f64::from(n),
-            20_000,
-        )),
-        (TwelveQuestions { .. }, ConsumeAnomaly(_)) => state.add(now, 2, 20_000, 0),
-        (LoneBarge { .. }, ConsumeAnomaly(_)) if battle => state.add(now, 2, 20_000, 100),
-        (Razorhorn { attack: value, .. }, ConsumeAnomaly(Frozen)) => {
-            push(attack("wpn_razorhorn_atk", value, 15_000))
-        }
-        (StarryBeach { taken: value }, ConsumeAnomaly(Corrupt)) => {
-            push(taken("wpn_starry_beach", AllSpell, value, 25_000))
-        }
-        (Clannibal { taken: value }, ConsumeAnomaly(kind)) => {
+        (Clannibal { taken }, ConsumeAnomaly(kind)) => {
             let element = match kind {
                 Frozen => Cryst,
                 Burning => Fire,
@@ -655,76 +937,193 @@ pub fn trigger(
             let WeaponLocalState::Clannibal { ready_ms } = state else {
                 unreachable!()
             };
-            if ready_ms[element.idx()] <= clamp_ms(now) {
-                ready_ms[element.idx()] = clamp_ms(now + 25_000);
-                push(taken("wpn_clannibal_vuln", Exact(element), value, 15_000));
+            if ready_ms[element.idx()] <= clamp_ms(flags.now) {
+                ready_ms[element.idx()] = clamp_ms(flags.now + 25_000);
+                emit_spec(
+                    out,
+                    flags.owner,
+                    BuffProcSpec::enemy_vuln("wpn_clannibal_vuln", Exact(element), taken, 15_000),
+                );
             }
         }
-        (HeavyBurden { defense }, Control(PhysicalControl::Knockdown, _) | Weaken) => {
-            push(personal("wpn_heavy_burden", DefensePct, defense, 15_000))
+        _ => {}
+    }
+}
+
+fn on_physical_event(
+    weapon: CompiledWeaponPassive,
+    event: WeaponEvent,
+    flags: EventFlags,
+    state: &mut WeaponLocalState,
+    out: &mut GearBuffBuf,
+) {
+    use BuffStat::{AllAttrPct, AtkPct, DefensePct};
+    use CompiledWeaponPassive::*;
+    use Elem::{Fire, Physical, Pulse};
+    use ElemFilter::{All, AllSpell, Exact, Pair};
+    use HitSkillKind::{Battle, Combo, Ultimate};
+    use WeaponEvent::*;
+
+    if let Some(spec) =
+        match (weapon, event) {
+            (HeavyBurden { defense }, Control(PhysicalControl::Knockdown, _)) => Some(
+                BuffProcSpec::personal("wpn_heavy_burden", DefensePct, All, defense, 15_000),
+            ),
+            (DeliveryGuaranteed { base, per_target }, Control(PhysicalControl::Launch, count))
+                if flags.combo() =>
+            {
+                Some(BuffProcSpec::team_dmg(
+                    "wpn_delivery_guaranteed_team",
+                    AllSpell,
+                    base + per_target * f64::from(count.min(3)),
+                    15_000,
+                ))
+            }
+            (ArtsIdentifier { damage }, PhysicalAnomaly) if flags.combo() => {
+                Some(BuffProcSpec::team_dmg(
+                    "wpn_obj_arts_identifier_team",
+                    Pair(Fire, Pulse),
+                    damage,
+                    15_000,
+                ))
+            }
+            (StarOfTomorrow { damage }, Break { .. }) => Some(BuffProcSpec::team_dmg(
+                "wpn_star_of_tomorrow_team",
+                All,
+                damage,
+                20_000,
+            )),
+            (ChimericJustice { attack }, Break { first: true, .. }) => Some(
+                BuffProcSpec::self_atk("wpn_chimeric_justice", attack, 15_000),
+            ),
+            (MountainBearer { on_break, .. }, Break { .. }) if flags.battle() => {
+                Some(BuffProcSpec::personal(
+                    "wpn_mountain_bearer_break_attr",
+                    AllAttrPct,
+                    All,
+                    on_break,
+                    15_000,
+                ))
+            }
+            (AncientCanal { damage }, ConsumeBreak(n)) => Some(BuffProcSpec::self_dmg(
+                "wpn_ancient_canal",
+                Exact(Physical),
+                damage * f64::from(n),
+                20_000,
+            )),
+            (
+                AmaranthineTassel {
+                    base, per_stack, ..
+                },
+                Crush(n),
+            ) => Some(BuffProcSpec::self_dmg(
+                "wpn_amaranthine_tassel_phys",
+                Exact(Physical),
+                base + per_stack * f64::from(n),
+                30_000,
+            )),
+            _ => Option::None,
         }
-        (DeliveryGuaranteed { base, per_target }, Control(PhysicalControl::Launch, count))
-            if combo =>
-        {
-            push(team(
-                "wpn_delivery_guaranteed_team",
-                AllSpell,
-                base + per_target * f64::from(count.min(3)),
-                15_000,
-            ))
+    {
+        emit_spec(out, flags.owner, spec);
+        return;
+    }
+
+    match (weapon, event) {
+        (Aspirant { .. }, Control(PhysicalControl::Launch, _)) => {
+            state.add(flags.now, 3, 30_000, 500);
         }
-        (Aspirant { .. }, Control(PhysicalControl::Launch, _)) => state.add(now, 3, 30_000, 500),
-        (SunderingSteel { .. }, PhysicalAnomaly) => state.add(now, 2, 20_000, 100),
-        (ChimericJustice { attack: value }, Break { first: true, .. }) => {
-            push(attack("wpn_chimeric_justice", value, 15_000))
-        }
+        (SunderingSteel { .. }, PhysicalAnomaly) => state.add(flags.now, 2, 20_000, 100),
         (GloriousMemory { .. }, Break { .. })
-            if matches!(cast, Some(Battle | Combo | Ultimate)) =>
+            if matches!(flags.cast, Some(Battle | Combo | Ultimate)) =>
         {
-            state.add(now, 3, 30_000, 500)
+            state.add(flags.now, 3, 30_000, 500);
         }
-        (MountainBearer { on_break, .. }, Break { .. }) if battle => push(personal(
-            "wpn_mountain_bearer_break_attr",
-            AllAttrPct,
-            on_break,
-            15_000,
-        )),
-        (AncientCanal { damage: value }, ConsumeBreak(n)) => push(damage(
-            "wpn_ancient_canal",
-            Exact(Physical),
-            value * f64::from(n),
-            20_000,
-        )),
         (EminentRepute { base, per_stack }, ConsumeBreak(n)) => {
             let value = base + per_stack * f64::from(n);
-            push(shared(
-                "wpn_eminent_repute_atk",
-                SelfOnly,
-                AtkPct,
-                All,
-                value,
-                20_000,
+            out.push((
+                flags.owner,
+                BuffRequest::shared_gear(
+                    "wpn_eminent_repute_atk",
+                    BuffTarget::SelfOnly,
+                    AtkPct,
+                    All,
+                    value,
+                    20_000,
+                ),
             ));
-            push(shared(
-                "wpn_eminent_repute_atk",
-                OtherAllies,
-                AtkPct,
-                All,
-                value * 0.5,
-                20_000,
+            out.push((
+                flags.owner,
+                BuffRequest::shared_gear(
+                    "wpn_eminent_repute_atk",
+                    BuffTarget::OtherAllies,
+                    AtkPct,
+                    All,
+                    value * 0.5,
+                    20_000,
+                ),
             ));
         }
-        (
-            AmaranthineTassel {
-                base, per_stack, ..
-            },
-            Crush(n),
-        ) => push(damage(
-            "wpn_amaranthine_tassel_phys",
-            Exact(Physical),
-            base + per_stack * f64::from(n),
-            30_000,
-        )),
         _ => {}
+    }
+}
+
+pub fn on_weapon_event(
+    ctx: WeaponContext<impl Iterator<Item = Elem>>,
+    event: WeaponEvent,
+    state: &mut WeaponLocalState,
+    out: &mut GearBuffBuf,
+) {
+    let cast = match event {
+        WeaponEvent::Anomaly(_, true)
+        | WeaponEvent::Infliction(_, _, true)
+        | WeaponEvent::Break {
+            from_battle: true, ..
+        } => Some(HitSkillKind::Battle),
+        _ => ctx.cast,
+    };
+    let flags = EventFlags {
+        now: ctx.now,
+        owner: ctx.owner,
+        cast,
+        wisdom_stance: ctx.wisdom_stance,
+    };
+    match event {
+        WeaponEvent::Cast(kind) => on_cast_event(
+            ctx.weapon,
+            kind,
+            flags,
+            ctx.element,
+            ctx.elements,
+            state,
+            out,
+        ),
+        WeaponEvent::Hit { .. } => on_hit_event(ctx.weapon, event, flags, state, out),
+        WeaponEvent::Healed { recipient, combo } => {
+            on_heal_event(ctx.weapon, recipient, combo, flags, state, out)
+        }
+        WeaponEvent::SkillSp
+        | WeaponEvent::Link
+        | WeaponEvent::Immobilize
+        | WeaponEvent::Weaken
+        | WeaponEvent::TargetAttached { .. }
+        | WeaponEvent::SpellAmpToAlly
+        | WeaponEvent::AmpReceived(_) => {
+            on_resource_and_status_event(ctx.weapon, event, flags, state, out)
+        }
+        WeaponEvent::Vulnerability(_)
+        | WeaponEvent::Infliction(..)
+        | WeaponEvent::Burst(_)
+        | WeaponEvent::Anomaly(..)
+        | WeaponEvent::FieldAnomaly(..)
+        | WeaponEvent::ConsumeAnomaly(_)
+        | WeaponEvent::ConsumeInfliction(_) => {
+            on_elemental_event(ctx.weapon, event, flags, state, out)
+        }
+        WeaponEvent::Control(..)
+        | WeaponEvent::PhysicalAnomaly
+        | WeaponEvent::Break { .. }
+        | WeaponEvent::ConsumeBreak(_)
+        | WeaponEvent::Crush(_) => on_physical_event(ctx.weapon, event, flags, state, out),
     }
 }

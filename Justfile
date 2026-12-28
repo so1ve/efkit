@@ -32,7 +32,7 @@ check-ts-bindings:
 check-operators:
     node scripts/check-operators.mjs
 
-# Build multi-threaded WASM solver into src/lib/wasm
+# Build combat (MT) and dijiang (ST) WASM solvers into src/lib/wasm/{combat,dijiang}
 build-wasm:
     cargo xtask build-wasm
 
@@ -47,7 +47,7 @@ fmt:
 # Run Rust formatting and Clippy lint checks
 lint-rust:
     cargo fmt --all --check
-    cargo clippy --workspace --all-targets --features endfield_solver/ts-export -- -D warnings -W clippy::large_enum_variant -W clippy::type_complexity -W clippy::needless_range_loop
+    cargo clippy --workspace --all-targets --features endfield_solver/ts-export,endfield_dijiang_solver/ts-export -- -D warnings
 
 # Run TypeScript unit tests
 test-ts:
@@ -57,9 +57,9 @@ test-ts:
 test-ts-watch:
     npx vitest
 
-# Run Rust solver release tests
+# Run Rust workspace release tests
 test-rust:
-    cargo test -p endfield_solver --release
+    cargo test --workspace --exclude xtask --release
 
 # Run consistency checks, TS tests, and Rust tests
 test: check-operators check-ts-bindings test-ts test-rust

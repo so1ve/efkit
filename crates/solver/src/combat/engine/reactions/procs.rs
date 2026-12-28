@@ -1,22 +1,38 @@
-use crate::combat::api::Elem;
+use crate::combat::api::{BuffTarget, Elem};
 use crate::combat::engine::damage::{BuffOrigin, upsert_buff};
 use crate::combat::engine::observers::SimSink;
 use crate::combat::engine::world::{SquadSlotStatic, WorldState};
 use crate::combat::equipment::hooks::{self, WeaponContext, WeaponEvent};
 use crate::combat::equipment::suits::CompiledSuitPassive;
-use crate::combat::equipment::{
-    GearArtsAnomalyCtx, GearArtsBurstCtx, GearArtsConsumedCtx, GearBuffAppliedCtx, GearBuffBuf,
-    GearCastStartCtx, GearExtraHits, GearHealCtx,
-};
+use crate::combat::equipment::{GearBuffBuf, GearExtraHits, SuitEvent};
 use crate::combat::operators::{
-    ArtsAnomalyKind, BuffRequest, BuffStat, BuffTarget, HitSkillKind, StatusEffectKind,
+    ArtsAnomalyKind, BuffRequest, BuffStat, HitSkillKind, StatusEffectKind,
 };
 
 #[inline]
 fn flush_gear_buffs<S: SimSink>(world: &mut WorldState, buf: &GearBuffBuf, sink: &mut S) {
-    for (owner_slot, req) in buf.iter() {
+    for &(owner_slot, ref req) in buf {
         upsert_buff(world, owner_slot, BuffOrigin::Gear, req, sink);
     }
+}
+
+#[inline]
+fn suit_event<S: SimSink>(
+    world: &mut WorldState,
+    slot_idx: usize,
+    squad: &[SquadSlotStatic],
+    event: SuitEvent<'_>,
+    sink: &mut S,
+) {
+    let gear_event = world.gear_event();
+    let buffs = hooks::on_suit_event(
+        slot_idx as u8,
+        gear_event,
+        event,
+        &squad[slot_idx].panel.suit_passive,
+        &mut world.active_slots_mut()[slot_idx].suit_rt,
+    );
+    flush_gear_buffs(world, &buffs, sink);
 }
 
 pub fn weapon_event<S: SimSink>(
@@ -37,8 +53,8 @@ pub fn weapon_event<S: SimSink>(
         return;
     }
     let sw = &mut world.active_slots_mut()[idx];
-    let mut buffs = GearBuffBuf::default();
-    hooks::trigger_weapon(
+    let mut buffs = GearBuffBuf::new();
+    hooks::on_weapon_event(
         WeaponContext {
             now,
             owner: idx as u8,
@@ -66,15 +82,16 @@ pub fn on_skill_cast_start<S: SimSink>(
     for (i, member) in squad.iter().enumerate() {
         squad_suits[i] = (i as u8, member.panel.suit_passive);
     }
-    let ctx = GearCastStartCtx {
-        event: world.gear_event(),
-        caster_slot: slot_idx as u8,
-        cast_kind,
-        suit_passive: &squad[slot_idx].panel.suit_passive,
-        squad_suits: &squad_suits[..squad.len()],
-    };
-    let buffs = hooks::on_skill_cast_start(&ctx, &mut world.active_slots_mut()[slot_idx].suit_rt);
-    flush_gear_buffs(world, &buffs, sink);
+    suit_event(
+        world,
+        slot_idx,
+        squad,
+        SuitEvent::CastStart {
+            kind: cast_kind,
+            squad_suits: &squad_suits[..squad.len()],
+        },
+        sink,
+    );
     weapon_event(world, slot_idx, squad, WeaponEvent::Cast(cast_kind), sink);
 }
 
@@ -86,8 +103,7 @@ pub fn on_status_effect_gear_hooks<S: SimSink>(
     sink: &mut S,
 ) {
     let idx = owner_slot as usize;
-    let buffs = hooks::on_status_effect(owner_slot, kind, &squad[idx].panel.suit_passive);
-    flush_gear_buffs(world, &buffs, sink);
+    suit_event(world, idx, squad, SuitEvent::StatusEffect(kind), sink);
     if kind == StatusEffectKind::Weaken {
         weapon_event(world, idx, squad, WeaponEvent::Weaken, sink);
     }
@@ -101,13 +117,7 @@ pub fn on_buff_applied_gear_hooks<S: SimSink>(
     sink: &mut S,
 ) {
     let idx = owner_slot as usize;
-    let ctx = GearBuffAppliedCtx {
-        owner_slot,
-        req,
-        suit_passive: &squad[idx].panel.suit_passive,
-    };
-    let buffs = hooks::on_buff_applied(&ctx);
-    flush_gear_buffs(world, &buffs, sink);
+    suit_event(world, idx, squad, SuitEvent::BuffApplied(req.stat), sink);
     match req.stat {
         BuffStat::Vuln if req.target == BuffTarget::Enemy => weapon_event(
             world,
@@ -146,8 +156,7 @@ pub fn on_skill_sp_recovered_gear_hooks<S: SimSink>(
     squad: &[SquadSlotStatic],
     sink: &mut S,
 ) {
-    let buffs = hooks::on_skill_sp_recovered(slot_idx as u8, &squad[slot_idx].panel.suit_passive);
-    flush_gear_buffs(world, &buffs, sink);
+    suit_event(world, slot_idx, squad, SuitEvent::SkillSpRecovered, sink);
     weapon_event(world, slot_idx, squad, WeaponEvent::SkillSp, sink);
 }
 
@@ -159,13 +168,7 @@ pub fn on_heal_proc_gear_hooks<S: SimSink>(
     recipient: u8,
     sink: &mut S,
 ) {
-    let ctx = GearHealCtx {
-        event: world.gear_event(),
-        healer_slot: healer as u8,
-        recipient,
-        suit_passive: &squad[healer].panel.suit_passive,
-    };
-    flush_gear_buffs(world, &hooks::on_heal_proc(&ctx), sink);
+    suit_event(world, healer, squad, SuitEvent::Healed { recipient }, sink);
     if let Some(kind) = source {
         weapon_event(
             world,
@@ -188,15 +191,16 @@ pub(super) fn trigger_arts_burst_gear<S: SimSink>(
     same_elem_new_stacks: u8,
     sink: &mut S,
 ) {
-    let ctx = GearArtsBurstCtx {
-        event: world.gear_event(),
-        owner_slot: slot as u8,
-        elem,
-        same_elem_new_stacks,
-        suit_passive: &squad[slot].panel.suit_passive,
-    };
-    let buffs = hooks::on_arts_burst(&ctx, &mut world.active_slots_mut()[slot].suit_rt);
-    flush_gear_buffs(world, &buffs, sink);
+    suit_event(
+        world,
+        slot,
+        squad,
+        SuitEvent::ArtsBurst {
+            elem,
+            same_elem_new_stacks,
+        },
+        sink,
+    );
     weapon_event(world, slot, squad, WeaponEvent::Burst(elem), sink);
 }
 
@@ -208,12 +212,13 @@ pub fn trigger_arts_anomaly_gear<S: SimSink>(
     from_battle: bool,
     sink: &mut S,
 ) {
-    let ctx = GearArtsAnomalyCtx {
-        owner_slot: slot as u8,
-        kind,
-        suit_passive: &squad[slot].panel.suit_passive,
-    };
-    flush_gear_buffs(world, &hooks::on_arts_anomaly_applied(&ctx), sink);
+    suit_event(
+        world,
+        slot,
+        squad,
+        SuitEvent::ArtsAnomalyApplied(kind),
+        sink,
+    );
     weapon_event(
         world,
         slot,
@@ -239,12 +244,16 @@ pub fn trigger_arts_consumed_gear<S: SimSink>(
     consumed: (ArtsAnomalyKind, u8),
     sink: &mut S,
 ) {
-    let ctx = GearArtsConsumedCtx {
-        event: world.gear_event(),
-        consumed_anomaly: consumed,
-        suit_passive: &squad[slot].panel.suit_passive,
-    };
-    hooks::on_arts_consumed(&ctx, &mut world.active_slots_mut()[slot].suit_rt);
+    suit_event(
+        world,
+        slot,
+        squad,
+        SuitEvent::ArtsConsumed {
+            kind: consumed.0,
+            levels: consumed.1,
+        },
+        sink,
+    );
     weapon_event(
         world,
         slot,
@@ -268,11 +277,12 @@ pub fn apply_break_stacks<S: SimSink>(
     if before == new_stacks {
         return;
     }
-    hooks::on_phys_break_applied(
-        world.clock.combat_ms,
-        new_stacks,
-        &squad[slot].panel.suit_passive,
-        &mut world.active_slots_mut()[slot].suit_rt,
+    suit_event(
+        world,
+        slot,
+        squad,
+        SuitEvent::PhysBreakApplied { new_stacks },
+        sink,
     );
     weapon_event(
         world,
@@ -294,13 +304,13 @@ pub(super) fn trigger_phys_break_consumed_gear<S: SimSink>(
     enhanced: bool,
     sink: &mut S,
 ) {
-    let buffs = hooks::on_phys_break_consumed(
-        slot as u8,
-        consumed,
-        enhanced,
-        &squad[slot].panel.suit_passive,
+    suit_event(
+        world,
+        slot,
+        squad,
+        SuitEvent::PhysBreakConsumed { consumed, enhanced },
+        sink,
     );
-    flush_gear_buffs(world, &buffs, sink);
     weapon_event(
         world,
         slot,

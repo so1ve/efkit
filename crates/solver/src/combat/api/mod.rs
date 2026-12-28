@@ -41,6 +41,36 @@ impl Elem {
     }
 }
 
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, Serialize, Deserialize)]
+#[cfg_attr(feature = "ts-export", derive(ts_rs::TS))]
+#[serde(rename_all = "snake_case")]
+pub enum ElemFilter {
+    Exact(Elem),
+    Pair(Elem, Elem),
+    AllSpell,
+    All,
+}
+
+impl ElemFilter {
+    #[inline]
+    pub const fn matches(self, elem: Elem) -> bool {
+        match self {
+            ElemFilter::Pair(a, b) => a as u8 == elem as u8 || b as u8 == elem as u8,
+            ElemFilter::Exact(e) => e as u8 == elem as u8,
+            ElemFilter::AllSpell => elem.is_spell(),
+            ElemFilter::All => true,
+        }
+    }
+
+    pub const fn matches_any_spell(self) -> bool {
+        match self {
+            Self::Exact(e) => e.is_spell(),
+            Self::Pair(a, b) => a.is_spell() || b.is_spell(),
+            Self::AllSpell | Self::All => true,
+        }
+    }
+}
+
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, Serialize, Deserialize, Default)]
 #[cfg_attr(feature = "ts-export", derive(ts_rs::TS))]
 #[serde(rename_all = "lowercase")]
@@ -102,23 +132,16 @@ pub enum RoleBadgeKey {
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, Serialize, Deserialize, Default)]
 #[cfg_attr(feature = "ts-export", derive(ts_rs::TS))]
 #[serde(rename_all = "snake_case")]
-pub enum ProgressionSource {
-    #[default]
-    Roster,
-    Benchmark01,
-    Benchmark56,
-    Custom,
-}
-
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, Serialize, Deserialize, Default)]
-#[cfg_attr(feature = "ts-export", derive(ts_rs::TS))]
-#[serde(rename_all = "snake_case")]
 pub enum GearScope {
     #[default]
     KeepWeapons,
     WeaponsAndEquips,
     LockedOnly,
 }
+
+/// Default combat-time window (seconds) for `ScenarioMode::HotBurst` when callers omit
+/// or pass `0.0` for `timed_seconds`.
+pub const DEFAULT_HOT_BURST_SECONDS: f64 = 20.0;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, Serialize, Deserialize, Default)]
 #[cfg_attr(feature = "ts-export", derive(ts_rs::TS))]
@@ -128,6 +151,40 @@ pub enum ScenarioMode {
     Sustained,
     HotBurst,
     Timed,
+}
+
+impl ScenarioMode {
+    #[inline]
+    pub fn horizon_ms(self, timed_seconds: f64) -> Option<u64> {
+        match self {
+            Self::Timed => Some((timed_seconds.max(3.0) * 1000.0).round() as u64),
+            Self::HotBurst => {
+                let sec = if timed_seconds > 0.0 {
+                    timed_seconds
+                } else {
+                    DEFAULT_HOT_BURST_SECONDS
+                };
+                Some((sec.max(3.0) * 1000.0).round() as u64)
+            }
+            Self::Sustained => None,
+        }
+    }
+
+    #[inline]
+    pub fn primary_metric(self, total_damage: f64, elapsed_ms: u64) -> f64 {
+        match self {
+            Self::Timed | Self::HotBurst => total_damage,
+            Self::Sustained => {
+                let sec = (elapsed_ms.max(500) as f64) / 1000.0;
+                total_damage / sec
+            }
+        }
+    }
+
+    #[inline]
+    pub fn report_primary_metric(self, report: &TierSolutionReport) -> f64 {
+        self.primary_metric(report.total_damage, report.elapsed_ms)
+    }
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, Serialize, Deserialize, Default)]
@@ -243,6 +300,38 @@ pub enum BuffScope {
     Team,
     #[serde(rename = "enemy")]
     Enemy,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, Serialize, Deserialize)]
+#[cfg_attr(feature = "ts-export", derive(ts_rs::TS))]
+#[serde(rename_all = "snake_case")]
+pub enum BuffTarget {
+    Slot(u8),
+    SelfOnly,
+    AllAllies,
+    OtherAllies,
+    Enemy,
+}
+
+impl BuffTarget {
+    #[inline]
+    pub const fn scope(self) -> BuffScope {
+        match self {
+            Self::Slot(_) | Self::SelfOnly => BuffScope::SelfOnly,
+            Self::AllAllies | Self::OtherAllies => BuffScope::Team,
+            Self::Enemy => BuffScope::Enemy,
+        }
+    }
+
+    #[inline]
+    pub const fn applies_to_slot(self, owner_slot: u8, slot: u8) -> bool {
+        match self {
+            Self::Slot(recipient) => recipient == slot,
+            Self::SelfOnly => owner_slot == slot,
+            Self::AllAllies | Self::Enemy => true,
+            Self::OtherAllies => owner_slot != slot,
+        }
+    }
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, Serialize, Deserialize, Default)]

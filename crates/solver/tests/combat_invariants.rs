@@ -401,7 +401,7 @@ fn report_archetype_baseline_table() {
         if req.target.conditions.enemy_attacks {
             assert!(
                 resp.tiers.iter().flat_map(|t| &t.cues).any(|cue| matches!(
-                    cue.player_op,
+                    cue.player_ops.first(),
                     Some(PlayerOperationKind::GuardCounterWindow {
                         triggered_counter: true,
                         ..

@@ -9,8 +9,8 @@ use crate::combat::operators::{
 use smallvec::{Array, SmallVec};
 
 use super::buffs::{
-    ActiveFieldInstance, BuffEntry, CastContext, ComboOpportunityInstance, DamagePoolInstance,
-    OneShotSpRefundCoupon, SavedCastContext,
+    ActiveFieldInstance, BuffEntry, CastContext, ComboOpportunityInstance, ComboPrecedence,
+    DamagePoolInstance, OneShotSpRefundCoupon, SavedCastContext,
 };
 use super::static_squad::SquadSlotStatic;
 use super::{COLD_START_SP_MILLI, MAX_SP_MILLI, NATURAL_SP_PER_COMBAT_MS};
@@ -51,6 +51,17 @@ impl SpendIntervalAcc {
             + i64::from(self.base_combo_milli)
             + i64::from(self.base_sp_convert_milli)
             + i64::from(self.base_talent_milli)
+    }
+
+    #[inline]
+    pub fn required_eff(&self, cost_milli: i64) -> Option<f64> {
+        let needed = cost_milli - i64::from(self.start_milli) - i64::from(self.flat_milli);
+        if needed <= 0 {
+            Some(1.0)
+        } else {
+            let base = self.total_base_milli();
+            (base > 0).then(|| (needed as f64 / base as f64).max(1.0))
+        }
     }
 }
 
@@ -496,7 +507,7 @@ pub struct WorldState {
     health: Option<Box<[Health; 4]>>,
     pub refunded_sp_milli: i64,
     pub link_stacks: u8,
-    pub link_expiries: [u64; 4],
+    pub link_expiries: [u32; 4],
     pub clock: DualClock,
     pub sp_milli: i64,
     pub sp_consumed_total_milli: i64,
@@ -514,6 +525,7 @@ pub struct WorldState {
     pub next_combo_trigger_seq: u16,
     tactical_items: Option<[TacticalItemRuntime; 4]>,
     pub combo_prompts: [Option<ComboOpportunityInstance>; 4],
+    pub combo_precedence: ComboPrecedence,
     pub buffs: Vec<BuffEntry>,
     pub active_fields: SmallVec<[ActiveFieldInstance; 2]>,
     pub saved_casts: SmallVec<[SavedCastContext; 2]>,
@@ -549,6 +561,7 @@ impl Clone for WorldState {
             next_combo_trigger_seq: self.next_combo_trigger_seq,
             tactical_items: self.tactical_items,
             combo_prompts: self.combo_prompts,
+            combo_precedence: self.combo_precedence,
             buffs: self.buffs.clone(),
             active_fields: SmallVec::from_slice(&self.active_fields),
             saved_casts: SmallVec::from_slice(&self.saved_casts),
@@ -583,6 +596,7 @@ impl Clone for WorldState {
         self.next_combo_trigger_seq = source.next_combo_trigger_seq;
         self.tactical_items = source.tactical_items;
         self.combo_prompts = source.combo_prompts;
+        self.combo_precedence = source.combo_precedence;
         self.buffs.clone_from(&source.buffs);
         copy_items(&mut self.active_fields, &source.active_fields);
         copy_items(&mut self.saved_casts, &source.saved_casts);
@@ -783,6 +797,7 @@ impl WorldState {
                     })
                 }),
             combo_prompts: [None; 4],
+            combo_precedence: ComboPrecedence::default(),
             buffs: Vec::new(),
             active_fields: SmallVec::new(),
             saved_casts: SmallVec::new(),
@@ -910,9 +925,9 @@ impl WorldState {
     ) -> FinalStrikeCapability {
         let ctrl = self.current_controller_slot() as usize;
         let Some(ctrl_static) = squad.get(ctrl) else {
-            return FinalStrikeCapability::NONE;
+            return FinalStrikeCapability::empty();
         };
-        let mut caps = FinalStrikeCapability::NONE;
+        let mut caps = FinalStrikeCapability::empty();
         for (i, member) in squad.iter().enumerate() {
             let view = self.make_world_view(i, squad);
             caps = caps.union(
@@ -1020,6 +1035,18 @@ impl WorldState {
         Some(span)
     }
 
+    #[inline]
+    pub fn recover_sp(&mut self, amount_milli: i64) {
+        let next_sp = self.sp_milli + amount_milli;
+        if next_sp > MAX_SP_MILLI {
+            self.sp_overflow_total_milli += next_sp - MAX_SP_MILLI;
+            self.sp_milli = MAX_SP_MILLI;
+        } else {
+            self.sp_milli = next_sp;
+        }
+        self.sp_recovered_total_milli += amount_milli;
+    }
+
     pub fn advance_combat_time(&mut self, delta_ms: u64) {
         if delta_ms == 0 {
             return;
@@ -1029,15 +1056,7 @@ impl WorldState {
         let now_ms = self.clock.combat_ms;
 
         // Natural SP regeneration (8 milli-SP / ms)
-        let nat_gain = (delta_ms as i64) * NATURAL_SP_PER_COMBAT_MS;
-        let next_sp = self.sp_milli + nat_gain;
-        if next_sp > MAX_SP_MILLI {
-            self.sp_overflow_total_milli += next_sp - MAX_SP_MILLI;
-            self.sp_milli = MAX_SP_MILLI;
-        } else {
-            self.sp_milli = next_sp;
-        }
-        self.sp_recovered_total_milli += nat_gain;
+        self.recover_sp((delta_ms as i64) * NATURAL_SP_PER_COMBAT_MS);
 
         // Acceleration windows use combat time even though cooldowns run during cinematics.
         for sw in self.active_slots_mut() {
@@ -1066,7 +1085,9 @@ impl WorldState {
                 *prompt = None;
             }
         }
-        while self.link_stacks > 0 && self.link_expiries[self.link_stacks as usize - 1] <= now_ms {
+        while self.link_stacks > 0
+            && u64::from(self.link_expiries[self.link_stacks as usize - 1]) <= now_ms
+        {
             self.link_stacks -= 1;
         }
         self.target
@@ -1248,18 +1269,10 @@ impl WorldState {
         };
         let mut peak = 1.0_f64;
         for iv in &sw.ult_intervals {
-            let needed = (i64::from(iv.ult_cost_milli)
-                - i64::from(iv.acc.start_milli)
-                - i64::from(iv.acc.flat_milli))
-            .max(0);
-            let base = iv.acc.total_base_milli();
-            let req = if needed == 0 {
-                1.0
-            } else if base > 0 {
-                ((needed as f64) / (base as f64)).max(1.0)
-            } else {
-                9.99
-            };
+            let req = iv
+                .acc
+                .required_eff(i64::from(iv.ult_cost_milli))
+                .unwrap_or(9.99);
             if req > peak {
                 peak = req;
             }
@@ -1369,7 +1382,13 @@ impl WorldState {
                 .iter()
                 .any(|&end| u64::from(end) > now),
             target_attachments: &self.target.attachments,
-            active_fields: &self.active_fields,
+            active_field_keys: {
+                let mut keys = [""; 4];
+                for (dst, src) in keys.iter_mut().zip(&self.active_fields) {
+                    *dst = src.key;
+                }
+                keys
+            },
             target_damage_pool_remain_ms: my_pool
                 .map(|p| p.expires_combat_ms.saturating_sub(now))
                 .unwrap_or(0),

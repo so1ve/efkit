@@ -1,4 +1,4 @@
-use crate::combat::api::{Elem, ModifierSourceEntry};
+use crate::combat::api::{BuffTarget, Elem, ElemFilter, ModifierSourceEntry};
 use crate::combat::engine::observers::{SimSink, StatusChangeKind};
 use crate::combat::engine::world::{BuffEntry, SquadSlotStatic, WorldState};
 use crate::combat::equipment::hooks::{
@@ -6,8 +6,7 @@ use crate::combat::equipment::hooks::{
 };
 use crate::combat::equipment::{GearHitCtx, GearPreBuffCtx, TeamWeaponView};
 use crate::combat::operators::{
-    BuffConsumeOn, BuffRequest, BuffStackMode, BuffStat, BuffTarget, ElemFilter, HitOrder,
-    HitSkillKind, SkillMask,
+    BuffConsumeOn, BuffRequest, BuffStackMode, BuffStat, HitOrder, HitSkillKind, SkillMask,
 };
 
 #[inline]
@@ -17,6 +16,19 @@ fn mod_src(key: &'static str, value: f64) -> ModifierSourceEntry {
         value,
         stacks: None,
         elem: None,
+    }
+}
+
+#[inline]
+fn buff_mod_src(b: &BuffEntry, value: f64) -> ModifierSourceEntry {
+    ModifierSourceEntry {
+        key: b.key.to_string(),
+        value,
+        stacks: (b.stacks > 1).then_some(b.stacks),
+        elem: match b.elem_filter {
+            ElemFilter::Exact(e) => Some(e),
+            _ => None,
+        },
     }
 }
 
@@ -174,14 +186,140 @@ pub(super) fn accumulate_hit_zones(
     details: bool,
 ) -> (HitZoneTotals, HitZoneTrace) {
     let now = world.clock.combat_ms;
-    let slot_u8 = slot_idx as u8;
-    let slot_static = &squad[slot_idx];
-    let panel = &slot_static.panel;
-    let r = &panel.report;
+    let panel = &squad[slot_idx].panel;
     let hit_elem = hit.elem;
-    let is_spell = hit_elem.is_spell();
+    let is_staggered = world.target.stagger_until_ms > now;
+    let mut trace = HitZoneTrace::default();
 
     clear_expired_weapon_state(&mut world.active_slots_mut()[slot_idx].weapon_rt, now);
+
+    let event = world.gear_event();
+    let (runtime_atk_pct, extra_crit_rate, extra_crit_dmg, pre_gear_damage) =
+        collect_pre_buff_stats(world, slot_idx, squad, hit, event);
+    let dmg_bonus = accumulate_panel_dmg_bonus(
+        world,
+        panel,
+        hit,
+        is_reaction,
+        is_staggered,
+        details,
+        &mut trace,
+    );
+
+    let mut totals = HitZoneTotals {
+        runtime_atk_pct,
+        extra_crit_rate,
+        extra_crit_dmg,
+        dmg_bonus,
+        amp: 0.0,
+        vuln: 0.0,
+        status_taken: 0.0,
+        shred: hit.ignore_res,
+        is_staggered,
+    };
+    if details && hit.ignore_res > 1e-4 {
+        trace
+            .res_sources
+            .push(mod_src("ignore_res", -hit.ignore_res));
+    }
+    if let Some((key, value)) = hit.cast_bonus {
+        totals.dmg_bonus += value;
+        if details {
+            trace.dmg_sources.push(mod_src(key, value));
+        }
+        if collect_coverage {
+            trace.active_coverages.push(key.to_string());
+        }
+    }
+
+    let (elem_specific_vuln, has_conduct_omni) = accumulate_buff_zones(
+        world,
+        slot_idx as u8,
+        hit,
+        is_reaction,
+        collect_coverage,
+        details,
+        &mut totals,
+        &mut trace,
+    );
+
+    let cold = world.target.primary.active_inflict_elem() == Some(Elem::Cryst)
+        || world.target.primary.is_frozen(now);
+    let target_break_stacks = world.target.break_stacks;
+    let sw = &mut world.active_slots_mut()[slot_idx];
+    let hit_gear = gear_post_buff_hit_dmg_mods(
+        &GearHitCtx {
+            event,
+            hit_elem,
+            hit_kind: hit.kind,
+            is_reaction,
+            target_break_stacks,
+            cold,
+            weapon_stacks: hit.weapon_stacks,
+            weapon_passive: &panel.weapon_passive,
+            suit_passive: &panel.suit_passive,
+        },
+        &mut sw.weapon_rt,
+        &sw.suit_rt,
+    );
+    totals.dmg_bonus += hit_gear.dmg_bonus + pre_gear_damage.dmg_bonus;
+    if details {
+        for &(key, add) in hit_gear
+            .trace_entries()
+            .iter()
+            .chain(pre_gear_damage.trace_entries())
+        {
+            trace.dmg_sources.push(mod_src(key, add));
+        }
+    }
+
+    if let Some((amp_elem, rate)) = hit.elem_vuln_amp
+        && rate > 1.0
+    {
+        let e_vuln = elem_specific_vuln[amp_elem.idx()];
+        if e_vuln > 0.0 {
+            let extra_v = e_vuln * (rate - 1.0);
+            totals.vuln += extra_v;
+            if details {
+                trace.vuln_sources.push(ModifierSourceEntry {
+                    key: "elem_vuln_amp".to_string(),
+                    value: extra_v,
+                    stacks: None,
+                    elem: Some(amp_elem),
+                });
+            }
+        }
+    }
+
+    accumulate_status_zones(
+        world,
+        now,
+        hit_elem,
+        has_conduct_omni,
+        collect_coverage,
+        details,
+        &mut totals,
+        &mut trace,
+    );
+
+    (totals, trace)
+}
+
+fn collect_pre_buff_stats(
+    world: &WorldState,
+    slot_idx: usize,
+    squad: &[SquadSlotStatic],
+    hit: &HitOrder,
+    event: crate::combat::equipment::hooks::GearEvent,
+) -> (
+    f64,
+    f64,
+    f64,
+    crate::combat::equipment::hooks::GearHitDmgMods,
+) {
+    let now = world.clock.combat_ms;
+    let panel = &squad[slot_idx].panel;
+    let r = &panel.report;
 
     let mut runtime_atk_pct = r.permanent_atk_pct;
     let sw = world.health(slot_idx);
@@ -210,13 +348,12 @@ pub(super) fn accumulate_hit_zones(
         len: team_len,
         slots: team_slots,
     };
-    let event = world.gear_event();
     let attacker_hp_ratio = 1.0 - sw.missing_hp / f64::from(r.hp.max(1));
     let pre_gear = gear_pre_buff_hit_stats(&GearPreBuffCtx {
         event,
         attacker_slot: slot_idx,
         attacker_hp_ratio,
-        hit_elem,
+        hit_elem: hit.elem,
         weapon_passive: &panel.weapon_passive,
         weapon_state: &world.active_slots()[slot_idx].weapon_rt,
         suit_passive: &panel.suit_passive,
@@ -225,15 +362,31 @@ pub(super) fn accumulate_hit_zones(
     });
     runtime_atk_pct += pre_gear.atk_pct;
     extra_crit_rate += pre_gear.crit_rate;
+    (
+        runtime_atk_pct,
+        extra_crit_rate,
+        extra_crit_dmg,
+        pre_gear.damage,
+    )
+}
 
+fn accumulate_panel_dmg_bonus(
+    world: &WorldState,
+    panel: &crate::combat::engine::world::SlotStaticStats,
+    hit: &HitOrder,
+    is_reaction: bool,
+    is_staggered: bool,
+    details: bool,
+    trace: &mut HitZoneTrace,
+) -> f64 {
+    let r = &panel.report;
+    let hit_elem = hit.elem;
+    let is_spell = hit_elem.is_spell();
     let elem_arr = r.elem_dmg_bonus.to_array();
     let mut dmg_bonus = elem_arr[hit_elem.idx()] + r.all_dmg_bonus + hit.extra_dmg_bonus;
     if is_spell {
         dmg_bonus += r.spell_dmg_bonus;
     }
-
-    let is_staggered = world.target.stagger_until_ms > now;
-    let mut trace = HitZoneTrace::default();
 
     if world.target.conditions.target_below_half_hp && panel.low_hp_dmg_bonus > 0.0 {
         dmg_bonus += panel.low_hp_dmg_bonus;
@@ -279,58 +432,46 @@ pub(super) fn accumulate_hit_zones(
     }
 
     if !is_reaction {
-        match hit.kind {
-            HitSkillKind::Attack => {
-                dmg_bonus += r.normal_attack_dmg_bonus;
-                if details && r.normal_attack_dmg_bonus > 1e-4 {
-                    trace
-                        .dmg_sources
-                        .push(mod_src("panel_attack_dmg", r.normal_attack_dmg_bonus));
-                }
+        let skill_entry = match hit.kind {
+            HitSkillKind::Attack => Some(("panel_attack_dmg", r.normal_attack_dmg_bonus)),
+            HitSkillKind::Battle => Some((
+                "panel_battle_dmg",
+                r.all_skill_dmg_bonus + r.battle_skill_dmg_bonus,
+            )),
+            HitSkillKind::Combo => Some((
+                "panel_combo_dmg",
+                r.all_skill_dmg_bonus + r.combo_skill_dmg_bonus,
+            )),
+            HitSkillKind::Ultimate => Some((
+                "panel_ult_dmg",
+                r.all_skill_dmg_bonus + r.ult_skill_dmg_bonus,
+            )),
+            HitSkillKind::Other => None,
+        };
+        if let Some((key, add)) = skill_entry {
+            dmg_bonus += add;
+            if details && add > 1e-4 {
+                trace.dmg_sources.push(mod_src(key, add));
             }
-            HitSkillKind::Battle => {
-                let add = r.all_skill_dmg_bonus + r.battle_skill_dmg_bonus;
-                dmg_bonus += add;
-                if details && add > 1e-4 {
-                    trace.dmg_sources.push(mod_src("panel_battle_dmg", add));
-                }
-            }
-            HitSkillKind::Combo => {
-                let add = r.all_skill_dmg_bonus + r.combo_skill_dmg_bonus;
-                dmg_bonus += add;
-                if details && add > 1e-4 {
-                    trace.dmg_sources.push(mod_src("panel_combo_dmg", add));
-                }
-            }
-            HitSkillKind::Ultimate => {
-                let add = r.all_skill_dmg_bonus + r.ult_skill_dmg_bonus;
-                dmg_bonus += add;
-                if details && add > 1e-4 {
-                    trace.dmg_sources.push(mod_src("panel_ult_dmg", add));
-                }
-            }
-            HitSkillKind::Other => {}
         }
     }
 
-    let mut amp = 0.0;
-    let mut vuln = 0.0;
+    dmg_bonus
+}
+
+#[allow(clippy::too_many_arguments)]
+fn accumulate_buff_zones(
+    world: &WorldState,
+    slot_u8: u8,
+    hit: &HitOrder,
+    is_reaction: bool,
+    collect_coverage: bool,
+    details: bool,
+    totals: &mut HitZoneTotals,
+    trace: &mut HitZoneTrace,
+) -> ([f64; 5], bool) {
+    let hit_elem = hit.elem;
     let mut elem_specific_vuln = [0.0_f64; 5];
-    let mut shred = hit.ignore_res;
-    if details && hit.ignore_res > 1e-4 {
-        trace
-            .res_sources
-            .push(mod_src("ignore_res", -hit.ignore_res));
-    }
-    if let Some((key, value)) = hit.cast_bonus {
-        dmg_bonus += value;
-        if details {
-            trace.dmg_sources.push(mod_src(key, value));
-        }
-        if collect_coverage {
-            trace.active_coverages.push(key.to_string());
-        }
-    }
     let mut has_conduct_omni = false;
 
     for b in world.effective_buffs(slot_u8) {
@@ -347,90 +488,58 @@ pub(super) fn accumulate_hit_zones(
             trace.active_coverages.push(b.key.to_string());
         }
         match b.stat {
-            BuffStat::AtkPct => runtime_atk_pct += b.value,
-            BuffStat::CritRate => {
-                extra_crit_rate += b.value;
-            }
-            BuffStat::CritDmg => {
-                extra_crit_dmg += b.value;
-            }
+            BuffStat::AtkPct => totals.runtime_atk_pct += b.value,
+            BuffStat::CritRate => totals.extra_crit_rate += b.value,
+            BuffStat::CritDmg => totals.extra_crit_dmg += b.value,
             BuffStat::DmgBonus(mask) => {
                 let skill_ok = mask == SkillMask::ALL || (!is_reaction && mask.matches(hit.kind));
                 if elem_ok && skill_ok {
-                    dmg_bonus += b.value;
+                    totals.dmg_bonus += b.value;
                     if details {
-                        trace.dmg_sources.push(ModifierSourceEntry {
-                            key: b.key.to_string(),
-                            value: b.value,
-                            stacks: (b.stacks > 1).then_some(b.stacks),
-                            elem: match b.elem_filter {
-                                ElemFilter::Exact(e) => Some(e),
-                                _ => None,
-                            },
-                        });
+                        trace.dmg_sources.push(buff_mod_src(b, b.value));
                     }
                     if collect_coverage {
                         trace.active_coverages.push(b.key.to_string());
                     }
                 }
             }
-            BuffStat::Amp => {
-                if elem_ok {
-                    amp += b.value;
-                    if details {
-                        trace.amp_sources.push(ModifierSourceEntry {
-                            key: b.key.to_string(),
-                            value: b.value,
-                            stacks: (b.stacks > 1).then_some(b.stacks),
-                            elem: match b.elem_filter {
-                                ElemFilter::Exact(e) => Some(e),
-                                _ => None,
-                            },
-                        });
-                    }
-                    if collect_coverage {
-                        trace.active_coverages.push(b.key.to_string());
-                    }
+            BuffStat::Amp if elem_ok => {
+                totals.amp += b.value;
+                if details {
+                    trace.amp_sources.push(buff_mod_src(b, b.value));
+                }
+                if collect_coverage {
+                    trace.active_coverages.push(b.key.to_string());
                 }
             }
-            BuffStat::Vuln => {
-                let value = b.value;
-                if elem_ok {
-                    vuln += value;
-                    if let ElemFilter::Exact(e) = b.elem_filter {
-                        elem_specific_vuln[e.idx()] += value;
-                    }
-                    if details {
-                        trace.vuln_sources.push(ModifierSourceEntry {
-                            key: b.key.to_string(),
-                            value,
-                            stacks: (b.stacks > 1).then_some(b.stacks),
-                            elem: match b.elem_filter {
-                                ElemFilter::Exact(e) => Some(e),
-                                _ => None,
-                            },
-                        });
-                    }
-                    if collect_coverage {
-                        trace.active_coverages.push(b.key.to_string());
-                    }
+            BuffStat::Vuln if elem_ok => {
+                totals.vuln += b.value;
+                if let ElemFilter::Exact(e) = b.elem_filter {
+                    elem_specific_vuln[e.idx()] += b.value;
+                }
+                if details {
+                    trace.vuln_sources.push(buff_mod_src(b, b.value));
+                }
+                if collect_coverage {
+                    trace.active_coverages.push(b.key.to_string());
                 }
             }
             BuffStat::ConductOmni => {
                 has_conduct_omni = true;
             }
-            BuffStat::IgnoreRes => {
-                if elem_ok {
-                    shred += b.value;
-                    if details {
-                        trace.res_sources.push(mod_src(b.key, -b.value));
-                    }
-                    if collect_coverage {
-                        trace.active_coverages.push(b.key.to_string());
-                    }
+            BuffStat::IgnoreRes if elem_ok => {
+                totals.shred += b.value;
+                if details {
+                    trace.res_sources.push(mod_src(b.key, -b.value));
+                }
+                if collect_coverage {
+                    trace.active_coverages.push(b.key.to_string());
                 }
             }
-            BuffStat::FinalStrike { .. }
+            BuffStat::Amp
+            | BuffStat::Vuln
+            | BuffStat::IgnoreRes
+            | BuffStat::FinalStrike { .. }
             | BuffStat::BurstTaken
             | BuffStat::ArtsIntensity
             | BuffStat::AllAttrPct
@@ -442,60 +551,26 @@ pub(super) fn accumulate_hit_zones(
         }
     }
 
-    let cold = world.target.primary.active_inflict_elem() == Some(Elem::Cryst)
-        || world.target.primary.is_frozen(now);
-    let target_break_stacks = world.target.break_stacks;
-    let sw = &mut world.active_slots_mut()[slot_idx];
-    let hit_gear = gear_post_buff_hit_dmg_mods(
-        &GearHitCtx {
-            event,
-            hit_elem,
-            hit_kind: hit.kind,
-            is_reaction,
-            target_break_stacks,
-            cold,
-            weapon_stacks: hit.weapon_stacks,
-            weapon_passive: &panel.weapon_passive,
-            suit_passive: &panel.suit_passive,
-        },
-        &mut sw.weapon_rt,
-        &sw.suit_rt,
-    );
-    dmg_bonus += hit_gear.dmg_bonus + pre_gear.damage.dmg_bonus;
-    if details {
-        for &(key, add) in hit_gear
-            .trace_entries()
-            .iter()
-            .chain(pre_gear.damage.trace_entries())
-        {
-            trace.dmg_sources.push(mod_src(key, add));
-        }
-    }
+    (elem_specific_vuln, has_conduct_omni)
+}
 
-    if let Some((amp_elem, rate)) = hit.elem_vuln_amp
-        && rate > 1.0
-    {
-        let e_vuln = elem_specific_vuln[amp_elem.idx()];
-        if e_vuln > 0.0 {
-            let extra_v = e_vuln * (rate - 1.0);
-            vuln += extra_v;
-            if details {
-                trace.vuln_sources.push(ModifierSourceEntry {
-                    key: "elem_vuln_amp".to_string(),
-                    value: extra_v,
-                    stacks: None,
-                    elem: Some(amp_elem),
-                });
-            }
-        }
-    }
-
-    let mut status_taken = 0.0;
+#[allow(clippy::too_many_arguments)]
+fn accumulate_status_zones(
+    world: &WorldState,
+    now: u64,
+    hit_elem: Elem,
+    has_conduct_omni: bool,
+    collect_coverage: bool,
+    details: bool,
+    totals: &mut HitZoneTotals,
+    trace: &mut HitZoneTrace,
+) {
+    let is_spell = hit_elem.is_spell();
     for att in &world.target.attachments {
         if let Some((filter, value)) = att.status_taken
             && filter.matches(hit_elem)
         {
-            status_taken += value;
+            totals.status_taken += value;
             if details && value > 0.0 {
                 trace.vuln_sources.push(mod_src(att.key, value));
             }
@@ -505,7 +580,7 @@ pub(super) fn accumulate_hit_zones(
         }
     }
     if hit_elem == Elem::Physical && world.target.fracture_until_ms > now {
-        status_taken += world.target.fracture_vuln;
+        totals.status_taken += world.target.fracture_vuln;
         if details {
             trace
                 .vuln_sources
@@ -516,7 +591,7 @@ pub(super) fn accumulate_hit_zones(
         }
     }
     if (is_spell || has_conduct_omni) && world.target.primary.is_conduct(now) {
-        status_taken += world.target.conduct_vuln;
+        totals.status_taken += world.target.conduct_vuln;
         if details {
             trace.vuln_sources.push(ModifierSourceEntry {
                 key: "status_conduct".to_string(),
@@ -531,7 +606,7 @@ pub(super) fn accumulate_hit_zones(
     }
     let corrupt_shred = world.target.corrupt_shred(now);
     if corrupt_shred > 0.0 {
-        shred += corrupt_shred;
+        totals.shred += corrupt_shred;
         if details {
             trace
                 .res_sources
@@ -541,19 +616,4 @@ pub(super) fn accumulate_hit_zones(
             trace.active_coverages.push("status_corrupt".to_string());
         }
     }
-
-    (
-        HitZoneTotals {
-            runtime_atk_pct,
-            extra_crit_rate,
-            extra_crit_dmg,
-            dmg_bonus,
-            amp,
-            vuln,
-            status_taken,
-            shred,
-            is_staggered,
-        },
-        trace,
-    )
 }

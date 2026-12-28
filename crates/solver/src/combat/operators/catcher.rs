@@ -1,9 +1,11 @@
-use crate::combat::api::{ComboTriggerKind, DummyTriggerKind, Elem};
+use crate::combat::api::{
+    BuffTarget, ComboTriggerKind, DummyTriggerKind, Elem, ElemFilter, ResolvedRole,
+};
 use crate::combat::catalog::{SkillSlotKey, bb_val};
 use crate::combat::operators::{
-    AttackChainSpec, CombatFact, CompileView, DefaultRoleClass, EnergySourceTag, FormId, HitOrder,
-    HitSkillKind, LocalMoveBuilder, MoveBlock, MoveEntry, MovePresentation, OperatorId,
-    OperatorKit, PhysAnomalyKind, ScenarioRequirements, ScopedEffectEmitter, StartView, StateTags,
+    AttackChainSpec, CombatFact, CompileView, EnergySourceTag, FormId, HitOrder, HitSkillKind,
+    LocalMoveBuilder, MoveBlock, MoveEntry, MovePresentation, OperatorId, OperatorKit,
+    PhysAnomalyKind, ScenarioRequirements, ScopedEffectEmitter, StartView, StateTags,
     StatusEffectKind, TeamStaticView, WorldEffect, WorldView,
 };
 
@@ -90,8 +92,8 @@ impl OperatorKit for Kit {
         }
     }
 
-    fn default_role_class(&self, _view: TeamStaticView) -> DefaultRoleClass {
-        DefaultRoleClass::PureSupport
+    fn default_role_class(&self, _view: TeamStaticView) -> ResolvedRole {
+        ResolvedRole::PureSupport
     }
 
     fn scenario_requirements(&self) -> ScenarioRequirements {
@@ -183,9 +185,9 @@ impl OperatorKit for Kit {
             Cue::Guard => {
                 fx.emit(WorldEffect::ApplyBuff(super::BuffRequest::new(
                     "catcher_shelter",
-                    super::BuffTarget::AllAllies,
+                    BuffTarget::AllAllies,
                     super::BuffStat::Shelter,
-                    super::ElemFilter::All,
+                    ElemFilter::All,
                     self.shelter,
                     840,
                 )));

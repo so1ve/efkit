@@ -1,10 +1,10 @@
+mod consumables;
 mod context;
 mod eval;
 mod finalize;
+mod lns;
 mod loadout_opt;
 pub mod prefix_tape;
-
-pub(crate) use self::finalize::replay_combat;
 
 use rustc_hash::{FxHashMap, FxHashSet};
 
@@ -14,7 +14,7 @@ use crate::combat::api::{
     TierSolutionReport,
 };
 use crate::combat::plan::beam::SynthesizedProgram;
-use crate::combat::plan::report_primary_metric;
+use crate::combat::report::replay::replay_combat;
 use crate::par_map;
 
 use self::context::SolveContext;
@@ -47,11 +47,7 @@ impl ScreenedCandidate {
     }
 
     fn program_key(&self) -> ProgSigKey {
-        ProgSigKey {
-            hyp_idx: self.hyp_idx as u8,
-            ctrl_slot: self.ctrl_slot,
-            program: self.program.clone(),
-        }
+        ProgSigKey::new(self.hyp_idx, self.ctrl_slot, self.program.clone())
     }
 }
 
@@ -106,7 +102,8 @@ impl BeamCandidates {
                         ctx.req.gear_scope == GearScope::LockedOnly,
                     )
                 };
-                let controls_field = sq[ctrl as usize].ult_charge_profile.plunge_field;
+                let controls_field =
+                    ctx.squad_template.ult_profiles_for(sq, ctrl)[ctrl as usize].plunge_field;
                 controllers.push((hyp_idx, ctrl, primary, score, controls_field));
             }
             controllers.sort_by(|a, b| b.3.total_cmp(&a.3));
@@ -207,11 +204,7 @@ impl TierSearch<'_> {
         for (hyp_idx, prep) in ctx.prepared_hyps.iter().enumerate() {
             for &ctrl_slot in &prep.ctrl_candidates {
                 for cand in self.beams.candidates_for(ctx, tier, hyp_idx, ctrl_slot) {
-                    let skey = ProgSigKey {
-                        hyp_idx: hyp_idx as u8,
-                        ctrl_slot,
-                        program: cand.program.clone(),
-                    };
+                    let skey = ProgSigKey::new(hyp_idx, ctrl_slot, cand.program.clone());
                     if self.fast_screen_cache.contains_key(&skey) {
                         continue;
                     }
@@ -313,69 +306,41 @@ impl TierSearch<'_> {
         for (hyp_idx, prep) in ctx.prepared_hyps.iter().enumerate() {
             for &ctrl_slot in &prep.ctrl_candidates {
                 for cand in self.beams.candidates_for(ctx, tier, hyp_idx, ctrl_slot) {
-                    let skey = ProgSigKey {
-                        hyp_idx: hyp_idx as u8,
-                        ctrl_slot,
-                        program: cand.program.clone(),
-                    };
+                    let skey = ProgSigKey::new(hyp_idx, ctrl_slot, cand.program.clone());
                     let Some((ad_prog, ad_dps, clean, countered)) =
                         self.fast_screen_cache.get(&skey)
                     else {
                         continue;
                     };
                     let ad_dps = *ad_dps;
-                    let explicit_sub_ults = if tier == TierKey::Limit {
-                        0
-                    } else {
-                        req.squad
-                            .iter()
-                            .enumerate()
-                            .take(4)
-                            .filter(|(si, inp)| {
-                                inp.role_intent == RoleIntent::SubCore
-                                    && ad_prog
-                                        .iter()
-                                        .any(|p| p.slot as usize == *si && p.is_base_ult())
-                            })
-                            .count()
-                    };
+                    let explicit_sub_ults = req
+                        .squad
+                        .iter()
+                        .enumerate()
+                        .take(4)
+                        .filter(|(si, inp)| {
+                            inp.role_intent == RoleIntent::SubCore
+                                && ad_prog
+                                    .iter()
+                                    .any(|p| p.slot as usize == *si && p.is_base_ult())
+                        })
+                        .count();
                     let ranked_dps = finalize::preference_score(
-                        ad_dps * (1.0 + 0.14 * explicit_sub_ults as f64),
+                        ad_dps * finalize::explicit_subcore_multiplier(tier, explicit_sub_ults),
                         cand.preferred_count,
-                    );
-                    let memorizable = finalize::is_memorizable_easy_charge(
-                        ad_prog,
-                        cand.charge_repeat_count,
-                        cand.has_tail_variation,
-                    );
-                    let isomorphic = finalize::is_isomorphic_easy_loop(
-                        ad_prog,
-                        cand.charge_repeat_count,
-                        cand.has_tail_variation,
                     );
                     let rank_val = match tier {
                         TierKey::Easy => {
-                            let mut mult =
-                                if req.scenario == ScenarioMode::Sustained && !memorizable {
-                                    0.82
-                                } else if req.scenario == ScenarioMode::Sustained && !isomorphic {
-                                    0.94
-                                } else {
-                                    1.0
-                                };
-                            if req.scenario == ScenarioMode::Sustained {
+                            let mult = if req.scenario == ScenarioMode::Sustained {
                                 let has_core = prep
                                     .seed_squad
                                     .iter()
                                     .any(|s| s.role != ResolvedRole::PureSupport);
-                                if has_core
+                                let ctrl_is_pure_support_uncountered = has_core
                                     && !countered
                                     && req.pinned_main_control.is_none()
                                     && prep.seed_squad[ctrl_slot as usize].role
-                                        == ResolvedRole::PureSupport
-                                {
-                                    mult *= 0.82;
-                                }
+                                        == ResolvedRole::PureSupport;
                                 let uncast_sub = prep
                                     .seed_squad
                                     .iter()
@@ -387,10 +352,16 @@ impl TierSearch<'_> {
                                                 .any(|p| p.slot == s.slot && p.is_base_ult())
                                     })
                                     .count();
-                                if uncast_sub > 0 {
-                                    mult *= 0.90_f64.powi(uncast_sub as i32);
-                                }
-                            }
+                                finalize::easy_sustained_tier_multiplier(
+                                    ad_prog,
+                                    cand.charge_repeat_count,
+                                    cand.has_tail_variation,
+                                    ctrl_is_pure_support_uncountered,
+                                    uncast_sub,
+                                )
+                            } else {
+                                1.0
+                            };
                             ranked_dps * mult - (ad_prog.len() as f64) * 45.0
                         }
                         TierKey::Standard => ranked_dps - (ad_prog.len() as f64) * 18.0,
@@ -496,7 +467,9 @@ fn solve_pinned_program(
             })))
     {
         let (roles, _, _) = crate::combat::build::roles::resolve_squad_roles(&req.squad, &panels);
-        let squad = crate::combat::engine::world::compile_squad_static(&req.squad, &panels, &roles);
+        let plain_roles: Vec<ResolvedRole> = roles.into_iter().map(|(r, _)| r).collect();
+        let squad =
+            crate::combat::engine::world::compile_squad_static(&req.squad, &panels, &plain_roles);
         for ctrl in crate::combat::plan::contract::select_controller_candidates(
             &squad,
             req.pinned_main_control.as_deref(),
@@ -576,7 +549,7 @@ fn pinned_score(scenario: ScenarioMode, report: &TierSolutionReport) -> LoadoutS
             .filter(|c| c.blocked_reason.is_none())
             .count(),
         &report.charge_by_slot,
-        report_primary_metric(scenario, report),
+        scenario.report_primary_metric(report),
     )
 }
 
@@ -611,8 +584,8 @@ pub(crate) fn solve_combat(req: &CombatSolveRequest) -> CombatSolveResponse {
                     if win.valid
                         && is_clean_report(&win.report)
                         && (!winners[i].valid
-                            || report_primary_metric(req.scenario, &win.report)
-                                > report_primary_metric(req.scenario, &tiers_out[i]))
+                            || req.scenario.report_primary_metric(&win.report)
+                                > req.scenario.report_primary_metric(&tiers_out[i]))
                     {
                         tiers_out[i] = build_final_tier_report(&incumbent, win);
                     }
@@ -704,15 +677,14 @@ fn solve_tiers(
                 {
                     continue;
                 }
-                let other_metric = report_primary_metric(ctx.req.scenario, &other.report);
+                let other_metric = ctx.req.scenario.report_primary_metric(&other.report);
                 if winner.valid
                     && other.report.charge_repeat_count < winner.report.charge_repeat_count
-                    && other_metric
-                        <= 1.03 * report_primary_metric(ctx.req.scenario, &winner.report)
+                    && other_metric <= 1.03 * ctx.req.scenario.report_primary_metric(&winner.report)
                 {
                     continue;
                 }
-                if other_metric <= report_primary_metric(ctx.req.scenario, &winner.report)
+                if other_metric <= ctx.req.scenario.report_primary_metric(&winner.report)
                     && !(w.report.tier == TierKey::Limit
                         && other.report.tier == TierKey::Easy
                         && other_metric >= 0.98 * winner.report.elapsed_dps)
@@ -723,8 +695,7 @@ fn solve_tiers(
                     && (eval::rank(&adapted) > eval::rank(&winner)
                         || (w.report.tier == TierKey::Limit
                             && other.report.tier == TierKey::Easy
-                            && other.report.charge_repeat_count >= 2
-                            && !other.report.has_tail_variation
+                            && finalize::is_periodic_report(&other.report)
                             && winner.report.has_tail_variation))
                 {
                     winner = adapted;
@@ -738,15 +709,14 @@ fn solve_tiers(
         *place = w;
         *sims += cost;
     }
-    let metric = |w: &WinningNative| report_primary_metric(ctx.req.scenario, &w.report);
+    let metric = |w: &WinningNative| ctx.req.scenario.report_primary_metric(&w.report);
     let clean = |w: &WinningNative| w.valid && is_clean_report(&w.report);
     // A stricter tier may reuse a clean, simpler solution directly. When going
     // the other way, recheck the destination's coverage and reserve thresholds.
     for i in (0..2).rev() {
         let current = &winners[i];
         let better = &winners[i + 1];
-        let periodic =
-            current.report.charge_repeat_count >= 2 && !current.report.has_tail_variation;
+        let periodic = finalize::is_periodic_report(&current.report);
         let different_controller = current.ctrl_slot != better.ctrl_slot;
         let more_presses = current.report.button_press_count > better.report.button_press_count + 2;
         let floor = if i == 1
@@ -799,8 +769,7 @@ fn solve_tiers(
         }
     }
     if easy.valid
-        && easy.report.charge_repeat_count >= 2
-        && !easy.report.has_tail_variation
+        && finalize::is_periodic_report(&easy.report)
         && (winners[0].report.has_tail_variation
             || winners[0].report.button_press_count > winners[1].report.button_press_count)
         && easy.report.button_press_count <= winners[1].report.button_press_count

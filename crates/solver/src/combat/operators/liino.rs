@@ -1,13 +1,13 @@
 use crate::combat::api::{
-    AttrKey, ComboTriggerKind, DerivedPolicyMeta, Elem, HudBadgeSpec, InstructionActionKind,
+    AttrKey, BuffTarget, ComboTriggerKind, DerivedPolicyMeta, Elem, ElemFilter, HudBadgeSpec,
+    InstructionActionKind, ResolvedRole,
 };
 use crate::combat::catalog::{SkillSlotKey, bb_val};
 use crate::combat::operators::{
-    ArtsAnomalyKind, AttackChainSpec, BuffRequest, CombatFact, CompileView, DefaultRoleClass,
-    ElemFilter, EnergySourceTag, FormId, HitOrder, HitSkillKind, KitBuildProfile, LocalMoveBuilder,
-    MoveBlock, MoveEntry, MovePresentation, OperatorId, OperatorKit,
-    PaletteExtraMove, ScenarioRequirements, ScopedEffectEmitter, StartView, StateTags, TargetScope,
-    TeamStaticView, WorldEffect, WorldView, hash_remain_bucket,
+    ArtsAnomalyKind, AttackChainSpec, BuffRequest, CombatFact, CompileView, FormId, HitOrder,
+    HitSkillKind, KitBuildProfile, LocalMoveBuilder, MoveBlock, MoveEntry, MovePresentation,
+    OperatorId, OperatorKit, PaletteExtraMove, ScenarioRequirements, ScopedEffectEmitter,
+    StartView, StateTags, TargetScope, TeamStaticView, TimedWindow, WorldEffect, WorldView,
 };
 
 const TIMER_MUSIC: u8 = 0;
@@ -17,11 +17,11 @@ const FORM_CANCEL: FormId = FormId::DERIVED_0;
 
 #[derive(Clone, Debug, PartialEq, Eq, Hash, Default)]
 pub struct State {
-    pub singing_expires_ms: u64,
+    pub singing: TimedWindow,
     high_song: bool,
-    pub toggle_cd_ready_ms: u64,
+    pub toggle_cd: TimedWindow,
     pub first_sing_refund_used: bool,
-    protection_end: u64,
+    protection: TimedWindow,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
@@ -122,8 +122,8 @@ impl OperatorKit for Kit {
         }
     }
 
-    fn default_role_class(&self, _view: TeamStaticView) -> DefaultRoleClass {
-        DefaultRoleClass::PureSupport
+    fn default_role_class(&self, _view: TeamStaticView) -> ResolvedRole {
+        ResolvedRole::PureSupport
     }
 
     fn build_profile(&self) -> KitBuildProfile {
@@ -156,10 +156,10 @@ impl OperatorKit for Kit {
         hasher: &mut rustc_hash::FxHasher,
     ) {
         use std::hash::Hash;
-        hash_remain_bucket(state.singing_expires_ms, now_ms, hasher);
+        state.singing.hash_bucket(now_ms, hasher);
         state.high_song.hash(hasher);
-        hash_remain_bucket(state.toggle_cd_ready_ms, now_ms, hasher);
-        hash_remain_bucket(state.protection_end, now_ms, hasher);
+        state.toggle_cd.hash_bucket(now_ms, hasher);
+        state.protection.hash_bucket(now_ms, hasher);
         state.first_sing_refund_used.hash(hasher);
     }
 
@@ -169,14 +169,14 @@ impl OperatorKit for Kit {
         view: WorldView<'_>,
         out: &mut LocalMoveBuilder<'_, Self::Cue>,
     ) {
-        let is_singing = state.singing_expires_ms > view.combat_ms;
-        let cd_blocked = view.combat_ms < state.toggle_cd_ready_ms;
+        let is_singing = state.singing.is_active(view.combat_ms);
+        let cd_blocked = state.toggle_cd.is_active(view.combat_ms);
 
         let sing_block = if is_singing {
             Some(MoveBlock::AlreadyInStance { key: "liino_sing" })
         } else if cd_blocked {
             Some(MoveBlock::StanceSwitchCooldown {
-                remain_combat_ms: state.toggle_cd_ready_ms - view.combat_ms,
+                remain_combat_ms: state.toggle_cd.remain_ms(view.combat_ms),
             })
         } else {
             view.sp_block(25_000)
@@ -190,7 +190,7 @@ impl OperatorKit for Kit {
             Some(MoveBlock::NeedsPriorState { key: "liino_sing" })
         } else if cd_blocked {
             Some(MoveBlock::StanceSwitchCooldown {
-                remain_combat_ms: state.toggle_cd_ready_ms - view.combat_ms,
+                remain_combat_ms: state.toggle_cd.remain_ms(view.combat_ms),
             })
         } else {
             None
@@ -222,7 +222,7 @@ impl OperatorKit for Kit {
             combo_block,
         ));
 
-        let ult_block = if state.high_song && state.singing_expires_ms > view.combat_ms {
+        let ult_block = if state.high_song && is_singing {
             Some(MoveBlock::AlreadyInStance {
                 key: "liino_high_song",
             })
@@ -281,16 +281,16 @@ impl OperatorKit for Kit {
                     self.battle_poise,
                 );
                 hit.hit_segments = 6;
-                fx.emit(WorldEffect::DealHit(hit));
-                state.singing_expires_ms = view.combat_ms + self.song_ms;
+                fx.hit(hit);
+                state.singing.open(view.combat_ms, self.song_ms);
                 state.high_song = false;
-                state.toggle_cd_ready_ms = view.combat_ms + 2200;
+                state.toggle_cd.open(view.combat_ms, 2200);
                 self.protect(state, view, self.song_ms, fx);
-                fx.emit(WorldEffect::ApplyBuff(BuffRequest::team_atk(
+                fx.buff(BuffRequest::team_atk(
                     "liino_team_atk",
                     self.battle_atk_up,
                     self.song_ms,
-                )));
+                ));
                 fx.schedule_named_passive_cue(TIMER_MUSIC, self.music_interval, Cue::Music);
                 fx.schedule_named_passive_cue(TIMER_ATTACK, self.attack_interval, Cue::SongAttack);
             }
@@ -303,8 +303,8 @@ impl OperatorKit for Kit {
                     0.0,
                 );
                 hit.hit_segments = 6;
-                fx.emit(WorldEffect::DealHit(hit));
-                if view.combat_ms + self.attack_interval <= state.singing_expires_ms {
+                fx.hit(hit);
+                if view.combat_ms + self.attack_interval <= state.singing.expires_ms {
                     fx.schedule_named_passive_cue(
                         TIMER_ATTACK,
                         self.attack_interval,
@@ -314,20 +314,20 @@ impl OperatorKit for Kit {
             }
             Cue::Music => {
                 let high = state.high_song;
-                let end = state.singing_expires_ms;
+                let end = state.singing.expires_ms;
                 let interval = if high {
                     self.high_interval
                 } else {
                     self.music_interval
                 };
                 if high {
-                    fx.emit(WorldEffect::DealHit(HitOrder::new(
+                    fx.hit(HitOrder::new(
                         Elem::Pulse,
                         self.high_tick,
                         HitSkillKind::Ultimate,
                         "liino_high_note",
                         0.0,
-                    )));
+                    ));
                 }
                 self.heal(if high { 3 } else { 0 }, 1.0, view, fx);
                 if view.combat_ms + interval <= end {
@@ -342,14 +342,14 @@ impl OperatorKit for Kit {
                         0.0,
                     );
                     hit.finishes_ultimate = true;
-                    fx.emit(WorldEffect::DealHit(hit));
+                    fx.hit(hit);
                     self.heal(3, 3.0, view, fx);
                 }
             }
             Cue::BattleCancelStance => {
-                state.singing_expires_ms = 0;
+                state.singing.clear();
                 state.high_song = false;
-                state.toggle_cd_ready_ms = view.combat_ms + 1600;
+                state.toggle_cd.open(view.combat_ms, 1600);
                 fx.cancel_named_cue(TIMER_ATTACK);
                 fx.cancel_named_cue(TIMER_MUSIC);
                 for key in ["liino_team_atk", "liino_ult_nat_amp", "liino_ult_pulse_amp"] {
@@ -372,17 +372,14 @@ impl OperatorKit for Kit {
                     });
                 }
                 self.heal(1, 1.0, view, fx);
-                fx.emit(WorldEffect::DealHit(HitOrder::new(
+                fx.hit(HitOrder::new(
                     Elem::Pulse,
                     self.combo_mult,
                     HitSkillKind::Combo,
                     "combo",
                     5.0,
-                )));
-                fx.emit(WorldEffect::GrantSelfEnergy {
-                    amount_milli: (self.combo_usp * 1000.0).round() as i64,
-                    source: EnergySourceTag::Combo,
-                });
+                ));
+                fx.combo_energy((self.combo_usp * 1000.0).round() as i64);
             }
             Cue::UltHighSongStart => {
                 fx.cancel_named_cue(TIMER_ATTACK);
@@ -391,30 +388,29 @@ impl OperatorKit for Kit {
                 });
                 self.heal(2, 1.0, view, fx);
                 self.protect(state, view, self.ult_dur_ms, fx);
-                let until = view.combat_ms + self.ult_dur_ms;
                 state.high_song = true;
-                state.singing_expires_ms = until;
+                state.singing.open(view.combat_ms, self.ult_dur_ms);
                 fx.emit(WorldEffect::LockSelfEnergyGain {
-                    until_combat_ms: until,
+                    until_combat_ms: state.singing.expires_ms,
                 });
                 let amp_v = ((view.runtime_will as f64) * self.amp_per_will).min(self.amp_cap);
-                fx.emit(WorldEffect::ApplyBuff(BuffRequest::team_atk(
+                fx.buff(BuffRequest::team_atk(
                     "liino_team_atk",
                     self.ult_atk_up,
                     self.ult_dur_ms,
-                )));
-                fx.emit(WorldEffect::ApplyBuff(BuffRequest::team_amp(
+                ));
+                fx.buff(BuffRequest::team_amp(
                     "liino_ult_pulse_amp",
                     ElemFilter::Exact(Elem::Pulse),
                     amp_v,
                     self.ult_dur_ms,
-                )));
-                fx.emit(WorldEffect::ApplyBuff(BuffRequest::team_amp(
+                ));
+                fx.buff(BuffRequest::team_amp(
                     "liino_ult_nat_amp",
                     ElemFilter::Exact(Elem::Natural),
                     amp_v,
                     self.ult_dur_ms,
-                )));
+                ));
                 let mut hit = HitOrder::new(
                     Elem::Pulse,
                     self.ult_open_mult,
@@ -423,18 +419,18 @@ impl OperatorKit for Kit {
                     0.0,
                 );
                 hit.hit_segments = 20;
-                fx.emit(WorldEffect::DealHit(hit));
+                fx.hit(hit);
                 fx.schedule_cue(420, Cue::FireworksEnd);
                 fx.schedule_named_passive_cue(TIMER_MUSIC, self.high_interval, Cue::Music);
             }
             Cue::FireworksEnd => {
-                fx.emit(WorldEffect::DealHit(HitOrder::new(
+                fx.hit(HitOrder::new(
                     Elem::Pulse,
                     self.ult_finale_mult,
                     HitSkillKind::Ultimate,
                     "liino_fireworks",
                     20.0,
-                )));
+                ));
                 fx.emit(WorldEffect::TriggerForcedArtsAnomaly {
                     kind: ArtsAnomalyKind::Conduct,
                     duration: None,
@@ -453,7 +449,7 @@ impl OperatorKit for Kit {
         _recipient: bool,
         m: &mut super::IncomingModifiers,
     ) {
-        if state.protection_end > now {
+        if state.protection.is_active(now) {
             m.healing_received += self.healing_received;
         }
     }
@@ -465,8 +461,7 @@ impl OperatorKit for Kit {
         view: WorldView<'_>,
         fx: &mut ScopedEffectEmitter<'_, Self::Cue>,
     ) {
-        let is_singing = state.singing_expires_ms > view.combat_ms;
-        if !is_singing {
+        if !state.singing.is_active(view.combat_ms) {
             return;
         }
         match *fact {
@@ -479,36 +474,30 @@ impl OperatorKit for Kit {
                 ..
             }
             | CombatFact::ArtsAnomalyConsumed { .. } => {
-                fx.emit(WorldEffect::OpenComboOpportunity {
-                    trigger: ComboTriggerKind::ArtsAnomalyOrConsumeWhileSinging,
-                    dur_combat_ms: 4000,
-                    consumed_stacks: 1,
-                    elem: Some(Elem::Pulse),
-                });
+                fx.open_combo(
+                    ComboTriggerKind::ArtsAnomalyOrConsumeWhileSinging,
+                    4000,
+                    1,
+                    Some(Elem::Pulse),
+                );
             }
             _ => {}
         }
     }
 
     fn hud_badges(&self, state: &Self::State, view: WorldView<'_>, out: &mut Vec<HudBadgeSpec>) {
-        if state.high_song && state.singing_expires_ms > view.combat_ms {
-            let rem = (state.singing_expires_ms - view.combat_ms) as f64 / 1000.0;
+        if state.singing.is_active(view.combat_ms) {
+            let rem = state.singing.remain_sec(view.combat_ms);
             out.push(HudBadgeSpec {
                 slot: view.my_slot,
-                badge_key: "liino_high_song".to_string(),
-                stacks: None,
-                max_stacks: None,
-                secondary_stacks: None,
-                remain_sec: Some(rem),
-                value: None,
-            });
-        } else if state.singing_expires_ms > view.combat_ms {
-            let rem = (state.singing_expires_ms - view.combat_ms) as f64 / 1000.0;
-            out.push(HudBadgeSpec {
-                slot: view.my_slot,
-                badge_key: "liino_sing".to_string(),
-                stacks: Some(1),
-                max_stacks: Some(1),
+                badge_key: if state.high_song {
+                    "liino_high_song"
+                } else {
+                    "liino_sing"
+                }
+                .to_string(),
+                stacks: (!state.high_song).then_some(1),
+                max_stacks: (!state.high_song).then_some(1),
                 secondary_stacks: None,
                 remain_sec: Some(rem),
                 value: None,
@@ -542,18 +531,18 @@ impl Kit {
         fx: &mut ScopedEffectEmitter<'_, Cue>,
     ) {
         if self.shelter > 0.0 {
-            state.protection_end = view.combat_ms + duration + self.linger;
+            state.protection.open(view.combat_ms, duration + self.linger);
             fx.emit(WorldEffect::RemoveBuff {
                 key: "liino_shelter",
             });
-            fx.emit(WorldEffect::ApplyBuff(BuffRequest::new(
+            fx.buff(BuffRequest::new(
                 "liino_shelter",
-                super::BuffTarget::AllAllies,
+                BuffTarget::AllAllies,
                 super::BuffStat::DmgReduction,
                 ElemFilter::All,
                 self.shelter,
                 duration + self.linger,
-            )));
+            ));
         }
     }
     fn heal(

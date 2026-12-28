@@ -1,0 +1,14 @@
+[package]
+name = "endfield_operators"
+version = "0.1.0"
+edition = "2024"
+
+[dependencies]
+serde = { workspace = true }
+ts-rs = { workspace = true, optional = true }
+
+[features]
+ts-export = ["dep:ts-rs"]
+
+[lints]
+workspace = true

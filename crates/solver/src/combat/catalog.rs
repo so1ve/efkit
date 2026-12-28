@@ -625,6 +625,13 @@ pub struct CatalogTacticalItem {
     pub recover_upper_count: u8,
 }
 
+impl CatalogTacticalItem {
+    #[inline]
+    pub fn is_threshold_triggered(&self) -> bool {
+        self.threshold_ratio < 1.0 - 1e-6
+    }
+}
+
 #[derive(Clone, Debug, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct CatalogPrebattlePotion {
@@ -770,11 +777,6 @@ impl CombatCatalogIndex {
     }
 
     #[inline]
-    pub fn operator_by_id(&self, id: &str) -> Option<&CatalogOperator> {
-        self.resolve_operator(id)
-    }
-
-    #[inline]
     pub fn equip_by_id(&self, id: &str) -> Option<&CatalogEquip> {
         let &idx = self.equip_idx_by_id.get(id)?;
         self.raw.t4_equips.get(idx)
@@ -816,15 +818,4 @@ pub static CATALOG: LazyLock<CombatCatalogIndex> = LazyLock::new(|| {
 
 pub fn bb_val(bb: &FxHashMap<String, f64>, key: &str, default: f64) -> f64 {
     bb.get(key).copied().unwrap_or(default)
-}
-
-pub fn bb_first_pos(bb: &FxHashMap<String, f64>, keys: &[&str], default: f64) -> f64 {
-    for &k in keys {
-        if let Some(&v) = bb.get(k)
-            && v > 0.0
-        {
-            return v;
-        }
-    }
-    default
 }

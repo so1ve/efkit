@@ -4,18 +4,18 @@ use crate::combat::api::{
     Elem, GearScope, InstructionActionKind, OperatorPaletteReport, PaletteMoveSpecReport,
     ResolvedRole, RoleBadgeKey, RoleIntent, SlotLoadoutInput, StanceId,
 };
-use crate::combat::build::domain::{SlotEquipUniverse, enumerate_weapon_candidates};
+use crate::combat::build::domain::{
+    PreCompiledSquadTemplate, SlotEquipUniverse, UltimateChargeProfile, enumerate_weapon_candidates,
+};
 use crate::combat::build::panel::{
     CompiledSlotPanel, collect_team_panel_auras, compute_single_slot_panel,
 };
 use crate::combat::build::roles::resolve_slot_role;
 use crate::combat::catalog::CATALOG;
 use crate::combat::engine::world::{
-    PreCompiledSquadTemplate, SquadSlotStatic, compile_squad_static,
+    SquadSlotStatic, compile_squad_static, find_slot_by_operator_key,
 };
-use crate::combat::operators::{
-    DefaultRoleClass, MoveFlags, MoveList, PaletteExtraMove, StartView, TeamStaticView,
-};
+use crate::combat::operators::{MoveFlags, MoveList, PaletteExtraMove, StartView, TeamStaticView};
 
 #[derive(Clone)]
 pub struct TacticalHypothesis {
@@ -56,7 +56,7 @@ pub fn enumerate_tactical_hypotheses(
         let weapons = enumerate_weapon_candidates(op, inp, gear_scope);
         let mut any_for_slot = false;
         for &(sid, ref kit) in &tmpl.kits_by_stance {
-            let support_stance = kit.default_role_class(tv) == DefaultRoleClass::PureSupport;
+            let support_stance = kit.default_role_class(tv) == ResolvedRole::PureSupport;
             if tmpl.kits_by_stance.len() > 1
                 && inp.role_intent != RoleIntent::Auto
                 && (inp.role_intent == RoleIntent::PureSupport) != support_stance
@@ -143,7 +143,7 @@ pub fn enumerate_tactical_hypotheses(
                 && tmpl
                     .kits_by_stance
                     .iter()
-                    .any(|(_, kit)| kit.default_role_class(tv) != DefaultRoleClass::PureSupport)
+                    .any(|(_, kit)| kit.default_role_class(tv) != ResolvedRole::PureSupport)
         })
     });
     let auto: Vec<_> = raw_inputs
@@ -163,27 +163,7 @@ pub fn enumerate_tactical_hypotheses(
         for hyp in &combos {
             let orig_roles = hyp.roles;
             let mut sub_roles = hyp.roles;
-            let mut primaries = Vec::new();
-            for &idx in &auto {
-                if sub_roles[idx] == ResolvedRole::PrimaryCore {
-                    primaries.push(idx);
-                    sub_roles[idx] = ResolvedRole::SubCore;
-                }
-            }
-            if primaries.is_empty() {
-                primaries.extend(
-                    auto.iter()
-                        .copied()
-                        .filter(|&idx| sub_roles[idx] != ResolvedRole::PureSupport),
-                );
-            }
-            if primaries.is_empty() {
-                primaries.extend(auto.iter().copied().filter(|&idx| !has_core_stance[idx]));
-            }
-            if primaries.is_empty() {
-                primaries = auto.clone();
-            }
-            for idx in primaries {
+            for idx in select_auto_primaries(&mut sub_roles, &auto, &has_core_stance) {
                 if orig_roles[idx] != ResolvedRole::PrimaryCore
                     && let Some(prev_u) = hyp.universes[idx].as_deref()
                 {
@@ -216,31 +196,16 @@ pub fn enumerate_tactical_hypotheses(
     let mut out = Vec::new();
     for mut hyp in combos {
         let orig_roles = hyp.roles;
-        let mut primaries = Vec::new();
-        for &idx in &auto {
-            if hyp.roles[idx] == ResolvedRole::PrimaryCore {
-                primaries.push(idx);
-                hyp.roles[idx] = ResolvedRole::SubCore;
-            }
-        }
         if explicit_primary || auto.is_empty() {
+            for &idx in &auto {
+                if hyp.roles[idx] == ResolvedRole::PrimaryCore {
+                    hyp.roles[idx] = ResolvedRole::SubCore;
+                }
+            }
             out.push(hyp);
             continue;
         }
-        if primaries.is_empty() {
-            primaries.extend(
-                auto.iter()
-                    .copied()
-                    .filter(|&idx| hyp.roles[idx] != ResolvedRole::PureSupport),
-            );
-        }
-        if primaries.is_empty() {
-            primaries.extend(auto.iter().copied().filter(|&idx| !has_core_stance[idx]));
-        }
-        if primaries.is_empty() {
-            primaries = auto.clone();
-        }
-        for idx in primaries {
+        for idx in select_auto_primaries(&mut hyp.roles, &auto, &has_core_stance) {
             let mut branch = hyp.clone();
             branch.roles[idx] = ResolvedRole::PrimaryCore;
             if orig_roles[idx] != ResolvedRole::PrimaryCore
@@ -257,12 +222,41 @@ pub fn enumerate_tactical_hypotheses(
     out
 }
 
+fn select_auto_primaries(
+    roles: &mut [ResolvedRole; 4],
+    auto: &[usize],
+    has_core_stance: &[bool; 4],
+) -> Vec<usize> {
+    let mut primaries = Vec::new();
+    for &idx in auto {
+        if roles[idx] == ResolvedRole::PrimaryCore {
+            primaries.push(idx);
+            roles[idx] = ResolvedRole::SubCore;
+        }
+    }
+    if primaries.is_empty() {
+        primaries.extend(
+            auto.iter()
+                .copied()
+                .filter(|&idx| roles[idx] != ResolvedRole::PureSupport),
+        );
+    }
+    if primaries.is_empty() {
+        primaries.extend(auto.iter().copied().filter(|&idx| !has_core_stance[idx]));
+    }
+    if primaries.is_empty() {
+        primaries = auto.to_vec();
+    }
+    primaries
+}
+
 pub fn build_squad_palettes(
     inputs: &[SlotLoadoutInput],
     panels: &[Option<CompiledSlotPanel>],
     roles: &[(ResolvedRole, Option<RoleBadgeKey>)],
 ) -> Vec<OperatorPaletteReport> {
-    let squad = compile_squad_static(inputs, panels, roles);
+    let plain_roles: Vec<ResolvedRole> = roles.iter().map(|&(r, _)| r).collect();
+    let squad = compile_squad_static(inputs, panels, &plain_roles);
     if squad.is_empty() {
         return Vec::new();
     }
@@ -279,7 +273,7 @@ pub fn build_squad_palettes(
         let view = s.probe_world_view(i as u8, slot0_elem);
 
         s.kit.describe_moves(&st, view, &mut probe_moves);
-        slot_has_plunge[i] = s.ult_charge_profile.plunge_field;
+        slot_has_plunge[i] = UltimateChargeProfile::probe_slot(s, slot0_elem, i == 0).plunge_field;
         slot_has_pool[i] = probe_moves
             .iter()
             .any(|m| m.flags.contains(MoveFlags::OPENS_DAMAGE_POOL));
@@ -366,12 +360,7 @@ pub fn select_controller_candidates(
     pinned_main_control: Option<&str>,
 ) -> Vec<u8> {
     if let Some(pin_raw) = pinned_main_control
-        && !pin_raw.trim().is_empty()
-        && let Some(pos) = squad.iter().position(|s| {
-            s.operator_id == pin_raw.trim()
-                || crate::combat::operators::OperatorId::from_id_or_alias(pin_raw.trim())
-                    .is_some_and(|op| op.as_char_id() == s.operator_id)
-        })
+        && let Some(pos) = find_slot_by_operator_key(squad, pin_raw)
     {
         return vec![pos as u8];
     }

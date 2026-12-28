@@ -5,8 +5,7 @@ use crate::combat::build::panel::{CompiledSlotPanel, FastTuplePanel, compute_sin
 use crate::combat::catalog::{CATALOG, CatalogEquip, CatalogOperator, EquipStatKind};
 use crate::combat::equipment::weapons::CompiledWeaponPassive;
 use crate::combat::operators::{
-    CompileView, DiscoveredOpIdx, TeamPanelAura, compile_discovered_kit, find_op_idx_by_char_id,
-    query_operator_stances,
+    CompileView, OperatorId, TeamPanelAura, compile_discovered_kit, query_operator_stances,
 };
 
 use super::sensitivity::{FastNoEquipBase, FastSuitAdjust, fast_panel_damage_proxy};
@@ -39,27 +38,34 @@ impl Default for SlotChargeEnvelope {
 
 pub const EQUIP_VEC_DIMS: usize = 20;
 
+/// Named stat-axis indices into `ExactPieceVector::dims`.
+pub struct PieceAxis;
+
+impl PieceAxis {
+    pub const STR: usize = 0;
+    pub const AGI: usize = 1;
+    pub const WISD: usize = 2;
+    pub const WILL: usize = 3;
+    pub const MAIN_PCT: usize = 4;
+    pub const SUB_PCT: usize = 5;
+    pub const CRIT_RATE: usize = 6;
+    pub const ULT_CHARGE: usize = 7;
+    pub const ARTS_INTENSITY: usize = 8;
+    pub const NORMAL_DMG: usize = 9;
+    pub const BATTLE_DMG: usize = 10;
+    pub const COMBO_DMG: usize = 11;
+    pub const ULT_DMG: usize = 12;
+    pub const SPELL_DMG: usize = 13;
+    pub const FIRE_NAT_DMG: usize = 14;
+    pub const CRYST_PULSE_DMG: usize = 15;
+    pub const PHYS_DMG: usize = 16;
+    pub const BROKEN_DMG: usize = 17;
+    pub const FLAT_ATK: usize = 18;
+    pub const ATK_PCT: usize = 19;
+}
+
 /// Exact 20-dimensional non-negative additive equipment vector for lossless mathematical Pareto dominance.
 /// Two pieces are never collapsed across distinct attributes, `%Main`/`%Sub` multipliers, skill types, or elements.
-///
-/// Axes:
-/// - `0..4`: flat `Str`, `Agi`, `Wisd`, `Will` (zeroed only for attributes guaranteed unused by `op_idx`)
-/// - `4`: `%Main` (`pct_attrs[op.main_attr]`)
-/// - `5`: `%Sub` (`pct_attrs[op.sub_attr]`)
-/// - `6`: `crit_rate`
-/// - `7`: `ult_charge_eff` (`UltimateSpGainScalar`)
-/// - `8`: `arts_intensity` (`PhysicalAndSpellInflictionEnhance`)
-/// - `9`: `normal_attack_dmg`
-/// - `10`: `battle_skill_dmg` (includes `AllSkillDamageIncrease`)
-/// - `11`: `combo_skill_dmg` (includes `AllSkillDamageIncrease`)
-/// - `12`: `ult_skill_dmg` (includes `AllSkillDamageIncrease`)
-/// - `13`: `spell_dmg`
-/// - `14`: `fire_and_natural_dmg`
-/// - `15`: `cryst_and_pulse_dmg`
-/// - `16`: `physical_dmg`
-/// - `17`: `broken_dmg`
-/// - `18`: `flat_atk`
-/// - `19`: `atk_pct`
 #[derive(Clone, Copy, Debug)]
 pub struct ExactPieceVector {
     pub dims: [f64; EQUIP_VEC_DIMS],
@@ -97,7 +103,7 @@ pub(crate) fn weapon_has_wisd_will_threshold(weapon_id: &str) -> bool {
 
 fn operator_active_attr_mask(
     op: &'static CatalogOperator,
-    op_idx: Option<DiscoveredOpIdx>,
+    op_idx: Option<OperatorId>,
 ) -> [bool; 4] {
     let mut mask = [false; 4];
     mask[op.main_attr.idx()] = true;
@@ -168,31 +174,31 @@ pub(super) fn compute_exact_piece_vector_with_mask(
                     dims[AttrKey::Will.idx()] += v;
                 }
             }
-            EquipStatKind::MainPct => dims[4] += v,
+            EquipStatKind::MainPct => dims[PieceAxis::MAIN_PCT] += v,
             EquipStatKind::MainFlat => dims[op.main_attr.idx()] += v,
-            EquipStatKind::SubPct => dims[5] += v,
+            EquipStatKind::SubPct => dims[PieceAxis::SUB_PCT] += v,
             EquipStatKind::SubFlat => dims[op.sub_attr.idx()] += v,
-            EquipStatKind::CritRate => dims[6] += v,
-            EquipStatKind::UltChargeEff => dims[7] += v,
-            EquipStatKind::ArtsIntensity => dims[8] += v,
-            EquipStatKind::NormalAtkDmg => dims[9] += v,
-            EquipStatKind::BattleSkillDmg => dims[10] += v,
-            EquipStatKind::ComboSkillDmg => dims[11] += v,
-            EquipStatKind::UltSkillDmg => dims[12] += v,
+            EquipStatKind::CritRate => dims[PieceAxis::CRIT_RATE] += v,
+            EquipStatKind::UltChargeEff => dims[PieceAxis::ULT_CHARGE] += v,
+            EquipStatKind::ArtsIntensity => dims[PieceAxis::ARTS_INTENSITY] += v,
+            EquipStatKind::NormalAtkDmg => dims[PieceAxis::NORMAL_DMG] += v,
+            EquipStatKind::BattleSkillDmg => dims[PieceAxis::BATTLE_DMG] += v,
+            EquipStatKind::ComboSkillDmg => dims[PieceAxis::COMBO_DMG] += v,
+            EquipStatKind::UltSkillDmg => dims[PieceAxis::ULT_DMG] += v,
             EquipStatKind::AllSkillDmg => {
-                dims[10] += v;
-                dims[11] += v;
-                dims[12] += v;
+                dims[PieceAxis::BATTLE_DMG] += v;
+                dims[PieceAxis::COMBO_DMG] += v;
+                dims[PieceAxis::ULT_DMG] += v;
             }
             // The catalog describes the four skills, but not every derived hit.
             // Keep every damage axis until the simulated trajectory supplies its sensitivity.
-            EquipStatKind::SpellDmg => dims[13] += v,
-            EquipStatKind::FireAndNaturalDmg => dims[14] += v,
-            EquipStatKind::CrystAndPulseDmg => dims[15] += v,
-            EquipStatKind::PhysicalDmg => dims[16] += v,
-            EquipStatKind::BrokenDmg => dims[17] += v,
-            EquipStatKind::AtkFlat => dims[18] += v,
-            EquipStatKind::AtkPct => dims[19] += v,
+            EquipStatKind::SpellDmg => dims[PieceAxis::SPELL_DMG] += v,
+            EquipStatKind::FireAndNaturalDmg => dims[PieceAxis::FIRE_NAT_DMG] += v,
+            EquipStatKind::CrystAndPulseDmg => dims[PieceAxis::CRYST_PULSE_DMG] += v,
+            EquipStatKind::PhysicalDmg => dims[PieceAxis::PHYS_DMG] += v,
+            EquipStatKind::BrokenDmg => dims[PieceAxis::BROKEN_DMG] += v,
+            EquipStatKind::AtkFlat => dims[PieceAxis::FLAT_ATK] += v,
+            EquipStatKind::AtkPct => dims[PieceAxis::ATK_PCT] += v,
             EquipStatKind::MaxHpFlat
             | EquipStatKind::MaxHpPct
             | EquipStatKind::HealOutput
@@ -229,10 +235,10 @@ fn add_vecs3(
 // another only if it contributes the same flat and percentage terms to both.
 fn stance_terms(v: &[f64; EQUIP_VEC_DIMS]) -> [u64; 4] {
     [
-        v[2].to_bits(),
-        v[3].to_bits(),
-        v[4].to_bits(),
-        v[5].to_bits(),
+        v[PieceAxis::WISD].to_bits(),
+        v[PieceAxis::WILL].to_bits(),
+        v[PieceAxis::MAIN_PCT].to_bits(),
+        v[PieceAxis::SUB_PCT].to_bits(),
     ]
 }
 
@@ -266,23 +272,23 @@ fn pareto_prune_vectors<T: Copy>(
         return items;
     }
     let l1_key = |v: &[f64; EQUIP_VEC_DIMS]| -> f64 {
-        (v[0] + v[1] + v[2] + v[3]) * 0.01
-            + v[4]
-            + v[5]
-            + v[6]
-            + v[7]
-            + v[8] * 0.01
-            + v[9]
-            + v[10]
-            + v[11]
-            + v[12]
-            + v[13]
-            + v[14]
-            + v[15]
-            + v[16]
-            + v[17]
-            + v[18] * 0.005
-            + v[19]
+        (v[PieceAxis::STR] + v[PieceAxis::AGI] + v[PieceAxis::WISD] + v[PieceAxis::WILL]) * 0.01
+            + v[PieceAxis::MAIN_PCT]
+            + v[PieceAxis::SUB_PCT]
+            + v[PieceAxis::CRIT_RATE]
+            + v[PieceAxis::ULT_CHARGE]
+            + v[PieceAxis::ARTS_INTENSITY] * 0.01
+            + v[PieceAxis::NORMAL_DMG]
+            + v[PieceAxis::BATTLE_DMG]
+            + v[PieceAxis::COMBO_DMG]
+            + v[PieceAxis::ULT_DMG]
+            + v[PieceAxis::SPELL_DMG]
+            + v[PieceAxis::FIRE_NAT_DMG]
+            + v[PieceAxis::CRYST_PULSE_DMG]
+            + v[PieceAxis::PHYS_DMG]
+            + v[PieceAxis::BROKEN_DMG]
+            + v[PieceAxis::FLAT_ATK] * 0.005
+            + v[PieceAxis::ATK_PCT]
     };
     items.sort_by(|a, b| l1_key(&b.1).total_cmp(&l1_key(&a.1)));
 
@@ -384,7 +390,7 @@ fn pareto_pieces_for_part(
         return vec![idx];
     }
 
-    let op_idx = find_op_idx_by_char_id(&op.id);
+    let op_idx = OperatorId::from_id_or_alias(&op.id);
     let active_attrs = operator_active_attr_mask(op, op_idx);
 
     let items: Vec<(usize, [f64; EQUIP_VEC_DIMS])> = catalog.equips_by_part[part]
@@ -418,7 +424,7 @@ fn pareto_pieces_for_part(
 
 pub struct EquipTupleQuery<'a> {
     pub op: &'static CatalogOperator,
-    pub op_idx: DiscoveredOpIdx,
+    pub op_idx: OperatorId,
     pub forge_idx: usize,
     pub equip_locked: [bool; 4],
     pub incumbent_equips: &'a [String; 4],
@@ -557,23 +563,29 @@ fn enumerate_compact_equip_tuples_with_precomputed_parts(
                     .map(|&idx| (idx, &all_piece_vecs[idx]))
                     .collect();
                 vecs.sort_by(|a, b| {
-                    let va = a.1;
-                    let vb = b.1;
-                    let sa = (va[0] + va[1] + va[2] + va[3]) * 0.005
-                        + (va[4] + va[5]) * 2.5
-                        + va[6] * 1.2
-                        + (va[10] + va[11] + va[12] + va[13] + va[14] + va[15] + va[16]) * 0.6
-                        + va[7] * 1.5;
-                    let sb_sc = (vb[0] + vb[1] + vb[2] + vb[3]) * 0.005
-                        + (vb[4] + vb[5]) * 2.5
-                        + vb[6] * 1.2
-                        + (vb[10] + vb[11] + vb[12] + vb[13] + vb[14] + vb[15] + vb[16]) * 0.6
-                        + vb[7] * 1.5;
-                    sb_sc.total_cmp(&sa)
+                    let score = |v: &[f64; EQUIP_VEC_DIMS]| {
+                        (v[PieceAxis::STR]
+                            + v[PieceAxis::AGI]
+                            + v[PieceAxis::WISD]
+                            + v[PieceAxis::WILL])
+                            * 0.005
+                            + (v[PieceAxis::MAIN_PCT] + v[PieceAxis::SUB_PCT]) * 2.5
+                            + v[PieceAxis::CRIT_RATE] * 1.2
+                            + (v[PieceAxis::BATTLE_DMG]
+                                + v[PieceAxis::COMBO_DMG]
+                                + v[PieceAxis::ULT_DMG]
+                                + v[PieceAxis::SPELL_DMG]
+                                + v[PieceAxis::FIRE_NAT_DMG]
+                                + v[PieceAxis::CRYST_PULSE_DMG]
+                                + v[PieceAxis::PHYS_DMG])
+                                * 0.6
+                            + v[PieceAxis::ULT_CHARGE] * 1.5
+                    };
+                    score(b.1).total_cmp(&score(a.1))
                 });
                 let mut out: Vec<usize> = vecs
                     .iter()
-                    .filter(|(_, v)| v[7] > 1e-6)
+                    .filter(|(_, v)| v[PieceAxis::ULT_CHARGE] > 1e-6)
                     .take(3)
                     .map(|(i, _)| *i)
                     .collect();
@@ -588,7 +600,10 @@ fn enumerate_compact_equip_tuples_with_precomputed_parts(
                 if relative_stance {
                     // Preserve both sides of the threshold in the compact scatter
                     // sample. The full per-part frontiers remain available to swaps.
-                    for (high, low) in [(2, 3), (3, 2)] {
+                    for (high, low) in [
+                        (PieceAxis::WISD, PieceAxis::WILL),
+                        (PieceAxis::WILL, PieceAxis::WISD),
+                    ] {
                         if let Some(&(idx, _)) = vecs.iter().max_by(|a, b| {
                             (a.1[high] - a.1[low]).total_cmp(&(b.1[high] - b.1[low]))
                         }) && !out.contains(&idx)
@@ -925,7 +940,7 @@ pub(super) struct SuitTupleBucket {
 /// and exact 1-piece / off-piece-shift hill climbing.
 pub struct SlotEquipUniverse {
     pub op_id: &'static str,
-    pub op_idx: DiscoveredOpIdx,
+    pub op_idx: OperatorId,
     pub is_fully_locked: bool,
     pub weapon_ids: Vec<String>,
     pub max_charge_loadout: SlotLoadoutInput,
@@ -951,7 +966,7 @@ impl SlotEquipUniverse {
     ) -> Option<Self> {
         let catalog = &*CATALOG;
         let op = catalog.resolve_operator(slot.operator_key())?;
-        let op_idx = find_op_idx_by_char_id(&op.id)?;
+        let op_idx = OperatorId::from_id_or_alias(&op.id)?;
         let forge_idx = slot.equip_forge.min(3) as usize;
         let all_equips_locked = slot.equip_locked.iter().all(|&b| b);
         let is_fully_locked = gear_scope == GearScope::LockedOnly || all_equips_locked;
@@ -968,7 +983,10 @@ impl SlotEquipUniverse {
             .iter()
             .map(|eq| compute_exact_piece_vector_with_mask(op, active_attrs, eq, forge_idx).dims)
             .collect();
-        let piece_is_charge: Vec<bool> = all_piece_vecs.iter().map(|v| v[7] > 1e-6).collect();
+        let piece_is_charge: Vec<bool> = all_piece_vecs
+            .iter()
+            .map(|v| v[PieceAxis::ULT_CHARGE] > 1e-6)
+            .collect();
 
         let locked_opt = |pos: usize| -> Option<&str> {
             if (is_fully_locked || slot.equip_locked[pos]) && !slot.equip_ids[pos].is_empty() {
@@ -1263,7 +1281,7 @@ mod tests {
         populate_panel_gear_contributions,
     };
     use crate::combat::catalog::CATALOG;
-    use crate::combat::operators::{find_op_idx_by_char_id, query_operator_stances};
+    use crate::combat::operators::{OperatorId, query_operator_stances};
 
     fn pick_suit_loadout(suit_id: Option<&str>) -> [String; 4] {
         let catalog = &*CATALOG;
@@ -1360,7 +1378,7 @@ mod tests {
             let op = catalog
                 .resolve_operator(op_key)
                 .unwrap_or_else(|| panic!("missing operator {op_key}"));
-            let op_idx = find_op_idx_by_char_id(&op.id).unwrap();
+            let op_idx = OperatorId::from_id_or_alias(&op.id).unwrap();
             let active_attrs = operator_active_attr_mask(op, Some(op_idx));
             let has_multi_stance = query_operator_stances(op_idx).len() > 1;
 

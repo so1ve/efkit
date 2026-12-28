@@ -1,4 +1,33 @@
+use endfield_operators::OperatorId;
 use serde::{Deserialize, Serialize};
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
+#[cfg_attr(feature = "ts-export", derive(ts_rs::TS))]
+pub enum Shift {
+    A,
+    B,
+}
+
+impl Shift {
+    #[inline]
+    pub const fn is_a(self) -> bool {
+        matches!(self, Self::A)
+    }
+
+    #[inline]
+    pub const fn as_str(self) -> &'static str {
+        match self {
+            Self::A => "A",
+            Self::B => "B",
+        }
+    }
+}
+
+impl std::fmt::Display for Shift {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str(self.as_str())
+    }
+}
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
 #[cfg_attr(feature = "ts-export", derive(ts_rs::TS))]
@@ -117,7 +146,7 @@ pub struct DijiangError {
     pub room: Option<RoomKey>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     #[cfg_attr(feature = "ts-export", ts(optional))]
-    pub operator_id: Option<String>,
+    pub operator_id: Option<OperatorId>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     #[cfg_attr(feature = "ts-export", ts(optional))]
     pub value: Option<u32>,
@@ -176,7 +205,7 @@ pub struct DijiangNote {
     pub room: Option<RoomKey>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     #[cfg_attr(feature = "ts-export", ts(optional))]
-    pub operator_id: Option<String>,
+    pub operator_id: Option<OperatorId>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     #[cfg_attr(feature = "ts-export", ts(optional))]
     pub limit: Option<u32>,
@@ -189,7 +218,7 @@ fn default_true() -> bool {
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[cfg_attr(feature = "ts-export", derive(ts_rs::TS))]
 pub struct OperatorRosterInput {
-    pub id: String,
+    pub id: OperatorId,
     #[serde(default = "default_true")]
     pub owned: bool,
     pub elite: u8,
@@ -199,9 +228,9 @@ pub struct OperatorRosterInput {
     pub active_skill_ids: Option<Vec<String>>,
 }
 
-#[derive(Debug, Clone, Default)]
+#[derive(Debug, Clone, Copy)]
 pub(crate) struct ResolvedOperator {
-    pub id: String,
+    pub id: OperatorId,
     /// Control center ship-wide mood recovery rate (e.g. 0.12, 0.16)
     pub center_recovery: f64,
     /// Manufacturing cabin bonuses
@@ -221,6 +250,26 @@ pub(crate) struct ResolvedOperator {
     pub clue_tier: u8,
 }
 
+impl ResolvedOperator {
+    pub(crate) const fn new(id: OperatorId) -> Self {
+        Self {
+            id,
+            center_recovery: 0.0,
+            mfg_op_exp: 0.0,
+            mfg_wp_exp: 0.0,
+            mfg_mood_down: 0.0,
+            grow_crystal: 0.0,
+            grow_fungus: 0.0,
+            grow_mineral: 0.0,
+            grow_mood_down: 0.0,
+            guest_efficiency: 0.0,
+            guest_mood_down: 0.0,
+            clue_index: 0,
+            clue_tier: 0,
+        }
+    }
+}
+
 #[derive(Debug, Clone, Copy, Default, Serialize, Deserialize)]
 #[cfg_attr(feature = "ts-export", derive(ts_rs::TS))]
 pub struct FacilityLevels {
@@ -229,6 +278,58 @@ pub struct FacilityLevels {
     pub mfg2: u8,
     pub grow: u8,
     pub guest: u8,
+}
+
+impl FacilityLevels {
+    pub(crate) fn validate(self, grow: GrowAllocation) -> Result<(), DijiangError> {
+        if !(1..=5).contains(&self.center) {
+            return Err(DijiangError::simple(
+                DijiangErrorCode::InvalidControlCenterLevel,
+            ));
+        }
+        for (room, level, min_lv) in [
+            (RoomKey::Manufacture1, self.mfg1, 1u8),
+            (RoomKey::Manufacture2, self.mfg2, 1u8),
+            (RoomKey::GrowthChamber, self.grow, 0u8),
+            (RoomKey::Reception, self.guest, 0u8),
+        ] {
+            if level < min_lv || level > 3 {
+                return Err(DijiangError {
+                    room: Some(room),
+                    value: Some(u32::from(level)),
+                    limit: Some(3),
+                    ..DijiangError::simple(DijiangErrorCode::InvalidFacilityConfig)
+                });
+            }
+        }
+        let max_grow_slots = u32::from(self.grow) * 3;
+        if u32::from(grow.total()) > max_grow_slots {
+            return Err(DijiangError {
+                room: Some(RoomKey::GrowthChamber),
+                value: Some(u32::from(grow.total())),
+                limit: Some(max_grow_slots),
+                ..DijiangError::simple(DijiangErrorCode::InvalidFacilityConfig)
+            });
+        }
+        Ok(())
+    }
+
+    #[inline]
+    pub(crate) fn slots_for(self, room: RoomKey, grow: GrowAllocation) -> u8 {
+        match room {
+            RoomKey::ControlCenter => self.center.min(3),
+            RoomKey::Reception => self.guest,
+            RoomKey::Manufacture1 => self.mfg1,
+            RoomKey::Manufacture2 => self.mfg2,
+            RoomKey::GrowthChamber => {
+                if self.grow == 0 || grow.total() == 0 {
+                    0
+                } else {
+                    self.grow
+                }
+            }
+        }
+    }
 }
 
 #[derive(Debug, Clone, Copy, Default, Serialize, Deserialize)]
@@ -299,9 +400,9 @@ pub struct RoomLock {
     pub room_key: RoomKey,
     pub hour: Option<u8>,
     #[serde(default)]
-    pub locked_a: Vec<String>,
+    pub locked_a: Vec<OperatorId>,
     #[serde(default)]
-    pub locked_b: Vec<String>,
+    pub locked_b: Vec<OperatorId>,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -345,8 +446,8 @@ impl Default for SolveInput {
 pub struct ManualRoomAssignment {
     pub room_key: RoomKey,
     pub hour: u8,
-    pub a: Vec<String>,
-    pub b: Vec<String>,
+    pub a: Vec<OperatorId>,
+    pub b: Vec<OperatorId>,
     #[serde(default)]
     pub assist: Option<AssistResult>,
 }
@@ -358,7 +459,6 @@ pub struct EvaluateInput {
     pub levels: FacilityLevels,
     pub mfg: [MfgKind; 2],
     pub grow: GrowAllocation,
-    pub priority: Vec<Category>,
     pub assist: bool,
     #[serde(default)]
     pub clue_policy: CluePolicy,
@@ -385,8 +485,8 @@ pub struct MoodPoint {
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[cfg_attr(feature = "ts-export", derive(ts_rs::TS))]
 pub struct OperatorMoodCurve {
-    pub operator_id: String,
-    pub shift: String,
+    pub operator_id: OperatorId,
+    pub shift: Shift,
     pub start_mood: f64,
     pub min_mood: f64,
     pub end_mood: f64,
@@ -403,17 +503,17 @@ pub struct OperatorMoodCurve {
 #[cfg_attr(feature = "ts-export", derive(ts_rs::TS))]
 pub struct AssistResult {
     pub points: u8,
-    pub shift: String,
+    pub shift: Shift,
     /// Rotating cycle of daily target operator IDs
-    pub cycle: Vec<Vec<String>>,
+    pub cycle: Vec<Vec<OperatorId>>,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[cfg_attr(feature = "ts-export", derive(ts_rs::TS))]
 pub struct CenterResult {
     pub hour: u8,
-    pub a: Vec<String>,
-    pub b: Vec<String>,
+    pub a: Vec<OperatorId>,
+    pub b: Vec<OperatorId>,
     pub recovery_a: f64,
     pub recovery_b: f64,
     pub timeline: Vec<TimelineSegment>,
@@ -428,8 +528,8 @@ pub struct RoomResult {
     pub level: u8,
     pub slots: u8,
     pub hour: u8,
-    pub a: Vec<String>,
-    pub b: Vec<String>,
+    pub a: Vec<OperatorId>,
+    pub b: Vec<OperatorId>,
     pub bonus_a: f64,
     pub bonus_b: f64,
     pub drain_a: f64,
@@ -448,8 +548,8 @@ pub struct RoomResult {
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[cfg_attr(feature = "ts-export", derive(ts_rs::TS))]
 pub struct ClueBoosterInfo {
-    pub operator_id: String,
-    pub shift: String,
+    pub operator_id: OperatorId,
+    pub shift: Shift,
     pub clue_index: u8,
     pub tier: u8,
 }

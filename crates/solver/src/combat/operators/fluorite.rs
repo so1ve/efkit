@@ -1,18 +1,20 @@
-use crate::combat::api::{ComboTriggerKind, DerivedPolicyMeta, Elem, HudBadgeSpec, TargetStateReq};
+use crate::combat::api::{
+    ComboTriggerKind, DerivedPolicyMeta, Elem, HudBadgeSpec, ResolvedRole, TargetStateReq,
+};
 use crate::combat::catalog::{SkillSlotKey, bb_val};
 use crate::combat::operators::{
-    AttackChainSpec, CompileView, DefaultRoleClass, EnergySourceTag, FormId, HitOrder,
-    HitSkillKind, LocalMoveBuilder, MoveBlock, MoveEntry, MovePresentation, OperatorId,
-    OperatorKit, ScenarioRequirements, ScopedEffectEmitter, StartView, TargetScope, TeamStaticView,
-    WorldEffect, WorldView, hash_remain_bucket,
+    AttackChainSpec, CompileView, FormId, HitOrder, HitSkillKind, LocalMoveBuilder, MoveBlock,
+    MoveEntry, MovePresentation, OperatorId, OperatorKit, ScenarioRequirements,
+    ScopedEffectEmitter, StartView, TargetScope, TeamStaticView, TimedWindow, WorldEffect,
+    WorldView,
 };
 
 const TIMER_BOMB: u8 = 0;
 
 #[derive(Clone, Debug, PartialEq, Eq, Hash, Default)]
 pub struct State {
-    pub bomb_expires_ms: u64,
-    cd_ready_ms: u64,
+    pub bomb: TimedWindow,
+    cd_ready: TimedWindow,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
@@ -47,7 +49,7 @@ pub struct Kit {
 impl OperatorKit for Kit {
     const OP: OperatorId = OperatorId::Fluorite;
     fn form_policy(&self, state: &State, now: u64, form: FormId) -> Option<super::DerivedPolicyFormMeta> {
-        (form == FormId::ULTIMATE && state.bomb_expires_ms > now)
+        (form == FormId::ULTIMATE && state.bomb.is_active(now))
             .then_some(super::DerivedPolicyFormMeta::start("fluorite_early_bomb"))
     }
     type State = State;
@@ -90,8 +92,8 @@ impl OperatorKit for Kit {
         }
     }
 
-    fn default_role_class(&self, _view: TeamStaticView) -> DefaultRoleClass {
-        DefaultRoleClass::SubCore
+    fn default_role_class(&self, _view: TeamStaticView) -> ResolvedRole {
+        ResolvedRole::SubCore
     }
 
     fn scenario_requirements(&self) -> ScenarioRequirements {
@@ -116,8 +118,8 @@ impl OperatorKit for Kit {
         now_ms: u64,
         hasher: &mut rustc_hash::FxHasher,
     ) {
-        hash_remain_bucket(state.cd_ready_ms, now_ms, hasher);
-        hash_remain_bucket(state.bomb_expires_ms, now_ms, hasher);
+        state.cd_ready.hash_bucket(now_ms, hasher);
+        state.bomb.hash_bucket(now_ms, hasher);
     }
 
     fn describe_moves(
@@ -201,7 +203,7 @@ impl OperatorKit for Kit {
                 ..MovePresentation::combo("add_inflict_stack")
             },
             FormId::ULTIMATE => {
-                MovePresentation::ultimate(if state.bomb_expires_ms > view.combat_ms {
+                MovePresentation::ultimate(if state.bomb.is_active(view.combat_ms) {
                     "early_detonate_bomb"
                 } else {
                     "quad_inflict"
@@ -225,10 +227,10 @@ impl OperatorKit for Kit {
         };
         match cue {
             Cue::BattleStickBomb => {
-                if state.bomb_expires_ms > view.combat_ms {
+                if state.bomb.is_active(view.combat_ms) {
                     self.explode(1.0, slow_bonus, fx);
                 }
-                state.bomb_expires_ms = view.combat_ms + self.bomb_dur_ms;
+                state.bomb.open(view.combat_ms, self.bomb_dur_ms);
                 fx.emit(WorldEffect::SetTargetControl {
                     immobilize_ms: 0,
                     slow_ms: self.bomb_dur_ms,
@@ -236,7 +238,7 @@ impl OperatorKit for Kit {
                 fx.schedule_named_cue(TIMER_BOMB, self.bomb_dur_ms, Cue::BombNaturalExplode);
             }
             Cue::BombNaturalExplode => {
-                state.bomb_expires_ms = 0;
+                state.bomb.clear();
                 self.explode(1.0, self.slow_dmg_bonus, fx);
             }
             Cue::ComboSnipe => {
@@ -268,14 +270,11 @@ impl OperatorKit for Kit {
                     10.0,
                 );
                 hit.extra_dmg_bonus = slow_bonus;
-                fx.emit(WorldEffect::DealHit(hit));
+                fx.hit(hit);
                 fx.emit(WorldEffect::RecoverSkillSp {
                     sp_milli: (self.combo_atb * 1000.0).round() as i64,
                 });
-                fx.emit(WorldEffect::GrantSelfEnergy {
-                    amount_milli: (self.combo_usp * 1000.0).round() as i64,
-                    source: EnergySourceTag::Combo,
-                });
+                fx.combo_energy((self.combo_usp * 1000.0).round() as i64);
             }
             Cue::UltBarrage(i) => {
                 let mut hit = HitOrder::new(
@@ -288,9 +287,9 @@ impl OperatorKit for Kit {
                 hit.is_anchor_payoff = i == 3;
                 hit.finishes_ultimate = i == 3;
                 hit.extra_dmg_bonus = slow_bonus;
-                fx.emit(WorldEffect::DealHit(hit));
-                if state.bomb_expires_ms > view.combat_ms {
-                    state.bomb_expires_ms = 0;
+                fx.hit(hit);
+                if state.bomb.is_active(view.combat_ms) {
+                    state.bomb.clear();
                     fx.finish_named_cue(TIMER_BOMB, |fx| {
                         self.explode(1.0 + self.boom_bonus, slow_bonus, fx)
                     });
@@ -324,27 +323,27 @@ impl OperatorKit for Kit {
                 new_stacks,
             } => {
                 if new_stacks >= 2 {
-                    fx.emit(WorldEffect::OpenComboOpportunity {
-                        trigger: ComboTriggerKind::TargetCrystOrNaturalTwoStacks,
-                        dur_combat_ms: 4000,
-                        consumed_stacks: new_stacks,
-                        elem: Some(elem),
-                    });
+                    fx.open_combo(
+                        ComboTriggerKind::TargetCrystOrNaturalTwoStacks,
+                        4000,
+                        new_stacks,
+                        Some(elem),
+                    );
                 }
-                if self.reduce_cd && view.combat_ms >= state.cd_ready_ms {
-                    state.cd_ready_ms = view.combat_ms + 1000;
+                if self.reduce_cd && !state.cd_ready.is_active(view.combat_ms) {
+                    state.cd_ready.open(view.combat_ms, 1000);
                     fx.emit(WorldEffect::ReduceSelfComboCd { amount_ms: 1000 });
                 }
             }
             super::CombatFact::AttackEvaded { slot } if slot == view.my_slot => {
-                fx.emit(WorldEffect::ApplyBuff(super::BuffRequest::self_atk(
+                fx.buff(super::BuffRequest::self_atk(
                     "fluorite_evade",
                     self.evade_atk,
                     self.evade_ms,
-                )));
+                ));
             }
-            super::CombatFact::TargetDefeated if state.bomb_expires_ms > view.combat_ms => {
-                state.bomb_expires_ms = 0;
+            super::CombatFact::TargetDefeated if state.bomb.is_active(view.combat_ms) => {
+                state.bomb.clear();
                 fx.finish_named_cue(TIMER_BOMB, |fx| self.explode(1.0, self.slow_dmg_bonus, fx));
             }
             _ => {}
@@ -352,15 +351,14 @@ impl OperatorKit for Kit {
     }
 
     fn hud_badges(&self, state: &Self::State, view: WorldView<'_>, out: &mut Vec<HudBadgeSpec>) {
-        if state.bomb_expires_ms > view.combat_ms {
-            let rem = (state.bomb_expires_ms - view.combat_ms) as f64 / 1000.0;
+        if state.bomb.is_active(view.combat_ms) {
             out.push(HudBadgeSpec {
                 slot: view.my_slot,
                 badge_key: "fluorite_bomb".to_string(),
                 stacks: Some(1),
                 max_stacks: Some(1),
                 secondary_stacks: None,
-                remain_sec: Some(rem),
+                remain_sec: Some(state.bomb.remain_sec(view.combat_ms)),
                 value: None,
             });
         }
@@ -384,7 +382,7 @@ impl Kit {
             self.bomb_poise,
         );
         hit.extra_dmg_bonus = bonus;
-        fx.emit(WorldEffect::DealHit(hit));
+        fx.hit(hit);
         fx.emit(WorldEffect::ApplyArtsInfliction {
             reaction_override: None,
             elem: Elem::Natural,

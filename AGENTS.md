@@ -1,13 +1,13 @@
 # efkit Engineering & Architecture Guidelines
 
-This repository is the *Arknights: Endfield* toolkit (`efkit`): Svelte 5 + SvelteKit + Vite + TypeScript frontend paired with a multi-threaded Rust WASM combat & Dijiang solver (`crates/solver`, `crates/xtask`).
+This repository is the *Arknights: Endfield* toolkit (`efkit`): Svelte 5 + SvelteKit + Vite + TypeScript frontend paired with split Rust WASM solvers — a multi-threaded combat solver (`crates/solver` -> `src/lib/wasm/combat/`) and a single-threaded Dijiang solver (`crates/dijiang-solver` -> `src/lib/wasm/dijiang/`), sharing canonical operator IDs in `crates/operators` and orchestrated by `crates/xtask`.
 
 ## 1. Source of Truth & Tooling
 
 - Always run commands inside the project Nix/devenv shell (`direnv exec . ...` or `just <recipe>`). See `Justfile` for canonical recipes.
-- **Canonical solver data**: `crates/solver/data/combat-solver.json` (raw `bbMods` values are canonical truth; do not adopt rounded display text), `src/lib/data/combat-ui.json`, `src/lib/data/atlas-details.json`, `src/lib/data/weapons-meta.json`, and `scripts/operator-identity.json`.
+- **Canonical solver data**: `crates/solver/data/combat-solver.json` (raw `bbMods` values are canonical truth; do not adopt rounded display text), `crates/dijiang-solver/data/dijiang-solver.json`, `src/lib/data/ship-data.json` (same structured effect schema as `dijiang-solver.json`), `src/lib/data/combat-ui.json`, `src/lib/data/atlas-details.json`, `src/lib/data/weapons-meta.json`, and `scripts/operator-identity.json`.
 - Never reintroduce the deleted monolithic `src/lib/data/combat-catalog.json`.
-- Changes to the operator list or kit dispatch trait MUST be generated via `just codegen` (`scripts/codegen-operators.mjs`).
+- Changes to the operator list or kit dispatch trait MUST be generated via `just codegen` (`scripts/codegen-operators.mjs`, emitting `operators.gen.ts`, `crates/operators/src/id_gen.rs`, and `crates/solver/src/combat/operators/registry_gen.rs`).
 - Changes to Rust FFI request/response types MUST be synced via `just ts-bindings` (`cargo xtask ts-bindings`).
 
 ## 2. Hard Architecture & Layering Rules
@@ -26,7 +26,7 @@ build / plan / report                          <-- general optimization driven b
 
 ### 2.1 `crates/solver/src/combat/engine/` (Core Simulation Engine)
 - **Zero operator knowledge**: NEVER reference any operator slug, `OperatorId::*`, concrete `LocalStateEnum::<Op>`, operator skill name, or operator-specific string keys (`"gilberta_gravity_vuln"`, `"originium_crystal"`, `"water_field"`, `gravity_*`, etc.) in production code.
-- **Zero concrete gear knowledge**: NEVER match concrete `Weapon::*`, `CompiledWeaponPassive::*`, or `SuitProcKind::*` variants inside `engine/`. Expose generic hooks/methods in `equipment/` and invoke those from `engine/`.
+- **Zero concrete gear knowledge**: NEVER match concrete `Weapon::*`, `CompiledWeaponPassive::*`, or `CompiledSuitPassive::*` variants inside `engine/`. Expose generic hooks/methods in `equipment/` and invoke those from `engine/`.
 - **Generic world/target state only**: `TargetWorldState`, `TargetAttachment`, and `ActiveFieldInstance` may only store universal combat mechanics (e.g. `immobilizes: bool`, `status_taken: Option<(ElemFilter, f64)>`, `consume_on_plunge: bool`), never private fields belonging to one operator.
 - Placeholder/empty slot states MUST use a generic `LocalStateEnum::Empty` (default), never a real operator's state.
 
@@ -39,7 +39,7 @@ build / plan / report                          <-- general optimization driven b
 
 ### 2.3 `crates/solver/src/combat/equipment/` (Weapons & Suits)
 - Owns all weapon and suit proc dispatch, ICDs, stack timers, and same-name non-stacking rules.
-- Expose narrow, generic hook entry points for `engine/` (e.g. `on_enter_combat`, `on_hit_landed`, `on_heal_performed`, `on_sheltered_damage`, `on_weapon_event`, `on_target_anomaly`) so `engine/` never branches on concrete weapon or suit variants.
+- Expose narrow, generic hook entry points for `engine/` (e.g. `on_enter_combat`, `on_suit_event` taking `SuitEvent`, `on_weapon_event` taking `WeaponEvent`, `on_phys_anomaly_extra_hits`, `gear_pre_buff_hit_stats`, `gear_post_buff_hit_dmg_mods`, `on_post_hit_crit`, `weapon_hit_segment_dmg_bonus`, `weapon_hit_segment_post`, `CompiledWeaponPassive::on_support_event`) so `engine/` never branches on concrete weapon or suit variants.
 - Keep `GearLocalState` enums compact (`gear_local_state_enums_remain_compact`).
 
 ### 2.4 `crates/solver/src/combat/build/` & `plan/` (Build Pruning & Rotation Search)
@@ -50,7 +50,7 @@ build / plan / report                          <-- general optimization driven b
 ## 3. Code Design & Hygiene Standards
 
 - **Fix the root cause at the owning layer**: Never patch around a core bug inside a downstream module or add an ad-hoc special case for a failing preset/test. Delete superseded paths and migrate callers cleanly.
-- **Zero CJK string literals in Rust production code**: All `crates/solver/src/` production code (outside `#[cfg(test)]`) MUST contain zero Chinese characters (`just check-operators`). All UI copy lives in `src/lib/i18n/`.
+- **Zero CJK string literals in Rust production code**: All production code across `crates/operators/src/`, `crates/dijiang-solver/src/`, and `crates/solver/src/` (outside `#[cfg(test)]`) MUST contain zero Chinese characters (`just check-operators`). All UI copy lives in `src/lib/i18n/`.
 - **Zero middle-dot characters (`U+00B7`)**: Forbidden across `src/`, `crates/`, and `scripts/` (`just check-operators`). Draw visual separators with CSS.
 - **Zero hardcoded Chinese operator names**: Outside generated registries (`operators.gen.ts`, `registry_gen.rs`), always resolve operator names through canonical IDs (`OperatorId` / `OPERATOR_META`).
 - **Keep production APIs narrow**: Do not expose internal state or add production switches solely for tests; use plain `pub` for public APIs and keep internals private.
@@ -70,8 +70,8 @@ build / plan / report                          <-- general optimization driven b
   2. `just lint-rust` (Clippy `-D warnings`)
   3. `just check-operators` (registries, catalogs, 0 CJK, 0 `U+00B7`, core layer isolation guard)
   4. `just check-ts-bindings`
-  5. `just test-rust` (`cargo test -p endfield_solver --release`)
-  6. `just build-wasm`
+  5. `just test-rust` (`cargo test --workspace --exclude xtask --release`)
+  6. `just build-wasm` (builds MT `src/lib/wasm/combat/` + ST `src/lib/wasm/dijiang/`)
   7. `just test-ts` (`npx vitest run`)
   8. `just build` (`svelte-check` + `vite build`)
 - **Snapshot discipline**:

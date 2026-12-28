@@ -13,7 +13,7 @@ runs:
       id: wasm-bindgen
       shell: bash
       run: |
-        ver="$(sed -n 's/^wasm-bindgen *= *"=\?\([^"]*\)"/\1/p' crates/solver/Cargo.toml)"
+        ver="$(sed -n 's/^wasm-bindgen *= *"=\?\([^"]*\)"/\1/p' Cargo.toml)"
         test -n "$ver"
         echo "version=$ver" >> "$GITHUB_OUTPUT"
 

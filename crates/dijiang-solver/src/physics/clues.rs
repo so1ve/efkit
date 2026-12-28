@@ -1,6 +1,8 @@
-use super::super::types::{
-    ClueBalanceMode, ClueBoosterInfo, ClueDistribution, CluePolicy, ResolvedOperator,
+use crate::mask::{OpMask, round_scaled};
+use crate::types::{
+    ClueBalanceMode, ClueBoosterInfo, ClueDistribution, CluePolicy, ResolvedOperator, Shift,
 };
+
 use super::{CLUE_HOURS_PER_UNIT, EPS};
 
 #[inline]
@@ -15,11 +17,11 @@ pub(crate) fn resolve_clue_weights(policy: &CluePolicy) -> [f64; 7] {
 /// Evaluate exact Clue 1..=7 daily distribution & balance metrics for Reception Room
 /// from actual steady-state per-shift daily equivalent hours (`avg_shift_a`, `avg_shift_b`).
 /// Bonuses apply on assignment. Each clue starts at 1.0 and uses the highest
-/// bonus in the shift (α adds 0.5, β adds 1.0).
+/// bonus in the shift (alpha adds 0.5, beta adds 1.0).
 pub(crate) fn evaluate_clue_distribution(
     ops: &[ResolvedOperator],
-    crew_a: u64,
-    crew_b: u64,
+    crew_a: OpMask,
+    crew_b: OpMask,
     avg_shift_a: f64,
     avg_shift_b: f64,
     clue_policy: &CluePolicy,
@@ -52,9 +54,9 @@ pub(crate) fn evaluate_clue_distribution(
     let policy_score = compute_clue_policy_score(&per_clue, clue7_boosted, clue_policy);
 
     let dist = ClueDistribution {
-        total_daily: (total_clues * 1000.0).round() / 1000.0,
-        per_clue: per_clue.map(|x| (x * 1000.0).round() / 1000.0),
-        shares: shares.map(|x| (x * 10000.0).round() / 10000.0),
+        total_daily: round_scaled(total_clues, 1000.0),
+        per_clue: per_clue.map(|x| round_scaled(x, 1000.0)),
+        shares: shares.map(|x| round_scaled(x, 10000.0)),
         balance_score_1_6: balance_1_6,
         balance_score_1_7: balance_1_7,
         clue7_boosted,
@@ -63,13 +65,10 @@ pub(crate) fn evaluate_clue_distribution(
     (dist, policy_score)
 }
 
-fn shift_clue_weights(ops: &[ResolvedOperator], mask: u64) -> ([f64; 7], bool) {
+fn shift_clue_weights(ops: &[ResolvedOperator], mask: OpMask) -> ([f64; 7], bool) {
     let mut w = [1.0f64; 7];
     let mut clue7_boosted = false;
-    let mut m = mask;
-    while m != 0 {
-        let idx = m.trailing_zeros() as usize;
-        m &= m - 1;
+    for idx in mask {
         let op = &ops[idx];
         if (1..=7).contains(&op.clue_index) && op.clue_tier > 0 {
             let c = (op.clue_index - 1) as usize;
@@ -87,20 +86,17 @@ fn shift_clue_weights(ops: &[ResolvedOperator], mask: u64) -> ([f64; 7], bool) {
 
 fn collect_active_boosters(
     ops: &[ResolvedOperator],
-    crew_a: u64,
-    crew_b: u64,
+    crew_a: OpMask,
+    crew_b: OpMask,
 ) -> Vec<ClueBoosterInfo> {
     let mut active_boosters = Vec::new();
-    for (mask, shift_label) in [(crew_a, "A"), (crew_b, "B")] {
-        let mut m = mask;
-        while m != 0 {
-            let idx = m.trailing_zeros() as usize;
-            m &= m - 1;
+    for (mask, shift) in [(crew_a, Shift::A), (crew_b, Shift::B)] {
+        for idx in mask {
             let op = &ops[idx];
             if (1..=7).contains(&op.clue_index) && op.clue_tier > 0 {
                 active_boosters.push(ClueBoosterInfo {
-                    operator_id: op.id.clone(),
-                    shift: shift_label.to_string(),
+                    operator_id: op.id,
+                    shift,
                     clue_index: op.clue_index,
                     tier: op.clue_tier,
                 });
@@ -118,7 +114,7 @@ fn clue_uniformity(slice: &[f64]) -> f64 {
     }
     let var = slice.iter().map(|&x| (x - mean).powi(2)).sum::<f64>() / (slice.len() as f64);
     let cv = var.sqrt() / mean;
-    ((1.0 - cv).clamp(0.0, 1.0) * 1000.0).round() / 10.0
+    round_scaled((1.0 - cv).clamp(0.0, 1.0) * 100.0, 10.0)
 }
 
 /// Zero-allocation fast clue score from precomputed 14-bit clue signatures (2 bits per clue 1..=7).

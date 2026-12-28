@@ -1,6 +1,6 @@
 use super::clock::DualClock;
+use super::damage::SlotDamageSensitivity;
 use crate::combat::api::*;
-use crate::combat::equipment::SlotDamageSensitivity;
 use crate::combat::operators::{BuffRequest, MovePresentation, StateTags};
 
 /// Attribution is local to an effect batch, including nested reactions.
@@ -40,7 +40,6 @@ pub trait SimSink {
                 program_index: self.source().program_index,
                 clock,
                 slot,
-                target_index: 0,
                 change,
             });
         }
@@ -232,7 +231,6 @@ pub enum SimEvent {
         program_index: Option<usize>,
         press_slot: Option<u8>,
         slot: u8,
-        target_index: u8,
         hit_key: &'static str,
         elem: Elem,
         kind: HitEventKind,
@@ -246,7 +244,6 @@ pub enum SimEvent {
     TargetStatusChanged {
         program_index: Option<usize>,
         slot: u8,
-        target_index: u8,
         clock: DualClock,
         change: StatusChangeKind,
     },

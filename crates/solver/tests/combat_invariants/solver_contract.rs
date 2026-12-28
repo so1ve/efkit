@@ -1039,7 +1039,7 @@ fn physical_anchor_ignores_expired_spell_vulnerability() {
         &[step(0, Ultimate), hold(20_000), step(1, Ultimate)],
     );
     let spell = span(&r, "purrchena_special");
-    assert_eq!(spell.elem_filter, combat::operators::ElemFilter::AllSpell);
+    assert_eq!(spell.elem_filter, combat::api::ElemFilter::AllSpell);
     assert!(spell.end_combat_ms < r.cues[2].press_combat_ms);
     let last = hit(&r, "chen_qianyu_ult_final");
     assert!(last.is_anchor_hit && last.element == Elem::Physical);
