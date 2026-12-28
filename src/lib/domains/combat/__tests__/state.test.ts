@@ -1,5 +1,4 @@
 import { describe, expect, it } from "vitest";
-import { replayCombatSync } from "#lib/domains/combat/client";
 import { resolveSquadLoadout, toSolverSlotInput } from "#lib/domains/combat/loadout";
 import {
   applyProgressionSourceToSquad,
@@ -17,7 +16,7 @@ import {
 import { deleteProgramInstruction, insertProgramInstruction } from "#lib/domains/combat/timeline-editor";
 import type { CombatPlannerState, CombatRosterEntry } from "#lib/domains/combat/types";
 import { OPERATOR_ID } from "#lib/domains/operators/operators.gen";
-import { makeSyntheticSolution, stateForPreset } from "./test-helpers";
+import { makeSyntheticSolution, replayCombatSync, stateForPreset } from "./test-helpers";
 
 describe("custom rotation state", () => {
   it("preserves an empty editable draft after deleting the last instruction", () => {

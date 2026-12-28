@@ -3,7 +3,7 @@
   import { ArrowLeft, ChevronDown, ChevronLeft, ChevronRight } from "@lucide/svelte";
   import OperatorAvatar from "#lib/components/game/OperatorAvatar.svelte";
   import OperatorPicker from "#lib/components/game/OperatorPicker.svelte";
-  import { getAllAtlasOperatorIds } from "#lib/domains/operators/atlas";
+  import { getAllAtlasOperatorIds } from "#lib/domains/atlas";
   import { OPERATOR_META, type OperatorId } from "#lib/domains/operators/operators.gen";
   import { operatorAtlasHref, operatorBuildHref } from "#lib/routes";
   import { rosterStore } from "#lib/stores/roster.svelte";

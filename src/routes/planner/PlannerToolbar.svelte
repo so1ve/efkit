@@ -161,7 +161,7 @@
         value={plannerStore.state.dailySanity}
         class="ef-input pt-num tabular-nums"
         oninput={(e) =>
-          plannerStore.setDailySanity(Math.max(40, Number((e.currentTarget as HTMLInputElement).value) || 200))}
+          plannerStore.setDailySanity(Math.max(40, Number(e.currentTarget.value) || 200))}
       />
     </div>
 

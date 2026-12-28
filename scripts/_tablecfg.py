@@ -17,6 +17,7 @@ ROOT = pathlib.Path(__file__).resolve().parent.parent
 SCRIPTS_DIR = ROOT / "scripts"
 DATA_DIR = ROOT / "src" / "lib" / "data"
 SOLVER_DATA_DIR = ROOT / "crates" / "solver" / "data"
+DIJIANG_DATA_DIR = ROOT / "crates" / "dijiang-solver" / "data"
 ASSETS_IMAGES_DIR = ROOT / "src" / "lib" / "assets" / "images"
 
 OPERATOR_IDENTITY_JSON = SCRIPTS_DIR / "operator-identity.json"
@@ -28,7 +29,9 @@ COMBAT_UI_JSON = DATA_DIR / "combat-ui.json"
 ATLAS_DETAILS_JSON = DATA_DIR / "atlas-details.json"
 
 COMBAT_SOLVER_JSON = SOLVER_DATA_DIR / "combat-solver.json"
-DIJIANG_SOLVER_JSON = SOLVER_DATA_DIR / "dijiang-solver.json"
+DIJIANG_SOLVER_JSON = DIJIANG_DATA_DIR / "dijiang-solver.json"
+
+ITEM_ICON_BASE = "https://raw.githubusercontent.com/555me/EndfieldAssets/main/assets/beyond/dynamicassets/gameplay/ui/sprites/itemicon"
 
 CACHE_DIR = pathlib.Path(os.environ.get("EFKIT_TABLECFG_CACHE", "/tmp/efkit_tablecfg"))
 TABLE_VERSION = os.environ.get("EFKIT_TABLE_VERSION", "1.7.2@12641590-7")
@@ -175,6 +178,33 @@ def build_operator_identities(
 
 def load_weapons_meta() -> dict[str, Any]:
     return json.loads(WEAPONS_META_JSON.read_text("utf-8"))
+
+
+def download_png(
+    icon_id: str,
+    dest: pathlib.Path,
+    bases: tuple[str, ...] = (ITEM_ICON_BASE,),
+    *,
+    user_agent: str = "efkit-data-sync",
+) -> bool:
+    if not icon_id:
+        return False
+    if dest.exists() and dest.stat().st_size > 100:
+        return True
+    for base in bases:
+        url = f"{base}/{icon_id}.png"
+        req = urllib.request.Request(url, headers={"User-Agent": user_agent})
+        try:
+            with urllib.request.urlopen(req, timeout=30) as resp:
+                data = resp.read()
+                if data[:8] == b"\x89PNG\r\n\x1a\n":
+                    dest.parent.mkdir(parents=True, exist_ok=True)
+                    dest.write_bytes(data)
+                    return True
+        except Exception:
+            continue
+    print(f"WARN: failed icon {icon_id}")
+    return False
 
 
 def write_json_clean(path: pathlib.Path, data: Any, *, pretty: bool = False) -> None:

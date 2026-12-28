@@ -1,13 +1,15 @@
 <script lang="ts">
-  import { ACTION_KIND_SHORT_LABELS } from "#lib/i18n/combat-core";
   import SegmentedControl from "#lib/components/ui/SegmentedControl.svelte";
-  import type { BuffCategory, BuffCoverageSpan, CueInstructionReport } from "#lib/domains/combat/api.gen";
-  import { formatBuffKey, formatCueActionLabel } from "#lib/i18n/combat-keys";
-  import { buildTrackRows } from "./track-rows";
+  import type { BuffCategory, BuffCoverageSpan } from "#lib/domains/combat/api.gen";
   import { resolveOperatorName } from "#lib/domains/operators/operators.gen";
+  import { formatCueActionLabel } from "#lib/i18n/combat-action-keys";
+  import { formatBuffKey } from "#lib/i18n/combat-buff-keys";
+  import { ACTION_KIND_SHORT_LABELS } from "#lib/i18n/combat-core";
+  import { combatStore } from "#lib/stores/combat.svelte";
   import { formatWan } from "#lib/utils/format";
   import { useCombatUi } from "../context";
   import MultiLaneTrackBody from "./MultiLaneTrackBody.svelte";
+  import { buildTrackRows } from "./track-rows";
 
   type TimelineZoom = 1 | 2 | 3;
   const ZOOM_OPTIONS: readonly { value: TimelineZoom; label: string }[] = [
@@ -17,21 +19,15 @@
   ];
 
   const ui = useCombatUi();
-  const store = ui.store;
 
   let zoom = $state<TimelineZoom>(1);
   let hoveredIdx = $state<number | null>(null);
 
-  const solution = $derived(store.activeSolution);
+  const solution = $derived(combatStore.activeSolution);
   const ml = $derived(solution?.multiLane ?? null);
   const totalSec = $derived(Math.max(1, (ml?.totalElapsedMs ?? 1000) / 1000));
   const trackMinPx = $derived(zoom === 1 ? 940 : zoom === 2 ? 1760 : 2580);
-
-  const cueByIdx = $derived.by(() => {
-    const map = new Map<number, CueInstructionReport>();
-    if (solution) for (const c of solution.cues) map.set(c.programIndex, c);
-    return map;
-  });
+  const cueByIdx = $derived(combatStore.activeCueByProgramIdx);
 
   const phaseBands = $derived(
     solution ? buildTrackRows(solution.sections, solution.cycleKind) : [],
@@ -75,9 +71,9 @@
   const selectedCue = $derived(
     ui.selectedStepIndex != null ? cueByIdx.get(ui.selectedStepIndex) : undefined,
   );
-  const cursorSec = $derived(selectedCue ? selectedCue.pressElapsedMs / 1000 : null);
+  const selectedStepSec = $derived(selectedCue ? selectedCue.pressElapsedMs / 1000 : null);
 
-  function handleSeekRatio(ratio: number) {
+  function handleSelectAtRatio(ratio: number) {
     if (!solution || solution.cues.length === 0) return;
     const targetMs = ratio * Math.max(1000, solution.multiLane.totalElapsedMs);
     let best = solution.cues[0]!;
@@ -110,17 +106,17 @@
 
     <MultiLaneTrackBody
       {solution}
-      squad={store.resolvedSquad}
+      squad={combatStore.resolvedSquad}
       {cueByIdx}
       {phaseBands}
       {tickMarks}
       {groupedBuffLanes}
       {trackMinPx}
       selectedStepIndex={ui.selectedStepIndex}
-      {cursorSec}
+      {selectedStepSec}
       onHoverIdx={(idx) => (hoveredIdx = idx)}
       onSelectStep={(idx) => (ui.selectedStepIndex = idx)}
-      onSeekRatio={handleSeekRatio}
+      onSelectAtRatio={handleSelectAtRatio}
     />
   </div>
 {/if}

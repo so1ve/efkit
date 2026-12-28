@@ -1,4 +1,5 @@
 import type { TierSolutionReport } from "../api.gen";
+import type { Slot0Recommendation } from "../slot0-advice";
 import type { OperatorCombatLoadout } from "../types";
 import { buildSynergyDiagnostics, buildSynergySummary } from "./diagnostics";
 import { extractSquadSynergyFacts } from "./extract";
@@ -13,10 +14,11 @@ export function analyzeSquadSynergy(
   squad: readonly OperatorCombatLoadout[],
   solution: TierSolutionReport,
   model: SynergyScoreModel = SYNERGY_SCORE_MODEL,
+  slot0Recommendation: Slot0Recommendation | null = null,
 ): SquadSynergyReport {
   const facts = extractSquadSynergyFacts(squad, solution);
   const scored = scoreSquadSynergy(facts, model);
-  const diagnostics = buildSynergyDiagnostics(facts);
+  const diagnostics = buildSynergyDiagnostics(facts, slot0Recommendation);
   const summary = buildSynergySummary(facts, scored);
 
   return {

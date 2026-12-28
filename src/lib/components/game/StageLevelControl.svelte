@@ -5,7 +5,7 @@
     ELITE_MIN_LEVEL,
     LEVEL_MILESTONES,
     minBreakForLevel,
-  } from "#lib/domains/planner/constants";
+  } from "#lib/domains/operators/progression";
   import LevelInput from "./LevelInput.svelte";
 
   let {

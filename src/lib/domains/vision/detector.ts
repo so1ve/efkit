@@ -24,7 +24,7 @@ export interface RawDetection {
 /**
  * Suppresses overlapping, nested (small sub-patch inside larger card), or closely centered boxes.
  */
-export function overlapsBox(
+function overlapsBox(
   ax: number,
   ay: number,
   asize: number,
@@ -57,7 +57,7 @@ export function overlapsBox(
 /**
  * Applies template deduplication, spatial NMS, and dominant grid-scale consistency filtering.
  */
-export function suppressOverlappingDetections(
+function suppressOverlappingDetections(
   refinedHits: readonly RawDetection[],
   isPortrait: boolean,
 ): RawDetection[] {

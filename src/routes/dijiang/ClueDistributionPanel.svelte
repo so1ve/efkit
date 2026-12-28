@@ -2,19 +2,32 @@
   import { AlertCircle, ShieldCheck } from "@lucide/svelte";
   import type {
     ClueBalanceMode,
+    ClueDistribution,
     CluePolicy,
-    DijiangClueDistribution,
   } from "#lib/domains/dijiang/types";
   import { OPERATOR_META } from "#lib/domains/operators/operators.gen";
   import { DIJIANG_CLUE_LABELS, formatDijiangRoom } from "#lib/i18n/dijiang";
   import OperatorAvatar from "#lib/components/game/OperatorAvatar.svelte";
+  import SegmentedControl from "#lib/components/ui/SegmentedControl.svelte";
+
+  const CLUE_MODE_OPTIONS: readonly { value: ClueBalanceMode; label: string }[] = [
+    { value: "balanced16", label: "均衡 1-6（避开 7）" },
+    { value: "balanced17", label: "全 1-7 均衡" },
+    { value: "custom", label: "自定义权重" },
+  ];
+
+  const TOLERANCE_OPTIONS: readonly { value: number; label: string }[] = [
+    { value: 0, label: "0%（满速）" },
+    { value: 0.02, label: "≤ 2%" },
+    { value: 0.05, label: "≤ 5%" },
+  ];
 
   let {
     distribution,
     policy,
     onChangePolicy,
   }: {
-    distribution: DijiangClueDistribution | null;
+    distribution: ClueDistribution | null;
     policy: CluePolicy;
     onChangePolicy: (next: CluePolicy) => void;
   } = $props();
@@ -39,13 +52,12 @@
   <section class="ef-panel ef-panel--clip">
     <div class="ef-panel-head">
       <h3>线索分配策略</h3>
-      <div class="cd-modes">
-        {#each [["balanced16", "均衡 1-6（避开 7）"], ["balanced17", "全 1-7 均衡"], ["custom", "自定义权重"]] as const as [mode, label] (mode)}
-          <button type="button" class={["cd-mode-btn", policy.mode === mode && "is-active"]} onclick={() => applyPreset(mode)}>
-            {label}
-          </button>
-        {/each}
-      </div>
+      <SegmentedControl
+        value={policy.mode}
+        options={CLUE_MODE_OPTIONS}
+        ariaLabel="线索分配策略"
+        onchange={applyPreset}
+      />
     </div>
     <div class="cd-body">
       <div class="cd-weights">
@@ -62,17 +74,12 @@
       </div>
       <div class="cd-tol">
         <span>允许为更均衡的线索 1-6 牺牲的总线索产速上限</span>
-        <div class="cd-modes">
-          {#each [0, 0.02, 0.05] as tol (tol)}
-            <button
-              type="button"
-              class={["cd-mode-btn tabular-nums", Math.abs(policy.speed_tolerance - tol) < 1e-6 && "is-active"]}
-              onclick={() => onChangePolicy({ ...policy, speed_tolerance: tol })}
-            >
-              {tol === 0 ? "0%（满速）" : `≤ ${Math.round(tol * 100)}%`}
-            </button>
-          {/each}
-        </div>
+        <SegmentedControl
+          value={TOLERANCE_OPTIONS.find((o) => Math.abs(policy.speed_tolerance - o.value) < 1e-6)?.value ?? policy.speed_tolerance}
+          options={TOLERANCE_OPTIONS}
+          ariaLabel="总线索产速牺牲上限"
+          onchange={(tol) => onChangePolicy({ ...policy, speed_tolerance: tol })}
+        />
       </div>
     </div>
   </section>
@@ -127,9 +134,6 @@
   .cd-wrap { display: flex; flex-direction: column; gap: 1rem; }
   .cd-head-meta { display: flex; flex-wrap: wrap; align-items: center; gap: 0.625rem; }
   .cd-total { font-size: 0.9rem; font-weight: 600; }
-  .cd-modes { display: inline-flex; padding: 2px; border-radius: 4px; border: 1px solid var(--border); background: var(--surface-subtle); }
-  .cd-mode-btn { padding: 0.25rem 0.55rem; border: 0; border-radius: 3px; background: transparent; color: var(--ink-muted); font-size: 0.72rem; font-weight: 500; }
-  .cd-mode-btn.is-active { background: var(--surface); color: var(--ink); font-weight: 600; box-shadow: var(--shadow-xs); }
   .cd-body { padding: 1rem; display: flex; flex-direction: column; gap: 0.75rem; }
   .cd-weights { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 0.5rem; }
   @media (min-width: 640px) { .cd-weights { grid-template-columns: repeat(4, minmax(0, 1fr)); } }

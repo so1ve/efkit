@@ -51,6 +51,7 @@ const { essenceStore } = await import("#lib/stores/essence.svelte");
 const { inventoryStore } = await import("#lib/stores/inventory.svelte");
 const { plannerStore } = await import("#lib/stores/planner.svelte");
 const { rosterStore } = await import("#lib/stores/roster.svelte");
+const { uiPrefs } = await import("#lib/stores/ui-prefs.svelte");
 
 function makeMockDijiangOutput(verified: boolean): DijiangSolveOutput {
   return {
@@ -263,5 +264,31 @@ describe("plannerStore & essenceStore cross-store behaviors", () => {
     flushSync();
     expect(essenceStore.selectedWeaponIds).toEqual(["wpn_sword_0006"]);
     expect(essenceStore.graduatedWeaponIds).toEqual(["wpn_sword_0006"]);
+    expect(essenceStore.pendingCount).toBe(0);
+  });
+
+  it("persists uiPrefs across exact efkit localStorage keys and formats", () => {
+    uiPrefs.autoOpenLastTool = true;
+    uiPrefs.lastTool = "planner";
+    uiPrefs.markTourSeen("planner");
+    uiPrefs.markTourSeen("planner");
+    flushSync();
+
+    expect(uiPrefs.autoOpenLastTool).toBe(true);
+    expect(uiPrefs.lastTool).toBe("planner");
+    expect(uiPrefs.hasSeenTour("planner")).toBe(true);
+    expect(uiPrefs.hasSeenTour("essence")).toBe(false);
+
+    expect(JSON.parse(storageMap.get("efkit:auto_open_last_tool")!)).toBe(true);
+    expect(JSON.parse(storageMap.get("efkit:last_tool")!)).toBe("planner");
+    expect(JSON.parse(storageMap.get("efkit:seen_tours")!)).toEqual(["planner"]);
+
+    expect(inventoryStore.trackedCount).toBe(0);
+    inventoryStore.setCount("item_gold", 12);
+    flushSync();
+    expect(inventoryStore.trackedCount).toBe(1);
+    expect(plannerStore.activeGoalCount).toBe(2);
+    expect(plannerStore.plannedOperatorIds.size).toBe(2);
+    expect(plannerStore.plannedGoalsByOperator.size).toBe(2);
   });
 });

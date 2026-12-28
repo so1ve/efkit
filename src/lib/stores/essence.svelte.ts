@@ -1,7 +1,4 @@
-import { snapshotClone } from "#lib/utils/snapshot.svelte";
-import { PersistedState } from "runed";
 import { toast } from "svelte-sonner";
-import { createSafeLocalStorageWindow } from "#lib/domains/archive";
 import {
   defaultEssenceState,
   getEssenceCatalog,
@@ -11,48 +8,36 @@ import {
   sanitizeEssenceState,
   type EssencePlannerState,
 } from "#lib/domains/essence/catalog";
-import { createMemoizedJsonSerializer } from "#lib/utils/storage";
-
-const DEFAULT_FALLBACK_WEAPONS = [
-  "wpn_lance_0017",
-  "wpn_sword_0006",
-  "wpn_sword_0021",
-];
+import { snapshotClone } from "#lib/utils/snapshot.svelte";
+import { createPersistedSlice } from "#lib/utils/storage";
 
 class EssenceStore {
-  private readonly storage = createSafeLocalStorageWindow({
-    onStorageUnavailable: () => {
-      if (typeof window !== "undefined") {
-        toast.warning("本地存储不可用，基质联刷已切换为仅内存模式（刷新后不保留）", {
-          id: "efkit-storage-unavailable",
-        });
-      }
-    },
+  private readonly persisted = createPersistedSlice<EssencePlannerState>({
+    key: "efkit:essence",
+    label: "基质联刷",
+    fallback: () => defaultEssenceState(),
+    sanitize: sanitizeEssenceState,
   });
 
-  private readonly persisted = new PersistedState<EssencePlannerState>(
-    "efkit:essence",
-    defaultEssenceState(),
-    {
-      window: this.storage.window,
-      serializer: createMemoizedJsonSerializer<EssencePlannerState>({
-        label: "基质联刷",
-        fallback: () => defaultEssenceState(),
-        sanitize: sanitizeEssenceState,
-      }),
-    },
-  );
+  readonly pendingCount = $derived.by(() => {
+    const grad = new Set(this.persisted.current.graduatedWeaponIds);
+    let count = 0;
+    for (const id of this.persisted.current.selectedWeaponIds) {
+      if (!grad.has(id)) count++;
+    }
+    return count;
+  });
 
   get isMemoryFallback(): boolean {
-    return this.storage.state.memoryFallback;
+    return this.persisted.isMemoryFallback;
   }
 
   get lastPersistError(): unknown {
-    return this.storage.state.lastWriteError;
+    return this.persisted.lastPersistError;
   }
 
   clearLastPersistError(): void {
-    this.storage.state.clearLastWriteError();
+    this.persisted.clearLastPersistError();
   }
 
   get state(): EssencePlannerState {
@@ -65,11 +50,6 @@ class EssenceStore {
 
   get graduatedWeaponIds(): readonly string[] {
     return this.persisted.current.graduatedWeaponIds;
-  }
-
-  get pendingCount(): number {
-    const grad = new Set(this.persisted.current.graduatedWeaponIds);
-    return this.persisted.current.selectedWeaponIds.filter((id) => !grad.has(id)).length;
   }
 
   get mode(): "engrave" | "raw" {
@@ -110,11 +90,7 @@ class EssenceStore {
   ensureInitialized(fallbackCandidates: readonly string[]): void {
     this.reconcileWithCatalog();
     if (this.persisted.current.initialized) return;
-    const catalog = isEssenceCatalogLoaded() ? getEssenceCatalog() : null;
-    const valid = catalog
-      ? fallbackCandidates.filter((id) => hasEssenceWeapon(catalog, id))
-      : [...fallbackCandidates];
-    const seed = valid.length > 0 ? [...new Set(valid)] : DEFAULT_FALLBACK_WEAPONS;
+    const seed = defaultEssenceState(fallbackCandidates).selectedWeaponIds;
     this.mutate((prev) => ({
       ...prev,
       selectedWeaponIds: seed,

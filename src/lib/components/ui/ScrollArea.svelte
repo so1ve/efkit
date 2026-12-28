@@ -64,23 +64,45 @@
     const maxTop = Math.max(0, viewport.scrollHeight - viewport.clientHeight);
     viewport.scrollTop = Math.max(0, Math.min(maxTop, Math.round(nextTop)));
   }
+
+  /**
+   * Schedules a double-rAF scroll to bring the first matching element inside `root`
+   * into view (handling OverlayScrollbars initialization latency). Returns cleanup fn.
+   */
+  export function scheduleScrollSelectedIntoView(
+    root: HTMLElement | null,
+    selector = '[aria-selected="true"], [data-selected]',
+    block: "center" | "nearest" = "center",
+  ): () => void {
+    if (!root) return () => {};
+    let raf2 = 0;
+    const run = () => {
+      const target = root.querySelector<HTMLElement>(selector);
+      scrollTargetIntoScrollArea(root, target, block);
+    };
+    const raf1 = requestAnimationFrame(() => {
+      run();
+      raf2 = requestAnimationFrame(run);
+    });
+    return () => {
+      cancelAnimationFrame(raf1);
+      if (raf2) cancelAnimationFrame(raf2);
+    };
+  }
 </script>
 
 <script lang="ts">
   import { untrack, type Snippet } from "svelte";
 
   export type ScrollAxis = "y" | "x" | "both";
-  export type ScrollAutoHide = "leave" | "scroll" | "move" | "never";
 
   let {
     axis = "y",
-    autoHide = "leave",
     class: className = "",
     contentClass = "",
     children,
   }: {
     axis?: ScrollAxis;
-    autoHide?: ScrollAutoHide;
     class?: string;
     contentClass?: string;
     children: Snippet;
@@ -97,7 +119,7 @@
     },
     scrollbars: {
       theme: "os-theme-efkit",
-      autoHide,
+      autoHide: "leave",
       autoHideDelay: 600,
       autoHideSuspend: true,
       clickScroll: true,

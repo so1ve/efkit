@@ -8,7 +8,9 @@ import type {
   MoodState,
   RoomKey,
 } from "#lib/domains/dijiang/api.gen";
+import type { CatalogOperator } from "#lib/domains/dijiang/catalog";
 import { isOperatorId, OPERATOR_META } from "#lib/domains/operators/operators.gen";
+import { EMPTY_CELL } from "#lib/utils/format";
 
 export const DIJIANG_ROOM_LABELS: Record<RoomKey, string> = {
   control_center: "总控中枢",
@@ -90,6 +92,125 @@ export function formatMfgPairSummary(mfg: readonly [MfgKind, MfgKind]): string {
     return `双${DIJIANG_GOAL_LABELS[mfg[0]]}`;
   }
   return `${DIJIANG_GOAL_LABELS.op_exp} + ${DIJIANG_GOAL_LABELS.wp_exp}`;
+}
+
+export function operatorTagSummary(op: CatalogOperator): string[] {
+  const tags: string[] = [];
+  const seen = new Set<string>();
+  for (const s of op.skills) {
+    const eff = s.effect;
+    if (!eff) continue;
+    let label = "";
+    switch (eff.kind) {
+      case "mood_recovery_all":
+        if (s.roomType === 0) label = "中枢恢复";
+        break;
+      case "manufacture_efficiency_up":
+        if (s.roomType === 1) label = formatDijiangGoal(eff.expType);
+        break;
+      case "grow_speed_up":
+        if (s.roomType === 2) label = formatDijiangGoal(eff.growType);
+        break;
+      case "clue_efficiency_up":
+        if (s.roomType === 3 || s.roomType === 5) label = "线索效率";
+        break;
+      case "clue_probability_up":
+        if (s.roomType === 3 || s.roomType === 5) label = `线索${eff.clueNo}`;
+        break;
+      case "room_mood_consume_down":
+        if (s.roomType === 1) label = "制造减耗";
+        else if (s.roomType === 2) label = "培养减耗";
+        else if (s.roomType === 3 || s.roomType === 5) label = "会客减耗";
+        break;
+    }
+    if (label && !seen.has(label)) {
+      seen.add(label);
+      tags.push(label);
+    }
+  }
+  return tags;
+}
+
+/**
+ * Concise, room-relevant skill label for an operator chip inside a specific room.
+ * Guaranteed short (3-6 chars) so it never truncates at desktop widths.
+ */
+export function operatorRoomTag(
+  op: CatalogOperator,
+  roomKey: RoomKey,
+  roomCategory?: Category,
+): string {
+  if (roomKey === "control_center") {
+    let bestRec = 0;
+    for (const s of op.skills) {
+      if (s.roomType === 0 && s.effect?.kind === "mood_recovery_all") {
+        bestRec = Math.max(bestRec, s.effect.rate);
+      }
+    }
+    if (bestRec > 0) return `回心情 +${Math.round(bestRec * 100)}%`;
+    return "中枢轮值";
+  }
+
+  if (roomKey === "reception") {
+    let hasEff = false;
+    let hasDown = false;
+    let clueNo = 0;
+    for (const s of op.skills) {
+      if ((s.roomType !== 3 && s.roomType !== 5) || !s.effect) continue;
+      if (s.effect.kind === "clue_efficiency_up") hasEff = true;
+      else if (s.effect.kind === "room_mood_consume_down") hasDown = true;
+      else if (s.effect.kind === "clue_probability_up" && s.effect.clueNo > 0) {
+        clueNo = s.effect.clueNo;
+      }
+    }
+    if (hasEff && hasDown) return "效率+减耗";
+    if (hasEff && clueNo > 0) return `效率+线索${clueNo}`;
+    if (hasDown && clueNo > 0) return `减耗+线索${clueNo}`;
+    if (hasEff) return "线索效率";
+    if (hasDown) return "会客减耗";
+    if (clueNo > 0) return `线索${clueNo}概率`;
+    return "辅助位";
+  }
+
+  if (roomKey === "manufacture1" || roomKey === "manufacture2") {
+    let hasMatchEff = false;
+    let hasDown = false;
+    for (const s of op.skills) {
+      if (s.roomType !== 1 || !s.effect) continue;
+      if (s.effect.kind === "manufacture_efficiency_up") {
+        if (s.effect.expType === roomCategory) hasMatchEff = true;
+      } else if (s.effect.kind === "room_mood_consume_down") {
+        hasDown = true;
+      }
+    }
+    if (hasMatchEff && hasDown) return "效率+减耗";
+    if (hasMatchEff) {
+      return roomCategory === "wp_exp"
+        ? formatDijiangGoal("wp_exp")
+        : formatDijiangGoal("op_exp");
+    }
+    if (hasDown) return "制造减耗";
+    return "辅助位";
+  }
+
+  if (roomKey === "growth_chamber") {
+    let kind = "";
+    let hasDown = false;
+    for (const s of op.skills) {
+      if (s.roomType !== 2 || !s.effect) continue;
+      if (s.effect.kind === "grow_speed_up") {
+        kind = formatDijiangGoal(s.effect.growType);
+      } else if (s.effect.kind === "room_mood_consume_down") {
+        hasDown = true;
+      }
+    }
+    if (kind && hasDown) return `${kind}+减耗`;
+    if (kind) return `${kind}培养`;
+    if (hasDown) return "培养减耗";
+    return "辅助位";
+  }
+
+  return operatorTagSummary(op)[0] ?? EMPTY_CELL;
 }
 
 export function formatDijiangError(err: DijiangError): string {

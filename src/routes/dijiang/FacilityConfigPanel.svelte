@@ -22,6 +22,7 @@
   ] as const;
 
   const GROW_KEYS = ["crystal", "fungus", "mineral"] as const;
+  const CENTER_LV_OPTIONS = [1, 2, 3, 4, 5].map((lv) => ({ value: lv, label: String(lv) }));
 
   const shipCatalog = getShipCatalog();
   const config = $derived(dijiangStore.config);
@@ -39,6 +40,27 @@
   );
   const maxGuestLv = $derived(
     config.levels.center >= 5 ? 3 : config.levels.center >= 4 ? 2 : config.levels.center >= 3 ? 1 : 0,
+  );
+  const guestLvOptions = $derived(
+    [0, 1, 2, 3].map((lv) => ({
+      value: lv,
+      label: lv === 0 ? "关" : String(lv),
+      disabled: lv > maxGuestLv,
+    })),
+  );
+  const mfgLvOptions = $derived(
+    [1, 2, 3].map((lv) => ({
+      value: lv,
+      label: String(lv),
+      disabled: lv > maxMfgLv,
+    })),
+  );
+  const growLvOptions = $derived(
+    [0, 1, 2, 3].map((lv) => ({
+      value: lv,
+      label: lv === 0 ? "关" : String(lv),
+      disabled: lv > maxGrowLv,
+    })),
   );
   const maxPlots = $derived(config.levels.grow * 3);
   const usedPlots = $derived(config.grow.crystal + config.grow.fungus + config.grow.mineral);
@@ -94,35 +116,41 @@
     <strong>舱室等级与配方</strong>
     <div class="dj-lv-row">
       <span>{formatDijiangRoom("control_center")}</span>
-      <div class="dj-lv-group">
-        {#each [1, 2, 3, 4, 5] as lv (lv)}
-          <button type="button" class={["dj-lv-btn tabular-nums", config.levels.center === lv && "is-active"]} onclick={() => updateCenter(lv)}>{lv}</button>
-        {/each}
+      <div class="dj-lv-seg">
+        <SegmentedControl
+          value={config.levels.center}
+          options={CENTER_LV_OPTIONS}
+          ariaLabel="{formatDijiangRoom('control_center')}等级"
+          onchange={updateCenter}
+        />
       </div>
     </div>
     <div class="dj-lv-row">
       <span>{formatDijiangRoom("reception")}</span>
-      <div class="dj-lv-group">
-        {#each [0, 1, 2, 3] as lv (lv)}
-          <button type="button" class={["dj-lv-btn tabular-nums", config.levels.guest === lv && "is-active"]} disabled={lv > maxGuestLv} onclick={() => dijiangStore.updateConfig((p) => ({ ...p, levels: { ...p.levels, guest: lv } }))}>
-            {lv === 0 ? "关" : lv}
-          </button>
-        {/each}
+      <div class="dj-lv-seg">
+        <SegmentedControl
+          value={config.levels.guest}
+          options={guestLvOptions}
+          ariaLabel="{formatDijiangRoom('reception')}等级"
+          onchange={(lv) => dijiangStore.updateConfig((p) => ({ ...p, levels: { ...p.levels, guest: lv } }))}
+        />
       </div>
     </div>
     <div class="dj-lv-row">
       <span>制造舱 1/2</span>
-      <div class="dj-lv-pair">
-        <div class="dj-lv-group">
-          {#each [1, 2, 3] as lv (lv)}
-            <button type="button" class={["dj-lv-btn tabular-nums", config.levels.mfg1 === lv && "is-active"]} disabled={lv > maxMfgLv} onclick={() => dijiangStore.updateConfig((p) => ({ ...p, levels: { ...p.levels, mfg1: lv } }))}>{lv}</button>
-          {/each}
-        </div>
-        <div class="dj-lv-group">
-          {#each [1, 2, 3] as lv (lv)}
-            <button type="button" class={["dj-lv-btn tabular-nums", config.levels.mfg2 === lv && "is-active"]} disabled={lv > maxMfgLv} onclick={() => dijiangStore.updateConfig((p) => ({ ...p, levels: { ...p.levels, mfg2: lv } }))}>{lv}</button>
-          {/each}
-        </div>
+      <div class="dj-lv-pair dj-lv-seg">
+        <SegmentedControl
+          value={config.levels.mfg1}
+          options={mfgLvOptions}
+          ariaLabel="{formatDijiangRoom('manufacture1')}等级"
+          onchange={(lv) => dijiangStore.updateConfig((p) => ({ ...p, levels: { ...p.levels, mfg1: lv } }))}
+        />
+        <SegmentedControl
+          value={config.levels.mfg2}
+          options={mfgLvOptions}
+          ariaLabel="{formatDijiangRoom('manufacture2')}等级"
+          onchange={(lv) => dijiangStore.updateConfig((p) => ({ ...p, levels: { ...p.levels, mfg2: lv } }))}
+        />
       </div>
     </div>
     <div class="dj-mfg-row">
@@ -137,12 +165,18 @@
 
     <div class="dj-lv-row">
       <span class="tabular-nums">{formatDijiangRoom("growth_chamber")}（{usedPlots}/{maxPlots}）</span>
-      <div class="dj-lv-group">
-        {#each [0, 1, 2, 3] as lv (lv)}
-          <button type="button" class={["dj-lv-btn tabular-nums", config.levels.grow === lv && "is-active"]} disabled={lv > maxGrowLv} onclick={() => dijiangStore.updateConfig((p) => ({ ...p, levels: { ...p.levels, grow: lv }, grow: clampGrow(p.grow, lv * 3) }))}>
-            {lv === 0 ? "关" : lv}
-          </button>
-        {/each}
+      <div class="dj-lv-seg">
+        <SegmentedControl
+          value={config.levels.grow}
+          options={growLvOptions}
+          ariaLabel="{formatDijiangRoom('growth_chamber')}等级"
+          onchange={(lv) =>
+            dijiangStore.updateConfig((p) => ({
+              ...p,
+              levels: { ...p.levels, grow: lv },
+              grow: clampGrow(p.grow, lv * 3),
+            }))}
+        />
       </div>
     </div>
     {#if maxPlots > 0}
@@ -157,7 +191,7 @@
               value={config.grow[k]}
               class="ef-input dj-grow-in tabular-nums"
               oninput={(e) => {
-                const v = clamp(Number((e.currentTarget as HTMLInputElement).value) || 0, 0, maxPlots);
+                const v = clamp(Number(e.currentTarget.value) || 0, 0, maxPlots);
                 dijiangStore.updateConfig((p) => ({ ...p, grow: clampGrow({ ...p.grow, [k]: v }, maxPlots) }));
               }}
             />
@@ -188,10 +222,8 @@
   .dj-lv-row { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 0.35rem 0.4rem; }
   .dj-lv-row > span { white-space: nowrap; flex-shrink: 0; }
   .dj-lv-pair { display: flex; gap: 0.25rem; }
-  .dj-lv-group { display: inline-flex; padding: 2px; border-radius: 4px; border: 1px solid var(--border); background: var(--surface-subtle); }
-  .dj-lv-btn { min-width: 1.55rem; padding: 0.15rem 0.25rem; border: 0; border-radius: 2px; background: transparent; color: var(--ink-muted); font-size: 0.6875rem; font-weight: 600; }
-  .dj-lv-btn.is-active { background: var(--ink); color: var(--surface); }
-  .dj-lv-btn:disabled { opacity: 0.3; cursor: not-allowed; }
+  .dj-lv-seg :global(.seg-root) { height: 1.55rem; }
+  .dj-lv-seg :global(.seg-item) { min-width: 1.5rem; padding: 0 0.25rem; font-size: 0.6875rem; }
   .dj-mfg-row { display: grid; grid-template-columns: 1fr 1fr; gap: 0.35rem; }
   .dj-mfg-row :global(.seg-root) { min-width: 0; overflow: hidden; }
   .dj-mfg-row :global(.seg-root .seg-item) { min-width: 0; padding: 0 0.25rem; font-size: 0.6875rem; }

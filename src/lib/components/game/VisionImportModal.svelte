@@ -1,43 +1,43 @@
-<script lang="ts">
-  import { untrack } from "svelte";
-  import { Camera, Check, ImagePlus, Loader2 } from "@lucide/svelte";
-  import type { OperatorId } from "#lib/domains/operators/operators.gen";
-  import {
-    mergeInventoryHits,
-    mergeRosterHits,
-  } from "#lib/domains/vision/scanner";
-  import {
-    scanInventoryInWorker,
-    scanRosterInWorker,
-    type RecognizedInventoryHit,
-    type RecognizedRosterHit,
-    type VisionScanProgress,
-  } from "#lib/domains/vision/vision-client";
+<script lang="ts" generics="THit extends { selected: boolean }">
+  import { untrack, type Snippet } from "svelte";
+  import { Camera, Check, ImagePlus, Loader2, Trash2 } from "@lucide/svelte";
+  import type { VisionScanProgress } from "#lib/domains/vision/vision-client";
   import ResponsiveModal from "#lib/components/ui/ResponsiveModal.svelte";
   import SegmentedControl from "#lib/components/ui/SegmentedControl.svelte";
   import { pickFiles } from "#lib/utils/file";
-  import VisionPreviewGrid from "./VisionPreviewGrid.svelte";
 
   let {
     open = $bindable(false),
-    kind,
-    onApplyInventory,
-    onApplyRoster,
+    title,
+    emptyError,
+    mergeLabel,
+    replaceLabel,
+    unrecognizedBanner,
+    scan,
+    merge,
+    getKey,
+    isUnrecognized,
+    onConfirm,
+    row,
   }: {
     open: boolean;
-    kind: "inventory" | "roster";
-    onApplyInventory?: (updates: Record<string, number>, mergeMode: "merge" | "replace") => void;
-    onApplyRoster?: (
-      updates: Array<{ id: OperatorId; elite: number; level: number }>,
-      mergeMode: "merge" | "replace",
-    ) => void;
+    title: string;
+    emptyError: string;
+    mergeLabel: string;
+    replaceLabel: string;
+    unrecognizedBanner: (count: number) => string;
+    scan: (files: File[], onProgress: (progress: VisionScanProgress) => void) => Promise<THit[]>;
+    merge: (prev: THit[], fresh: THit[]) => THit[];
+    getKey: (hit: THit) => string;
+    isUnrecognized: (hit: THit) => boolean;
+    onConfirm: (selectedHits: THit[], mergeMode: "merge" | "replace") => void;
+    row: Snippet<[{ hit: THit; update: (patch: Partial<THit>) => void }]>;
   } = $props();
 
   let busy = $state(false);
   let scanProgress = $state<VisionScanProgress | null>(null);
   let error = $state<string | null>(null);
-  let invHits = $state<RecognizedInventoryHit[]>([]);
-  let rosterHits = $state<RecognizedRosterHit[]>([]);
+  let hits = $state<THit[]>([]);
   let mergeMode = $state<"merge" | "replace">("merge");
   let shotCount = $state(0);
   let sessionId = 0;
@@ -47,8 +47,7 @@
     busy = false;
     scanProgress = null;
     error = null;
-    invHits = [];
-    rosterHits = [];
+    hits = [];
     mergeMode = "merge";
     shotCount = 0;
   }
@@ -68,6 +67,11 @@
     }
     return "正在后台线程比对图标与数字特征...";
   });
+
+  const totalSelected = $derived(hits.filter((h) => h.selected).length);
+  const unrecognizedUnselectedCount = $derived(
+    hits.filter((h) => !h.selected && isUnrecognized(h)).length,
+  );
 
   function triggerPickImages() {
     if (busy) return;
@@ -89,24 +93,13 @@
       scanProgress = progress;
     };
     try {
-      if (kind === "inventory") {
-        const fresh = await scanInventoryInWorker(images, handleProgress);
-        if (activeSession !== sessionId || !open) return;
-        shotCount += images.length;
-        if (fresh.length === 0) {
-          error = "未在截图中匹配到养成材料图标。请截取游戏背包材料网格（或清晰局部截图）再试。";
-        } else {
-          invHits = mergeInventoryHits(invHits, fresh);
-        }
+      const fresh = await scan(images, handleProgress);
+      if (activeSession !== sessionId || !open) return;
+      shotCount += images.length;
+      if (fresh.length === 0) {
+        error = emptyError;
       } else {
-        const fresh = await scanRosterInWorker(images, handleProgress);
-        if (activeSession !== sessionId || !open) return;
-        shotCount += images.length;
-        if (fresh.length === 0) {
-          error = "未在截图中匹配到干员头像。请截取游戏干员列表网格（或包含干员头像的截图）再试。";
-        } else {
-          rosterHits = mergeRosterHits(rosterHits, fresh);
-        }
+        hits = merge(hits, fresh);
       }
     } catch (err) {
       if (activeSession !== sessionId || !open) return;
@@ -136,35 +129,17 @@
     }
   }
 
-  const totalSelected = $derived(
-    kind === "inventory"
-      ? invHits.filter((h) => h.selected).length
-      : rosterHits.filter((h) => h.selected).length,
-  );
-  const unrecognizedUnselectedCount = $derived(
-    kind === "inventory"
-      ? invHits.filter((h) => !h.selected && !h.countRecognized).length
-      : rosterHits.filter((h) => !h.selected && !h.levelRecognized).length,
-  );
-  const hasResults = $derived(kind === "inventory" ? invHits.length > 0 : rosterHits.length > 0);
+  function updateHit(idx: number, patch: Partial<THit>) {
+    const cur = hits[idx];
+    if (!cur) return;
+    hits[idx] = { ...cur, ...patch };
+  }
 
   function handleConfirm() {
-    if (kind === "inventory" && onApplyInventory) {
-      const map: Record<string, number> = {};
-      for (const h of invHits) {
-        if (h.selected && Number.isFinite(h.count) && h.count >= 0) {
-          map[h.itemId] = h.count;
-        }
-      }
-      onApplyInventory(map, mergeMode);
-    } else if (kind === "roster" && onApplyRoster) {
-      onApplyRoster(
-        rosterHits
-          .filter((h) => h.selected)
-          .map((h) => ({ id: h.operatorId, elite: h.elite, level: h.level })),
-        mergeMode,
-      );
-    }
+    onConfirm(
+      hits.filter((h) => h.selected),
+      mergeMode,
+    );
     open = false;
     resetSession();
   }
@@ -172,11 +147,7 @@
 
 <svelte:window onpaste={handleWindowPaste} />
 
-<ResponsiveModal
-  bind:open
-  maxWidth="42rem"
-  title={kind === "inventory" ? "背包截图识别录入（纯本地运行）" : "干员名册截图识别（纯本地运行）"}
->
+<ResponsiveModal bind:open maxWidth="42rem" {title}>
   <div class="vis-body">
     <div
       role="button"
@@ -227,39 +198,45 @@
 
     {#if unrecognizedUnselectedCount > 0}
       <div class="ef-banner ef-banner--accent" role="status">
-        {kind === "inventory"
-          ? `有 ${unrecognizedUnselectedCount} 项未识别到数量或折金票单位，默认未勾选；核对填写后再勾选写入。`
-          : `有 ${unrecognizedUnselectedCount} 名干员未识别到等级，默认未勾选；核对精阶与等级后再勾选写入。`}
+        {unrecognizedBanner(unrecognizedUnselectedCount)}
       </div>
     {/if}
 
-    {#if hasResults}
-      <VisionPreviewGrid
-        {kind}
-        bind:invHits
-        bind:rosterHits
-        {totalSelected}
-        onClear={() => {
-          invHits = [];
-          rosterHits = [];
-          shotCount = 0;
-        }}
-      />
+    {#if hits.length > 0}
+      <div class="vis-results">
+        <div class="vis-res-head">
+          <span class="vis-res-title">识别结果校对（已选 {totalSelected} 项，黄框数字建议顺手核对）</span>
+          <button
+            type="button"
+            class="vis-clear-btn"
+            onclick={() => {
+              hits = [];
+              shotCount = 0;
+            }}
+          >
+            <Trash2 size={12} />
+            清空重扫
+          </button>
+        </div>
+        <div class="vis-list">
+          {#each hits as hit, idx (getKey(hit))}
+            <div class={["vis-row", !hit.selected && "is-dim"]}>
+              {@render row({ hit, update: (patch) => updateHit(idx, patch) })}
+            </div>
+          {/each}
+        </div>
+      </div>
     {/if}
+  </div>
 
-    <footer class="vis-footer">
+  {#snippet footer()}
+    <div class="vis-footer">
       <SegmentedControl
         value={mergeMode}
         ariaLabel="写入模式"
         options={[
-          {
-            value: "merge",
-            label: kind === "inventory" ? "合并更新（保留未拍到材料）" : "合并更新（保留未拍到干员）",
-          },
-          {
-            value: "replace",
-            label: kind === "inventory" ? "仅保留本次识别材料" : "仅将本次识别设为已持有",
-          },
+          { value: "merge", label: mergeLabel },
+          { value: "replace", label: replaceLabel },
         ]}
         onchange={(v) => (mergeMode = v)}
       />
@@ -275,8 +252,8 @@
           <span>确认写入 {totalSelected} 项</span>
         </button>
       </div>
-    </footer>
-  </div>
+    </div>
+  {/snippet}
 </ResponsiveModal>
 
 <style>
@@ -303,10 +280,22 @@
   }
   .vis-meta { display: flex; gap: 0.5rem; }
   .vis-err { color: var(--warn); }
-  .vis-footer {
+  .vis-results { display: flex; flex-direction: column; gap: 0.5rem; }
+  .vis-res-head { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 0.5rem; font-size: 0.75rem; }
+  .vis-res-title { font-weight: 600; color: var(--ink); }
+  .vis-clear-btn { display: inline-flex; align-items: center; gap: 0.25rem; border: 0; background: transparent; color: var(--ink-muted); font-size: 0.6875rem; }
+  .vis-clear-btn:hover { color: var(--danger); }
+  .vis-list { border-radius: 4px; border: 1px solid var(--border); background: var(--surface-raised); overflow: hidden; }
+  .vis-row {
     display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between;
-    gap: 0.5rem; padding-top: 0.75rem; margin-top: 0.25rem;
-    border-top: 1px solid var(--border);
+    gap: 0.625rem; padding: 0.5rem 0.75rem; font-size: 0.75rem;
+    border-bottom: 1px solid var(--border-subtle);
+  }
+  .vis-row:last-child { border-bottom: 0; }
+  .vis-row.is-dim { opacity: 0.5; }
+  .vis-footer {
+    display: flex; width: 100%; flex-wrap: wrap; align-items: center;
+    justify-content: space-between; gap: 0.5rem;
   }
   .vis-footer-btns { display: flex; align-items: center; gap: 0.5rem; }
 </style>

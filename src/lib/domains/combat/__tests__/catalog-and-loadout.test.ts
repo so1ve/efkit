@@ -34,21 +34,24 @@ import {
   ROLE_BADGE_LABELS,
 } from "#lib/i18n/combat-core";
 import {
-  BADGE_KEY_LABELS,
-  BUFF_KEY_LABELS,
-  CUE_HINT_LABELS,
   formatCueActionLabel,
-  formatGearStatLabel,
-  formatHitKey,
-} from "#lib/i18n/combat-keys";
+  formatCueHint,
+} from "#lib/i18n/combat-action-keys";
 import {
   formatAuditIssue,
-  formatComparisonNote,
-  formatEnemyBadge,
   formatInfeasibleReason,
-  formatMasteryExpression,
   formatMoveBlockReason,
-} from "#lib/i18n/combat-reports";
+} from "#lib/i18n/combat-audit";
+import {
+  formatBadgeLabel,
+  formatBuffKey,
+} from "#lib/i18n/combat-buff-keys";
+import {
+  formatGearStatLabel,
+  formatHitKey,
+} from "#lib/i18n/combat-hit-keys";
+import { formatMasteryExpression } from "#lib/i18n/combat-reports";
+import { formatEnemyBadge } from "#lib/i18n/combat-timeline";
 
 describe("combat catalog, presets, nullable override loadout, structured icons, and i18n", () => {
   it("loads all 36 operators and interpolates ranked weapon skill descriptions", () => {
@@ -181,11 +184,21 @@ describe("combat catalog, presets, nullable override loadout, structured icons, 
     expect(cleared.weaponOverride).toBeNull();
     expect(cleared.equipOverrides).toEqual([null, null, null, null]);
 
-    const reset = resetCombatOverridesToAuto({
+    const resetFullAuto = resetCombatOverridesToAuto({
       ...st,
+      gearScope: "weapons_and_equips",
       squad: [locked, st.squad[1], st.squad[2], st.squad[3]],
     });
-    expect(reset.squad[0].weaponOverride).toBeNull();
+    expect(resetFullAuto.squad[0].weaponOverride).toBeNull();
+    expect(resetFullAuto.squad[0].equipOverrides).toEqual([null, null, null, null]);
+
+    const resetKeepWeapons = resetCombatOverridesToAuto({
+      ...st,
+      gearScope: "keep_weapons",
+      squad: [locked, st.squad[1], st.squad[2], st.squad[3]],
+    });
+    expect(resetKeepWeapons.squad[0].weaponOverride).toBe("wpn_sword_0006");
+    expect(resetKeepWeapons.squad[0].equipOverrides).toEqual([null, null, null, null]);
 
     const sanitized = sanitizeCombatState(st, roster);
     expect(sanitized.version).toBe(10);
@@ -225,9 +238,9 @@ describe("combat catalog, presets, nullable override loadout, structured icons, 
 
   it("renders clean idiomatic Chinese labels across combat i18n dictionaries and formatters", () => {
     expect(Object.keys(COMBO_TRIGGER_LABELS)).toHaveLength(38);
-    expect(Object.keys(CUE_HINT_LABELS).length).toBeGreaterThanOrEqual(140);
-    expect(Object.keys(BUFF_KEY_LABELS).length).toBeGreaterThanOrEqual(109);
-    expect(Object.keys(BADGE_KEY_LABELS).length).toBeGreaterThanOrEqual(27);
+    expect(formatCueHint("apply_phys_vuln_break")).toBe("挂物脆+破防");
+    expect(formatBuffKey("xaihi_ult_cryst_amp")).toBe("圣域寒冷增幅");
+    expect(formatBadgeLabel("arcane_matrix")).toBe("破晦阵");
 
     expect(ROLE_BADGE_LABELS.jet_sub_core).toBe("J.E.T.副C");
     expect(ROLE_BADGE_LABELS.arcane_wisd).toBe("阵诀 智");
@@ -241,7 +254,6 @@ describe("combat catalog, presets, nullable override loadout, structured icons, 
     expect(formatMoveBlockReason({ kind: "insufficient_sp", required: 100 })).toContain("1格");
     expect(formatMasteryExpression([["ultimate"], ["battle", "combo"]])).toBe("终结 > 战技 = 连携");
     expect(formatInfeasibleReason({ kind: "primary_missing_ult" })).toContain("终结技");
-    expect(formatComparisonNote({ kind: "dps_even" })).toContain("持平");
     expect(
       formatAuditIssue({ code: "healthy_clean", severity: "info" }).title,
     ).toContain("合法");

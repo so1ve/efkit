@@ -11,7 +11,6 @@
     roster,
     plannedOperatorIds,
     getMemberHref,
-    onSelectMember,
   }: {
     members: readonly SquadMemberPreview[];
     size?: "sm" | "md";
@@ -19,7 +18,6 @@
     roster?: Partial<ProfileRosterMap>;
     plannedOperatorIds?: ReadonlySet<OperatorId>;
     getMemberHref?: (member: SquadMemberPreview) => string;
-    onSelectMember?: (member: SquadMemberPreview) => void;
   } = $props();
 </script>
 
@@ -32,7 +30,6 @@
       owned={Boolean(roster?.[m.operatorId]?.owned)}
       queued={Boolean(plannedOperatorIds?.has(m.operatorId))}
       href={getMemberHref?.(m)}
-      onSelect={onSelectMember ? () => onSelectMember(m) : undefined}
     />
   {/each}
 </div>

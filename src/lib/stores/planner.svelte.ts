@@ -1,7 +1,5 @@
-import { snapshotClone } from "#lib/utils/snapshot.svelte";
-import { PersistedState } from "runed";
 import { toast } from "svelte-sonner";
-import { createSafeLocalStorageWindow } from "#lib/domains/archive";
+import type { CombatSquadPreset } from "#lib/domains/combat/presets";
 import { OPERATOR_META, type OperatorId } from "#lib/domains/operators/operators.gen";
 import {
   getPlannerCatalog,
@@ -11,7 +9,7 @@ import {
 import type { GoalPresetId } from "#lib/domains/planner/constants";
 import {
   computeGoalCost,
-  expToBooks,
+  goalCostToItemAmounts,
   resolveGraduatedSpaceshipSkillNodes,
   selectOperatorsByItem,
   type ItemOperatorDemand,
@@ -35,8 +33,8 @@ import {
   sanitizeProfileEntry,
   type OperatorProfileEntry,
 } from "#lib/domains/roster/profile";
-import type { CombatSquadPreset } from "#lib/domains/combat/presets";
-import { createMemoizedJsonSerializer } from "#lib/utils/storage";
+import { snapshotClone } from "#lib/utils/snapshot.svelte";
+import { createPersistedSlice } from "#lib/utils/storage";
 import { dijiangStore } from "./dijiang.svelte";
 import { inventoryStore } from "./inventory.svelte";
 import { rosterStore } from "./roster.svelte";
@@ -58,42 +56,56 @@ interface PlannerHistoryEntry {
 }
 
 class PlannerStore {
-  private readonly storage = createSafeLocalStorageWindow({
-    onStorageUnavailable: () => {
-      if (typeof window !== "undefined") {
-        toast.warning("本地存储不可用，养成规划已切换为仅内存模式（刷新后不保留）", {
-          id: "efkit-storage-unavailable",
-        });
-      }
-    },
+  private readonly persisted = createPersistedSlice<PlannerState>({
+    key: "efkit:planner",
+    label: "养成规划",
+    fallback: defaultPlannerState,
+    sanitize: sanitizePlannerState,
   });
-
-  private readonly persisted = new PersistedState<PlannerState>(
-    "efkit:planner",
-    defaultPlannerState(),
-    {
-      window: this.storage.window,
-      serializer: createMemoizedJsonSerializer<PlannerState>({
-        label: "养成规划",
-        fallback: defaultPlannerState,
-        sanitize: sanitizePlannerState,
-      }),
-    },
-  );
 
   private undoStack = $state.raw<PlannerHistoryEntry[]>([]);
   private redoStack = $state.raw<PlannerHistoryEntry[]>([]);
 
+  readonly activeGoalCount = $derived.by(() => {
+    let count = 0;
+    for (const g of this.persisted.current.goals) {
+      if (g.enabled) count++;
+    }
+    return count;
+  });
+
+  readonly plannedOperatorIds: ReadonlySet<OperatorId> = $derived(
+    new Set(this.persisted.current.goals.map((g) => g.operatorId)),
+  );
+
+  readonly plannedGoalsByOperator: ReadonlyMap<OperatorId, UpgradeGoal> = $derived.by(() => {
+    const map = new Map<OperatorId, UpgradeGoal>();
+    for (const g of this.persisted.current.goals) {
+      map.set(g.operatorId, g);
+    }
+    return map;
+  });
+
+  readonly weaponIds = $derived.by(() => {
+    const out: string[] = [];
+    for (const g of this.persisted.current.goals) {
+      if (!g.enabled || !g.includeWeapon) continue;
+      const resolved = resolveGoalWithRoster(g, rosterStore.roster[g.operatorId]);
+      if (resolved.weaponId) out.push(resolved.weaponId);
+    }
+    return out;
+  });
+
   get isMemoryFallback(): boolean {
-    return this.storage.state.memoryFallback;
+    return this.persisted.isMemoryFallback;
   }
 
   get lastPersistError(): unknown {
-    return this.storage.state.lastWriteError;
+    return this.persisted.lastPersistError;
   }
 
   clearLastPersistError(): void {
-    this.storage.state.clearLastWriteError();
+    this.persisted.clearLastPersistError();
   }
 
   get state(): PlannerState {
@@ -102,32 +114,6 @@ class PlannerStore {
 
   get goals(): readonly UpgradeGoal[] {
     return this.persisted.current.goals;
-  }
-
-  get activeGoalCount(): number {
-    return this.persisted.current.goals.filter((g) => g.enabled).length;
-  }
-
-  get plannedOperatorIds(): ReadonlySet<OperatorId> {
-    return new Set(this.persisted.current.goals.map((g) => g.operatorId));
-  }
-
-  get plannedGoalsByOperator(): ReadonlyMap<OperatorId, UpgradeGoal> {
-    const map = new Map<OperatorId, UpgradeGoal>();
-    for (const g of this.persisted.current.goals) {
-      map.set(g.operatorId, g);
-    }
-    return map;
-  }
-
-  get weaponIds(): string[] {
-    const out: string[] = [];
-    for (const g of this.persisted.current.goals) {
-      if (!g.enabled || !g.includeWeapon) continue;
-      const resolved = resolveGoalWithRoster(g, rosterStore.roster[g.operatorId]);
-      if (resolved.weaponId) out.push(resolved.weaponId);
-    }
-    return out;
   }
 
   get canUndo(): boolean {
@@ -387,14 +373,7 @@ class PlannerStore {
         : {}),
     });
 
-    const deductions: Record<string, number> = {
-      item_expcard_stage1_high: expToBooks(cost.combatExp),
-      item_expcard_stage2_high: expToBooks(cost.cognitiveExp),
-      item_weapon_expcard_high: expToBooks(cost.weaponExp),
-      item_gold: Math.round((cost.tcreds / 10_000) * 10) / 10,
-      ...cost.items,
-    };
-
+    const deductions = goalCostToItemAmounts(cost);
     const currentInv = snapshotClone(inventoryStore.items);
     const beforeInv: Record<string, number> = {};
     const afterInv: Record<string, number> = {};

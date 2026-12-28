@@ -23,8 +23,8 @@
   } from "#lib/i18n/combat-reports";
   import type { ResolvedSlotLoadout } from "#lib/domains/combat/types";
   import { OPERATOR_META } from "#lib/domains/operators/operators.gen";
+  import { combatStore } from "#lib/stores/combat.svelte";
   import { getSkillPicture } from "#lib/utils/assets/skills";
-  import { useCombatUi } from "../context";
   import MasterySkillRow from "./MasterySkillRow.svelte";
 
   let {
@@ -39,7 +39,6 @@
     onSelectSlot: (slotIdx: number) => void;
   } = $props();
 
-  const store = useCombatUi().store;
   const masteryList = $derived(solution.masteryBySlot ?? []);
   const focusSlot = $derived(squad[activeSlotIdx] ?? squad[0]);
   const focusReport = $derived(
@@ -84,7 +83,7 @@
     if (!focusSlot) return;
     const next: [number, number, number, number] = [...focusSlot.skillLevels];
     next[SKILL_SLOT_INDEX[sk.skillSlot]] = 12;
-    store.updateSlot(activeSlotIdx, { skillLevels: next }, true);
+    combatStore.updateSlot(activeSlotIdx, { skillLevels: next }, true);
     toast.success(`已将「${OPERATOR_META[focusSlot.operatorId].name}」${SKILL_SLOT_LABELS[sk.skillSlot]}升至专三`);
   }
 </script>
@@ -154,7 +153,7 @@
           <th>干员 / 定位</th>
           <th>本轴专精优先级 (= 同级并列，无严格先后)</th>
           <th>可缓 / 未施放</th>
-          <th class="r">全专三总收益</th>
+          <th class="is-num">全专三总收益</th>
         </tr>
       </thead>
       <tbody>
@@ -173,7 +172,7 @@
               </td>
               <td>{@render priorityChain(rep)}</td>
               <td class="mps-muted-sm">{skipped.length > 0 ? skipped.map((s) => SKILL_SLOT_LABELS[s.skillSlot]).join(" / ") : "四技能均有效"}</td>
-              <td class="r mps-gain-lg font-display-num">+{rep.fullM3TeamGainPct.toFixed(1)}%</td>
+              <td class="is-num mps-gain-lg font-display-num">+{rep.fullM3TeamGainPct.toFixed(1)}%</td>
             </tr>
           {/if}
         {/each}
@@ -201,11 +200,11 @@
           <tr>
             <th>{OPERATOR_META[focusSlot.operatorId].name} 四技能专三拆解 (对比 Lv.9)</th>
             <th>优先级档位</th>
-            <th class="r">本轴用量</th>
+            <th class="is-num">本轴用量</th>
             <th>专三关键变化</th>
-            <th class="r">个人伤害提升</th>
+            <th class="is-num">个人伤害提升</th>
             <th class="mps-col-bar">全队秒伤提升</th>
-            <th class="r">当前等级</th>
+            <th class="is-num">当前等级</th>
           </tr>
         </thead>
         <tbody>
@@ -240,10 +239,10 @@
   .mps-eq { padding: 0 0.125rem; font-size: 0.75rem; font-weight: 700; color: var(--ink-secondary); }
   .mps-pill { display: inline-flex; align-items: center; gap: 0.25rem; border-radius: 4px; border: 1px solid var(--border); background: var(--surface); padding: 0.125rem 0.375rem; font-size: 0.75rem; font-weight: 600; color: var(--ink); }
   .mps-pill.is-top { border-color: var(--accent); background: var(--accent-bg); font-weight: 700; }
-  .mps-ring { display: inline-flex; height: 1.125rem; width: 1.125rem; flex-shrink: 0; align-items: center; justify-content: center; border-radius: 999px; border: 1px solid #64748b; background: #1e242c; }
-  .mps-ring.slot-battle { border-color: #4d7bb0; background: #1c232d; }
-  .mps-ring.slot-combo { border-color: #34d399; background: #182428; }
-  .mps-ring.slot-ultimate { border-color: #f2ca27; background: #1e2129; }
+  .mps-ring { display: inline-flex; height: 1.125rem; width: 1.125rem; flex-shrink: 0; align-items: center; justify-content: center; border-radius: 999px; border: 1px solid var(--skill-attack-border); background: var(--skill-attack-bg); }
+  .mps-ring.slot-battle { border-color: var(--skill-battle-border); background: var(--skill-battle-bg); }
+  .mps-ring.slot-combo { border-color: var(--skill-combo-border); background: var(--skill-combo-bg); }
+  .mps-ring.slot-ultimate { border-color: var(--skill-ult-border); background: var(--skill-ult-bg); }
   .mps-ring :global(.mps-ring-ic) { height: 0.625rem; width: 0.625rem; object-fit: contain; pointer-events: none; }
   .mps-skip { margin-top: 0.25rem; font-size: 0.6875rem; color: var(--ink-muted); }
   .mps-muted { color: var(--ink-muted); }
@@ -252,6 +251,5 @@
   .mps-table--wide { min-width: 680px; }
   .mps-row { cursor: pointer; }
   .mps-col-bar { width: 10rem; }
-  .r { text-align: right; }
   .nowrap { white-space: nowrap; }
 </style>

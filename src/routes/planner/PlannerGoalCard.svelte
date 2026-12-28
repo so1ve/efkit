@@ -2,7 +2,6 @@
   import WeaponEssenceBar from "#lib/components/game/WeaponEssenceBar.svelte";
   import CollapsibleSection from "#lib/components/ui/CollapsibleSection.svelte";
   import { getEssenceCatalog, getEssenceWeapon } from "#lib/domains/essence/catalog";
-  import { formatSkillLevel } from "#lib/domains/planner/constants";
   import { computeGoalCost } from "#lib/domains/planner/cost";
   import {
     resolveGoalWithRoster,
@@ -13,9 +12,10 @@
   import {
     computeVerticalEdge,
     efDropZone,
-    type PlannerGoalDragPayload,
+    isDragPayloadChannel,
   } from "#lib/utils/dnd.svelte";
-  import { usePlannerUi } from "./context";
+  import { formatSkillLevel } from "#lib/utils/format";
+  import { usePlannerUi, type PlannerGoalDragPayload } from "./context";
   import GoalCardSummaryRow from "./GoalCardSummaryRow.svelte";
   import GoalCostBreakdown from "./GoalCostBreakdown.svelte";
   import GoalTargetEditor from "./GoalTargetEditor.svelte";
@@ -60,7 +60,8 @@
   class={["ef-panel goal-card", !goal.enabled && "is-disabled"]}
   {@attach efDropZone({
     accept: (p): p is PlannerGoalDragPayload =>
-      p.channel === "planner-goal" && p.operatorId !== goal.operatorId,
+      isDragPayloadChannel<PlannerGoalDragPayload>(p, "planner-goal") &&
+      p.operatorId !== goal.operatorId,
     computePosition: (_x, y, el) => computeVerticalEdge(el, y),
     onStateChange: ({ isOver, position }) => (dropEdge = isOver ? position : null),
     onDrop: (p, pos) => ui.dropGoalAt(goalIndex, p, pos),

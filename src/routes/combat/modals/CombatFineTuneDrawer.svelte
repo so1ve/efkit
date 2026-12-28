@@ -4,19 +4,19 @@
   import OperatorAvatar from "#lib/components/game/OperatorAvatar.svelte";
   import EnhancedImg from "#lib/components/ui/EnhancedImg.svelte";
   import ResponsiveModal from "#lib/components/ui/ResponsiveModal.svelte";
+  import SegmentedControl from "#lib/components/ui/SegmentedControl.svelte";
   import SelectMenu from "#lib/components/ui/SelectMenu.svelte";
-  import {
-    getCombatCatalog,
-    PROGRESSION_SOURCE_LABELS,
-  } from "#lib/domains/combat/catalog";
+  import { getCombatCatalog } from "#lib/domains/combat/catalog";
   import { resolveValidRosterWeaponId } from "#lib/domains/combat/loadout";
+  import { inspectSlotLocks } from "#lib/domains/combat/locks";
+  import { OPERATOR_META } from "#lib/domains/operators/operators.gen";
   import {
     ELITE_MAX_LEVEL,
     ELITE_MIN_LEVEL,
     maxSkillForElite,
     minBreakForLevel,
-  } from "#lib/domains/planner/constants";
-  import { OPERATOR_META } from "#lib/domains/operators/operators.gen";
+  } from "#lib/domains/operators/progression";
+  import { PROGRESSION_SOURCE_LABELS } from "#lib/i18n/combat-core";
   import { combatStore } from "#lib/stores/combat.svelte";
   import { rosterStore } from "#lib/stores/roster.svelte";
   import { getWeaponPicture } from "#lib/utils/assets/weapons";
@@ -27,7 +27,12 @@
   import SkillLevelsEditor from "./SkillLevelsEditor.svelte";
   import WeaponRankEditor from "./WeaponRankEditor.svelte";
 
-  const FORGE_OPTIONS = [0, 1, 2, 3] as const;
+  const FORGE_OPTIONS: readonly { value: 0 | 1 | 2 | 3; label: string }[] = [
+    { value: 0, label: "+0" },
+    { value: 1, label: "+1" },
+    { value: 2, label: "+2" },
+    { value: 3, label: "+3" },
+  ];
   const POTENTIAL_OPTIONS = [0, 1, 2, 3, 4, 5].map((p) => ({
     value: p,
     label: p === 5 ? "5潜 (满潜)" : `${p}潜`,
@@ -55,20 +60,24 @@
   const resolved = $derived(combatStore.resolvedSquad[activeIdx]);
   const operatorLabel = $derived(OPERATOR_META[resolved.operatorId].name);
   const weapon = $derived(getCombatCatalog().weapons[resolved.weaponId]);
-  const rosterEntry = $derived(rosterStore.getEntry(resolved.operatorId));
+  const rosterEntry = $derived(rosterStore.roster[resolved.operatorId]);
   const masteryReport = $derived(
     combatStore.activeSolution?.masteryBySlot.find(
       (m) => m.slot === activeIdx && m.operatorId === resolved.operatorId,
     ),
   );
-  const isEquipAutoScope = $derived(combatStore.state.gearScope !== "locked_only");
-  const lockedEquipCount = $derived(resolved.equipSources.filter((s) => s === "locked").length);
+  const locks = $derived(inspectSlotLocks(resolved.userInput, combatStore.state.gearScope));
+  const isEquipAutoScope = $derived(locks.isEquipAutoScope);
+  const lockedEquipCount = $derived(locks.lockedEquipSlots.length);
   const lockedSuitName = $derived(
-    resolved.userInput.suitOverride
-      ? (getCombatCatalog().suits[resolved.userInput.suitOverride]?.name ?? resolved.userInput.suitOverride)
+    locks.suitLocked && resolved.userInput.suitOverride
+      ? resolved.userInput.suitOverride === "__scatter__"
+        ? "散件混搭"
+        : (getCombatCatalog().suits[resolved.userInput.suitOverride]?.name ??
+            resolved.userInput.suitOverride)
       : null,
   );
-  const hasAnyEquipOverride = $derived(lockedEquipCount > 0 || resolved.suitSource === "locked");
+  const hasAnyEquipOverride = $derived(locks.equipLockKind !== "none");
 
   function handleEliteChange(nextElite: number) {
     const prevCap = maxSkillForElite(resolved.elite);
@@ -147,22 +156,29 @@
             {:else}
               <span class="ef-badge ef-badge--accent">
                 <Lock size={10} />
-                {lockedSuitName ? `锁${lockedSuitName}3件` : `手动锁 ${lockedEquipCount}/4`}
+                {#if lockedSuitName}
+                  锁{lockedSuitName === "散件混搭" ? lockedSuitName : `${lockedSuitName}3件`}
+                {:else if locks.equipLockKind === "full"}
+                  已锁全部 4 件
+                {:else}
+                  手动锁 {lockedEquipCount}/4
+                {/if}
               </span>
             {/if}
           </div>
           <div class="cft-acts">
-            {#if hasAnyEquipOverride}
-              <button type="button" class="ef-btn ef-btn--xs ef-btn--auto" onclick={() => combatStore.setSlotSuitOverride(activeIdx, null)}>
-                <Sparkles size={10} />全恢复自动
-              </button>
-            {:else if isEquipAutoScope}
+            {#if isEquipAutoScope && locks.equipLockKind !== "full"}
               <button
                 type="button"
                 class="ef-btn ef-btn--xs"
                 onclick={() => combatStore.updateSlot(activeIdx, { suitOverride: null, equipOverrides: [...resolved.equipIds] })}
               >
-                <Lock size={10} />全部锁定
+                <Lock size={10} />锁定当前 4 件
+              </button>
+            {/if}
+            {#if hasAnyEquipOverride}
+              <button type="button" class="ef-btn ef-btn--xs ef-btn--auto" onclick={() => combatStore.setSlotSuitOverride(activeIdx, null)}>
+                <Sparkles size={10} />全恢复自动
               </button>
             {/if}
           </div>
@@ -177,24 +193,25 @@
             <span class="ef-badge">{PROGRESSION_SOURCE_LABELS[combatStore.state.progressionSource]}</span>
           </div>
           <div class="cft-acts">
-            <div class="cft-forge" role="group" aria-label="装备精锻等级">
+            <div class="cft-forge">
               <span>精锻</span>
               <div class="cft-forge-seg">
-                {#each FORGE_OPTIONS as f (f)}
-                  <button
-                    type="button"
-                    class={[resolved.equipForge === f && "is-active"]}
-                    onclick={() => combatStore.updateSlot(activeIdx, { equipForge: f }, true)}
-                  >+{f}</button>
-                {/each}
+                <SegmentedControl
+                  value={resolved.equipForge as 0 | 1 | 2 | 3}
+                  options={FORGE_OPTIONS}
+                  ariaLabel="装备精锻等级"
+                  onchange={(equipForge) => combatStore.updateSlot(activeIdx, { equipForge }, true)}
+                />
               </div>
             </div>
             {#if rosterEntry?.owned}
               <button type="button" class="ef-btn ef-btn--xs" onclick={syncFromRoster}>同步名册</button>
             {/if}
-            <button type="button" class="ef-btn ef-btn--xs" onclick={() => combatStore.clearSlotOverrides(activeIdx)}>
-              <RotateCcw size={10} />清除覆盖
-            </button>
+            {#if locks.hasAnyLock}
+              <button type="button" class="ef-btn ef-btn--xs" onclick={() => combatStore.clearSlotOverrides(activeIdx)}>
+                <RotateCcw size={10} />解锁本干员
+              </button>
+            {/if}
           </div>
         </div>
 
@@ -244,9 +261,8 @@
   .cft-sep { border-top: 1px solid var(--border-subtle); padding-top: 0.625rem; }
   .cft-sec-head { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 0.375rem; font-size: 0.75rem; }
   .cft-forge { display: inline-flex; align-items: center; gap: 0.25rem; font-size: 0.656rem; color: var(--ink-muted); }
-  .cft-forge-seg { display: inline-flex; height: 1.5rem; align-items: center; border-radius: 4px; border: 1px solid var(--border); background: var(--surface-subtle); padding: 2px; }
-  .cft-forge-seg button { height: 100%; border: 0; border-radius: 2px; background: transparent; padding: 0 0.375rem; font-size: 0.656rem; color: var(--ink-muted); }
-  .cft-forge-seg button.is-active { background: var(--surface); font-weight: 700; color: var(--ink); box-shadow: var(--shadow-xs); }
+  .cft-forge-seg :global(.seg-root) { height: 1.5rem; }
+  .cft-forge-seg :global(.seg-item) { padding: 0 0.375rem; font-size: 0.656rem; }
   .cft-lv-card {
     display: flex; min-height: 2.25rem; flex-wrap: wrap; align-items: center; justify-content: space-between;
     gap: 0.375rem; border-radius: 6px; border: 1px solid var(--border); background: var(--surface-subtle); padding: 0.25rem 0.5rem;

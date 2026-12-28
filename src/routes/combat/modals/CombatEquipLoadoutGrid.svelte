@@ -1,18 +1,18 @@
 <script lang="ts">
   import { Sparkles } from "@lucide/svelte";
+  import EquipThumb from "#lib/components/game/EquipThumb.svelte";
+  import { getEquipStatChips } from "#lib/components/game/equip-helpers";
   import type { FilterChipOption } from "#lib/components/ui/FilterChipBar.svelte";
   import SearchablePicker from "#lib/components/ui/SearchablePicker.svelte";
   import {
-    ATTR_LABELS,
     getActiveT4Suits,
     getCombatCatalog,
     getCombatOperator,
     getEquipsByPart,
   } from "#lib/domains/combat/catalog";
   import { OPERATOR_META } from "#lib/domains/operators/operators.gen";
+  import { ATTR_KEY_LABELS } from "#lib/i18n/combat-core";
   import { combatStore } from "#lib/stores/combat.svelte";
-  import { getEquipStatChips } from "../equip-helpers";
-  import EquipThumb from "../squad/EquipThumb.svelte";
   import EquipPieceSlotButton from "./EquipPieceSlotButton.svelte";
 
   const SLOT_METAS: readonly { equipSlotIndex: 0 | 1 | 2 | 3; part: 0 | 1 | 2; label: string }[] = [
@@ -36,11 +36,15 @@
   const panel = $derived(combatStore.activePanels.find((p) => p?.operatorId === resolved.operatorId) ?? null);
   const activeSuitId = $derived(panel?.activeSuitId ?? null);
   const isAutoScope = $derived(combatStore.state.gearScope !== "locked_only");
-  const mainLabel = $derived(op ? ATTR_LABELS[op.mainAttr] : "主能力");
-  const subLabel = $derived(op ? ATTR_LABELS[op.subAttr] : "副能力");
+  const mainLabel = $derived(op ? ATTR_KEY_LABELS[op.mainAttr] : "主能力");
+  const subLabel = $derived(op ? ATTR_KEY_LABELS[op.subAttr] : "副能力");
   const forge = $derived(resolved.equipForge);
   const activeMeta = $derived(pickingSlot != null ? SLOT_METAS[pickingSlot] : undefined);
-  const activeSlotLocked = $derived(pickingSlot != null ? resolved.equipSources[pickingSlot] === "locked" : false);
+  const activeSlotLocked = $derived(
+    isAutoScope && pickingSlot != null
+      ? resolved.equipSources[pickingSlot] === "locked"
+      : false,
+  );
 
   const filterChips = $derived.by((): FilterChipOption<string>[] => {
     const suits = [...getActiveT4Suits()];

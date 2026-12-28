@@ -1,6 +1,7 @@
 <script lang="ts">
   import { Calculator, Minus, Plus, RotateCcw } from "@lucide/svelte";
   import Switch from "#lib/components/ui/Switch.svelte";
+  import UnitNumberInput from "#lib/components/ui/UnitNumberInput.svelte";
   import type { OperatorPanelReport, SlotChargeReport } from "#lib/domains/combat/api.gen";
   import { SP_TO_ULT_BASE_PER_BAR } from "#lib/domains/combat/catalog";
   import type { ResolvedSlotLoadout } from "#lib/domains/combat/types";
@@ -79,22 +80,20 @@
 
   <div class="cc-body tabular-nums">
     <div class="cc-row2">
-      <label class="cc-field">
-        <span class="cc-lbl">大招能量</span>
-        <input
-          type="number"
-          min={10}
-          max={300}
-          step={5}
-          value={input.ultCost}
-          aria-label="速算大招能量"
-          class="cc-num"
-          oninput={(e) => {
-            const v = Number((e.currentTarget as HTMLInputElement).value);
-            input = { ...input, ultCost: Number.isFinite(v) && v > 0 ? v : 80 };
-          }}
-        />
-      </label>
+      <UnitNumberInput
+        value={input.ultCost}
+        min={10}
+        max={300}
+        step={5}
+        prefix="大招能量"
+        ariaLabel="速算大招能量"
+        size="md"
+        surface="raised"
+        commitMode="immediate"
+        class="cc-u-field"
+        inputClass="cc-u-num"
+        onchange={(ultCost) => (input = { ...input, ultCost })}
+      />
 
       <label class="cc-field">
         <span class="cc-lbl">不吃耗技</span>
@@ -122,20 +121,18 @@
           >
             <Minus size={12} />
           </button>
-          <input
-            type="number"
+          <UnitNumberInput
+            value={input.netSpBars}
             min={0}
             max={25}
             step={0.5}
-            value={input.netSpBars}
-            aria-label="全队净耗技力格数"
-            class="cc-num cc-num--center"
-            oninput={(e) => {
-              const v = Number((e.currentTarget as HTMLInputElement).value);
-              input = { ...input, netSpBars: Math.max(0, Number.isFinite(v) ? v : 0) };
-            }}
+            suffix="格"
+            ariaLabel="全队净耗技力格数"
+            borderless
+            commitMode="immediate"
+            inputClass="cc-u-center"
+            onchange={(netSpBars) => (input = { ...input, netSpBars })}
           />
-          <span class="cc-lbl">格</span>
           <button
             type="button"
             class="cc-step-btn"
@@ -153,39 +150,35 @@
     {/if}
 
     <div class="cc-row2">
-      <label class="cc-field">
-        <span class="cc-lbl">战技基础能</span>
-        <input
-          type="number"
-          min={0}
-          max={300}
-          step={5}
-          value={input.battleBase}
-          aria-label="战技基础回能"
-          class="cc-num cc-num--sm"
-          oninput={(e) => {
-            const v = Number((e.currentTarget as HTMLInputElement).value);
-            input = { ...input, battleBase: Math.max(0, Number.isFinite(v) ? v : 0) };
-          }}
-        />
-      </label>
+      <UnitNumberInput
+        value={input.battleBase}
+        min={0}
+        max={300}
+        step={5}
+        prefix="战技基础能"
+        ariaLabel="战技基础回能"
+        size="md"
+        surface="raised"
+        commitMode="immediate"
+        class="cc-u-field"
+        inputClass="cc-u-sm"
+        onchange={(battleBase) => (input = { ...input, battleBase })}
+      />
 
-      <label class="cc-field">
-        <span class="cc-lbl">连携基础能</span>
-        <input
-          type="number"
-          min={0}
-          max={300}
-          step={5}
-          value={input.comboBase}
-          aria-label="连携基础回能"
-          class="cc-num cc-num--sm"
-          oninput={(e) => {
-            const v = Number((e.currentTarget as HTMLInputElement).value);
-            input = { ...input, comboBase: Math.max(0, Number.isFinite(v) ? v : 0) };
-          }}
-        />
-      </label>
+      <UnitNumberInput
+        value={input.comboBase}
+        min={0}
+        max={300}
+        step={5}
+        prefix="连携基础能"
+        ariaLabel="连携基础回能"
+        size="md"
+        surface="raised"
+        commitMode="immediate"
+        class="cc-u-field"
+        inputClass="cc-u-sm"
+        onchange={(comboBase) => (input = { ...input, comboBase })}
+      />
     </div>
 
     <div class="cc-result">
@@ -218,10 +211,10 @@
   .cc-row2 { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 8rem), 1fr)); gap: 0.5rem; }
   .cc-field { display: flex; flex-wrap: wrap; min-height: 2rem; align-items: center; justify-content: space-between; gap: 0.375rem; border-radius: 4px; border: 1px solid var(--border); background: var(--surface); padding: 0 0.5rem; }
   .cc-lbl { font-size: 0.6875rem; color: var(--ink-muted); white-space: nowrap; }
-  .cc-num { min-width: 0; width: 3.5rem; border: 0; background: transparent; text-align: right; font-size: 0.75rem; font-weight: 700; color: var(--ink); }
-  .cc-num--sm { width: 3rem; }
-  .cc-num--center { width: 2.75rem; text-align: center; }
-  .cc-num:focus-visible { outline: 2px solid var(--accent); }
+  :global(.cc-u-field) { width: 100%; }
+  :global(.cc-u-num) { width: 3.5rem; font-weight: 700; }
+  :global(.cc-u-sm) { width: 3rem; font-weight: 700; }
+  :global(.cc-u-center) { width: 2.75rem; text-align: center; font-weight: 700; }
   .cc-stepper { display: inline-flex; align-items: center; gap: 0.25rem; }
   .cc-step-btn { display: inline-flex; height: 1.25rem; width: 1.25rem; align-items: center; justify-content: center; border-radius: 4px; border: 1px solid var(--border); background: var(--surface-subtle); color: var(--ink); padding: 0; }
   .cc-result { border-radius: 4px; border: 1px solid color-mix(in srgb, var(--accent) 55%, transparent); background: var(--surface); padding: 0.625rem; }

@@ -11,7 +11,7 @@
   import type { GearOverrideSource } from "#lib/domains/combat/types";
   import { OPERATOR_META, type OperatorId } from "#lib/domains/operators/operators.gen";
   import { getEquipPicture } from "#lib/utils/assets/equips";
-  import EquipMiniStrip from "./EquipMiniStrip.svelte";
+  import EquipMiniStrip from "#lib/components/game/EquipMiniStrip.svelte";
 
   type SuitPickerItem =
     | { kind: "auto" }
@@ -53,13 +53,14 @@
       : undefined,
   );
   const hasAnyOverride = $derived(
-    Boolean(lockedSuitId) || Boolean(equipSources?.some((s) => s === "locked")),
+    isAutoScope &&
+      (Boolean(lockedSuitId) || Boolean(equipSources?.some((s) => s === "locked"))),
   );
 
   const items = $derived.by((): SuitPickerItem[] => {
     const q = query.trim().toLowerCase();
     const out: SuitPickerItem[] = [];
-    if (!q && (isAutoScope || hasAnyOverride)) {
+    if (!q && isAutoScope) {
       out.push({ kind: "auto" });
     }
     for (const suit of getActiveT4Suits()) {

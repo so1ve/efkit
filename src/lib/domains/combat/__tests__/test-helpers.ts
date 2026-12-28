@@ -1,11 +1,48 @@
 import { expect } from "vitest";
 import type {
+  CombatReplayRequest,
+  CombatReplayResponse,
+  CombatSolveRequest,
+  CombatSolveResponse,
+  CombatTablesRequest,
+  CombatTablesResponse,
   CueInstructionReport,
   TierSolutionReport,
 } from "#lib/domains/combat/api.gen";
 import { getCombatPresetById } from "#lib/domains/combat/presets";
 import { createDefaultCombatState } from "#lib/domains/combat/state";
 import type { CombatPlannerState, OperatorCombatLoadout } from "#lib/domains/combat/types";
+import {
+  compute_combat_tables_json,
+  replay_combat_json,
+  solve_combat_json,
+} from "#lib/wasm/combat/endfield_solver.js";
+import { combatWasm } from "#lib/domains/combat/wasm";
+
+function assertTestWasmReady(): void {
+  if (!combatWasm.isReady()) {
+    throw new Error("Combat WASM 尚未初始化");
+  }
+}
+
+export function solveCombatSync(req: CombatSolveRequest): CombatSolveResponse {
+  assertTestWasmReady();
+  return JSON.parse(solve_combat_json(JSON.stringify(req))) as CombatSolveResponse;
+}
+
+export function replayCombatSync(req: CombatReplayRequest): CombatReplayResponse {
+  assertTestWasmReady();
+  return JSON.parse(replay_combat_json(JSON.stringify(req))) as CombatReplayResponse;
+}
+
+export function computeCombatTablesSync(
+  req: CombatTablesRequest,
+): CombatTablesResponse {
+  assertTestWasmReady();
+  return JSON.parse(
+    compute_combat_tables_json(JSON.stringify(req)),
+  ) as CombatTablesResponse;
+}
 
 export function stateForPreset(presetId: string): CombatPlannerState {
   const preset = getCombatPresetById(presetId);
@@ -73,6 +110,8 @@ export function makeSyntheticSolution(
     cycleKind: "multi_charge_burst",
     mainControlSlot: 0,
     mainControlOperatorId: squad[0].operatorId,
+    comboPrioritySlots: squad.map((_, slot) => slot),
+    comboPriorityConstrained: false,
     resolvedRoles: squad.map((s, slot) => ({
       slot,
       operatorId: s.operatorId,

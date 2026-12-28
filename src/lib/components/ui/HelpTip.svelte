@@ -1,7 +1,7 @@
 <script lang="ts">
-  import { Tooltip } from "bits-ui";
   import { HelpCircle } from "@lucide/svelte";
   import type { Snippet } from "svelte";
+  import RichTooltip from "./RichTooltip.svelte";
 
   let {
     title,
@@ -14,26 +14,21 @@
     side?: "top" | "bottom" | "left" | "right";
     children: Snippet;
   } = $props();
-
-  let open = $state(false);
 </script>
 
-<Tooltip.Root bind:open delayDuration={180}>
-  <Tooltip.Trigger
-    type="button"
-    class="help-tip-btn"
-    aria-label={ariaLabel ?? title}
-    onclick={() => (open = !open)}
-  >
+<RichTooltip
+  {side}
+  delayDuration={180}
+  disableCloseOnTriggerClick={false}
+  ariaLabel={ariaLabel ?? title}
+  triggerClass="help-tip-btn"
+>
+  {#snippet trigger()}
     <HelpCircle size={13} />
-  </Tooltip.Trigger>
-  <Tooltip.Portal>
-    <Tooltip.Content {side} sideOffset={6} collisionPadding={10} class="ef-tooltip-content">
-      <div class="help-tip-title">{title}</div>
-      <div class="help-tip-text">{@render children()}</div>
-    </Tooltip.Content>
-  </Tooltip.Portal>
-</Tooltip.Root>
+  {/snippet}
+  <div class="help-tip-title">{title}</div>
+  <div class="help-tip-text">{@render children()}</div>
+</RichTooltip>
 
 <style>
   :global(.help-tip-btn) {

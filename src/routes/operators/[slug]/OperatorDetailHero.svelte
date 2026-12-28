@@ -1,17 +1,23 @@
 <script lang="ts">
   import { ArrowRight, Check, Plus, SlidersHorizontal, Swords } from "@lucide/svelte";
-  import { ATTR_LABELS, ELEMENT_COLORS, ELEMENT_LABELS } from "#lib/domains/combat/catalog";
-  import type { OperatorAtlasEntry } from "#lib/domains/operators/atlas";
-  import { defaultWeaponForOperator, getPlannerCatalog } from "#lib/domains/planner/catalog";
-  import { formatSkillLevel } from "#lib/domains/planner/constants";
+  import type { OperatorAtlasEntry } from "#lib/domains/atlas";
+  import { ELEMENT_COLORS } from "#lib/domains/combat/catalog";
+  import { getPlannerCatalog } from "#lib/domains/planner/catalog";
   import { computeGoalCost } from "#lib/domains/planner/cost";
   import { resolveGoalWithRoster, type UpgradeGoal } from "#lib/domains/planner/goal";
   import type { OperatorProfileEntry } from "#lib/domains/roster/profile";
+  import { defaultWeaponForOperator } from "#lib/domains/weapons/catalog";
+  import { ATTR_KEY_LABELS, ELEM_LABELS } from "#lib/i18n/combat-core";
   import { combatOperatorHref, plannerHref } from "#lib/routes";
   import { plannerStore } from "#lib/stores/planner.svelte";
   import { rosterStore } from "#lib/stores/roster.svelte";
   import { getWeaponPicture } from "#lib/utils/assets/weapons";
-  import { ELITE_LABELS, rarityColorVar, WEAPON_TYPE_LABEL } from "#lib/utils/format";
+  import {
+    ELITE_LABELS,
+    formatSkillLevel,
+    rarityColorVar,
+    WEAPON_TYPE_LABEL,
+  } from "#lib/utils/format";
   import EnhancedImg from "#lib/components/ui/EnhancedImg.svelte";
   import OperatorAvatar from "#lib/components/game/OperatorAvatar.svelte";
 
@@ -66,14 +72,14 @@
       </div>
       <div class="odh-tags">
         <span class="ef-badge" style:color={ELEMENT_COLORS[op.element]}>
-          {ELEMENT_LABELS[op.element]}
+          {ELEM_LABELS[op.element]}
         </span>
         {#if entry.professionLabel}
           <span class="ef-badge">{entry.professionLabel}</span>
         {/if}
         <span class="ef-badge">{WEAPON_TYPE_LABEL[op.weaponType] ?? "武器"}</span>
         <span class="ef-badge">
-          主 {ATTR_LABELS[op.mainAttr]} / 副 {ATTR_LABELS[op.subAttr]}
+          主 {ATTR_KEY_LABELS[op.mainAttr]} / 副 {ATTR_KEY_LABELS[op.subAttr]}
         </span>
       </div>
     </div>

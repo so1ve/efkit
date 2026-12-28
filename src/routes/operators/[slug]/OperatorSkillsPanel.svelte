@@ -3,14 +3,18 @@
   import { Tabs } from "bits-ui";
   import EnhancedImg from "#lib/components/ui/EnhancedImg.svelte";
   import SegmentedControl from "#lib/components/ui/SegmentedControl.svelte";
+  import type { OperatorAtlasEntry } from "#lib/domains/atlas";
   import type { SkillSlotKey } from "#lib/domains/combat/api.gen";
-  import { formatSpBars } from "#lib/domains/combat/catalog";
-  import type { OperatorAtlasEntry } from "#lib/domains/operators/atlas";
-  import { formatSkillLevel } from "#lib/domains/planner/constants";
   import type { OperatorProfileEntry } from "#lib/domains/roster/profile";
-  import { SKILL_SLOT_FULL_LABELS, SKILL_SLOT_INDEX, SKILL_SLOT_LABELS } from "#lib/i18n/combat-core";
+  import {
+    formatSpBars,
+    SKILL_SLOT_FULL_LABELS,
+    SKILL_SLOT_INDEX,
+    SKILL_SLOT_LABELS,
+  } from "#lib/i18n/combat-core";
   import { atlasText as t } from "#lib/i18n/operator-atlas";
   import { getSkillPicture } from "#lib/utils/assets/skills";
+  import { formatSkillLevel } from "#lib/utils/format";
   import OperatorSkillCard from "./OperatorSkillCard.svelte";
 
   let { entry, rosterEntry }: { entry: OperatorAtlasEntry; rosterEntry?: OperatorProfileEntry } = $props();
@@ -145,10 +149,10 @@
     display: inline-grid; place-items: center; width: 2.25rem; height: 2.25rem;
     flex-shrink: 0; border-radius: 50%; border: 2px solid;
   }
-  .battle { border-color: #4d7bb0; background: #1c232d; }
-  .combo { border-color: #34d399; background: #182428; }
-  .ultimate { border-color: #f2ca27; background: #1e2129; }
-  .attack { border-color: #64748b; background: #1e242c; }
+  .battle { border-color: var(--skill-battle-border); background: var(--skill-battle-bg); }
+  .combo { border-color: var(--skill-combo-border); background: var(--skill-combo-bg); }
+  .ultimate { border-color: var(--skill-ult-border); background: var(--skill-ult-bg); }
+  .attack { border-color: var(--skill-attack-border); background: var(--skill-attack-bg); }
   .ring :global(.skill-icon) { width: 1.5rem; height: 1.5rem; object-fit: contain; }
   .identity { display: grid; gap: 0.1875rem; font-size: 0.8125rem; min-width: 0; overflow-wrap: anywhere; }
   .meta { display: flex; align-items: center; gap: 0.375rem; font-size: 0.6875rem; color: var(--ink-muted); white-space: nowrap; }

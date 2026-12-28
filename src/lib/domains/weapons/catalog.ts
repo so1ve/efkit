@@ -1,5 +1,8 @@
-import type { OperatorId } from "#lib/domains/operators/operators.gen";
-import { loadJsonModule } from "#lib/utils/json";
+import {
+  resolveOperatorId,
+  type OperatorId,
+} from "#lib/domains/operators/operators.gen";
+import { createLazyCatalog, loadJsonModule } from "#lib/utils/json";
 
 export interface WeaponMeta {
   id: string;
@@ -23,45 +26,38 @@ export interface WeaponsMetaCatalog {
   operatorWeapons: Record<OperatorId, OperatorWeaponPrefs>;
 }
 
-let cachedMeta: WeaponsMetaCatalog | null = null;
-let loadPromise: Promise<WeaponsMetaCatalog> | null = null;
+const weaponsMetaCatalog = createLazyCatalog<WeaponsMetaCatalog>(
+  () => loadJsonModule<WeaponsMetaCatalog>(() => import("#lib/data/weapons-meta.json")),
+  "Weapons metadata not loaded. Call ensureWeaponsMeta() first.",
+);
 
-export async function ensureWeaponsMeta(): Promise<WeaponsMetaCatalog> {
-  if (cachedMeta) return cachedMeta;
-  if (!loadPromise) {
-    loadPromise = loadJsonModule<WeaponsMetaCatalog>(
-      () => import("#lib/data/weapons-meta.json"),
-    )
-      .then((raw) => {
-        cachedMeta = raw;
-        return raw;
-      })
-      .catch((err: unknown) => {
-        loadPromise = null;
-        throw err;
-      });
-  }
-  return loadPromise;
+export function ensureWeaponsMeta(): Promise<WeaponsMetaCatalog> {
+  return weaponsMetaCatalog.ensure();
 }
 
 export function isWeaponsMetaLoaded(): boolean {
-  return cachedMeta !== null;
+  return weaponsMetaCatalog.isLoaded();
 }
 
 export function getWeaponsMeta(): WeaponsMetaCatalog {
-  if (!cachedMeta) {
-    throw new Error("Weapons metadata not loaded. Call ensureWeaponsMeta() first.");
-  }
-  return cachedMeta;
+  return weaponsMetaCatalog.get();
 }
 
 export function getWeaponMeta(id: string | null | undefined): WeaponMeta | undefined {
-  if (!cachedMeta || !id) return undefined;
-  return cachedMeta.weapons[id];
+  const cached = weaponsMetaCatalog.peek();
+  if (!cached || !id) return undefined;
+  return cached.weapons[id];
 }
 
 export function getOperatorWeaponPrefs(
   id: OperatorId,
 ): OperatorWeaponPrefs | undefined {
-  return cachedMeta?.operatorWeapons[id];
+  return weaponsMetaCatalog.peek()?.operatorWeapons[id];
+}
+
+export function defaultWeaponForOperator(idOrName: string): string {
+  const id = resolveOperatorId(idOrName);
+  if (!id) return "";
+  const prefs = getOperatorWeaponPrefs(id);
+  return prefs?.recommended[0] ?? prefs?.default ?? "";
 }

@@ -9,15 +9,16 @@ non-overlapping consumer artifacts:
 import concurrent.futures
 import math
 import re
-import urllib.request
 
 from _tablecfg import (
     ATLAS_DETAILS_JSON,
     COMBAT_SOLVER_JSON,
     COMBAT_UI_JSON,
+    ITEM_ICON_BASE,
     ROOT,
     TABLE_VERSION,
     build_operator_identities,
+    download_png,
     load_table,
     load_weapons_meta,
     make_translator,
@@ -30,7 +31,7 @@ ITEMS_IMG_DIR = ROOT / "src" / "lib" / "assets" / "images" / "items"
 SKILL_ICON_BASE = "https://data.akedata.wiki/public/images/assets/beyond/dynamicassets/gameplay/ui/sprites/skillicon"
 EQUIP_ICON_BASES = (
     "https://data.akedata.wiki/public/images/assets/beyond/dynamicassets/gameplay/ui/sprites/itemicon",
-    "https://raw.githubusercontent.com/555me/EndfieldAssets/main/assets/beyond/dynamicassets/gameplay/ui/sprites/itemicon",
+    ITEM_ICON_BASE,
 )
 EQUIP_PART_ICON_BASES = (
     "https://data.akedata.wiki/public/images/assets/beyond/dynamicassets/gameplay/ui/sprites/equip",
@@ -38,42 +39,31 @@ EQUIP_PART_ICON_BASES = (
 )
 
 
-def download_png_from_bases(icon_id: str, dest_dir, bases: tuple[str, ...]) -> bool:
-    if not icon_id:
-        return False
-    dest = dest_dir / f"{icon_id}.png"
-    if dest.exists() and dest.stat().st_size > 100:
-        return True
-    for base in bases:
-        url = f"{base}/{icon_id}.png"
-        req = urllib.request.Request(url, headers={"User-Agent": "efkit-combat-sync"})
-        try:
-            with urllib.request.urlopen(req, timeout=30) as resp:
-                data = resp.read()
-                if data[:8] == b"\x89PNG\r\n\x1a\n":
-                    dest.parent.mkdir(parents=True, exist_ok=True)
-                    dest.write_bytes(data)
-                    return True
-        except Exception:
-            continue
-    print(f"WARN: failed icon {icon_id}")
-    return False
-
-
 def download_skill_png(icon_id: str) -> bool:
-    return download_png_from_bases(icon_id, SKILLS_IMG_DIR, (SKILL_ICON_BASE,))
+    return download_png(
+        icon_id, SKILLS_IMG_DIR / f"{icon_id}.png", (SKILL_ICON_BASE,), user_agent="efkit-combat-sync"
+    )
 
 
 def download_equip_png(icon_id: str) -> bool:
-    return download_png_from_bases(icon_id, EQUIPS_IMG_DIR, EQUIP_ICON_BASES)
+    return download_png(
+        icon_id, EQUIPS_IMG_DIR / f"{icon_id}.png", EQUIP_ICON_BASES, user_agent="efkit-combat-sync"
+    )
 
 
 def download_equip_part_png(icon_id: str) -> bool:
-    return download_png_from_bases(icon_id, EQUIPS_IMG_DIR, EQUIP_PART_ICON_BASES)
+    return download_png(
+        icon_id,
+        EQUIPS_IMG_DIR / f"{icon_id}.png",
+        EQUIP_PART_ICON_BASES,
+        user_agent="efkit-combat-sync",
+    )
 
 
 def download_item_png(icon_id: str) -> bool:
-    return download_png_from_bases(icon_id, ITEMS_IMG_DIR, EQUIP_ICON_BASES)
+    return download_png(
+        icon_id, ITEMS_IMG_DIR / f"{icon_id}.png", EQUIP_ICON_BASES, user_agent="efkit-combat-sync"
+    )
 
 
 POTION_OFFENSIVE_BUFFS = {
@@ -253,52 +243,98 @@ def bb_to_dict(bb_list) -> dict[str, float]:
     return out
 
 
+_BB_TOKEN_RE = re.compile(r"\s*(?:(\d+(?:\.\d+)?)|([A-Za-z_][A-Za-z0-9_]*)|([+\-*/()]))")
+
+
 def eval_bb_expr(expr: str, bb: dict[str, float]) -> float | None:
     s = expr.strip()
     if not s:
         return None
-    bb_ci = {k.lower(): v for k, v in bb.items()}
-
-    def atom(tok: str) -> float | None:
-        t = tok.strip()
-        if not t:
+    tokens: list[tuple[str, str]] = []
+    pos = 0
+    while pos < len(s):
+        m = _BB_TOKEN_RE.match(s, pos)
+        if not m:
             return None
-        try:
-            return float(t)
-        except ValueError:
-            pass
-        if t.startswith("-") and len(t) > 1:
-            inner = atom(t[1:])
-            return -inner if inner is not None else None
-        if t in bb:
-            return bb[t]
-        return bb_ci.get(t.lower())
+        if m.group(1) is not None:
+            tokens.append(("NUM", m.group(1)))
+        elif m.group(2) is not None:
+            tokens.append(("ID", m.group(2)))
+        else:
+            tokens.append(("OP", m.group(3)))
+        pos = m.end()
 
-    if "*" in s:
-        factors = s.split("*")
-        acc = 1.0
-        for f in factors:
-            v = atom(f)
-            if v is None:
+    bb_ci = {k.lower(): v for k, v in bb.items()}
+    idx = 0
+
+    def parse_add() -> float | None:
+        nonlocal idx
+        val = parse_mul()
+        if val is None:
+            return None
+        while idx < len(tokens) and tokens[idx][0] == "OP" and tokens[idx][1] in ("+", "-"):
+            op = tokens[idx][1]
+            idx += 1
+            rhs = parse_mul()
+            if rhs is None:
                 return None
-            acc *= v
-        return acc
-    if "+" in s:
-        terms = s.split("+")
-        acc = 0.0
-        for t in terms:
-            v = atom(t)
-            if v is None:
+            val = val + rhs if op == "+" else val - rhs
+        return val
+
+    def parse_mul() -> float | None:
+        nonlocal idx
+        val = parse_unary()
+        if val is None:
+            return None
+        while idx < len(tokens) and tokens[idx][0] == "OP" and tokens[idx][1] in ("*", "/"):
+            op = tokens[idx][1]
+            idx += 1
+            rhs = parse_unary()
+            if rhs is None:
                 return None
-            acc += v
-        return acc
-    if "-" in s and not s.startswith("-"):
-        left, right = s.split("-", 1)
-        lv = atom(left)
-        rv = atom(right)
-        if lv is not None and rv is not None:
-            return lv - rv
-    return atom(s)
+            if op == "*":
+                val *= rhs
+            else:
+                if abs(rhs) < 1e-12:
+                    return None
+                val /= rhs
+        return val
+
+    def parse_unary() -> float | None:
+        nonlocal idx
+        if idx < len(tokens) and tokens[idx] == ("OP", "-"):
+            idx += 1
+            inner = parse_unary()
+            return -inner if inner is not None else None
+        if idx < len(tokens) and tokens[idx] == ("OP", "+"):
+            idx += 1
+            return parse_unary()
+        return parse_primary()
+
+    def parse_primary() -> float | None:
+        nonlocal idx
+        if idx >= len(tokens):
+            return None
+        kind, tok = tokens[idx]
+        if kind == "NUM":
+            idx += 1
+            return float(tok)
+        if kind == "ID":
+            idx += 1
+            if tok in bb:
+                return bb[tok]
+            return bb_ci.get(tok.lower())
+        if kind == "OP" and tok == "(":
+            idx += 1
+            inner = parse_add()
+            if inner is None or idx >= len(tokens) or tokens[idx] != ("OP", ")"):
+                return None
+            idx += 1
+            return inner
+        return None
+
+    res = parse_add()
+    return res if idx == len(tokens) else None
 
 
 def interpolate_desc(raw_desc: str, bb: dict[str, float]) -> str:
@@ -725,21 +761,6 @@ def main():
                 if bkey and mtype in (1, 2, 3):
                     p_interp_bb[bkey] = round(fval, 5)
                     slot_target = skill_slot_by_id.get(sk_id)
-                    if slot_target is None and cid in ("chr_0002_endminm", "chr_0003_endminf"):
-                        variant_prefixes = ("chr_0002_endminm_", "chr_0003_endminf_")
-                        suffix = next(
-                            (sk_id[len(prefix) :] for prefix in variant_prefixes if sk_id.startswith(prefix)),
-                            "",
-                        )
-                        if suffix:
-                            slot_target = next(
-                                (
-                                    mapped
-                                    for mapped_id, mapped in skill_slot_by_id.items()
-                                    if any(mapped_id == f"{prefix}{suffix}" for prefix in variant_prefixes)
-                                ),
-                                None,
-                            )
                     if slot_target is not None:
                         op_kind = "add" if mtype == 1 else "mul" if mtype == 2 else "set"
                         mod_item = {

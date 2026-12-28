@@ -6,13 +6,12 @@ src/lib/data/essence-catalog.json, referencing shared weapon identities in
 src/lib/data/weapons-meta.json.
 """
 import concurrent.futures
-import pathlib
-import urllib.request
 
 from _tablecfg import (
     ESSENCE_JSON as OUT_JSON,
     ROOT,
     TABLE_VERSION,
+    download_png as _download_png,
     load_table,
     load_weapons_meta,
     make_translator,
@@ -20,28 +19,10 @@ from _tablecfg import (
 )
 
 ITEMS_DIR = ROOT / "src" / "lib" / "assets" / "images" / "items"
-ASSET_BASE = "https://raw.githubusercontent.com/555me/EndfieldAssets/main/assets/beyond/dynamicassets/gameplay/ui/sprites/itemicon"
 
 
-def fetch_json(name: str):
-    return load_table(name)
-
-
-def download_png(icon_id: str, dest: pathlib.Path) -> bool:
-    if dest.exists() and dest.stat().st_size > 100:
-        return True
-    url = f"{ASSET_BASE}/{icon_id}.png"
-    req = urllib.request.Request(url, headers={"User-Agent": "efkit-essence-sync"})
-    try:
-        with urllib.request.urlopen(req, timeout=30) as resp:
-            data = resp.read()
-            if data[:8] == b"\x89PNG\r\n\x1a\n":
-                dest.parent.mkdir(parents=True, exist_ok=True)
-                dest.write_bytes(data)
-                return True
-    except Exception as exc:
-        print(f"WARN: failed icon {icon_id}: {exc}")
-    return False
+def download_png(icon_id: str, dest) -> bool:
+    return _download_png(icon_id, dest, user_agent="efkit-essence-sync")
 
 
 def main():
@@ -57,7 +38,7 @@ def main():
         "SkillPatchTable",
     ]
     with concurrent.futures.ThreadPoolExecutor(max_workers=6) as pool:
-        futs = {n: pool.submit(fetch_json, n) for n in tables_needed}
+        futs = {n: pool.submit(load_table, n) for n in tables_needed}
         tbls = {n: f.result() for n, f in futs.items()}
 
     zh = tbls["I18nTextTable_CN"]

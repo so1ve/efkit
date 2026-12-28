@@ -1,25 +1,30 @@
 <script lang="ts">
   import { ArrowUpRight, Check, ChevronRight, Plus } from "@lucide/svelte";
-  import { ELEMENT_COLORS, ELEMENT_LABELS } from "#lib/domains/combat/catalog";
+  import { ELEMENT_COLORS } from "#lib/domains/combat/catalog";
   import type { CombatElement } from "#lib/domains/combat/types";
   import {
     getShipCatalogOperator,
     maxSkillNodesFor,
-    operatorTagSummary,
   } from "#lib/domains/dijiang/catalog";
   import { OPERATOR_META } from "#lib/domains/operators/operators.gen";
   import {
-    defaultWeaponForOperator,
     getPlannerCatalog,
     type PlannerOperatorCatalog,
   } from "#lib/domains/planner/catalog";
-  import { formatSkillLevel } from "#lib/domains/planner/constants";
+  import { defaultWeaponForOperator } from "#lib/domains/weapons/catalog";
+  import { ELEM_LABELS } from "#lib/i18n/combat-core";
+  import { operatorTagSummary } from "#lib/i18n/dijiang";
   import { operatorAtlasHref, operatorBuildHref } from "#lib/routes";
   import { essenceStore } from "#lib/stores/essence.svelte";
   import { plannerStore } from "#lib/stores/planner.svelte";
   import { rosterStore } from "#lib/stores/roster.svelte";
   import { getWeaponPicture } from "#lib/utils/assets/weapons";
-  import { ELITE_LABELS, rarityColorVar, WEAPON_TYPE_LABEL } from "#lib/utils/format";
+  import {
+    ELITE_LABELS,
+    formatSkillLevel,
+    rarityColorVar,
+    WEAPON_TYPE_LABEL,
+  } from "#lib/utils/format";
   import EnhancedImg from "#lib/components/ui/EnhancedImg.svelte";
   import OperatorAvatar from "#lib/components/game/OperatorAvatar.svelte";
   import StageLevelControl from "#lib/components/game/StageLevelControl.svelte";
@@ -77,7 +82,7 @@
         </div>
 
         <div class="ogc-meta-row">
-          <span class="ogc-elem" style:color={ELEMENT_COLORS[elem]}>{ELEMENT_LABELS[elem]}</span>
+          <span class="ogc-elem" style:color={ELEMENT_COLORS[elem]}>{ELEM_LABELS[elem]}</span>
           <span class="ef-divider-slash">/</span>
           <span class="ef-trunc">{catOp?.profession || WEAPON_TYPE_LABEL[op.weaponType]}</span>
         </div>
@@ -131,7 +136,7 @@
             <span class="ogc-rarity tabular-nums" style:color={rarityColorVar(op.rarity)}>{op.rarity}★</span>
           </div>
           <span class="ogc-meta-row" style:color={ELEMENT_COLORS[elem]}>
-            {ELEMENT_LABELS[elem]} / {catOp?.profession || WEAPON_TYPE_LABEL[op.weaponType]}
+            {ELEM_LABELS[elem]} / {catOp?.profession || WEAPON_TYPE_LABEL[op.weaponType]}
           </span>
         </div>
       </a>

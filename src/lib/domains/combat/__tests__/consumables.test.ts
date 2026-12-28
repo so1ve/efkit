@@ -4,10 +4,12 @@ import {
   formatPrebattlePotionEffects,
   formatTacticalItemRule,
   formatTacticalItemSummary,
+  PREBATTLE_POTION_CATEGORY_LABELS,
+} from "#lib/i18n/combat-consumables";
+import {
   getCombatCatalog,
   getPrebattlePotionById,
   getTacticalItemById,
-  PREBATTLE_POTION_CATEGORY_LABELS,
 } from "../catalog";
 import { clearAllSlotOverrides, lockResolvedIntoUserInput, resolveSquadLoadout, toPlainSlotLoadoutInput } from "../loadout";
 import { buildCombatSolveRequest, hydrateCombatStateWithCatalog, resetCombatOverridesToAuto, sanitizeCombatState } from "../state";

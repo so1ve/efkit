@@ -1,8 +1,8 @@
 <script lang="ts">
-  import { Tooltip } from "bits-ui";
   import { AlertCircle, AlertTriangle, ArrowLeftRight, Clock, Package } from "@lucide/svelte";
   import OperatorAvatar from "#lib/components/game/OperatorAvatar.svelte";
   import EnhancedImg from "#lib/components/ui/EnhancedImg.svelte";
+  import RichTooltip from "#lib/components/ui/RichTooltip.svelte";
   import type {
     BuffCoverageSpan,
     CueInstructionReport,
@@ -12,29 +12,38 @@
     resolveCueSkillIcon,
     resolveInterpolatedTriggerHint,
   } from "#lib/domains/combat/catalog";
+  import {
+    getCuePlayerOps,
+    isStanceCapsuleOp,
+  } from "#lib/domains/combat/report-metrics";
+  import type {
+    CombatStepDragPayload,
+    CueDropTarget,
+  } from "#lib/domains/combat/timeline-editor";
   import { resolveOperatorName } from "#lib/domains/operators/operators.gen";
+  import { formatCueActionLabel, formatCueHint } from "#lib/i18n/combat-action-keys";
+  import {
+    formatCoverageWarning,
+    formatMoveBlockReason,
+  } from "#lib/i18n/combat-audit";
+  import { formatBuffKey } from "#lib/i18n/combat-buff-keys";
   import { ACTION_KIND_SHORT_LABELS } from "#lib/i18n/combat-core";
-  import { formatCueActionLabel, formatCueHint, formatBuffKey } from "#lib/i18n/combat-keys";
   import {
     formatChargeUltSummary,
     formatCompactOpNote,
-    formatCoverageWarning,
-    formatMoveBlockReason,
     formatOrbEffectiveNote,
     formatOrbTopTag,
     formatStanceCapsuleWing,
     formatUltBuffDurationNote,
-    getCuePlayerOps,
-    isStanceCapsuleOp,
-  } from "#lib/i18n/combat-reports";
-  import type { CueDropTarget } from "#lib/domains/combat/timeline-editor";
+  } from "#lib/i18n/combat-timeline";
   import { getSkillPicture } from "#lib/utils/assets/skills";
   import {
     computeHorizontalEdge,
     efDraggable,
     efDropZone,
-    type CombatStepDragPayload,
+    isDragPayloadChannel,
   } from "#lib/utils/dnd.svelte";
+  import { resolveOrbGhostColors } from "./orb-ghost";
 
   let {
     cue,
@@ -63,9 +72,6 @@
   } = $props();
 
   let dropSide = $state<"before" | "after" | null>(null);
-  let wingTipOpen = $state(false);
-  let chargeTipOpen = $state(false);
-  let opTipOpen = $state(false);
 
   const formId = $derived(cue.formId || undefined);
   const opLabel = $derived(cue.action === "hold" ? "" : resolveOperatorName(cue.operatorId));
@@ -155,14 +161,14 @@
     aria-label="{cue.pressNumber != null ? `#${cue.pressNumber} ` : cue.action === "hold" ? ACTION_KIND_SHORT_LABELS.hold : ""}{opLabel} {labels.actionLabel}{displayNote ? `，${displayNote}` : ""} ({(cue.pressElapsedMs / 1000).toFixed(2)}s){blockedText ? `，受阻：${blockedText}` : ''}"
     title="{opLabel} {labels.actionLabel} ({(cue.pressElapsedMs / 1000).toFixed(2)}s){comboHint ? ` | 触发：${comboHint}` : ''}{effect ? ` | ${effect}` : ''}{displayNote && displayNote !== effect ? ` | ${displayNote}` : ''}{cue.coveredBuffs.length ? ` | ${cue.coveredBuffs.map((key) => formatBuffKey(key)).join("、")}` : ''}{chargeUltInfo ? ` | ${chargeUltInfo.detail}` : ''}"
     {@attach efDraggable({
-      payload: () => ({
+      payload: (): CombatStepDragPayload => ({
         channel: "combat-step",
         mode: "move",
         fromIndex: cue.programIndex,
         action: cue.action,
         formId,
       }),
-      ghost: { kind: "orb", action: cue.action, formId },
+      ghost: { kind: "circle", ...resolveOrbGhostColors(cue.action, formId) },
     })}
     onclick={() => onSelect(cue.programIndex)}
   >
@@ -203,7 +209,8 @@
     simulGroupRole && `is-simul-${simulGroupRole}`,
   ]}
   {@attach efDropZone({
-    accept: (p): p is CombatStepDragPayload => p.channel === "combat-step",
+    accept: (p): p is CombatStepDragPayload =>
+      isDragPayloadChannel<CombatStepDragPayload>(p, "combat-step"),
     computePosition: (x, _y, el) => computeHorizontalEdge(el, x),
     onStateChange: ({ isOver, position }) => {
       dropSide = isOver ? position : null;
@@ -239,43 +246,33 @@
         <span class="ef-trunc coi-lbl">{opLabel}{labels.shortLabel || "终结"}</span>
       </div>
 
-      <Tooltip.Provider>
-        <Tooltip.Root bind:open={wingTipOpen} delayDuration={140} disableCloseOnTriggerClick>
-          <Tooltip.Trigger
-            type="button"
-            data-no-drag="true"
-            class={[
-              "coi-wing",
-              stanceOp.kind === "enhanced_basic_stance" && stanceOp.takesForcedControl && "is-takeover",
-              selected && "is-sel",
-              buffCovered && !selected && "is-buff-covered",
-            ]}
-            onclick={() => {
-              wingTipOpen = !wingTipOpen;
-              onSelect(cue.programIndex);
-            }}
-          >
-            <span class="coi-wing-badge">{stanceWing.badge}</span>
-            <span class="coi-wing-dir">{stanceWing.directive}</span>
-            {#if coverageWarnText}
-              <span class="ef-trunc coi-wing-warn">{coverageWarnText}</span>
-            {/if}
-          </Tooltip.Trigger>
-          <Tooltip.Portal>
-            <Tooltip.Content side="top" sideOffset={6} collisionPadding={10} class="ef-tooltip-content">
-              <div class="coi-tip">
-                <strong>{opLabel} {labels.actionLabel}</strong>
-                {#each stanceWing.detailLines as line (line)}
-                  <span>{line}</span>
-                {/each}
-                {#if chargeUltInfo}
-                  <span class="coi-tip-charge">充能收益：{chargeUltInfo.detail}</span>
-                {/if}
-              </div>
-            </Tooltip.Content>
-          </Tooltip.Portal>
-        </Tooltip.Root>
-      </Tooltip.Provider>
+      <RichTooltip
+        noDrag
+        triggerClass={[
+          "coi-wing",
+          stanceOp.kind === "enhanced_basic_stance" && stanceOp.takesForcedControl && "is-takeover",
+          selected && "is-sel",
+          buffCovered && !selected && "is-buff-covered",
+        ]}
+        onTriggerClick={() => onSelect(cue.programIndex)}
+      >
+        {#snippet trigger()}
+          <span class="coi-wing-badge">{stanceWing.badge}</span>
+          <span class="coi-wing-dir">{stanceWing.directive}</span>
+          {#if coverageWarnText}
+            <span class="ef-trunc coi-wing-warn">{coverageWarnText}</span>
+          {/if}
+        {/snippet}
+        <div class="coi-tip">
+          <strong>{opLabel} {labels.actionLabel}</strong>
+          {#each stanceWing.detailLines as line (line)}
+            <span>{line}</span>
+          {/each}
+          {#if chargeUltInfo}
+            <span class="coi-tip-charge">充能收益：{chargeUltInfo.detail}</span>
+          {/if}
+        </div>
+      </RichTooltip>
     </div>
   {:else}
     <div class="coi-top">
@@ -304,49 +301,27 @@
         <span class="ef-trunc">{coverageWarnText}</span>
       </span>
     {:else if chargeUltInfo}
-      <Tooltip.Provider>
-        <Tooltip.Root bind:open={chargeTipOpen} delayDuration={140} disableCloseOnTriggerClick>
-          <Tooltip.Trigger
-            type="button"
-            data-no-drag="true"
-            class="coi-note coi-note--btn is-charge"
-            onclick={() => (chargeTipOpen = !chargeTipOpen)}
-          >
-            <span class="ef-trunc">{effectiveNote}</span>
-          </Tooltip.Trigger>
-          <Tooltip.Portal>
-            <Tooltip.Content side="top" sideOffset={6} collisionPadding={10} class="ef-tooltip-content">
-              <div class="coi-tip">
-                <strong>{opLabel} 充能期功能大招</strong>
-                <span>{chargeUltInfo.detail}</span>
-              </div>
-            </Tooltip.Content>
-          </Tooltip.Portal>
-        </Tooltip.Root>
-      </Tooltip.Provider>
+      <RichTooltip noDrag triggerClass="coi-note coi-note--btn is-charge">
+        {#snippet trigger()}
+          <span class="ef-trunc">{effectiveNote}</span>
+        {/snippet}
+        <div class="coi-tip">
+          <strong>{opLabel} 充能期功能大招</strong>
+          <span>{chargeUltInfo.detail}</span>
+        </div>
+      </RichTooltip>
     {:else if compactOpInfo}
-      <Tooltip.Provider>
-        <Tooltip.Root bind:open={opTipOpen} delayDuration={140} disableCloseOnTriggerClick>
-          <Tooltip.Trigger
-            type="button"
-            data-no-drag="true"
-            class="coi-note coi-note--btn is-op"
-            onclick={() => (opTipOpen = !opTipOpen)}
-          >
-            <span class="ef-trunc">{compactOpInfo.note}</span>
-          </Tooltip.Trigger>
-          <Tooltip.Portal>
-            <Tooltip.Content side="top" sideOffset={6} collisionPadding={10} class="ef-tooltip-content">
-              <div class="coi-tip">
-                <strong>{opLabel} {labels.actionLabel}</strong>
-                {#each compactOpInfo.detailLines as line (line)}
-                  <span>{line}</span>
-                {/each}
-              </div>
-            </Tooltip.Content>
-          </Tooltip.Portal>
-        </Tooltip.Root>
-      </Tooltip.Provider>
+      <RichTooltip noDrag triggerClass="coi-note coi-note--btn is-op">
+        {#snippet trigger()}
+          <span class="ef-trunc">{compactOpInfo.note}</span>
+        {/snippet}
+        <div class="coi-tip">
+          <strong>{opLabel} {labels.actionLabel}</strong>
+          {#each compactOpInfo.detailLines as line (line)}
+            <span>{line}</span>
+          {/each}
+        </div>
+      </RichTooltip>
     {:else if effectiveNote}
       <span class="coi-note">
         <span>{effectiveNote}</span>
@@ -449,14 +424,14 @@
     white-space: nowrap;
   }
   .coi-tag.is-off {
-    border: 1px solid color-mix(in srgb, #4b83bd 35%, transparent);
-    background: color-mix(in srgb, #4b83bd 12%, transparent);
+    border: 1px solid color-mix(in srgb, var(--skill-battle-border) 35%, transparent);
+    background: color-mix(in srgb, var(--skill-battle-border) 12%, transparent);
     color: var(--ink-secondary);
   }
   .coi-tag.is-footwork,
   .coi-tag.is-plunge {
-    border: 1px solid color-mix(in srgb, #d97736 52%, transparent);
-    background: color-mix(in srgb, #d97736 16%, var(--surface));
+    border: 1px solid color-mix(in srgb, var(--skill-spec-border) 52%, transparent);
+    background: color-mix(in srgb, var(--skill-spec-border) 16%, var(--surface));
     color: var(--ink);
   }
   .coi-tag.is-switch {
@@ -477,25 +452,25 @@
     align-items: center;
     justify-content: center;
     border-radius: 999px;
-    border: 2px solid #4d7bb0;
-    background: #1c232d;
+    border: 2px solid var(--skill-battle-border);
+    background: var(--skill-battle-bg);
     color: var(--ink-secondary);
     cursor: grab;
     transition: transform 0.1s ease;
   }
-  .coi-orb.is-ult { border-color: #f2ca27; background: #1e2129; }
+  .coi-orb.is-ult { border-color: var(--skill-ult-border); background: var(--skill-ult-bg); }
   .coi-orb.is-charge-ult {
     border: 2.5px solid transparent;
     background:
-      linear-gradient(#1e2129, #1e2129) padding-box,
-      linear-gradient(135deg, var(--auto) 0%, var(--auto) 50%, #f2ca27 50%, #f2ca27 100%) border-box;
+      linear-gradient(var(--skill-ult-bg), var(--skill-ult-bg)) padding-box,
+      linear-gradient(135deg, var(--auto) 0%, var(--auto) 50%, var(--skill-ult-border) 50%, var(--skill-ult-border) 100%) border-box;
   }
-  .coi-orb.is-combo { border-color: #34d399; background: #182428; }
-  .coi-orb.is-switch { border-color: var(--accent); background: #242119; color: var(--accent-bright); }
-  .coi-orb.is-spec { border-color: #d97736; background: #281e19; color: #fdba74; }
+  .coi-orb.is-combo { border-color: var(--skill-combo-border); background: var(--skill-combo-bg); }
+  .coi-orb.is-switch { border-color: var(--accent); background: var(--skill-switch-bg); color: var(--accent-bright); }
+  .coi-orb.is-spec { border-color: var(--skill-spec-border); background: var(--skill-spec-bg); color: var(--skill-spec-ink); }
   .coi-orb.is-hold { border-style: dashed; border-color: var(--border-strong); background: var(--surface-subtle); }
-  .coi-orb.is-blocked { border-color: var(--danger); background: #261417; color: #fca5a5; }
-  .coi-orb.is-warn { border-color: var(--warn); background: #261d12; color: #fde68a; }
+  .coi-orb.is-blocked { border-color: var(--danger); background: var(--skill-blocked-bg); color: var(--skill-blocked-ink); }
+  .coi-orb.is-warn { border-color: var(--warn); background: var(--skill-warn-bg); color: var(--skill-warn-ink); }
   .coi-orb.is-sel { box-shadow: 0 0 0 2.5px var(--accent-bright); transform: scale(1.06); }
   .coi-orb.is-buff-covered {
     box-shadow:
@@ -503,7 +478,7 @@
       0 0 10px color-mix(in srgb, var(--accent) 26%, transparent);
   }
   .coi-orb :global(.coi-sk-img) { width: 1.5rem; height: 1.5rem; object-fit: contain; pointer-events: none; }
-  .coi-av { position: absolute; top: -5px; left: -5px; display: inline-flex; border-radius: 999px; box-shadow: 0 0 0 1px #14171d; }
+  .coi-av { position: absolute; top: -5px; left: -5px; display: inline-flex; border-radius: 999px; box-shadow: 0 0 0 1px var(--avatar-dark-bg); }
   .coi-flag { position: absolute; top: -4px; right: -4px; display: inline-flex; width: 16px; height: 16px; align-items: center; justify-content: center; border-radius: 999px; color: #fff; }
   .coi-flag.is-danger { background: var(--danger); }
   .coi-flag.is-warn { background: var(--warn); }

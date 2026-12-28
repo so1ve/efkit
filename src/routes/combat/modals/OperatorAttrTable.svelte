@@ -2,11 +2,11 @@
   import { CONSUMABLE_LABELS } from "#lib/i18n/combat-consumables";
   import type { OperatorPanelReport } from "#lib/domains/combat/api.gen";
   import {
-    ATTR_LABELS,
     ELEMENT_COLORS,
     type CombatCatalogOperator,
   } from "#lib/domains/combat/catalog";
   import type { CombatElement } from "#lib/domains/combat/types";
+  import { ATTR_KEY_LABELS } from "#lib/i18n/combat-core";
 
   interface StatRow {
     label: string;
@@ -105,7 +105,7 @@
     {const isSub = $derived(op.subAttr === k)}
     <div class={["oat-attr-card", isMain && "is-main", isSub && "is-sub"]}>
       <div class="oat-attr-top">
-        <span>{ATTR_LABELS[k]} {#if isMain}<em class="tag-main">主</em>{:else if isSub}<em class="tag-sub">副</em>{/if}</span>
+        <span>{ATTR_KEY_LABELS[k]} {#if isMain}<em class="tag-main">主</em>{:else if isSub}<em class="tag-sub">副</em>{/if}</span>
         <strong class="font-display-num">{val}</strong>
       </div>
       <small>基础 {base}{#if val - base > 0} <b>+{val - base}</b>{/if}</small>

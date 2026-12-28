@@ -2,19 +2,20 @@
   import { goto } from "$app/navigation";
   import { page } from "$app/state";
   import { BookOpen, SlidersHorizontal } from "@lucide/svelte";
-  import { flushSync } from "svelte";
-  import { getOperatorAtlasEntry } from "#lib/domains/operators/atlas";
+  import { getOperatorAtlasEntry } from "#lib/domains/atlas";
   import { plannerStore } from "#lib/stores/planner.svelte";
   import { rosterStore } from "#lib/stores/roster.svelte";
+  import { registerTourHooks } from "#lib/tour";
   import { ELITE_LABELS } from "#lib/utils/format";
   import TabsBar, { type TabItem } from "#lib/components/ui/TabsBar.svelte";
   import type { PageData } from "./$types";
-  import AtlasRelatedSquads from "./AtlasRelatedSquads.svelte";
   import OperatorBaseSkillsBar from "./OperatorBaseSkillsBar.svelte";
   import OperatorBaseStatsBar from "./OperatorBaseStatsBar.svelte";
   import OperatorBuildPanel from "./OperatorBuildPanel.svelte";
   import OperatorDetailHero from "./OperatorDetailHero.svelte";
   import OperatorDetailNav from "./OperatorDetailNav.svelte";
+  import OperatorRecommendedWeapons from "./OperatorRecommendedWeapons.svelte";
+  import OperatorRelatedSquads from "./OperatorRelatedSquads.svelte";
   import OperatorSkillsPanel from "./OperatorSkillsPanel.svelte";
   import OperatorTraitsRail from "./OperatorTraitsRail.svelte";
 
@@ -38,17 +39,13 @@
     });
   }
 
-  $effect(() => {
-    const ensureDossierForTour = () => {
-      if (activeTab !== "dossier") {
-        flushSync(() => setTab("dossier"));
-      }
-    };
-    window.addEventListener("efkit:tour-operators-dossier", ensureDossierForTour);
-    return () => {
-      window.removeEventListener("efkit:tour-operators-dossier", ensureDossierForTour);
-    };
-  });
+  $effect(() =>
+    registerTourHooks("operators", {
+      setActiveTab: (tab) => {
+        if (tab === "dossier") setTab("dossier");
+      },
+    }),
+  );
 
   const entry = $derived(getOperatorAtlasEntry(data.operatorId));
   const rosterEntry = $derived(rosterStore.roster[data.operatorId]);
@@ -108,7 +105,8 @@
       </div>
 
       <div class="od-related">
-        <AtlasRelatedSquads {entry} />
+        <OperatorRecommendedWeapons weapons={entry.recommendedWeapons} />
+        <OperatorRelatedSquads presets={entry.matchingPresets} />
         <OperatorBaseSkillsBar shipOp={entry.shipOp} onOpenBuild={() => setTab("build")} />
       </div>
     {/if}

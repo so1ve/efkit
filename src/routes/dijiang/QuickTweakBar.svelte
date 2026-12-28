@@ -4,6 +4,13 @@
   import type { OperatorId } from "#lib/domains/operators/operators.gen";
   import { formatDijiangRoom } from "#lib/i18n/dijiang";
   import HelpTip from "#lib/components/ui/HelpTip.svelte";
+  import SegmentedControl from "#lib/components/ui/SegmentedControl.svelte";
+
+  const SNIPE_MODE_OPTIONS: readonly { value: ClueSnipeMode; label: string }[] = [
+    { value: "zero_loss", label: "零损" },
+    { value: "light", label: "轻倾" },
+    { value: "strong", label: "强捞" },
+  ];
 
   let {
     policy,
@@ -98,13 +105,12 @@
         {#if solving}
           <span class="qt-busy"><span class="ef-spin"><LoaderCircle size={12} /></span>计算中</span>
         {/if}
-        <div class="qt-modes">
-          {#each [["zero_loss", "零损"], ["light", "轻倾"], ["strong", "强捞"]] as const as [m, label] (m)}
-            <button type="button" class={["qt-mode-btn", policy.snipe_mode === m && "is-sel"]} onclick={() => onChangeSnipeMode(m)}>
-              {label}
-            </button>
-          {/each}
-        </div>
+        <SegmentedControl
+          value={policy.snipe_mode}
+          options={SNIPE_MODE_OPTIONS}
+          ariaLabel="临时捞线索力度"
+          onchange={onChangeSnipeMode}
+        />
         <button
           type="button"
           aria-pressed={keepOtherRooms}
@@ -153,9 +159,6 @@
   .qt-pill.is-accent { background: var(--accent-bright); color: var(--accent-ink); }
   .qt-extra { display: flex; flex-wrap: wrap; align-items: center; gap: 0.375rem; margin-left: auto; }
   .qt-busy { display: inline-flex; align-items: center; gap: 0.25rem; font-size: 0.6875rem; color: var(--ink-muted); }
-  .qt-modes { display: inline-flex; padding: 2px; border-radius: 4px; background: var(--surface-subtle); }
-  .qt-mode-btn { padding: 0.25rem 0.55rem; border: 0; border-radius: 3px; background: transparent; color: var(--ink-muted); font-size: 0.75rem; font-weight: 500; }
-  .qt-mode-btn.is-sel { background: var(--surface); color: var(--ink); box-shadow: var(--shadow-xs); }
   .qt-delta {
     display: flex; flex-wrap: wrap; gap: 0.25rem 1.25rem;
     padding: 0.5rem 0.9rem; border-top: 1px solid var(--border-subtle);

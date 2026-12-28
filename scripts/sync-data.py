@@ -5,8 +5,8 @@ Unified one-pass DAG data synchronization CLI for efkit.
 Pipeline (--target all):
   1. Read TableCfg (/tmp/efkit_tablecfg) + scripts/operator-identity.json
   2. Emit Dijiang artifacts:
-       - crates/solver/data/dijiang-solver.json (structured solver rules, zero text matching)
-       - src/lib/data/ship-data.json            (lightweight UI display metadata)
+       - crates/dijiang-solver/data/dijiang-solver.json (structured solver rules, zero text matching)
+       - src/lib/data/ship-data.json                    (lightweight UI display metadata)
   3. Emit shared weapon identity artifact:
        - src/lib/data/weapons-meta.json         (87 weapons single source of truth)
   4. Emit domain JSON artifacts:
@@ -16,15 +16,15 @@ Pipeline (--target all):
        - src/lib/data/combat-ui.json            (via sync-combat-data.py)
        - src/lib/data/atlas-details.json        (via sync-combat-data.py)
   5. Validate cross-file schema consistency (36 operators, 87 weapons, 0 missing refs, 0 U+00B7)
-  6. Run node scripts/codegen-operators.mjs (updates operators.gen.ts & registry_gen.rs)
+  6. Run node scripts/codegen-operators.mjs (updates operators.gen.ts, id_gen.rs, registry_gen.rs)
 """
 from __future__ import annotations
 
 import argparse
+import importlib.util
 import json
 import re
 import subprocess
-import sys
 from pathlib import Path
 from typing import Any
 
@@ -95,55 +95,40 @@ def _param_int(params: list[dict[str, Any]], idx: int) -> int:
 def _decode_spaceship_effect(
     effect_type: int,
     params: list[dict[str, Any]],
-) -> tuple[dict[str, Any], dict[str, Any]]:
+) -> dict[str, Any]:
     """
-    Decode structured TableCfg SpaceshipSkillTable effectType + parameters into:
-      (solver_effect, ui_effect)
+    Decode structured TableCfg SpaceshipSkillTable effectType + parameters into
+    the canonical discriminated effect schema shared by dijiang-solver.json and ship-data.json
     with ZERO Chinese text parsing.
     """
     if effect_type == 0:
-        rate = _param_float(params, 0)
-        return (
-            {"kind": "mood_recovery_all", "rate": rate},
-            {"type": 0, "key": "MoodRecoveryAll", "rate": rate},
-        )
+        return {"kind": "mood_recovery_all", "rate": _param_float(params, 0)}
     if effect_type == 1:
-        rate = _param_float(params, 0)
-        return (
-            {"kind": "room_mood_consume_down", "rate": rate},
-            {"type": 1, "key": "RoomMoodConsumeDown", "rate": rate},
-        )
+        return {"kind": "room_mood_consume_down", "rate": _param_float(params, 0)}
     if effect_type == 3:
         rate = _param_float(params, 0)
         grow_type = _param_int(params, 1)
         if grow_type not in GROW_TYPE_KEY:
             raise ValueError(f"Unknown growType {grow_type} in SpaceshipSkillTable")
-        return (
-            {"kind": "grow_speed_up", "growType": GROW_TYPE_KEY[grow_type], "rate": rate},
-            {"type": 3, "key": "GrowSpeedUp", "rate": rate, "growType": grow_type},
-        )
+        return {"kind": "grow_speed_up", "growType": GROW_TYPE_KEY[grow_type], "rate": rate}
     if effect_type == 4:
-        rate = _param_float(params, 0)
-        return (
-            {"kind": "clue_efficiency_up", "rate": rate},
-            {"type": 4, "key": "ClueEfficiencyUp", "rate": rate},
-        )
+        return {"kind": "clue_efficiency_up", "rate": _param_float(params, 0)}
     if effect_type == 6:
-        clue_no = _param_int(params, 0)
-        tier = _param_int(params, 1)
-        return (
-            {"kind": "clue_probability_up", "clueNo": clue_no, "tier": tier},
-            {"type": 6, "key": "ClueProbabilityUp", "clueNo": clue_no, "tier": tier},
-        )
+        return {
+            "kind": "clue_probability_up",
+            "clueNo": _param_int(params, 0),
+            "tier": _param_int(params, 1),
+        }
     if effect_type == 7:
         rate = _param_float(params, 0)
         exp_type = _param_int(params, 1)
         if exp_type not in EXP_TYPE_KEY:
             raise ValueError(f"Unknown expType {exp_type} in SpaceshipSkillTable")
-        return (
-            {"kind": "manufacture_efficiency_up", "expType": EXP_TYPE_KEY[exp_type], "rate": rate},
-            {"type": 7, "key": "ManufactureEfficiencyUp", "rate": rate, "expType": exp_type},
-        )
+        return {
+            "kind": "manufacture_efficiency_up",
+            "expType": EXP_TYPE_KEY[exp_type],
+            "rate": rate,
+        }
     raise ValueError(f"Unsupported SpaceshipSkillTable effectType={effect_type}")
 
 
@@ -185,18 +170,16 @@ def sync_dijiang_data() -> None:
                     (slot, lv),
                     (1 if lv == 1 else 3) if slot == 1 else (2 if lv == 1 else 4),
                 )
-                solver_eff, ui_eff = _decode_spaceship_effect(
+                effect = _decode_spaceship_effect(
                     effect_type, srow.get("parameters", [])
                 )
 
                 solver_skills.append(
                     {
                         "skillId": sid,
-                        "slot": slot,
-                        "level": lv,
                         "unlock": unlock,
                         "roomType": room_type,
-                        "effect": solver_eff,
+                        "effect": effect,
                     }
                 )
                 clean_desc = re.sub(r"<[^>]*>", "", tr(srow.get("desc", {}))).strip()
@@ -211,7 +194,7 @@ def sync_dijiang_data() -> None:
                         "name": tr(srow.get("name", {})),
                         "icon": (srow.get("icon") or "").strip(),
                         "desc": clean_desc,
-                        "effect": ui_eff,
+                        "effect": effect,
                     }
                 )
 
@@ -219,7 +202,6 @@ def sync_dijiang_data() -> None:
             solver_ops.append(
                 {
                     "id": cid,
-                    "name": ident["name"],
                     "skills": solver_skills,
                 }
             )
@@ -335,8 +317,14 @@ def sync_weapons_meta() -> None:
     )
 
 
-def run_child(script_name: str) -> None:
-    subprocess.run([sys.executable, str(SCRIPTS_DIR / script_name)], check=True)
+def run_sync_script(script_name: str) -> None:
+    module_name = script_name.removesuffix(".py").replace("-", "_")
+    spec = importlib.util.spec_from_file_location(module_name, SCRIPTS_DIR / script_name)
+    if spec is None or spec.loader is None:
+        raise RuntimeError(f"Cannot load sync module: {script_name}")
+    module = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(module)
+    module.main()
 
 
 def run_codegen() -> None:
@@ -438,19 +426,19 @@ def main() -> None:
         sync_weapons_meta()
     elif args.target == "planner":
         sync_weapons_meta()
-        run_child("sync-planner-data.py")
+        run_sync_script("sync-planner-data.py")
     elif args.target == "essence":
         sync_weapons_meta()
-        run_child("sync-essence-data.py")
+        run_sync_script("sync-essence-data.py")
     elif args.target == "combat":
         sync_weapons_meta()
-        run_child("sync-combat-data.py")
+        run_sync_script("sync-combat-data.py")
     elif args.target == "all":
         sync_dijiang_data()
         sync_weapons_meta()
-        run_child("sync-planner-data.py")
-        run_child("sync-essence-data.py")
-        run_child("sync-combat-data.py")
+        run_sync_script("sync-planner-data.py")
+        run_sync_script("sync-essence-data.py")
+        run_sync_script("sync-combat-data.py")
         validate_all_artifacts()
         run_codegen()
 

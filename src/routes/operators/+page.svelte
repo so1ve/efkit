@@ -18,7 +18,7 @@
   import { rosterStore } from "#lib/stores/roster.svelte";
   import { WEAPON_TYPE_LABEL } from "#lib/utils/format";
   import { snapshotClone } from "#lib/utils/snapshot.svelte";
-  import VisionImportModal from "#lib/components/game/VisionImportModal.svelte";
+  import RosterVisionImportModal from "./RosterVisionImportModal.svelte";
   import OperatorFilterBar, { type OwnedFilter, type RarityFilter } from "./OperatorFilterBar.svelte";
   import OperatorGridCard from "./OperatorGridCard.svelte";
   import OperatorToolbar from "./OperatorToolbar.svelte";
@@ -189,7 +189,7 @@
     </div>
   {/if}
 
-  <VisionImportModal bind:open={visionOpen} kind="roster" onApplyRoster={handleApplyVisionRoster} />
+  <RosterVisionImportModal bind:open={visionOpen} onApply={handleApplyVisionRoster} />
 </div>
 
 <style>

@@ -7,27 +7,27 @@
   import type { TierSolutionReport } from "#lib/domains/combat/api.gen";
   import {
     ELEMENT_COLORS,
-    ELEMENT_LABELS,
     getCombatCatalog,
     isCombatCatalogLoaded,
-    RESISTANCE_GRADES,
-    resistanceToGrade,
   } from "#lib/domains/combat/catalog";
   import type { CombatElement } from "#lib/domains/combat/types";
-  import { RESISTANCE_GRADE_LABELS } from "#lib/i18n/combat-core";
+  import {
+    ELEM_LABELS,
+    RESISTANCE_GRADE_LABELS,
+    RESISTANCE_GRADES,
+    resistanceToGrade,
+  } from "#lib/i18n/combat-core";
+  import { combatStore } from "#lib/stores/combat.svelte";
   import { getEnemyPicture } from "#lib/utils/assets/enemies";
   import { formatWan } from "#lib/utils/format";
-  import { useCombatUi } from "../context";
 
   const ELEMENTS: readonly CombatElement[] = ["Physical", "Fire", "Pulse", "Cryst", "Natural"];
 
   let { solution }: { solution: TierSolutionReport } = $props();
 
-  const ui = useCombatUi();
-  const store = ui.store;
-  const target = $derived(store.state.target);
+  const target = $derived(combatStore.state.target);
 
-  const enemies = $derived(store.catalogReady && isCombatCatalogLoaded() ? getCombatCatalog().enemies : []);
+  const enemies = $derived(combatStore.catalogReady && isCombatCatalogLoaded() ? getCombatCatalog().enemies : []);
   const enemyOptions = $derived(
     enemies.map((e) => ({
       value: e.id,
@@ -41,7 +41,7 @@
   const enemyMaxHp = $derived(solution.enemyHp > 0 ? solution.enemyHp : 1_500_000);
 
   function applyUniformGrade(resVal: number) {
-    store.patchTarget({
+    combatStore.patchTarget({
       res: { Physical: resVal, Fire: resVal, Pulse: resVal, Cryst: resVal, Natural: resVal },
     });
   }
@@ -72,7 +72,7 @@
         ariaLabel="选择测试首领或靶桩"
         surface="subtle"
         class="rcc-sel-full"
-        onchange={(enemyId) => store.setEnemy(enemyId)}
+        onchange={(enemyId) => combatStore.setEnemy(enemyId)}
       />
     </div>
     <LevelInput
@@ -81,14 +81,14 @@
       max={90}
       surface="subtle"
       ariaLabel="敌方等级"
-      onchange={(level) => store.patchTarget({ level })}
+      onchange={(level) => combatStore.patchTarget({ level })}
     />
     {#if selectedEnemy}
       <button
         type="button"
         class="ef-btn ef-btn--sm"
         onclick={() =>
-          store.patchTarget({
+          combatStore.patchTarget({
             def: selectedEnemy.def,
             poise: selectedEnemy.poise,
             res: { ...selectedEnemy.res },
@@ -115,7 +115,7 @@
       {const grade = $derived(resistanceToGrade(val))}
       <label class="rcc-res-cell">
         <div class="rcc-res-top">
-          <span class="rcc-res-el" style:color={ELEMENT_COLORS[el]}>{ELEMENT_LABELS[el]}</span>
+          <span class="rcc-res-el" style:color={ELEMENT_COLORS[el]}>{ELEM_LABELS[el]}</span>
           <span class="rcc-res-grade">{grade}</span>
         </div>
         <input
@@ -124,11 +124,11 @@
           max={90}
           step={5}
           value={val}
-          aria-label="{ELEMENT_LABELS[el]}抗性"
+          aria-label="{ELEM_LABELS[el]}抗性"
           class="rcc-res-input font-display-num"
           oninput={(e) => {
-            const raw = Number((e.currentTarget as HTMLInputElement).value);
-            store.patchTarget({
+            const raw = Number(e.currentTarget.value);
+            combatStore.patchTarget({
               res: { ...target.res, [el]: clamp(Number.isFinite(raw) ? raw : 0, -80, 90) },
             });
           }}

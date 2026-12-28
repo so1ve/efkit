@@ -1,14 +1,11 @@
 import { describe, expect, it } from "vitest";
 import type { CueSectionReport, ProgramInstruction } from "#lib/domains/combat/api.gen";
 import { resolveSquadLoadout } from "#lib/domains/combat/loadout";
-import { deriveCombatPlaybook } from "#lib/domains/combat/playbook";
-import {
-  formatProgramBlueprint,
-  formatSolutionBlueprint,
-} from "#lib/domains/combat/rotation-io/formatter";
+import { formatProgramBlueprint } from "#lib/domains/combat/rotation-io/formatter";
 import { parseRotationText } from "#lib/domains/combat/rotation-io/parser";
 import { applyCueTrackDrop } from "#lib/domains/combat/timeline-editor";
 import { COMBAT_TRACK_LABELS } from "#lib/i18n/combat-core";
+import { deriveCombatPlaybook } from "#lib/i18n/combat-playbook";
 import { OPERATOR_ID, OPERATOR_META } from "#lib/domains/operators/operators.gen";
 import {
   buildCausalBeats,
@@ -143,18 +140,24 @@ describe("deriveCombatPlaybook", () => {
       makeCueReport({ programIndex: 13, slot: 1, operatorId: OPERATOR_ID.last_rite, action: "plunge", spCost: 0, section: "burst_payoff", loopRound: 0 }),
     ];
 
+    sol.comboPrioritySlots = [0, 1, 3, 2];
+    sol.comboPriorityConstrained = true;
     const rules = deriveCombatPlaybook(sol, "sustained");
     const byKey = new Map(rules.map((r) => [r.key, r.summary]));
 
+    const siName = OPERATOR_META[OPERATOR_ID.si].name;
     const lrName = OPERATOR_META[OPERATOR_ID.last_rite].name;
     const ttName = OPERATOR_META[OPERATOR_ID.tangtang].name;
     const arName = OPERATOR_META[OPERATOR_ID.arcane].name;
 
     expect(byKey.get("controller")).toContain(`${lrName} 驻场普攻打重击`);
-    expect(byKey.get("sp")).toContain(`充能每轮耗技 ${ttName}(2次)、${OPERATOR_META[OPERATOR_ID.si].name}(1次)`);
+    expect(byKey.get("sp")).toContain(`充能每轮耗技 ${ttName}(2次)、${siName}(1次)`);
     expect(byKey.get("sp")).toContain(`${arName}`);
     expect(byKey.get("sp")).toContain("不按战技");
-    expect(byKey.get("combo")).toContain(`同亮先${arName}后${ttName}`);
+    expect(rules.find((r) => r.key === "combo")?.label).toBe("游戏内连携顺序");
+    expect(byKey.get("combo")).toBe(
+      `${siName} > ${lrName} > ${arName} > ${ttName}；亮E即点`,
+    );
     expect(byKey.get("burst")).toBe(
       `${arName}终结 → ${ttName}终结 → ${lrName}终结 → ${lrName}下落`,
     );
@@ -169,12 +172,16 @@ describe("deriveCombatPlaybook", () => {
       section: c.section,
       loopRound: c.loopRound,
     }));
-    const blueprint = formatSolutionBlueprint(sol, squad, "sustained");
+    const blueprint = formatProgramBlueprint(
+      sol.program,
+      squad,
+      sol.mainControlOperatorId as typeof OPERATOR_ID.last_rite,
+      "sustained",
+    );
     expect(blueprint).toContain("充能小循环 ×2:");
     expect(blueprint).not.toContain("充能第 1 轮:");
     expect(blueprint).not.toContain("充能第 2 轮:");
-    expect(blueprint).toContain("# 驻场主控:");
-    expect(blueprint).toContain("# 爆发序列:");
+    expect(blueprint).toContain(`主控: ${lrName}`);
     const markdown = () => buildTheorycraftMarkdown({ focusSlot: squad[0]!, squad, solution: sol, tables: null });
     expect(markdown()).toContain("**充能小循环 ×2**");
     sol.sections[0]!.hasTailVariation = true;
@@ -247,8 +254,9 @@ describe("deriveCombatPlaybook", () => {
       linkage: { kind: "combo_from_trigger", trigger: "target_armor_break", triggerEventSeq: 1 },
     });
     sol.cues = [makeCueReport({ programIndex: 0, slot: 1, operatorId: squad[1]!.operatorId, action: "battle" }), combo];
+    const orderPrefix = `${squad.map((s) => OPERATOR_META[s.operatorId].name).join(" > ")}（默认即可）`;
     const rule = () => deriveCombatPlaybook(sol, "sustained").find((r) => r.key === "combo")!.summary;
-    expect(rule()).toBe("连携亮E即点");
+    expect(rule()).toBe(`${orderPrefix}；亮E即点`);
     sol.multiLane.comboPromptSpans = [
       {
         slot: 0,
@@ -260,16 +268,18 @@ describe("deriveCombatPlaybook", () => {
         expiresCombatMs: 3500,
       },
     ];
-    expect(rule()).toBe("#2 按轴顺序接连携");
+    expect(rule()).toBe(`${orderPrefix}；#2 按轴顺序接连携`);
     sol.program[1] = { slot: 0, operatorId, action: "combo", cue: "after_final_strike", cueValue: 2, section: "charge_loop", loopRound: 1 };
-    expect(rule()).toBe("#2 等2次重击后按");
+    expect(rule()).toBe(`${orderPrefix}；#2 等2次重击后按`);
     sol.program[1].cue = "on_ready";
     combo.linkage = { kind: "derived_follow_up", windowKey: "rossi_combo_p2", isPreciseTiming: true };
     expect(rule()).toContain("等精准窗口再按");
     expect(rule()).not.toContain("即点");
     sol.cues[0]!.action = "hold";
     combo.linkage = undefined;
-    expect(rule()).toBe("#2 等待结束后按");
+    expect(rule()).toBe(`${orderPrefix}；#2 等待结束后按`);
+    sol.issues = [{ code: "combo_priority_conflict", severity: "warn", valueA: 1 }];
+    expect(rule()).toContain("存在冲突");
   });
 
   it("preserves interleaved actions and only groups consecutive enhanced Battles", () => {
@@ -405,9 +415,12 @@ describe("deriveCombatPlaybook", () => {
     expect(byKey.get("sp")).toContain(`${liinoName}(1次)`);
     expect(byKey.get("sp")).toContain(`${siName}(2次)`);
     // Rejects both false parent `祀连携接收笔` and non-combo `卡缪终结接追猎`
-    expect(byKey.get("combo")).toBe("连携亮E即点");
-    expect(byKey.get("combo")).not.toContain(siName);
-    expect(byKey.get("combo")).not.toContain(camilleName);
+    const laevName = OPERATOR_META[OPERATOR_ID.laevatain].name;
+    expect(byKey.get("combo")).toBe(
+      `${laevName} > ${liinoName} > ${siName} > ${camilleName}（默认即可）；亮E即点`,
+    );
+    expect(byKey.get("combo")).not.toContain("接收笔");
+    expect(byKey.get("combo")).not.toContain("接追猎");
 
     sol.cues = sol.cues.slice(0, 6);
     const timedRules = deriveCombatPlaybook(sol, "timed");

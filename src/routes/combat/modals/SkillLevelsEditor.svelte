@@ -115,11 +115,11 @@
   .sle-top { display: flex; align-items: center; gap: 0.35rem; }
   .sle-ring {
     display: inline-flex; width: 1.5rem; height: 1.5rem; flex-shrink: 0; align-items: center; justify-content: center;
-    border-radius: 999px; border: 2px solid #64748b; background: #1e242c;
+    border-radius: 999px; border: 2px solid var(--skill-attack-border); background: var(--skill-attack-bg);
   }
-  .sle-ring.is-bat { border-color: #4d7bb0; background: #1c232d; }
-  .sle-ring.is-cmb { border-color: #34d399; background: #182428; }
-  .sle-ring.is-ult { border-color: #f2ca27; background: #1e2129; }
+  .sle-ring.is-bat { border-color: var(--skill-battle-border); background: var(--skill-battle-bg); }
+  .sle-ring.is-cmb { border-color: var(--skill-combo-border); background: var(--skill-combo-bg); }
+  .sle-ring.is-ult { border-color: var(--skill-ult-border); background: var(--skill-ult-bg); }
   :global(.sle-img) { width: 13px; height: 13px; object-fit: contain; display: block; }
   .sle-name { font-size: 0.6875rem; font-weight: 600; color: var(--ink-secondary); }
   :global(.sle-sel) { width: 100%; }

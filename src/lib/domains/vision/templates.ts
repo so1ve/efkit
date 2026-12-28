@@ -43,7 +43,7 @@ export function areOperatorTemplatesCached(): boolean {
   return cachedOperatorTemplatesPromise !== null;
 }
 
-export async function loadImageBitmap(src: string): Promise<ImageBitmap> {
+async function loadImageBitmap(src: string): Promise<ImageBitmap> {
   if (!src) {
     throw new Error("无法加载图片资源：资源路径为空");
   }
@@ -55,7 +55,7 @@ export async function loadImageBitmap(src: string): Promise<ImageBitmap> {
   return createImageBitmap(blob);
 }
 
-export function buildTemplateFromBitmap(
+function buildTemplateFromBitmap(
   id: string,
   name: string,
   iconUrl: string,

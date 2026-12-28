@@ -2,14 +2,15 @@
   import { clamp } from "#lib/utils/math";
   import { sampleMoodCurveAt } from "#lib/domains/dijiang/mood";
   import type {
-    DijiangCenterResult,
-    DijiangMoodCurve,
-    DijiangRoomResult,
+    CenterResult,
+    OperatorMoodCurve,
     RoomKey,
+    RoomResult,
   } from "#lib/domains/dijiang/types";
   import { OPERATOR_META } from "#lib/domains/operators/operators.gen";
   import { formatDijiangRoom, formatMoodState } from "#lib/i18n/dijiang";
   import OperatorAvatar from "#lib/components/game/OperatorAvatar.svelte";
+  import SegmentedControl from "#lib/components/ui/SegmentedControl.svelte";
 
   let {
     center,
@@ -17,8 +18,8 @@
     selectedRoomKey,
     onSelectRoomKey,
   }: {
-    center: DijiangCenterResult;
-    rooms: DijiangRoomResult[];
+    center: CenterResult;
+    rooms: RoomResult[];
     selectedRoomKey: RoomKey;
     onSelectRoomKey: (key: RoomKey) => void;
   } = $props();
@@ -52,15 +53,14 @@
   const xOf = (t: number) => padL + (t / 24) * innerW;
   const yOf = (m: number) => padT + (1 - clamp(m, 0, 1)) * innerH;
 
-  function buildPath(curve: DijiangMoodCurve): string {
+  function buildPath(curve: OperatorMoodCurve): string {
     return curve.keyframes
       .map((p, i) => `${i === 0 ? "M" : "L"}${xOf(p.t).toFixed(1)},${yOf(p.mood).toFixed(1)}`)
       .join(" ");
   }
 
-  function onMouseMove(e: MouseEvent) {
-    const svg = e.currentTarget as SVGSVGElement;
-    const rect = svg.getBoundingClientRect();
+  function onMouseMove(e: MouseEvent & { currentTarget: SVGSVGElement }) {
+    const rect = e.currentTarget.getBoundingClientRect();
     const relX = ((e.clientX - rect.left) / rect.width) * width;
     const hr = ((relX - padL) / innerW) * 24;
     hoverHour = hr >= 0 && hr <= 24 ? Math.round(hr * 4) / 4 : null;
@@ -108,13 +108,12 @@
   <section class="ef-panel ef-panel--clip">
     <div class="ef-panel-head">
       <h3>{active.label} 心情变化曲线</h3>
-      <div class="mt-tabs">
-        {#each roomTabs as t (t.key)}
-          <button type="button" class={["mt-tab-btn", t.key === active.key && "is-sel"]} onclick={() => onSelectRoomKey(t.key)}>
-            {t.label}
-          </button>
-        {/each}
-      </div>
+      <SegmentedControl
+        value={active.key}
+        options={roomTabs.map((t) => ({ value: t.key, label: t.label }))}
+        ariaLabel="切换舱室心情曲线"
+        onchange={onSelectRoomKey}
+      />
     </div>
     <div class="mt-chart-box">
       <svg viewBox="0 0 {width} {height}" class="mt-svg" role="img" aria-label="{active.label} 24小时心情曲线" onmousemove={onMouseMove} onmouseleave={() => (hoverHour = null)}>
@@ -186,9 +185,6 @@
   .mt-avatars { display: none; align-items: center; gap: 2px; }
   @media (min-width: 640px) { .mt-avatars { display: inline-flex; } }
   .mt-hour-lbl { width: 3.2rem; text-align: right; flex-shrink: 0; font-size: 0.72rem; color: var(--ink-muted); }
-  .mt-tabs { display: flex; flex-wrap: wrap; gap: 0.25rem; }
-  .mt-tab-btn { padding: 0.2rem 0.5rem; border-radius: 4px; border: 1px solid var(--border); background: var(--surface); color: var(--ink-muted); font-size: 0.7rem; }
-  .mt-tab-btn.is-sel { background: var(--ink); border-color: var(--ink); color: var(--surface); }
   .mt-chart-box { padding: 1rem; display: flex; flex-direction: column; gap: 0.75rem; }
   .mt-svg { width: 100%; height: auto; display: block; }
   .mt-curve-legend { display: flex; flex-wrap: wrap; gap: 0.375rem; }

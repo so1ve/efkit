@@ -1,4 +1,5 @@
 <script lang="ts">
+  import SegmentedControl from "#lib/components/ui/SegmentedControl.svelte";
   import { clamp } from "#lib/utils/math";
   import type { WeaponTableRowReport } from "#lib/domains/combat/api.gen";
   import {
@@ -7,7 +8,7 @@
   } from "#lib/domains/combat/catalog";
   import { decomposeWeaponRanks, formatWeaponPotentialLabel } from "#lib/domains/combat/loadout";
   import type { ResolvedSlotLoadout } from "#lib/domains/combat/types";
-  import { useCombatUi } from "../context";
+  import { combatStore } from "#lib/stores/combat.svelte";
   import SheetControlsBar from "./SheetControlsBar.svelte";
   import type { MetricBasis } from "./TheorycraftToolbar.svelte";
   import WeaponSheetCard from "./WeaponSheetCard.svelte";
@@ -45,7 +46,6 @@
     focusSlot: ResolvedSlotLoadout;
   } = $props();
 
-  const store = useCombatUi().store;
   const curEquippedPot = $derived(decomposeWeaponRanks(focusSlot.weaponRanks).potential);
   let globalPotMode = $derived<WeaponPotentialMode>(
     String(curEquippedPot) as WeaponPotentialMode,
@@ -99,25 +99,20 @@
 
 <div class="wss-root">
   <SheetControlsBar label="对比潜能" ariaLabel="武器拉表统一对比潜能">
-    <div role="group" aria-label="武器拉表统一对比潜能" class="wss-group">
-      {#each GLOBAL_WPN_POT_OPTIONS as opt (opt.value)}
-        {const active = $derived(globalPotMode === opt.value && !hasRowOverrides)}
-        <button
-          type="button"
-          title={opt.title}
-          class={["wss-pot-btn", active && "is-active"]}
-          onclick={() => {
-            globalPotMode = opt.value;
-            perWeaponPot = {};
-          }}
-        >
-          {opt.label}
-        </button>
-      {/each}
+    <div class="wss-controls">
+      <SegmentedControl
+        value={hasRowOverrides ? null : globalPotMode}
+        options={GLOBAL_WPN_POT_OPTIONS}
+        ariaLabel="武器拉表统一对比潜能"
+        onchange={(next) => {
+          globalPotMode = next;
+          perWeaponPot = {};
+        }}
+      />
+      {#if hasRowOverrides}
+        <button type="button" class="ef-btn ef-btn--xs" onclick={() => (perWeaponPot = {})}>恢复统一潜能</button>
+      {/if}
     </div>
-    {#if hasRowOverrides}
-      <button type="button" class="ef-btn ef-btn--xs" onclick={() => (perWeaponPot = {})}>恢复统一潜能</button>
-    {/if}
 
     {#snippet trailing()}
       <span>
@@ -142,7 +137,7 @@
           {maxBar}
           {metricBasis}
           onChangePot={(nextPot) => (perWeaponPot = { ...perWeaponPot, [row.weaponId]: nextPot })}
-          onApply={() => store.applyTableWeapon(activeSlotIdx, row.weaponId, activeTier.weaponRanks)}
+          onApply={() => combatStore.applyTableWeapon(activeSlotIdx, row.weaponId, activeTier.weaponRanks)}
         />
       {/if}
     {/each}
@@ -154,11 +149,11 @@
         <tr>
           <th>武器与词条特性</th>
           <th class="c">对比潜能</th>
-          <th class="r">面板攻 / 充能</th>
-          <th class="r">个人总伤</th>
-          <th class="r">全队实机秒伤</th>
+          <th class="is-num">面板攻 / 充能</th>
+          <th class="is-num">个人总伤</th>
+          <th class="is-num">全队实机秒伤</th>
           <th class="wss-col-bar">相对基准 (浅条为满潜上限)</th>
-          <th class="r wss-col-act">操作</th>
+          <th class="is-num wss-col-act">操作</th>
         </tr>
       </thead>
       <tbody>
@@ -175,7 +170,7 @@
               {maxBar}
               {metricBasis}
               onChangePot={(nextPot) => (perWeaponPot = { ...perWeaponPot, [row.weaponId]: nextPot })}
-              onApply={() => store.applyTableWeapon(activeSlotIdx, row.weaponId, activeTier.weaponRanks)}
+              onApply={() => combatStore.applyTableWeapon(activeSlotIdx, row.weaponId, activeTier.weaponRanks)}
             />
           {/if}
         {/each}
@@ -186,14 +181,10 @@
 
 <style>
   .wss-root { margin-top: 0.75rem; display: flex; flex-direction: column; gap: 0.625rem; }
-  .wss-group { display: inline-flex; align-items: center; gap: 2px; border-radius: 4px; border: 1px solid var(--border); background: var(--surface); padding: 2px; }
-  .wss-pot-btn { height: 1.5rem; border: 0; border-radius: 3px; background: transparent; padding: 0 0.5rem; font-size: 0.6875rem; font-weight: 500; color: var(--ink-secondary); white-space: nowrap; }
-  .wss-pot-btn:hover { background: var(--surface-subtle); color: var(--ink); }
-  .wss-pot-btn.is-active { background: var(--ink); font-weight: 700; color: var(--surface); }
+  .wss-controls { display: inline-flex; align-items: center; gap: 0.375rem; }
   .wss-base-strong { font-weight: 600; color: var(--ink-secondary); }
   .wss-table { min-width: 720px; }
   .wss-col-bar { width: 12rem; }
   .wss-col-act { width: 3.5rem; }
-  .r { text-align: right; }
   .c { text-align: center; }
 </style>

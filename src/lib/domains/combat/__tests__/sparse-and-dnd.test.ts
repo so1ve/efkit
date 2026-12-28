@@ -21,8 +21,9 @@ import {
   resolveActiveControllerAtCursor,
 } from "#lib/domains/combat/timeline-editor";
 import type { CombatPlannerState } from "#lib/domains/combat/types";
+import { isSpecialAccentForm } from "#lib/domains/combat/forms";
 import { OPERATOR_ID } from "#lib/domains/operators/operators.gen";
-import { resolveOrbGhostColors } from "#lib/utils/dnd.svelte";
+import { isDragPayloadChannel, unwrapDragData, wrapDragData } from "#lib/utils/dnd.svelte";
 import {
   stateForPreset,
 } from "./test-helpers";
@@ -125,19 +126,13 @@ describe("rotation-io and timeline-editor DnD (pure TS)", () => {
       }),
     ).toBe(OPERATOR_ID.si);
 
-    // Drag ghost orb colors distinguish switch_controller (gold) and special derived forms (orange)
-    expect(resolveOrbGhostColors("switch_controller")).toEqual({
-      bg: "#242119",
-      border: "#e5b800",
-    });
-    expect(resolveOrbGhostColors("battle", "purrchena_headbutt")).toEqual({
-      bg: "#271f1b",
-      border: "#c7672c",
-    });
-    expect(resolveOrbGhostColors("battle", "argent_flow_benting")).toEqual({
-      bg: "#271f1b",
-      border: "#c7672c",
-    });
+    // Special derived forms are flagged centrally via OPERATOR_FORM_SPECS and generic DnD preserves typed payloads
+    expect(isSpecialAccentForm("purrchena_headbutt")).toBe(true);
+    expect(isSpecialAccentForm("argent_flow_benting")).toBe(true);
+    expect(isSpecialAccentForm("mifu_s2")).toBe(false);
+    const wrapped = wrapDragData({ channel: "combat-step", mode: "move", fromIndex: 2 });
+    const unwrapped = unwrapDragData(wrapped);
+    expect(isDragPayloadChannel<{ channel: "combat-step"; fromIndex: number }>(unwrapped, "combat-step")).toBe(true);
   });
 
   it("applies timeline-editor drag/drop, insert, move, duplicate, patch, and delete cleanly", () => {

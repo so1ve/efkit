@@ -1,63 +1,69 @@
 import { describe, expect, it } from "vitest";
+import { ensureAtlasCatalog } from "#lib/domains/atlas";
 import type { BuffCoverageSpan, ComboTriggerKind, CueWaitReport } from "#lib/domains/combat/api.gen";
 import { resolveSquadLoadout } from "#lib/domains/combat/loadout";
+import {
+  computeCueBuffCoverage,
+  getCuePlayerOps,
+  isStanceCapsuleOp,
+  resolveBuffRemainingCombatMs,
+  shouldShowCueWaitPill,
+} from "#lib/domains/combat/report-metrics";
 import { OPERATOR_ID, OPERATOR_META } from "#lib/domains/operators/operators.gen";
 import {
   ALREADY_IN_STANCE_LABELS,
-  formatBadgeLabel,
-  formatBuffKey,
   formatCueActionLabel,
   formatCueHint,
+  NEEDS_PRIOR_STATE_LABELS,
+} from "#lib/i18n/combat-action-keys";
+import {
+  formatAuditIssue,
+  formatDamageDelta,
+  formatMoveBlockReason,
+} from "#lib/i18n/combat-audit";
+import {
+  formatBadgeLabel,
+  formatBuffKey,
   formatFieldKey,
   formatFollowUpWindowLabel,
-  formatHitKey,
-  NEEDS_PRIOR_STATE_LABELS,
-} from "#lib/i18n/combat-keys";
+} from "#lib/i18n/combat-buff-keys";
+import { formatHitKey } from "#lib/i18n/combat-hit-keys";
+import { formatChargeStatus } from "#lib/i18n/combat-reports";
 import {
-  computeCueBuffCoverage,
-  formatAuditIssue,
-  formatChargeStatus,
   formatChargeUltSummary,
   formatCompactOpNote,
   formatCueWaitDetail,
   formatCueWaitPill,
-  formatDamageDelta,
   formatDefenseEvent,
   formatHealthShield,
-  formatSecondarySummary,
-  getCuePlayerOps,
   formatInspectorHandsOnGuide,
   formatInspectorPreLinkage,
-  formatMoveBlockReason,
   formatOrbEffectiveNote,
   formatOrbTopTag,
+  formatSecondarySummary,
   formatSpDeltaNote,
   formatStanceCapsuleWing,
   formatTailSpanCard,
   formatUltBuffDurationNote,
-  isStanceCapsuleOp,
-  resolveBuffRemainingCombatMs,
   resolveStepSkillOverview,
-  shouldShowCueWaitPill,
-} from "#lib/i18n/combat-reports";
-import { ensureAtlasCatalog } from "#lib/domains/operators/atlas";
+} from "#lib/i18n/combat-timeline";
 import { EMPTY_CELL } from "#lib/utils/format";
 import { buildTheorycraftMarkdown } from "../../../../routes/combat/sheets/markdown-export";
 import { makeCueReport, makeSyntheticSolution, stateForPreset } from "./test-helpers";
 
 describe("combat report labels", () => {
-  it("shows every operation once and supports older single-operation reports", () => {
+  it("shows every operation once and handles empty playerOps cleanly", () => {
     const guard = { kind: "guard_counter_window", windowCombatMs: 1200, triggeredCounter: true } as const;
     const cue = makeCueReport({
       programIndex: 0, slot: 0, operatorId: OPERATOR_ID.purrchena, action: "battle",
-      playerOp: guard,
       playerOps: [guard, { kind: "channeled_cast", durationCombatMs: 1200, grantsTransientLink: false }],
     });
     const guide = formatInspectorHandsOnGuide(cue, [cue.operatorId]);
     expect(guide.match(/触发弹反/g)).toHaveLength(1);
     expect(guide).toContain("持续引导");
-    expect(getCuePlayerOps({ ...cue, playerOps: [] })).toEqual([guard]);
-    expect(getCuePlayerOps({ ...cue, playerOps: undefined, playerOp: undefined })).toEqual([]);
+    expect(getCuePlayerOps(cue)).toEqual(cue.playerOps);
+    expect(getCuePlayerOps({ ...cue, playerOps: [] })).toEqual([]);
+    expect(getCuePlayerOps({ ...cue, playerOps: undefined })).toEqual([]);
   });
 
   it("formats active defenses, squad health and secondary auras compactly", () => {
@@ -449,16 +455,16 @@ describe("combat report labels", () => {
     const cue = makeCueReport({ ...base, action: "battle", actionKey: "si_ink_close", formId: "si_ink_close" });
     expect(formatOrbEffectiveNote(cue)).toBe("");
     expect(formatOrbEffectiveNote({ ...cue, action: "ultimate", formId: "ult_p2", actionKey: "arcane_ult_p2" })).toBe("");
-    expect(formatOrbEffectiveNote({ ...cue, playerOp: {
+    expect(formatOrbEffectiveNote({ ...cue, playerOps: [{
       kind: "final_strike_counter_window", requiredFinalStrikes: 2, windowCombatMs: 7000, windowKey: "ult_p2",
-    } })).toBe("需2重击解二段");
-    expect(formatOrbEffectiveNote({ ...cue, playerOp: {
+    }] })).toBe("需2重击解二段");
+    expect(formatOrbEffectiveNote({ ...cue, playerOps: [{
       kind: "plunge_field_window", fieldKey: "water_field", windowCombatMs: 4000,
-    } })).toBe("铺水阵待跳劈");
+    }] })).toBe("铺水阵待跳劈");
     for (const triggeredCounter of [false, true]) {
-      expect(formatOrbEffectiveNote({ ...cue, playerOp: {
+      expect(formatOrbEffectiveNote({ ...cue, playerOps: [{
         kind: "guard_counter_window", triggeredCounter, windowCombatMs: 1200,
-      } })).toBe(triggeredCounter ? "成功弹反" : "立盾待受击");
+      }] })).toBe(triggeredCounter ? "成功弹反" : "立盾待受击");
     }
     const hold = makeCueReport({ ...base, action: "hold", actionKey: "hold_custom_duration", cueHintSec: 1.5 });
     expect(formatCueActionLabel(hold.operatorId, hold.action, hold.actionKey).actionLabel).toBe("持续平A");
@@ -474,7 +480,7 @@ describe("combat report labels", () => {
       operatorId: OPERATOR_ID.kay,
       action: "pickup",
       isOffField: false,
-      playerOp: { kind: "controller_ground_pickup", controllerSlot: 0, footworkMs: 1100 },
+      playerOps: [{ kind: "controller_ground_pickup", controllerSlot: 0, footworkMs: 1100 }],
     });
     expect(formatOrbTopTag(pickupCue)).toEqual({ text: "主控走位", tone: "footwork" });
     expect(formatOrbEffectiveNote(pickupCue)).toBe("拾取 +1.1s");
@@ -485,7 +491,7 @@ describe("combat report labels", () => {
       operatorId: OPERATOR_ID.zhuang_fangyi,
       action: "switch_controller",
       isOffField: false,
-      playerOp: { kind: "manual_controller_switch", fromSlot: 0, toSlot: 1 },
+      playerOps: [{ kind: "manual_controller_switch", fromSlot: 0, toSlot: 1 }],
     });
     expect(formatOrbTopTag(switchCue)).toEqual({ text: "切主控", tone: "switch" });
     expect(formatOrbEffectiveNote(switchCue)).toBe("接管主控");
@@ -603,7 +609,7 @@ describe("combat report labels", () => {
       operatorId: OPERATOR_ID.typhoeus,
       action: "battle",
       cueHintKey: "armed_five_shot",
-      playerOp: partialAerial,
+      playerOps: [partialAerial],
     });
     expect(formatOrbEffectiveNote(partialAerialCue)).toBe("点射2发");
     expect(
@@ -637,7 +643,7 @@ describe("combat report labels", () => {
       operatorId: OPERATOR_ID.typhoeus,
       action: "battle",
       cueHintKey: "armed_five_shot",
-      playerOp: fullHeavyAerial,
+      playerOps: [fullHeavyAerial],
     });
     expect(formatOrbEffectiveNote(fullHeavyCue)).toBe("点射5发");
 
@@ -993,7 +999,7 @@ describe("combat report labels", () => {
       isOffField: true,
       controllerSlotAtPress: 0,
       controllerSlotAfter: 0,
-      playerOp: zhuangStanceOp,
+      playerOps: [zhuangStanceOp],
     });
     expect(formatInspectorHandsOnGuide(offFieldUltCue, squadIds)).toContain("[待切主控 25.0s]");
   });
@@ -1030,12 +1036,12 @@ describe("combat report labels", () => {
       slot: 2,
       operatorId: OPERATOR_ID.xaihi,
       action: "battle",
-      playerOp: {
+      playerOps: [{
         kind: "final_strike_counter_window",
         windowKey: "xaihi_crystal",
         requiredFinalStrikes: 2,
         windowCombatMs: 15_000,
-      },
+      }],
     });
     expect(formatOrbEffectiveNote(xaihiBattle)).toBe("需2重击亮连携");
     expect(
@@ -1047,12 +1053,12 @@ describe("combat report labels", () => {
       slot: 3,
       operatorId: OPERATOR_ID.arcane,
       action: "ultimate",
-      playerOp: {
+      playerOps: [{
         kind: "final_strike_counter_window",
         windowKey: "arcane_matrix",
         requiredFinalStrikes: 2,
         windowCombatMs: 20_000,
-      },
+      }],
     });
     expect(formatOrbEffectiveNote(arcaneUlt)).toBe("需2重击解二段");
     expect(
@@ -1064,12 +1070,12 @@ describe("combat report labels", () => {
       slot: 0,
       operatorId: OPERATOR_ID.yvonne,
       action: "battle",
-      playerOp: {
+      playerOps: [{
         kind: "final_strike_counter_window",
         windowKey: "future_counter",
         requiredFinalStrikes: 3,
         windowCombatMs: 10_000,
-      },
+      }],
     });
     expect(formatOrbEffectiveNote(unknownWindow)).toBe("需3重击触发");
   });

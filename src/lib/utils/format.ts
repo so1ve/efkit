@@ -120,12 +120,9 @@ export function formatAttrMod(
   };
 }
 
-export function downloadJson(filename: string, data: unknown): void {
-  const blob = new Blob([JSON.stringify(data, null, 2)], { type: "application/json" });
-  const url = URL.createObjectURL(blob);
-  const a = document.createElement("a");
-  a.href = url;
-  a.download = filename;
-  a.click();
-  setTimeout(() => URL.revokeObjectURL(url), 1000);
+export function formatSkillLevel(lv: number): string {
+  if (lv === 10) return "专一";
+  if (lv === 11) return "专二";
+  if (lv === 12) return "专三";
+  return `Lv.${lv}`;
 }

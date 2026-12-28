@@ -1,4 +1,3 @@
-import { createBirpc } from "birpc";
 import {
   compute_combat_panels_json,
   compute_combat_tables_json,
@@ -6,8 +5,9 @@ import {
   mark_thread_pool_ready,
   replay_combat_json,
   solve_combat_json,
-} from "#lib/wasm/endfield_solver.js";
-import { ensureWasmReady } from "#lib/wasm-loader";
+} from "#lib/wasm/combat/endfield_solver.js";
+import { exposeWorkerRpc } from "#lib/utils/worker-rpc";
+import { combatWasm } from "./wasm";
 import type {
   CombatReplayRequest,
   CombatReplayResponse,
@@ -21,9 +21,7 @@ import type {
 
 export interface CombatWorkerApi {
   warm(): Promise<void>;
-  solve(
-    request: CombatSolveRequest,
-  ): Promise<{ response: CombatSolveResponse; wasmElapsedMs: number }>;
+  solve(request: CombatSolveRequest): Promise<CombatSolveResponse>;
   replay(request: CombatReplayRequest): Promise<CombatReplayResponse>;
   tables(request: CombatTablesRequest): Promise<CombatTablesResponse>;
   panels(request: ComputePanelsRequest): Promise<ComputePanelsResponse>;
@@ -34,7 +32,7 @@ let workerReadyPromise: Promise<void> | null = null;
 async function ensureWorkerReady(): Promise<void> {
   if (!workerReadyPromise) {
     workerReadyPromise = (async () => {
-      await ensureWasmReady();
+      await combatWasm.ensureReady();
       if (
         typeof SharedArrayBuffer !== "undefined" &&
         self.crossOriginIsolated &&
@@ -59,10 +57,6 @@ async function ensureWorkerReady(): Promise<void> {
   await workerReadyPromise;
 }
 
-function roundMs(t0: number): number {
-  return Math.round((performance.now() - t0) * 10) / 10;
-}
-
 const api: CombatWorkerApi = {
   async warm() {
     await ensureWorkerReady();
@@ -70,11 +64,9 @@ const api: CombatWorkerApi = {
 
   async solve(request) {
     await ensureWorkerReady();
-    const t0 = performance.now();
-    const response = JSON.parse(
+    return JSON.parse(
       solve_combat_json(JSON.stringify(request)),
     ) as CombatSolveResponse;
-    return { response, wasmElapsedMs: roundMs(t0) };
   },
 
   async replay(request) {
@@ -99,27 +91,4 @@ const api: CombatWorkerApi = {
   },
 };
 
-interface WorkerMessagePort {
-  postMessage(data: unknown): void;
-  addEventListener(type: "message", listener: (event: MessageEvent) => void): void;
-  removeEventListener(type: "message", listener: (event: MessageEvent) => void): void;
-}
-
-const workerScope = self as unknown as WorkerMessagePort;
-const listenerMap = new WeakMap<(data: unknown) => void, (event: MessageEvent) => void>();
-
-createBirpc<Record<string, never>, CombatWorkerApi>(api, {
-  post: (data) => workerScope.postMessage(data),
-  on: (fn) => {
-    const handler = (event: MessageEvent) => fn(event.data);
-    listenerMap.set(fn, handler);
-    workerScope.addEventListener("message", handler);
-  },
-  off: (fn) => {
-    const handler = listenerMap.get(fn);
-    if (handler) {
-      workerScope.removeEventListener("message", handler);
-      listenerMap.delete(fn);
-    }
-  },
-});
+exposeWorkerRpc<CombatWorkerApi>(api);

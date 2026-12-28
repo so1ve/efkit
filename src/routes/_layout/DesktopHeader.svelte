@@ -27,6 +27,12 @@
   import { uiPrefs } from "#lib/stores/ui-prefs.svelte";
   import { getActiveUndoDomain } from "#lib/stores/undo";
   import { startOnboardingTour } from "#lib/tour";
+  import BrandMark from "./BrandMark.svelte";
+
+  const NAV_GROUPS = [
+    { id: "tools", items: TOOL_ROUTES, accentBadge: true },
+    { id: "data", items: DATA_ROUTES, accentBadge: false },
+  ] as const;
 
   let { activeRoute }: { activeRoute: AppRouteId } = $props();
 
@@ -67,50 +73,30 @@
 <header class="top-bar">
   <div class="top-bar-inner">
     <a href="/?hub=1" class="brand-link" aria-label="efkit 首页工作台">
-      <svg viewBox="0 0 24 24" fill="none" aria-hidden="true" class="brand-mark">
-        <path d="M11.48 2.48Q12.00 2.18 12.52 2.48L19.62 6.58Q20.14 6.88 19.62 7.18L12.52 11.28Q12.00 11.58 11.48 11.28L4.38 7.18Q3.86 6.88 4.38 6.58Z" fill="var(--accent)" />
-        <path d="M3.86 9.15Q3.86 8.55 4.38 8.85L10.76 12.53Q11.28 12.83 11.28 13.43L11.28 20.80Q11.28 21.40 10.76 21.10L4.38 17.42Q3.86 17.12 3.86 16.52Z" fill="currentColor" />
-        <path d="M12.72 13.35Q12.72 12.83 13.17 12.57L19.69 8.81Q20.14 8.55 20.14 9.07L20.14 11.48Q20.14 12.00 19.69 12.26L13.17 16.02Q12.72 16.28 12.72 15.76Z" fill="currentColor" />
-        <path d="M12.72 18.47Q12.72 17.95 13.17 17.69L19.69 13.92Q20.14 13.66 20.14 14.18L20.14 16.60Q20.14 17.12 19.69 17.38L13.17 21.14Q12.72 21.40 12.72 20.88Z" fill="currentColor" />
-      </svg>
+      <BrandMark class="brand-mark" />
       <span class="brand-name">efkit</span>
       <span class="mobile-page-tag">{activeLabel}</span>
     </a>
 
     <nav data-tour="nav-architecture" aria-label="efkit 功能切换" class="desktop-nav">
-      <div class="nav-group">
-        {#each TOOL_ROUTES as item (item.id)}
-          {const isActive = $derived(activeRoute === item.id)}
-          {const badge = $derived(navBadge(item.id))}
-          <a
-            href={item.href}
-            aria-current={isActive ? "page" : undefined}
-            class={["nav-link", isActive && "is-active"]}
-          >
-            <span>{item.label}</span>
-            {#if badge != null}
-              <span class="nav-badge nav-badge--accent tabular-nums">{badge}</span>
-            {/if}
-          </a>
-        {/each}
-      </div>
-
-      <div class="nav-group">
-        {#each DATA_ROUTES as item (item.id)}
-          {const isActive = $derived(activeRoute === item.id)}
-          {const badge = $derived(navBadge(item.id))}
-          <a
-            href={item.href}
-            aria-current={isActive ? "page" : undefined}
-            class={["nav-link", isActive && "is-active"]}
-          >
-            <span>{item.label}</span>
-            {#if badge != null}
-              <span class="nav-badge tabular-nums">{badge}</span>
-            {/if}
-          </a>
-        {/each}
-      </div>
+      {#each NAV_GROUPS as group (group.id)}
+        <div class="nav-group">
+          {#each group.items as item (item.id)}
+            {const isActive = $derived(activeRoute === item.id)}
+            {const badge = $derived(navBadge(item.id))}
+            <a
+              href={item.href}
+              aria-current={isActive ? "page" : undefined}
+              class={["nav-link", isActive && "is-active"]}
+            >
+              <span>{item.label}</span>
+              {#if badge != null}
+                <span class={["nav-badge tabular-nums", group.accentBadge && "nav-badge--accent"]}>{badge}</span>
+              {/if}
+            </a>
+          {/each}
+        </div>
+      {/each}
     </nav>
 
     <div class="top-actions">
@@ -273,8 +259,8 @@
     display: flex; align-items: center; gap: 0.5rem;
     min-width: 0; flex-shrink: 0; border-radius: 4px;
   }
-  .brand-mark { width: 1.25rem; height: 1.25rem; color: var(--ink); flex-shrink: 0; }
-  @media (min-width: 640px) { .brand-mark { width: 1.375rem; height: 1.375rem; } }
+  :global(.brand-mark) { width: 1.25rem; height: 1.25rem; color: var(--ink); flex-shrink: 0; }
+  @media (min-width: 640px) { :global(.brand-mark) { width: 1.375rem; height: 1.375rem; } }
   .brand-name { font-size: 1rem; font-weight: 800; line-height: 1; letter-spacing: -0.03em; color: var(--ink); }
   .mobile-page-tag {
     overflow: hidden; text-overflow: ellipsis; white-space: nowrap;

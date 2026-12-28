@@ -1,11 +1,11 @@
 <script lang="ts">
   import { ChevronDown } from "@lucide/svelte";
+  import UnitNumberInput from "#lib/components/ui/UnitNumberInput.svelte";
   import { hasExtraStats } from "#lib/domains/combat/loadout";
   import { EXTRA_STAT_BOUNDS } from "#lib/domains/combat/state";
   import { OPERATOR_META } from "#lib/domains/operators/operators.gen";
   import { CONSUMABLE_LABELS } from "#lib/i18n/combat-consumables";
   import { combatStore } from "#lib/stores/combat.svelte";
-  import { clamp } from "#lib/utils/math";
 
   const EXTRA_FIELDS = [
     ["extraAtkPct", "攻击%"],
@@ -60,24 +60,19 @@
     <div class="ese-grid">
       {#each EXTRA_FIELDS as [field, label] (field)}
         {const bounds = $derived(EXTRA_STAT_BOUNDS[field])}
-        <label class="ese-in">
-          <span>{label}</span>
-          <input
-            type="number"
-            min={bounds.min}
-            max={bounds.max}
-            step="0.1"
-            value={slot[field]}
-            aria-label="{OPERATOR_META[slot.operatorId].name} 额外{label}"
-            onchange={(e) => {
-              const input = e.currentTarget as HTMLInputElement;
-              const raw = Number(input.value);
-              const next = Number.isFinite(raw) ? clamp(raw, bounds.min, bounds.max) : 0;
-              input.value = String(next);
-              combatStore.updateSlot(slotIndex, { [field]: next });
-            }}
-          />
-        </label>
+        <UnitNumberInput
+          value={slot[field]}
+          min={bounds.min}
+          max={bounds.max}
+          step={0.1}
+          prefix={label}
+          surface="subtle"
+          commitMode="blur"
+          ariaLabel="{OPERATOR_META[slot.operatorId].name} 额外{label}"
+          class="ese-in"
+          inputClass="ese-num"
+          onchange={(next) => combatStore.updateSlot(slotIndex, { [field]: next })}
+        />
       {/each}
     </div>
   {/if}
@@ -95,13 +90,6 @@
   .ese-chev.is-open { transform: rotate(0deg); }
   .ese-grid { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 0.375rem; }
   @media (min-width: 640px) { .ese-grid { grid-template-columns: repeat(3, minmax(0, 1fr)); } }
-  .ese-in {
-    display: flex; height: 1.85rem; align-items: center; justify-content: space-between;
-    border-radius: 4px; border: 1px solid var(--border); background: var(--surface-subtle);
-    padding: 0 0.45rem; font-size: 0.6875rem; color: var(--ink-muted);
-  }
-  .ese-in input {
-    width: 3rem; border: 0; background: transparent; text-align: right;
-    font-size: 0.72rem; font-weight: 600; color: var(--ink); outline: none;
-  }
+  :global(.ese-in) { width: 100%; height: 1.85rem; }
+  :global(.ese-num) { width: 3rem; font-size: 0.72rem; }
 </style>

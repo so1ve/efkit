@@ -1,7 +1,7 @@
 import { describe, expect, it } from "vitest";
 import { getShipCatalog } from "#lib/domains/dijiang/catalog";
 import { ALL_OPERATOR_IDS, OPERATOR_ID, OPERATOR_META } from "#lib/domains/operators/operators.gen";
-import { defaultWeaponForOperator } from "#lib/domains/planner/catalog";
+import { defaultWeaponForOperator } from "#lib/domains/weapons/catalog";
 import {
   createDefaultProfileRoster,
   mergeSolverEntriesIntoProfile,
@@ -81,5 +81,20 @@ describe("canonical OperatorId profile roster", () => {
     expect(rosterStore.roster[OPERATOR_ID.laevatain].weaponId).toBe(
       defaultWeaponForOperator(OPERATOR_ID.laevatain),
     );
+  });
+
+  it("toggles spaceship skill nodes per slot and upgrades elite/level when unlocking higher nodes", () => {
+    const ship = getShipCatalog();
+    const shipOp = ship.find((o) => o.skills.length >= 2)!;
+    const firstSkill = shipOp.skills[0]!;
+    rosterStore.applyFreshStart();
+    rosterStore.updateEntry(shipOp.id, { owned: true, elite: 0, level: 1, latestSpaceshipSkillNodes: [] });
+
+    rosterStore.toggleShipSkillNode(shipOp.id, firstSkill.skillId, shipOp);
+    expect(rosterStore.roster[shipOp.id].latestSpaceshipSkillNodes).toContain(firstSkill.skillId);
+    expect(rosterStore.roster[shipOp.id].elite).toBeGreaterThanOrEqual(firstSkill.unlock);
+
+    rosterStore.toggleShipSkillNode(shipOp.id, firstSkill.skillId, shipOp);
+    expect(rosterStore.roster[shipOp.id].latestSpaceshipSkillNodes).not.toContain(firstSkill.skillId);
   });
 });

@@ -2,9 +2,11 @@
   import { Lock, SlidersHorizontal, Unlock } from "@lucide/svelte";
   import WeaponPicker from "#lib/components/game/WeaponPicker.svelte";
   import type { GearScope, OperatorPanelReport } from "#lib/domains/combat/api.gen";
-  import { ATTR_LABELS, getCombatOperator } from "#lib/domains/combat/catalog";
+  import { getCombatOperator } from "#lib/domains/combat/catalog";
   import { hasExtraStats } from "#lib/domains/combat/loadout";
+  import { inspectSlotLocks } from "#lib/domains/combat/locks";
   import type { ResolvedSlotLoadout } from "#lib/domains/combat/types";
+  import { ATTR_KEY_LABELS } from "#lib/i18n/combat-core";
   import { combatStore } from "#lib/stores/combat.svelte";
   import SuitLoadoutPicker from "./SuitLoadoutPicker.svelte";
   import WeaponPotentialControl from "./WeaponPotentialControl.svelte";
@@ -31,18 +33,10 @@
 
   const op = $derived(getCombatOperator(resolved.operatorId));
   const currentSuitId = $derived(panel?.activeSuitId ?? "__custom__");
-
-  const isWeaponAutoScope = $derived(gearScope === "weapons_and_equips");
-  const isEquipAutoScope = $derived(gearScope !== "locked_only");
-  const weaponLocked = $derived(resolved.weaponSource === "locked");
-  const suitLocked = $derived(resolved.suitSource === "locked");
-  const lockedEquipCount = $derived(
-    resolved.equipSources.filter((s) => s === "locked").length,
-  );
-  const allEquipsLocked = $derived(lockedEquipCount === 4);
-  const hasAnyEquipOverride = $derived(suitLocked || lockedEquipCount > 0);
-  const mainLabel = $derived(op ? ATTR_LABELS[op.mainAttr] : "主能力");
-  const subLabel = $derived(op ? ATTR_LABELS[op.subAttr] : "副能力");
+  const locks = $derived(inspectSlotLocks(resolved.userInput, gearScope));
+  const hasEquipLock = $derived(locks.equipLockKind !== "none");
+  const mainLabel = $derived(op ? ATTR_KEY_LABELS[op.mainAttr] : "主能力");
+  const subLabel = $derived(op ? ATTR_KEY_LABELS[op.subAttr] : "副能力");
   const hasFineTuneInputs = $derived(
     resolved.userInput.tacticalItemAuto ||
       resolved.userInput.tacticalItemId !== null ||
@@ -51,8 +45,22 @@
       hasExtraStats(resolved.userInput),
   );
 
+  const equipLockTitle = $derived.by(() => {
+    if (locks.equipLockKind === "suit") {
+      return "已锁定 3 件套（散件自动最优），点击解锁恢复自动推荐";
+    }
+    if (locks.equipLockKind === "pieces") {
+      return `已锁定 ${locks.lockedEquipSlots.length}/4 件金装，点击全部解锁恢复自动推荐`;
+    }
+    if (locks.equipLockKind === "full") {
+      return "已锁定全部 4 件金装，点击解锁恢复自动推荐";
+    }
+    return "未锁定（自动推荐），点击锁定当前 3 件套";
+  });
+
   function toggleWeaponLock() {
-    if (weaponLocked) {
+    if (!locks.isWeaponAutoScope) return;
+    if (locks.weaponLocked) {
       combatStore.setSlotWeaponOverride(slotIndex, null);
     } else if (resolved.weaponId) {
       combatStore.setSlotWeaponOverride(slotIndex, resolved.weaponId);
@@ -60,7 +68,8 @@
   }
 
   function toggleEquipLock() {
-    if (hasAnyEquipOverride) {
+    if (!locks.isEquipAutoScope) return;
+    if (hasEquipLock) {
       combatStore.setSlotSuitOverride(slotIndex, null);
     } else if (currentSuitId !== "__custom__") {
       combatStore.setSlotSuitOverride(slotIndex, currentSuitId, false);
@@ -77,7 +86,7 @@
   <div
     class={[
       "scg-gear-box",
-      weaponLocked ? "is-locked" : isWeaponAutoScope ? "is-auto" : "is-fixed",
+      locks.weaponLocked ? "is-locked" : locks.isWeaponAutoScope ? "is-auto" : "is-fixed",
     ]}
   >
     {#if isWeaponPending}
@@ -89,21 +98,25 @@
         fullWidth
         compactTrigger
         borderless
+        allowAuto={locks.isWeaponAutoScope}
+        isAuto={locks.isWeaponAutoScope && !locks.weaponLocked}
+        isLocked={locks.weaponLocked}
         onchange={(wid) => combatStore.setSlotWeaponOverride(slotIndex, wid)}
+        onSelectAuto={() => combatStore.setSlotWeaponOverride(slotIndex, null)}
       />
     {/if}
 
-    {#if isWeaponAutoScope || weaponLocked}
+    {#if locks.isWeaponAutoScope}
       <button
         type="button"
-        aria-pressed={weaponLocked}
-        aria-label={weaponLocked ? "解锁武器以恢复自动推荐" : "锁定当前推荐武器"}
-        title={weaponLocked ? "已锁定武器，点击解锁恢复自动" : "未锁定（自动推荐），点击锁定当前武器"}
+        aria-pressed={locks.weaponLocked}
+        aria-label={locks.weaponLocked ? "解锁武器以恢复自动推荐" : "锁定当前推荐武器"}
+        title={locks.weaponLocked ? "已锁定武器，点击解锁恢复自动推荐" : "未锁定（自动推荐），点击锁定当前武器"}
         disabled={isWeaponPending}
-        class={["scg-lock-toggle", weaponLocked && "is-locked"]}
+        class={["scg-lock-toggle", locks.weaponLocked && "is-locked"]}
         onclick={toggleWeaponLock}
       >
-        {#if weaponLocked}
+        {#if locks.weaponLocked}
           <Lock size={11} />
         {:else}
           <Unlock size={11} />
@@ -125,7 +138,7 @@
   <div
     class={[
       "scg-gear-box",
-      hasAnyEquipOverride ? "is-locked" : isEquipAutoScope ? "is-auto" : "is-fixed",
+      hasEquipLock ? "is-locked" : locks.isEquipAutoScope ? "is-auto" : "is-fixed",
     ]}
   >
     {#if isEquipPending}
@@ -134,33 +147,33 @@
       <SuitLoadoutPicker
         operatorId={resolved.operatorId}
         {currentSuitId}
-        lockedSuitId={resolved.userInput.suitOverride}
+        lockedSuitId={locks.suitLocked ? resolved.userInput.suitOverride : null}
         equipIds={resolved.equipIds}
         equipSources={resolved.equipSources}
-        isAutoScope={isEquipAutoScope}
+        isAutoScope={locks.isEquipAutoScope}
         forge={resolved.equipForge}
         {mainLabel}
         {subLabel}
         onSelectSuit={(suitId) =>
-          combatStore.setSlotSuitOverride(slotIndex, suitId, !isEquipAutoScope)}
+          combatStore.setSlotSuitOverride(slotIndex, suitId, !locks.isEquipAutoScope)}
         onOpenPieceGrid={onOpenFineTune}
       />
     {/if}
 
-    {#if isEquipAutoScope || hasAnyEquipOverride}
+    {#if locks.isEquipAutoScope}
       <button
         type="button"
-        aria-pressed={hasAnyEquipOverride}
-        aria-label={hasAnyEquipOverride ? "解锁金装以恢复自动推荐" : "锁定当前推荐套装"}
-        title={hasAnyEquipOverride ? "已锁定金装，点击解锁恢复全部自动" : "未锁定（自动推荐），点击锁定当前套装"}
+        aria-pressed={hasEquipLock}
+        aria-label={hasEquipLock ? "解锁金装以恢复自动推荐" : "锁定当前推荐套装"}
+        title={equipLockTitle}
         disabled={isEquipPending}
-        class={["scg-lock-toggle", hasAnyEquipOverride && "is-locked"]}
+        class={["scg-lock-toggle", hasEquipLock && "is-locked"]}
         onclick={toggleEquipLock}
       >
-        {#if hasAnyEquipOverride}
+        {#if hasEquipLock}
           <Lock size={11} />
-          {#if lockedEquipCount > 0 && !allEquipsLocked}
-            <span>{lockedEquipCount}/4</span>
+          {#if locks.equipLockKind === "pieces"}
+            <span>{locks.lockedEquipSlots.length}/4</span>
           {/if}
         {:else}
           <Unlock size={11} />
@@ -194,6 +207,7 @@
     display: inline-flex; height: 100%; flex-shrink: 0; align-items: center; justify-content: center; gap: 2px;
     border: 0; border-left: 1px solid color-mix(in srgb, var(--auto-border) 70%, transparent);
     background: transparent; padding: 0 0.375rem; font-size: 0.625rem; font-weight: 700; color: var(--ink-muted);
+    cursor: pointer;
   }
   .scg-lock-toggle:hover:not(:disabled) { color: var(--ink); }
   .scg-lock-toggle:disabled { opacity: 0.4; cursor: not-allowed; }

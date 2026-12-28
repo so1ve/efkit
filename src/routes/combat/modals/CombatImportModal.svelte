@@ -211,14 +211,16 @@
         </span>
       </div>
     {/if}
+  </div>
 
+  {#snippet footer()}
     <div class="imp-foot">
       <button type="button" class="ef-btn" onclick={closeModal}>取消</button>
       <button type="button" disabled={!canImport} class="ef-btn ef-btn--primary" onclick={handleImport}>
         导入排轴
       </button>
     </div>
-  </div>
+  {/snippet}
 </ResponsiveModal>
 
 <style>
@@ -248,7 +250,7 @@
   .imp-more { font-size: 0.6875rem; color: var(--ink-muted); }
   .imp-lineup { margin-top: 0.5rem; border-top: 1px solid var(--border-subtle); padding-top: 0.5rem; }
   .imp-sync { align-items: center; justify-content: space-between; gap: 0.75rem; padding: 0.375rem 0.625rem; color: var(--ink); }
-  .imp-foot { display: flex; align-items: center; justify-content: flex-end; gap: 0.5rem; }
+  .imp-foot { display: flex; width: 100%; align-items: center; justify-content: flex-end; gap: 0.5rem; }
 
   :global(.imp-ico-accent) { color: var(--accent-text); flex-shrink: 0; }
 </style>

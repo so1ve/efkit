@@ -1,16 +1,17 @@
 <script lang="ts">
+  import EquipMiniStrip from "#lib/components/game/EquipMiniStrip.svelte";
   import type {
     ChargeGearTierRowReport,
     OperatorPanelReport,
     SlotChargeReport,
   } from "#lib/domains/combat/api.gen";
-  import { ATTR_LABELS, getCombatOperator } from "#lib/domains/combat/catalog";
+  import { getCombatOperator } from "#lib/domains/combat/catalog";
   import type { ResolvedSlotLoadout } from "#lib/domains/combat/types";
+  import { ATTR_KEY_LABELS } from "#lib/i18n/combat-core";
   import { formatChargeMargin, formatChargePiecesLabel, formatEquipNames, formatSuitDisplayName } from "#lib/i18n/combat-reports";
+  import { combatStore } from "#lib/stores/combat.svelte";
   import { formatWan } from "#lib/utils/format";
-  import { useCombatUi } from "../context";
   import CombatChargeCalculator from "./CombatChargeCalculator.svelte";
-  import EquipThumbStrip from "./EquipThumbStrip.svelte";
 
   let {
     rows,
@@ -28,10 +29,9 @@
     chargeReport?: SlotChargeReport;
   } = $props();
 
-  const store = useCombatUi().store;
   const focusOp = $derived(getCombatOperator(focusSlot.operatorId));
-  const mainLabel = $derived(focusOp ? ATTR_LABELS[focusOp.mainAttr] : "主能力");
-  const subLabel = $derived(focusOp ? ATTR_LABELS[focusOp.subAttr] : "副能力");
+  const mainLabel = $derived(focusOp ? ATTR_KEY_LABELS[focusOp.mainAttr] : "主能力");
+  const subLabel = $derived(focusOp ? ATTR_KEY_LABELS[focusOp.subAttr] : "副能力");
   const forge = $derived(focusSlot.equipForge ?? 3);
 
   function rowDisplay(row: ChargeGearTierRowReport) {
@@ -41,7 +41,7 @@
   }
 
   function applyRow(row: ChargeGearTierRowReport) {
-    store.applyTableEquips(activeSlotIdx, row.equipIds, rowDisplay(row).title);
+    combatStore.applyTableEquips(activeSlotIdx, row.equipIds, rowDisplay(row).title);
   }
 </script>
 
@@ -68,7 +68,7 @@
                 {#if row.isCurrent}<span class="ef-badge ef-badge--solid-accent">当前</span>{/if}
               </div>
               <div class="cgs-mstrip">
-                <EquipThumbStrip equipIds={row.equipIds} {forge} {mainLabel} {subLabel} size="sm" />
+                <EquipMiniStrip equipIds={row.equipIds} {forge} {mainLabel} {subLabel} size="sm" />
               </div>
               <div class="ef-trunc cgs-mnames">{meta.equipNames.join(" / ")}</div>
             </div>
@@ -91,7 +91,7 @@
               <div class="cgs-mlbl">个人总伤</div>
               <div class="cgs-mval">{formatWan(row.personalDamage)}</div>
             </div>
-            <div class="r">
+            <div class="cgs-mright">
               <div class="cgs-mlbl">全队秒伤</div>
               <div class="cgs-mval">{formatWan(row.teamElapsedDps)}/s ({row.relTeamPct.toFixed(1)}%)</div>
             </div>
@@ -105,12 +105,12 @@
         <thead>
           <tr>
             <th>套装与充能挡位方案</th>
-            <th class="r">充能效率</th>
-            <th class="r">阈值</th>
-            <th class="r">面板攻</th>
-            <th class="r">个人总伤</th>
-            <th class="r">全队实机秒伤</th>
-            <th class="r">操作</th>
+            <th class="is-num">充能效率</th>
+            <th class="is-num">阈值</th>
+            <th class="is-num">面板攻</th>
+            <th class="is-num">个人总伤</th>
+            <th class="is-num">全队实机秒伤</th>
+            <th class="is-num">操作</th>
           </tr>
         </thead>
         <tbody>
@@ -123,21 +123,21 @@
                   {#if row.isCurrent}<span class="ef-badge ef-badge--solid-accent">当前</span>{/if}
                 </div>
                 <div class="cgs-row-sub">
-                  <EquipThumbStrip equipIds={row.equipIds} {forge} {mainLabel} {subLabel} size="sm" />
+                  <EquipMiniStrip equipIds={row.equipIds} {forge} {mainLabel} {subLabel} size="sm" />
                   <span class="cgs-names">{meta.equipNames.join(" / ")}</span>
                 </div>
               </td>
-              <td class="r font-display-num cgs-strong">{(row.ultChargeEff * 100).toFixed(1)}%</td>
-              <td class="r">
+              <td class="is-num font-display-num cgs-strong">{(row.ultChargeEff * 100).toFixed(1)}%</td>
+              <td class="is-num">
                 {@render chargeStatus(row)}
               </td>
-              <td class="r cgs-sec">{Math.round(row.panelAtk).toLocaleString()}</td>
-              <td class="r cgs-semi">{formatWan(row.personalDamage)}</td>
-              <td class="r">
+              <td class="is-num cgs-sec">{Math.round(row.panelAtk).toLocaleString()}</td>
+              <td class="is-num cgs-semi">{formatWan(row.personalDamage)}</td>
+              <td class="is-num">
                 <strong>{formatWan(row.teamElapsedDps)}/s</strong>
                 <span class="cgs-rel">({row.relTeamPct.toFixed(1)}%)</span>
               </td>
-              <td class="r">
+              <td class="is-num">
                 {#if row.isCurrent}
                   <span class="cgs-using">使用中</span>
                 {:else}
@@ -174,8 +174,8 @@
   .cgs-mval { font-weight: 700; color: var(--ink); }
   .cgs-ok { font-weight: 600; color: var(--ok); }
   .cgs-warn { font-weight: 600; color: var(--warn); }
+  .cgs-mright { text-align: right; }
   .cgs-table { min-width: 560px; }
-  .r { text-align: right; }
   .cgs-row-head, .cgs-row-sub { display: flex; flex-wrap: wrap; align-items: center; gap: 0.375rem; color: var(--ink); }
   .cgs-row-sub { margin-top: 0.25rem; }
   .cgs-names { font-size: 0.6875rem; color: var(--ink-muted); }

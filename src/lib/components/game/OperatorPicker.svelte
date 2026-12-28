@@ -3,7 +3,7 @@
   import OperatorAvatar from "#lib/components/game/OperatorAvatar.svelte";
   import type { FilterChipOption } from "#lib/components/ui/FilterChipBar.svelte";
   import SearchablePicker from "#lib/components/ui/SearchablePicker.svelte";
-  import { ELEMENT_COLORS, ELEMENT_LABELS } from "#lib/domains/combat/catalog";
+  import { ELEMENT_COLORS } from "#lib/domains/combat/catalog";
   import type { CombatElement } from "#lib/domains/combat/types";
   import {
     ALL_OPERATOR_IDS,
@@ -11,6 +11,7 @@
     type OperatorId,
   } from "#lib/domains/operators/operators.gen";
   import { compareOperatorsFeaturedFirst } from "#lib/domains/operators/sort";
+  import { ELEM_LABELS } from "#lib/i18n/combat-core";
   import { rarityColorVar, WEAPON_TYPE_LABEL } from "#lib/utils/format";
 
   export interface OperatorPickerOption {
@@ -91,7 +92,7 @@
         o.name.toLowerCase().includes(q) ||
         o.enName.toLowerCase().includes(q) ||
         o.slug.toLowerCase().includes(q) ||
-        ELEMENT_LABELS[o.element].includes(q) ||
+        ELEM_LABELS[o.element].includes(q) ||
         (WEAPON_TYPE_LABEL[o.weaponType] ?? "").toLowerCase().includes(q)
       );
     });
@@ -134,7 +135,7 @@
       <OperatorAvatar name={o.id} size="sm" />
       <span class="ef-trunc ef-op-name">{o.name}</span>
       <span class="ef-op-elem" style:color={ELEMENT_COLORS[o.element]}>
-        {ELEMENT_LABELS[o.element]}
+        {ELEM_LABELS[o.element]}
       </span>
       <span class="ef-op-rar tabular-nums" style:color={rarityColorVar(o.rarity)}>
         {o.rarity}★

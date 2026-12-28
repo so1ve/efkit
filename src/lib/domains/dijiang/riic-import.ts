@@ -3,6 +3,7 @@ import {
   resolveOperatorId,
   type OperatorId,
 } from "#lib/domains/operators/operators.gen";
+import { isPlainObject } from "#lib/utils/json";
 import { clampInt } from "#lib/utils/math";
 import {
   clampGrowAllocation,
@@ -10,13 +11,15 @@ import {
   hasDuplicateRoomLocks,
   sanitizeCluePolicy,
   sanitizeLocks,
-  type Category,
-  type DijiangConfig,
-  type FacilityLevels,
-  type GrowAllocation,
-  type MfgKind,
-  type ObjectiveWeights,
-  type RosterSolverEntry,
+} from "./config";
+import type {
+  Category,
+  DijiangConfig,
+  FacilityLevels,
+  GrowAllocation,
+  MfgKind,
+  ObjectiveWeights,
+  RosterSolverEntry,
 } from "./types";
 
 export interface RiicImportResult {
@@ -35,10 +38,6 @@ const CAT_MAP: Record<string, Category> = {
   grow: "grow",
   "培养": "grow",
 };
-
-function isPlainObject(value: unknown): value is Record<string, unknown> {
-  return Boolean(value) && typeof value === "object" && !Array.isArray(value);
-}
 
 function hasFiniteNumber(value: unknown): boolean {
   return typeof value === "number" && Number.isFinite(value);

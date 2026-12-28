@@ -2,7 +2,7 @@ import { error, redirect } from "@sveltejs/kit";
 import { ensureCombatPresets } from "#lib/domains/combat/presets";
 import { ensureShipCatalog } from "#lib/domains/dijiang/catalog";
 import { ensureEssenceCatalog } from "#lib/domains/essence/catalog";
-import { ensureAtlasCatalog } from "#lib/domains/operators/atlas";
+import { ensureAtlasCatalog } from "#lib/domains/atlas";
 import { OPERATOR_META, resolveOperatorId } from "#lib/domains/operators/operators.gen";
 import { ensurePlannerCatalog } from "#lib/domains/planner/catalog";
 import type { EntryGenerator, PageLoad } from "./$types";

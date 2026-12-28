@@ -1,12 +1,19 @@
 import { Context } from "runed";
 import type { CatalogOperator } from "#lib/domains/dijiang/catalog";
 import type {
-  DijiangRoomLock,
   DijiangSolveOutput,
   RoomKey,
+  RoomLock,
 } from "#lib/domains/dijiang/types";
 import type { OperatorId } from "#lib/domains/operators/operators.gen";
 import type { PlannerSummary } from "#lib/domains/planner/summary";
+
+export interface DijiangOperatorDragPayload {
+  channel: "dijiang-operator";
+  operatorId: OperatorId;
+  fromRoomKey: RoomKey;
+  fromShift: "A" | "B";
+}
 
 export interface DijiangUiContext {
   readonly availableCount: number;
@@ -15,7 +22,7 @@ export interface DijiangUiContext {
   readonly candidates: readonly CatalogOperator[];
   readonly assignedLocation: ReadonlyMap<OperatorId, string>;
   readonly baseline: DijiangSolveOutput | null;
-  readonly locks: readonly DijiangRoomLock[];
+  readonly locks: readonly RoomLock[];
   readonly plannerSummary: PlannerSummary | null;
   openRoster: () => void;
   openMobileConfig: () => void;

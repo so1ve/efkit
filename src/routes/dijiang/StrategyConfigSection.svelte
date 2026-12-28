@@ -76,7 +76,7 @@
                 value={config.weights[cat]}
                 class="ef-input st-w-in tabular-nums"
                 oninput={(e) => {
-                  const v = Math.max(0, Number((e.currentTarget as HTMLInputElement).value) || 0);
+                  const v = Math.max(0, Number(e.currentTarget.value) || 0);
                   dijiangStore.updateConfig((p) => ({ ...p, weights: { ...p.weights, [cat]: v } }));
                 }}
               />

@@ -3,11 +3,10 @@
   import EnhancedImg from "#lib/components/ui/EnhancedImg.svelte";
   import type { SkillMasteryEntryReport } from "#lib/domains/combat/api.gen";
   import type { CombatCatalogOperator } from "#lib/domains/combat/catalog";
-  import { formatSkillLevel } from "#lib/domains/planner/constants";
   import { getSkillPicture } from "#lib/utils/assets/skills";
   import { MASTERY_TIER_SHORT_LABELS, SKILL_SLOT_LABELS } from "#lib/i18n/combat-core";
   import { formatSkillMasteryNote } from "#lib/i18n/combat-reports";
-  import { EMPTY_CELL } from "#lib/utils/format";
+  import { EMPTY_CELL, formatSkillLevel } from "#lib/utils/format";
 
   let {
     skill,
@@ -91,9 +90,9 @@
     <td class="nowrap">
       <span class={["msr-tier", `t-${skill.rank}`]}>{tierLabel}</span>
     </td>
-    <td class="r msr-sec">{usageText}</td>
+    <td class="is-num msr-sec">{usageText}</td>
     <td class="msr-note-d">{highlightNote || EMPTY_CELL}</td>
-    <td class="r msr-semi">{skill.personalGainPct > 0.04 ? `+${skill.personalGainPct.toFixed(1)}%` : EMPTY_CELL}</td>
+    <td class="is-num msr-semi">{skill.personalGainPct > 0.04 ? `+${skill.personalGainPct.toFixed(1)}%` : EMPTY_CELL}</td>
     <td>
       <div class="msr-bar-row is-desk">
         <div class="msr-track">
@@ -106,7 +105,7 @@
         </span>
       </div>
     </td>
-    <td class="r nowrap">
+    <td class="is-num nowrap">
       {#if currentLevel >= 12}
         <span class="msr-m3">专三</span>
       {:else}
@@ -123,10 +122,10 @@
 <style>
   .msr-top { display: flex; align-items: center; justify-content: space-between; gap: 0.5rem; }
   .msr-id { display: flex; align-items: center; gap: 0.5rem; min-width: 0; }
-  .msr-ring { display: inline-flex; height: 1.5rem; width: 1.5rem; flex-shrink: 0; align-items: center; justify-content: center; border-radius: 999px; border: 2px solid #64748b; background: #1e242c; }
-  .msr-ring.slot-battle { border-color: #4d7bb0; background: #1c232d; }
-  .msr-ring.slot-combo { border-color: #34d399; background: #182428; }
-  .msr-ring.slot-ultimate { border-color: #f2ca27; background: #1e2129; }
+  .msr-ring { display: inline-flex; height: 1.5rem; width: 1.5rem; flex-shrink: 0; align-items: center; justify-content: center; border-radius: 999px; border: 2px solid var(--skill-attack-border); background: var(--skill-attack-bg); }
+  .msr-ring.slot-battle { border-color: var(--skill-battle-border); background: var(--skill-battle-bg); }
+  .msr-ring.slot-combo { border-color: var(--skill-combo-border); background: var(--skill-combo-bg); }
+  .msr-ring.slot-ultimate { border-color: var(--skill-ult-border); background: var(--skill-ult-bg); }
   .msr-ring :global(.msr-ic) { height: 0.875rem; width: 0.875rem; object-fit: contain; pointer-events: none; }
   .msr-meta { margin-left: 0.375rem; font-size: 0.6875rem; color: var(--ink-muted); }
   .msr-note { margin-top: 0.25rem; font-size: 0.6875rem; color: var(--ink-secondary); }
@@ -146,6 +145,5 @@
   .msr-tier.t-1 { border-color: var(--accent); background: var(--accent-bg); font-weight: 700; color: var(--ink); }
   .msr-tier.t-2 { border-color: var(--auto-border); background: var(--auto-bg); font-weight: 600; color: var(--auto); }
   .msr-tier.t-3 { border-color: var(--border); background: var(--surface-subtle); font-weight: 500; color: var(--ink-secondary); }
-  .r { text-align: right; }
   .nowrap { white-space: nowrap; }
 </style>

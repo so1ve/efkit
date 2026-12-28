@@ -8,7 +8,7 @@ import {
   ensureWeaponsMeta,
   getOperatorWeaponPrefs,
 } from "#lib/domains/weapons/catalog";
-import { loadJsonModule } from "#lib/utils/json";
+import { createLazyCatalog, loadJsonModule } from "#lib/utils/json";
 
 export interface CatalogItem {
   id: string;
@@ -97,10 +97,6 @@ export interface PlannerCatalog {
   operators: Record<string, PlannerOperatorCatalog>;
 }
 
-let cachedCatalog: PlannerCatalog | null = null;
-let cachedOperators: PlannerOperatorCatalog[] | null = null;
-let loadPromise: Promise<PlannerCatalog> | null = null;
-
 interface RawPlannerWeapon {
   levelTemplate: string;
   breakTemplate: string;
@@ -110,50 +106,42 @@ interface RawPlannerCatalog extends Omit<PlannerCatalog, "weapons"> {
   weapons: Record<string, RawPlannerWeapon>;
 }
 
-export async function ensurePlannerCatalog(): Promise<PlannerCatalog> {
-  if (cachedCatalog) return cachedCatalog;
-  if (!loadPromise) {
-    loadPromise = Promise.all([
-      loadJsonModule<RawPlannerCatalog>(() => import("#lib/data/planner-catalog.json")),
-      ensureWeaponsMeta(),
-    ])
-      .then(([raw, weaponsMeta]) => {
-        const weapons: Record<string, CatalogWeapon> = {};
-        for (const [wid, rawW] of Object.entries(raw.weapons)) {
-          const meta = weaponsMeta.weapons[wid];
-          if (!meta) continue;
-          weapons[wid] = {
-            id: meta.id,
-            name: meta.name,
-            rarity: meta.rarity,
-            weaponType: meta.weaponType,
-            icon: meta.icon,
-            levelTemplate: rawW.levelTemplate,
-            breakTemplate: rawW.breakTemplate,
-          };
-        }
-        const hydrated: PlannerCatalog = { ...raw, weapons };
-        cachedCatalog = hydrated;
-        cachedOperators = Object.values(hydrated.operators).sort(compareOperatorsFeaturedFirst);
-        return hydrated;
-      })
-      .catch((err: unknown) => {
-        loadPromise = null;
-        throw err;
-      });
+let cachedOperators: PlannerOperatorCatalog[] | null = null;
+
+const plannerCatalog = createLazyCatalog<PlannerCatalog>(async () => {
+  const [raw, weaponsMeta] = await Promise.all([
+    loadJsonModule<RawPlannerCatalog>(() => import("#lib/data/planner-catalog.json")),
+    ensureWeaponsMeta(),
+  ]);
+  const weapons: Record<string, CatalogWeapon> = {};
+  for (const [wid, rawW] of Object.entries(raw.weapons)) {
+    const meta = weaponsMeta.weapons[wid];
+    if (!meta) continue;
+    weapons[wid] = {
+      id: meta.id,
+      name: meta.name,
+      rarity: meta.rarity,
+      weaponType: meta.weaponType,
+      icon: meta.icon,
+      levelTemplate: rawW.levelTemplate,
+      breakTemplate: rawW.breakTemplate,
+    };
   }
-  return loadPromise;
+  const hydrated: PlannerCatalog = { ...raw, weapons };
+  cachedOperators = Object.values(hydrated.operators).sort(compareOperatorsFeaturedFirst);
+  return hydrated;
+}, "Planner catalog not loaded. Call ensurePlannerCatalog() first.");
+
+export function ensurePlannerCatalog(): Promise<PlannerCatalog> {
+  return plannerCatalog.ensure();
 }
 
 export function isPlannerCatalogLoaded(): boolean {
-  return cachedCatalog !== null;
+  return plannerCatalog.isLoaded();
 }
 
 export function getPlannerCatalog(): PlannerCatalog {
-  if (!cachedCatalog) {
-    throw new Error("Planner catalog not loaded. Call ensurePlannerCatalog() first.");
-  }
-  return cachedCatalog;
+  return plannerCatalog.get();
 }
 
 export function getPlannerOperator(
@@ -165,8 +153,9 @@ export function getPlannerOperator(
 }
 
 export function getPlannerOperators(): PlannerOperatorCatalog[] {
+  const catalog = plannerCatalog.get();
   if (!cachedOperators) {
-    throw new Error("Planner catalog not loaded. Call ensurePlannerCatalog() first.");
+    cachedOperators = Object.values(catalog.operators).sort(compareOperatorsFeaturedFirst);
   }
   return cachedOperators;
 }
@@ -175,7 +164,6 @@ export function weaponsForOperator(idOrName: string): CatalogWeapon[] {
   const catalog = getPlannerCatalog();
   const op = getPlannerOperator(idOrName);
   if (!op) return [];
-  const recSet = new Set(op.recommendedWeapons);
   const matching = Object.values(catalog.weapons).filter(
     (w) => w.weaponType === op.weaponType,
   );
@@ -185,7 +173,6 @@ export function weaponsForOperator(idOrName: string): CatalogWeapon[] {
     if (aRec !== -1 && bRec !== -1) return aRec - bRec;
     if (aRec !== -1) return -1;
     if (bRec !== -1) return 1;
-    if (recSet.has(a.id) !== recSet.has(b.id)) return recSet.has(a.id) ? -1 : 1;
     return b.rarity - a.rarity || a.name.localeCompare(b.name, "zh-CN");
   });
 }
@@ -198,17 +185,16 @@ export function hasPlannerWeapon(
 }
 
 export function defaultWeaponForOperator(idOrName: string): string {
-  if (!cachedCatalog) {
+  const catalog = plannerCatalog.peek();
+  if (!catalog) {
     const id = resolveOperatorId(idOrName);
     const prefs = id ? getOperatorWeaponPrefs(id) : undefined;
     return prefs?.recommended[0] ?? prefs?.default ?? "";
   }
-  const catalog = cachedCatalog;
   const op = getPlannerOperator(idOrName);
   if (!op) return "";
   for (const wid of op.recommendedWeapons) {
     if (hasPlannerWeapon(catalog, wid)) return wid;
   }
-  const all = weaponsForOperator(idOrName);
-  return all[0]?.id ?? "";
+  return weaponsForOperator(idOrName)[0]?.id ?? "";
 }

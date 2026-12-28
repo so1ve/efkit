@@ -1,16 +1,18 @@
 <script lang="ts">
-  import { Tooltip } from "bits-ui";
   import { ChevronDown, ChevronUp, Flag, Flame, Repeat, Zap } from "@lucide/svelte";
+  import RichTooltip from "#lib/components/ui/RichTooltip.svelte";
   import type {
     BuffCoverageSpan,
     CueInstructionReport,
     OperatorPanelReport,
     TailExecutionReport,
   } from "#lib/domains/combat/api.gen";
-  import type { CueDropTarget } from "#lib/domains/combat/timeline-editor";
+  import type {
+    CombatStepDragPayload,
+    CueDropTarget,
+  } from "#lib/domains/combat/timeline-editor";
   import { COMBAT_TRACK_LABELS, ROLE_BADGE_LABELS } from "#lib/i18n/combat-core";
-  import { formatTailSpanCard } from "#lib/i18n/combat-reports";
-  import type { CombatStepDragPayload } from "#lib/utils/dnd.svelte";
+  import { formatTailSpanCard } from "#lib/i18n/combat-timeline";
   import { formatWan } from "#lib/utils/format";
   import CueGapPill from "./CueGapPill.svelte";
   import CueOrbItem from "./CueOrbItem.svelte";
@@ -45,8 +47,6 @@
     onDropCue: (payload: CombatStepDragPayload, target: CueDropTarget) => void;
     onToggleLoop?: (sectionKey: string) => void;
   } = $props();
-
-  let tailTipOpen = $state(false);
 
   const stanceByOp = $derived.by(() => {
     const map = new Map<string, string | null>();
@@ -230,36 +230,26 @@
     {/each}
 
     {#if tailCard && tailSpan}
-      <Tooltip.Provider>
-        <Tooltip.Root bind:open={tailTipOpen} delayDuration={140} disableCloseOnTriggerClick>
-          <Tooltip.Trigger
-            type="button"
-            class={["crr-tail-card", tailSpan.activeStanceKey != null && "has-rail"]}
-            onclick={() => (tailTipOpen = !tailTipOpen)}
-          >
-            <div class="crr-tail-top">
-              <span class="crr-tail-badge font-display-num">{tailCard.badge}</span>
-              {#if tailSpan.tailDamage > 0}
-                <strong class="font-display-num crr-tail-dmg">{formatWan(tailSpan.tailDamage)}</strong>
-              {/if}
-            </div>
-            <span class="crr-tail-sum">{tailCard.summary}</span>
-          </Tooltip.Trigger>
-          <Tooltip.Portal>
-            <Tooltip.Content side="top" sideOffset={6} collisionPadding={10} class="ef-tooltip-content">
-              <div class="crr-tail-tip">
-                <strong>行末驻场收尾详情</strong>
-                {#each tailCard.detailLines as line (line)}
-                  <span>{line}</span>
-                {/each}
-                {#if tailSpan.tailDamage > 0}
-                  <span class="crr-tail-tip-dmg">收尾阶段伤害：{formatWan(tailSpan.tailDamage)}</span>
-                {/if}
-              </div>
-            </Tooltip.Content>
-          </Tooltip.Portal>
-        </Tooltip.Root>
-      </Tooltip.Provider>
+      <RichTooltip triggerClass={["crr-tail-card", tailSpan.activeStanceKey != null && "has-rail"]}>
+        {#snippet trigger()}
+          <div class="crr-tail-top">
+            <span class="crr-tail-badge font-display-num">{tailCard.badge}</span>
+            {#if tailSpan.tailDamage > 0}
+              <strong class="font-display-num crr-tail-dmg">{formatWan(tailSpan.tailDamage)}</strong>
+            {/if}
+          </div>
+          <span class="crr-tail-sum">{tailCard.summary}</span>
+        {/snippet}
+        <div class="crr-tail-tip">
+          <strong>行末驻场收尾详情</strong>
+          {#each tailCard.detailLines as line (line)}
+            <span>{line}</span>
+          {/each}
+          {#if tailSpan.tailDamage > 0}
+            <span class="crr-tail-tip-dmg">收尾阶段伤害：{formatWan(tailSpan.tailDamage)}</span>
+          {/if}
+        </div>
+      </RichTooltip>
     {/if}
   </div>
 </div>

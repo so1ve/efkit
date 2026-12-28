@@ -1,4 +1,4 @@
-import type { DijiangMoodCurve, MoodState } from "./types";
+import type { MoodState, OperatorMoodCurve } from "./types";
 
 const EPS = 1e-6;
 const ASSIST_HOVER_WINDOW = 0.15;
@@ -10,7 +10,7 @@ const ASSIST_HOVER_WINDOW = 0.15;
  * reflects the incoming shift cleanly.
  */
 export function sampleMoodCurveAt(
-  curve: DijiangMoodCurve,
+  curve: OperatorMoodCurve,
   t: number,
 ): { mood: number; state: MoodState } {
   const pts = curve.keyframes;

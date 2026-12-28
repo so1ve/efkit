@@ -10,7 +10,7 @@
   import { plannerStore } from "#lib/stores/planner.svelte";
   import SearchInput from "#lib/components/ui/SearchInput.svelte";
   import SegmentedControl from "#lib/components/ui/SegmentedControl.svelte";
-  import VisionImportModal from "#lib/components/game/VisionImportModal.svelte";
+  import InventoryVisionImportModal from "./InventoryVisionImportModal.svelte";
   import InventoryCategorySection from "./InventoryCategorySection.svelte";
 
   const GROUPS: readonly { id: CatalogItem["category"]; title: string }[] = [
@@ -165,10 +165,9 @@
     {/if}
   </div>
 
-  <VisionImportModal
+  <InventoryVisionImportModal
     bind:open={visionOpen}
-    kind="inventory"
-    onApplyInventory={handleApplyVisionInventory}
+    onApply={handleApplyVisionInventory}
   />
 </div>
 

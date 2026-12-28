@@ -5,13 +5,12 @@
     ELEMENT_COLORS,
     getCombatCatalog,
     getCombatOperator,
-    RESOLVED_ROLE_LABELS,
     resolveEquipIcon,
     resolveSuitIcon,
   } from "#lib/domains/combat/catalog";
-  import { countSlotOverrides } from "#lib/domains/combat/loadout";
+  import { inspectSlotLocks } from "#lib/domains/combat/locks";
   import { OPERATOR_META } from "#lib/domains/operators/operators.gen";
-  import { ROLE_BADGE_LABELS } from "#lib/i18n/combat-core";
+  import { RESOLVED_ROLE_LABELS, ROLE_BADGE_LABELS } from "#lib/i18n/combat-core";
   import { combatStore } from "#lib/stores/combat.svelte";
   import { getEquipPicture } from "#lib/utils/assets/equips";
   import { getItemPicture } from "#lib/utils/assets/items";
@@ -29,33 +28,19 @@
   } = $props();
 
   let activeSlot = $state<number | null>(null);
-
-  const slot0CdReduceSec = $derived(
-    Math.max(0, ...combatStore.activePanels.map((p) => p?.slot0CdReduceSec ?? 0)),
-  );
 </script>
 
 <div class="sms-root">
   <div class="sms-tiles">
-    {#each combatStore.resolvedSquad as slot, idx (`m-tile-${idx}`)}
+    {#each combatStore.slotSnapshots as snap, idx (`m-tile-${idx}`)}
+      {const slot = $derived(snap.resolved)}
       {const isSelected = $derived(activeSlot === idx)}
-      {const isMain = $derived(combatStore.mainControlOperatorId === slot.operatorId)}
+      {const isMain = $derived(snap.isMainControl)}
       {const op = $derived(getCombatOperator(slot.operatorId))}
       {const wpn = $derived(getCombatCatalog().weapons[slot.weaponId])}
-      {const panel = $derived(
-        combatStore.activePanels.find((p) => p?.operatorId === slot.operatorId) ??
-          combatStore.panelsResponse?.panels.find((p) => p?.operatorId === slot.operatorId) ??
-          null,
-      )}
-      {const roleRep = $derived(
-        combatStore.resolvedRoles.find((r) => r.slot === idx && r.operatorId === slot.operatorId) ??
-          combatStore.resolvedRoles.find((r) => r.slot === idx),
-      )}
-      {const chargeRep = $derived(
-        combatStore.activeSolution?.chargeBySlot.find(
-          (c) => c.slot === idx && c.operatorId === slot.operatorId,
-        ),
-      )}
+      {const panel = $derived(snap.panel)}
+      {const roleRep = $derived(snap.roleReport)}
+      {const chargeRep = $derived(snap.chargeReport)}
       {const suitPic = $derived(
         getEquipPicture(
           panel?.activeSuitId
@@ -63,8 +48,11 @@
             : resolveEquipIcon(slot.equipIds[0], 0),
         ),
       )}
-      {const hasManualLock = $derived(countSlotOverrides(slot.userInput) > 0)}
-      {const equipped = $derived(combatStore.activeConsumablesBySlot[idx])}
+      {const hasManualLock = $derived(
+        inspectSlotLocks(slot.userInput, combatStore.state.gearScope).hasAnyLock ||
+          snap.isMainPinned,
+      )}
+      {const equipped = $derived(snap.consumables)}
       {const roleText = $derived(
         (panel?.stanceBadge ? ROLE_BADGE_LABELS[panel.stanceBadge] : null) ||
           (roleRep?.badge ? ROLE_BADGE_LABELS[roleRep.badge] : null) ||
@@ -146,7 +134,7 @@
     {const idx = $derived(activeSlot)}
     <CombatSquadCard
       slotIndex={idx}
-      slot0CdReduceSec={idx === 0 ? slot0CdReduceSec : 0}
+      slot0CdReduceSec={idx === 0 ? combatStore.slot0CdReduceSec : 0}
       isFineTuning={fineTuneSlot === idx}
       onMoveSlot={(delta) => {
         const target = idx + delta;

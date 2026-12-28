@@ -7,13 +7,14 @@ import {
   resolveOperatorId,
   type OperatorId,
 } from "#lib/domains/operators/operators.gen";
-import { defaultWeaponForOperator } from "#lib/domains/planner/catalog";
 import {
   ELITE_MAX_LEVEL,
   ELITE_MIN_LEVEL,
   maxSkillForElite,
   minBreakForLevel,
-} from "#lib/domains/planner/constants";
+} from "#lib/domains/operators/progression";
+import { defaultWeaponForOperator } from "#lib/domains/weapons/catalog";
+import { isPlainObject } from "#lib/utils/json";
 import { clampInt } from "#lib/utils/math";
 
 export interface OperatorProfileEntry {
@@ -146,13 +147,13 @@ export function createDefaultProfileRoster(
 
 export function sanitizeProfileRoster(raw: unknown): ProfileRosterMap {
   const base = createDefaultProfileRoster("maxed");
-  if (!raw || typeof raw !== "object" || Array.isArray(raw)) {
+  if (!isPlainObject(raw)) {
     return base;
   }
 
   const normalizedById = new Map<OperatorId, Partial<OperatorProfileEntry>>();
-  for (const [key, val] of Object.entries(raw as Record<string, unknown>)) {
-    if (!val || typeof val !== "object" || Array.isArray(val)) continue;
+  for (const [key, val] of Object.entries(raw)) {
+    if (!isPlainObject(val)) continue;
     const rec = val as Partial<OperatorProfileEntry>;
     const id =
       resolveOperatorId(typeof rec.id === "string" ? rec.id : undefined) ??

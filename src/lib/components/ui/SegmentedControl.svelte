@@ -9,7 +9,7 @@
     ariaLabel,
     onchange,
   }: {
-    value: T;
+    value: T | null;
     options: readonly { value: T; label: string; title?: string; disabled?: boolean }[];
     size?: "sm" | "md";
     fullWidth?: boolean;
@@ -17,7 +17,7 @@
     onchange: (next: T) => void;
   } = $props();
 
-  const strValue = $derived(String(value));
+  const strValue = $derived(value == null ? "" : String(value));
 
   function handleChange(v: string) {
     const found = options.find((o) => String(o.value) === v);

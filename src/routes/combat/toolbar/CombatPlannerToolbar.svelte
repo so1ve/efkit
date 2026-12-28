@@ -1,7 +1,7 @@
 <script lang="ts">
   import { AlertCircle, ChevronDown, Loader2, Sliders } from "@lucide/svelte";
-  import { SCENARIO_MODE_LABELS } from "#lib/domains/combat/catalog";
   import { CONSUMABLE_LABELS } from "#lib/i18n/combat-consumables";
+  import { SCENARIO_LABELS } from "#lib/i18n/combat-core";
   import { combatStore } from "#lib/stores/combat.svelte";
   import { formatWan } from "#lib/utils/format";
   import FeaturedPresetBar from "../squad/FeaturedPresetBar.svelte";
@@ -71,7 +71,7 @@
           <Sliders size={12} />
         {/if}
         <span>
-          {SCENARIO_MODE_LABELS[combatStore.state.scenario]}{isFixedWindow ? ` ${activeWindowSec}s` : ""}{targetCount > 1 ? ` ${targetCount}目标` : ""}{#if conditionCount}<span class="cpt-conditions">{conditionCount}条件</span>{/if}
+          {SCENARIO_LABELS[combatStore.state.scenario]}{isFixedWindow ? ` ${activeWindowSec}s` : ""}{targetCount > 1 ? ` ${targetCount}目标` : ""}{#if conditionCount}<span class="cpt-conditions">{conditionCount}条件</span>{/if}
         </span>
         {#if combatStore.hasAutoConsumables}<span class="cpt-auto-marker">{CONSUMABLE_LABELS.auto}{combatStore.autoConsumableSlotCount < 8 ? ` ${combatStore.autoConsumableSlotCount}` : ""}</span>{/if}
         <span class={["cpt-chev", showMobileConfig && "is-open"]}><ChevronDown size={12} /></span>

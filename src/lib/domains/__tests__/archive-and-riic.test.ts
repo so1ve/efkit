@@ -2,7 +2,7 @@ import { describe, expect, it } from "vitest";
 import { buildEfkitArchive, parseImportedArchive } from "#lib/domains/archive";
 import { createDefaultCombatState } from "#lib/domains/combat/state";
 import { parseRiicWebImport } from "#lib/domains/dijiang/riic-import";
-import { defaultDijiangConfig, sanitizeDijiangConfig } from "#lib/domains/dijiang/types";
+import { defaultDijiangConfig, sanitizeDijiangConfig } from "#lib/domains/dijiang/config";
 import {
   formatDijiangError,
   formatDijiangGoal,

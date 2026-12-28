@@ -6,7 +6,6 @@
     resolveEquipPartIcon,
     type CombatT4Equip,
   } from "#lib/domains/combat/catalog";
-  import type { GearOverrideSource } from "#lib/domains/combat/types";
   import { getEquipPicture } from "#lib/utils/assets/equips";
 
   let {
@@ -14,7 +13,6 @@
     part = 0,
     size = "md",
     inActiveSuit = false,
-    source,
     locked = false,
     class: className = "",
   }: {
@@ -22,7 +20,6 @@
     part?: number;
     size?: "xs" | "sm" | "md" | "lg";
     inActiveSuit?: boolean;
-    source?: GearOverrideSource;
     locked?: boolean;
     class?: string;
   } = $props();
@@ -36,7 +33,6 @@
     getEquipPicture(resolveEquipIcon(eq, part)) ??
       getEquipPicture(resolveEquipPartIcon(eq?.part ?? part)),
   );
-  const isLocked = $derived(locked || source === "locked");
 </script>
 
 <span
@@ -44,7 +40,7 @@
     "eqt-box",
     `eqt-box--${size}`,
     inActiveSuit && "is-suit",
-    isLocked && "is-locked",
+    locked && "is-locked",
     className,
   ]}
 >
@@ -61,13 +57,13 @@
     overflow: hidden;
     border-radius: 4px;
     border: 1px solid var(--border);
-    border-bottom-color: color-mix(in srgb, #d99b16 75%, transparent);
+    border-bottom-color: color-mix(in srgb, var(--equip-gold-edge) 75%, transparent);
     background: var(--surface-subtle);
     padding: 2px;
   }
   .eqt-box.is-suit {
     border-color: color-mix(in srgb, var(--accent) 75%, transparent);
-    border-bottom-color: #d99b16;
+    border-bottom-color: var(--equip-gold-edge);
   }
   .eqt-box.is-locked {
     border-color: var(--accent);

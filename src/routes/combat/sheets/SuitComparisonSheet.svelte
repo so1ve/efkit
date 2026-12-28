@@ -1,14 +1,14 @@
 <script lang="ts">
+  import EquipMiniStrip from "#lib/components/game/EquipMiniStrip.svelte";
   import EnhancedImg from "#lib/components/ui/EnhancedImg.svelte";
   import type { SuitTableRowReport } from "#lib/domains/combat/api.gen";
   import { resolveSuitIcon } from "#lib/domains/combat/catalog";
   import type { ResolvedSlotLoadout } from "#lib/domains/combat/types";
-  import { getEquipPicture } from "#lib/utils/assets/equips";
   import { formatSuitDisplayName } from "#lib/i18n/combat-reports";
+  import { combatStore } from "#lib/stores/combat.svelte";
+  import { getEquipPicture } from "#lib/utils/assets/equips";
   import { formatWan } from "#lib/utils/format";
-  import { useCombatUi } from "../context";
   import DeltaBarCell from "./DeltaBarCell.svelte";
-  import EquipThumbStrip from "./EquipThumbStrip.svelte";
   import type { MetricBasis } from "./TheorycraftToolbar.svelte";
 
   let {
@@ -23,9 +23,8 @@
     focusSlot: ResolvedSlotLoadout;
   } = $props();
 
-  const store = useCombatUi().store;
   const unreachable = $derived(
-    store.activeSolution?.chargeBySlot.find((c) => c.slot === activeSlotIdx)?.status === "unreachable",
+    combatStore.activeSolution?.chargeBySlot.find((c) => c.slot === activeSlotIdx)?.status === "unreachable",
   );
   const maxBar = $derived(
     Math.max(110, ...rows.map((x) => (metricBasis === "personal" ? x.relPersonalPct : x.relTeamPct))),
@@ -39,7 +38,7 @@
   }
 
   function applySuit(s: SuitTableRowReport) {
-    store.applyTableEquips(activeSlotIdx, s.equipIds, suitMeta(s).suitName);
+    combatStore.applyTableEquips(activeSlotIdx, s.equipIds, suitMeta(s).suitName);
   }
 </script>
 
@@ -58,7 +57,7 @@
               {#if s.isCurrent}<span class="ef-badge ef-badge--dark">当前</span>{/if}
             </div>
             <div class="scs-strip">
-              <EquipThumbStrip equipIds={s.equipIds} activeSuitId={s.suitId} {forge} size="xs" />
+              <EquipMiniStrip equipIds={s.equipIds} activeSuitId={s.suitId} {forge} size="xs" />
               <span class="ef-trunc scs-sum">{meta.equipSummary}</span>
             </div>
           </div>
@@ -94,12 +93,12 @@
       <thead>
         <tr>
           <th>套装与散件搭配 (当前配装 = 100%)</th>
-          <th class="r">面板攻</th>
-          <th class="r">充能 / 阈值</th>
-          <th class="r">个人总伤</th>
-          <th class="r">全队实机秒伤</th>
+          <th class="is-num">面板攻</th>
+          <th class="is-num">充能 / 阈值</th>
+          <th class="is-num">个人总伤</th>
+          <th class="is-num">全队实机秒伤</th>
           <th class="scs-col-bar">相对百分比</th>
-          <th class="r">操作</th>
+          <th class="is-num">操作</th>
         </tr>
       </thead>
       <tbody>
@@ -115,17 +114,17 @@
                 {#if s.isCurrent}<span class="ef-badge ef-badge--dark">当前</span>{/if}
               </div>
               <div class="scs-strip">
-                <EquipThumbStrip equipIds={s.equipIds} activeSuitId={s.suitId} {forge} size="xs" />
+                <EquipMiniStrip equipIds={s.equipIds} activeSuitId={s.suitId} {forge} size="xs" />
                 <span class="scs-dsum">{meta.equipSummary}</span>
               </div>
             </td>
-            <td class="r scs-sec">{Math.round(s.panelAtk).toLocaleString()}</td>
-            <td class="r">
+            <td class="is-num scs-sec">{Math.round(s.panelAtk).toLocaleString()}</td>
+            <td class="is-num">
               <span class="scs-semi">{(s.ultChargeEff * 100).toFixed(1)}%</span>
               <span class={["scs-tag", !unreachable && s.meetsCharge ? "scs-ok" : "scs-warn"]}>{unreachable ? "无法靠充能补足" : s.meetsCharge ? "达标" : "缺充能"}</span>
             </td>
-            <td class="r scs-semi">{formatWan(s.personalDamage)}</td>
-            <td class="r scs-bold">{formatWan(s.teamElapsedDps)}/s</td>
+            <td class="is-num scs-semi">{formatWan(s.personalDamage)}</td>
+            <td class="is-num scs-bold">{formatWan(s.teamElapsedDps)}/s</td>
             <td>
               <DeltaBarCell
                 {pct}
@@ -133,7 +132,7 @@
                 tone={s.isCurrent ? "accent" : !unreachable && s.meetsCharge ? "ok" : "warn"}
               />
             </td>
-            <td class="r">
+            <td class="is-num">
               {#if s.isCurrent}
                 <span class="scs-using">使用中</span>
               {:else}
@@ -165,7 +164,6 @@
   .scs-tag { margin-left: 0.25rem; font-size: 0.6875rem; }
   .scs-table { min-width: 720px; }
   .scs-col-bar { width: 11rem; }
-  .r { text-align: right; }
   .scs-sec { color: var(--ink-secondary); }
   .scs-semi { font-weight: 600; color: var(--ink); }
   .scs-bold { font-weight: 700; color: var(--ink); }

@@ -1,4 +1,5 @@
-import { createBirpc, type BirpcReturn } from "birpc";
+import type { BirpcReturn } from "birpc";
+import { exposeWorkerRpc } from "#lib/utils/worker-rpc";
 import {
   scanInventoryScreenshot,
   scanRosterScreenshot,
@@ -16,15 +17,6 @@ export type VisionWorkerApi = {
   scanRoster(files: readonly Blob[]): Promise<RecognizedRosterHit[]>;
 };
 
-interface WorkerMessagePort {
-  postMessage(data: unknown): void;
-  addEventListener(type: "message", listener: (event: MessageEvent) => void): void;
-  removeEventListener(type: "message", listener: (event: MessageEvent) => void): void;
-}
-
-const workerScope = self as unknown as WorkerMessagePort;
-const listenerMap = new WeakMap<(data: unknown) => void, (event: MessageEvent) => void>();
-
 let rpc: BirpcReturn<VisionWorkerClientApi, VisionWorkerApi> | null = null;
 
 const emitProgress = (progress: VisionScanProgress): void => {
@@ -40,19 +32,6 @@ const api: VisionWorkerApi = {
   },
 };
 
-rpc = createBirpc<VisionWorkerClientApi, VisionWorkerApi>(api, {
-  post: (data) => workerScope.postMessage(data),
-  on: (fn) => {
-    const handler = (event: MessageEvent) => fn(event.data);
-    listenerMap.set(fn, handler);
-    workerScope.addEventListener("message", handler);
-  },
-  off: (fn) => {
-    const handler = listenerMap.get(fn);
-    if (handler) {
-      workerScope.removeEventListener("message", handler);
-      listenerMap.delete(fn);
-    }
-  },
+rpc = exposeWorkerRpc<VisionWorkerApi, VisionWorkerClientApi>(api, {
   eventNames: ["onProgress"],
 });

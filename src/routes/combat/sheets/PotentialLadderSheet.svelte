@@ -1,11 +1,13 @@
 <script lang="ts">
+  import { toast } from "svelte-sonner";
   import { clampInt } from "#lib/utils/math";
   import type { PotentialLadderRowReport } from "#lib/domains/combat/api.gen";
   import { decomposeWeaponRanks, weaponRanksForPotential } from "#lib/domains/combat/loadout";
   import type { ResolvedSlotLoadout, SlotUserInput } from "#lib/domains/combat/types";
+  import { OPERATOR_META } from "#lib/domains/operators/operators.gen";
   import { formatPotentialLadderLabel, formatPotentialLadderNote } from "#lib/i18n/combat-reports";
+  import { combatStore } from "#lib/stores/combat.svelte";
   import { EMPTY_CELL, formatWan } from "#lib/utils/format";
-  import { useCombatUi } from "../context";
   import DeltaBarCell from "./DeltaBarCell.svelte";
   import type { MetricBasis } from "./TheorycraftToolbar.svelte";
 
@@ -21,7 +23,6 @@
     focusSlot: ResolvedSlotLoadout;
   } = $props();
 
-  const store = useCombatUi().store;
   const curWeaponRanks = $derived(decomposeWeaponRanks(focusSlot.weaponRanks).ranks);
   const ladder = $derived(rows.map((row, index) => {
     const previous = rows[index - 1]?.personalDamage;
@@ -48,7 +49,8 @@
 
   function applyPotential(p: PotentialLadderRowReport & { rowRanks: [number, number, number] }) {
     const clampedPot = clampInt(p.potential, 0, 5, 0) as SlotUserInput["potential"];
-    store.applyTablePotential(activeSlotIdx, clampedPot, p.rowRanks);
+    combatStore.updateSlot(activeSlotIdx, { potential: clampedPot, weaponRanks: p.rowRanks }, true);
+    toast.success(`已切换 ${OPERATOR_META[focusSlot.operatorId].name} 练度为 ${clampedPot}潜`);
   }
 </script>
 
@@ -98,11 +100,11 @@
         <tr>
           <th>配置阶梯</th>
           <th>干员与武器潜能说明</th>
-          <th class="r">大招能量 / 面板攻</th>
-          <th class="r">{metricBasis === "personal" ? "个人总伤" : "全队实机秒伤"}</th>
+          <th class="is-num">大招能量 / 面板攻</th>
+          <th class="is-num">{metricBasis === "personal" ? "个人总伤" : "全队实机秒伤"}</th>
           <th class="pls-col-bar">相对 0+1 基准</th>
-          <th class="r">单步提升</th>
-          <th class="r">操作</th>
+          <th class="is-num">单步提升</th>
+          <th class="is-num">操作</th>
         </tr>
       </thead>
       <tbody>
@@ -116,18 +118,18 @@
               {#if p.isCurrent}<span class="ef-badge ef-badge--solid-accent pls-cur-gap">当前</span>{/if}
             </td>
             <td class="pls-dnote">{pNote}</td>
-            <td class="r nowrap pls-sec">
+            <td class="is-num nowrap pls-sec">
               <span>{Math.round(p.effectiveUltCost)}能</span>
               <span class="pls-sep">/</span>
               <span class="pls-semi">{Math.round(p.panelAtk).toLocaleString()}攻</span>
             </td>
-            <td class="r pls-bold">
+            <td class="is-num pls-bold">
               {metricBasis === "personal" ? formatWan(p.personalDamage) : `${formatWan(p.teamElapsedDps)}/s`}
             </td>
             <td>
               <DeltaBarCell pct={relPct} {maxBar} tone={p.isCurrent ? "accent" : "default"} />
             </td>
-            <td class="r">
+            <td class="is-num">
               {#if Math.abs(p.stepGainPct) > 0.02}
                 <span class={["pls-step", p.stepGainPct > 0 && "is-pos"]}>
                   {p.stepGainPct >= 0 ? "+" : ""}{p.stepGainPct.toFixed(1)}%
@@ -136,7 +138,7 @@
                 <span class="pls-muted">{EMPTY_CELL}</span>
               {/if}
             </td>
-            <td class="r">
+            <td class="is-num">
               {#if p.isCurrent}
                 <span class="pls-using">使用中</span>
               {:else}
@@ -166,7 +168,6 @@
   .pls-mfoot strong { color: var(--ink); }
   .pls-table { min-width: 740px; }
   .pls-col-bar { width: 11rem; }
-  .r { text-align: right; }
   .nowrap { white-space: nowrap; }
   .pls-dnote { max-width: 20rem; font-size: 0.6875rem; color: var(--ink-secondary); }
   .pls-sec { color: var(--ink-secondary); }

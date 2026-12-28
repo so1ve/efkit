@@ -1,17 +1,18 @@
 <script lang="ts">
   import { BarChart3, GitBranch, ListOrdered, Table2 } from "@lucide/svelte";
   import TabsBar, { type TabItem } from "#lib/components/ui/TabsBar.svelte";
+  import { combatStore } from "#lib/stores/combat.svelte";
   import { useCombatUi, type CombatReferenceTab } from "../context";
   import CombatTheorycraftPanel from "../sheets/CombatTheorycraftPanel.svelte";
   import CombatRotationAuditPanel from "../track/CombatRotationAuditPanel.svelte";
-  import CombatAnalyticsPanel from "./CombatAnalyticsPanel.svelte";
   import CombatSynergyPanel from "./CombatSynergyPanel.svelte";
+  import OperatorContributionChart from "./OperatorContributionChart.svelte";
+  import ResistanceCurveCard from "./ResistanceCurveCard.svelte";
 
   const ui = useCombatUi();
-  const store = ui.store;
 
-  const solution = $derived(store.activeSolution);
-  const synergy = $derived(store.synergyReport);
+  const solution = $derived(combatStore.activeSolution);
+  const synergy = $derived(combatStore.synergyReport);
   const issueCount = $derived(
     (solution?.issues ?? []).filter((i) => i.severity === "error" || i.severity === "warn").length,
   );
@@ -35,7 +36,7 @@
 </script>
 
 {#if solution}
-  <section class={["rtp-root", store.isSolving && !store.isCustom && "is-stale"]}>
+  <section class={["rtp-root", combatStore.isSolving && !combatStore.isCustom && "is-stale"]}>
     <TabsBar
       bind:value={ui.referenceTab}
       items={tabItems}
@@ -50,7 +51,10 @@
       {:else if ui.referenceTab === "synergy"}
         <CombatSynergyPanel />
       {:else if ui.referenceTab === "analytics"}
-        <CombatAnalyticsPanel />
+        <div class="ef-grid-2--lg rtp-anl-grid">
+          <ResistanceCurveCard {solution} />
+          <OperatorContributionChart {solution} />
+        </div>
       {:else}
         <CombatRotationAuditPanel />
       {/if}
@@ -62,4 +66,5 @@
   .rtp-root { display: flex; flex-direction: column; gap: 0.75rem; transition: opacity 0.15s ease; }
   .rtp-root.is-stale { opacity: 0.55; }
   .rtp-panel { min-width: 0; }
+  .rtp-anl-grid { gap: 1rem; }
 </style>

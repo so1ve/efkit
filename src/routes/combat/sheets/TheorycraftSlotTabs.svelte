@@ -1,7 +1,7 @@
 <script lang="ts">
   import OperatorAvatar from "#lib/components/game/OperatorAvatar.svelte";
   import { OPERATOR_META } from "#lib/domains/operators/operators.gen";
-  import { useCombatUi } from "../context";
+  import { combatStore } from "#lib/stores/combat.svelte";
 
   let {
     activeSlotIdx,
@@ -10,12 +10,10 @@
     activeSlotIdx: number;
     onSelectSlot: (slotIdx: number) => void;
   } = $props();
-
-  const store = useCombatUi().store;
 </script>
 
 <div class="tst-tabs">
-  {#each store.resolvedSquad as slot, idx (`sheet-op-${idx}`)}
+  {#each combatStore.resolvedSquad as slot, idx (`sheet-op-${idx}`)}
     {const opLabel = $derived(OPERATOR_META[slot.operatorId].name)}
     <button
       type="button"

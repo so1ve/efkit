@@ -4,58 +4,14 @@ import {
 } from "@atlaskit/pragmatic-drag-and-drop/element/adapter";
 import { setCustomNativeDragPreview } from "@atlaskit/pragmatic-drag-and-drop/element/set-custom-native-drag-preview";
 import type { Attachment } from "svelte/attachments";
-import type { InstructionActionKind } from "#lib/domains/combat/api.gen";
-import type { OperatorId } from "#lib/domains/operators/operators.gen";
 import { clamp } from "./math";
-
-export type CombatStepDragPayload =
-  | {
-      channel: "combat-step";
-      mode: "move";
-      fromIndex: number;
-      action?: InstructionActionKind;
-      formId?: string;
-    }
-  | {
-      channel: "combat-step";
-      mode: "new";
-      operatorId: OperatorId;
-      action: InstructionActionKind;
-      formId?: string;
-      waitSeconds?: number;
-    };
-
-export interface DijiangOperatorDragPayload {
-  channel: "dijiang-operator";
-  operatorId: OperatorId;
-  fromRoomKey?: string;
-  fromShift?: "A" | "B";
-}
-
-export interface PlannerGoalDragPayload {
-  channel: "planner-goal";
-  operatorId: OperatorId;
-  fromIndex: number;
-}
-
-export interface EssenceWeaponDragPayload {
-  channel: "essence-weapon";
-  weaponId: string;
-  fromIndex: number;
-  weaponName: string;
-}
-
-export type EfkitDragPayload =
-  | CombatStepDragPayload
-  | DijiangOperatorDragPayload
-  | PlannerGoalDragPayload
-  | EssenceWeaponDragPayload;
 
 export type DragGhostSpec =
   | {
-      kind: "orb";
-      action: InstructionActionKind;
-      formId?: string;
+      kind: "circle";
+      bg: string;
+      border: string;
+      dashed?: boolean;
     }
   | {
       kind: "pill";
@@ -63,63 +19,51 @@ export type DragGhostSpec =
       badge?: string;
       iconUrl?: string;
       tone?: "default" | "accent" | "dark";
+    }
+  | {
+      kind: "custom";
+      render: (container: HTMLElement) => void;
     };
 
 const DRAG_PAYLOAD_KEY = "__efkitDragPayload" as const;
 
-export function wrapDragData(payload: EfkitDragPayload): Record<string, unknown> {
+export function wrapDragData<T>(payload: T): Record<string, unknown> {
   return { [DRAG_PAYLOAD_KEY]: payload };
 }
 
-export function unwrapDragData(
+export function unwrapDragData<T = unknown>(
   data: Record<string, unknown> | undefined,
-): EfkitDragPayload | null {
-  const val = data?.[DRAG_PAYLOAD_KEY];
-  if (!val || typeof val !== "object" || !("channel" in val)) return null;
-  return val as EfkitDragPayload;
+): T | null {
+  if (!data || !(DRAG_PAYLOAD_KEY in data)) return null;
+  const val = data[DRAG_PAYLOAD_KEY];
+  return val === undefined || val === null ? null : (val as T);
 }
 
-export function resolveOrbGhostColors(
-  action: InstructionActionKind,
-  formId?: string,
-): { bg: string; border: string; dashed?: boolean } {
-  if (action === "ultimate") {
-    return { bg: "#1d2129", border: "#f2ca27" };
-  }
-  if (action === "combo") {
-    return { bg: "#192328", border: "#34d399" };
-  }
-  if (action === "switch_controller") {
-    return { bg: "#242119", border: "#e5b800" };
-  }
-  if (action === "plunge" || action === "pickup") {
-    return { bg: "#271f1b", border: "#c7672c" };
-  }
-  if (action === "hold") {
-    return { bg: "#7c776d", border: "#57534c", dashed: true };
-  }
-  if (
-    formId === "liino_cancel" ||
-    formId === "arcane_detonate" ||
-    formId === "mimino_cancel" ||
-    formId === "si_ink_close" ||
-    formId === "purrchena_headbutt" ||
-    formId === "argent_flow_benting"
-  ) {
-    return { bg: "#271f1b", border: "#c7672c" };
-  }
-  return { bg: "#1d222b", border: "#4d7bb0" };
+export function isDragPayloadChannel<T extends { channel: string }>(
+  payload: unknown,
+  channel: T["channel"],
+): payload is T {
+  return (
+    typeof payload === "object" &&
+    payload !== null &&
+    "channel" in payload &&
+    (payload as { channel?: unknown }).channel === channel
+  );
 }
 
 export function renderDragPreview(container: HTMLElement, spec: DragGhostSpec): void {
-  if (spec.kind === "orb") {
-    const colors = resolveOrbGhostColors(spec.action, spec.formId);
+  if (spec.kind === "custom") {
+    spec.render(container);
+    return;
+  }
+
+  if (spec.kind === "circle") {
     const orb = document.createElement("div");
     orb.style.width = "36px";
     orb.style.height = "36px";
     orb.style.borderRadius = "9999px";
-    orb.style.background = colors.bg;
-    orb.style.border = `2.5px ${colors.dashed ? "dashed" : "solid"} ${colors.border}`;
+    orb.style.background = spec.bg;
+    orb.style.border = `2.5px ${spec.dashed ? "dashed" : "solid"} ${spec.border}`;
     orb.style.boxShadow = "0 8px 20px rgba(0,0,0,0.34)";
     container.appendChild(orb);
     return;
@@ -207,15 +151,17 @@ export function reorderArrayByDrop<T>(
   return { next, toIndex: clamped };
 }
 
-export interface DraggableParams {
-  payload: EfkitDragPayload | (() => EfkitDragPayload);
+export interface DraggableParams<TPayload> {
+  payload: TPayload | (() => TPayload);
   ghost?: DragGhostSpec;
   disabled?: boolean;
   onDragStart?: () => void;
   onDragEnd?: () => void;
 }
 
-export function efDraggable(params: DraggableParams): Attachment<HTMLElement> {
+export function efDraggable<TPayload>(
+  params: DraggableParams<TPayload>,
+): Attachment<HTMLElement> {
   return (node) => {
     if (params.disabled) return;
     const cleanup = draggable({
@@ -238,7 +184,9 @@ export function efDraggable(params: DraggableParams): Attachment<HTMLElement> {
       },
       getInitialData: () => {
         const resolved =
-          typeof params.payload === "function" ? params.payload() : params.payload;
+          typeof params.payload === "function"
+            ? (params.payload as () => TPayload)()
+            : params.payload;
         return wrapDragData(resolved);
       },
       onGenerateDragPreview: params.ghost
@@ -268,11 +216,8 @@ export function efDraggable(params: DraggableParams): Attachment<HTMLElement> {
   };
 }
 
-export interface DropZoneParams<
-  TPayload extends EfkitDragPayload = EfkitDragPayload,
-  TPos = "replace",
-> {
-  accept: (payload: EfkitDragPayload) => payload is TPayload;
+export interface DropZoneParams<TPayload, TPos = "replace"> {
+  accept: (payload: unknown) => payload is TPayload;
   computePosition?: (
     clientX: number,
     clientY: number,
@@ -285,10 +230,9 @@ export interface DropZoneParams<
   sticky?: boolean;
 }
 
-export function efDropZone<
-  TPayload extends EfkitDragPayload = EfkitDragPayload,
-  TPos = "replace",
->(params: DropZoneParams<TPayload, TPos>): Attachment<HTMLElement> {
+export function efDropZone<TPayload, TPos = "replace">(
+  params: DropZoneParams<TPayload, TPos>,
+): Attachment<HTMLElement> {
   return (node) => {
     if (params.disabled) return;
     const cleanup = dropTargetForElements({
@@ -301,7 +245,7 @@ export function efDropZone<
       },
       onDragEnter: ({ source, location }) => {
         const p = unwrapDragData(source.data);
-        if (!p || !params.accept(p)) return;
+        if (p === null || !params.accept(p)) return;
         const pos = params.computePosition
           ? params.computePosition(
               location.current.input.clientX,
@@ -315,7 +259,7 @@ export function efDropZone<
       },
       onDrag: ({ source, location }) => {
         const p = unwrapDragData(source.data);
-        if (!p || !params.accept(p)) return;
+        if (p === null || !params.accept(p)) return;
         const pos = params.computePosition
           ? params.computePosition(
               location.current.input.clientX,
@@ -334,7 +278,7 @@ export function efDropZone<
         node.classList.remove("ef-drop-active");
         params.onStateChange?.({ isOver: false, position: null });
         const p = unwrapDragData(source.data);
-        if (!p || !params.accept(p)) return;
+        if (p === null || !params.accept(p)) return;
         const pos = params.computePosition
           ? params.computePosition(
               location.current.input.clientX,

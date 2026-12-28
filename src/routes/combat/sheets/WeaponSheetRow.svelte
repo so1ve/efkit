@@ -81,14 +81,14 @@
       onchange={onChangePot}
     />
   </td>
-  <td class="r wsr-sec">
+  <td class="is-num wsr-sec">
     <div>{Math.round(activeTier.panelAtk).toLocaleString()}</div>
     <div class={["wsr-chg", !activeTier.meetsCharge && "is-warn"]}>
       {(activeTier.ultChargeEff * 100).toFixed(1)}%{!activeTier.meetsCharge ? " 缺充能" : ""}
     </div>
   </td>
-  <td class="r wsr-semi">{formatWan(activeTier.personalDamage)}</td>
-  <td class="r wsr-bold">{formatWan(activeTier.teamElapsedDps)}/s</td>
+  <td class="is-num wsr-semi">{formatWan(activeTier.personalDamage)}</td>
+  <td class="is-num wsr-bold">{formatWan(activeTier.teamElapsedDps)}/s</td>
   <td>
     <DeltaBarCell
       {pct}
@@ -98,7 +98,7 @@
       title="0潜 {minPct.toFixed(1)}% -> 满潜 {maxPct.toFixed(1)}%"
     />
   </td>
-  <td class="r nowrap">
+  <td class="is-num nowrap">
     {#if isExactEquipped}
       <span class="wsr-using">使用中</span>
     {:else}
@@ -137,7 +137,6 @@
   .wsr-using { font-size: 0.6875rem; font-weight: 500; color: var(--ink-muted); }
   .wsr-apply { border: 0; background: transparent; padding: 0; font-size: 0.6875rem; font-weight: 500; color: var(--ink-secondary); text-underline-offset: 2px; }
   .wsr-apply:hover { color: var(--ink); text-decoration: underline; }
-  .r { text-align: right; }
   .c { text-align: center; }
   .nowrap { white-space: nowrap; }
 </style>

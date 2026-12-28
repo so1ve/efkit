@@ -1,15 +1,12 @@
 <script lang="ts">
   import type { Snippet } from "svelte";
   import { ChevronDown, ChevronUp, Zap } from "@lucide/svelte";
-  import {
-    formatSpBars,
-    stripTriggerSentenceFromDesc,
-  } from "#lib/domains/combat/catalog";
+  import type { AtlasSkillEntry } from "#lib/domains/atlas";
   import type { SkillSlotKey } from "#lib/domains/combat/api.gen";
-  import type { AtlasSkillEntry } from "#lib/domains/operators/atlas";
-  import { formatSkillLevel } from "#lib/domains/planner/constants";
-  import { SKILL_SLOT_FULL_LABELS } from "#lib/i18n/combat-core";
+  import { stripTriggerSentenceFromDesc } from "#lib/domains/combat/catalog";
+  import { formatSpBars, SKILL_SLOT_FULL_LABELS } from "#lib/i18n/combat-core";
   import { atlasText as t } from "#lib/i18n/operator-atlas";
+  import { formatSkillLevel } from "#lib/utils/format";
   import ScrollArea from "#lib/components/ui/ScrollArea.svelte";
   import TabsBar, { type TabItem } from "#lib/components/ui/TabsBar.svelte";
 

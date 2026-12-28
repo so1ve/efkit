@@ -4,7 +4,7 @@
   import type { ItemOperatorDemand } from "#lib/domains/planner/cost";
   import { operatorAtlasHref } from "#lib/routes";
   import { inventoryStore } from "#lib/stores/inventory.svelte";
-  import CheckFillButton from "#lib/components/ui/CheckFillButton.svelte";
+  import InventoryQuickFillButton from "#lib/components/game/InventoryQuickFillButton.svelte";
   import EnemyAvatar from "#lib/components/game/EnemyAvatar.svelte";
   import ItemIconBox from "#lib/components/game/ItemIconBox.svelte";
   import OperatorAvatar from "#lib/components/game/OperatorAvatar.svelte";
@@ -110,7 +110,7 @@
             value={owned > 0 ? owned : ""}
             placeholder="0"
             class="ef-input inv-num tabular-nums"
-            oninput={(e) => inventoryStore.setCount(item.id, Number((e.currentTarget as HTMLInputElement).value) || 0)}
+            oninput={(e) => inventoryStore.setCount(item.id, Number(e.currentTarget.value) || 0)}
           />
           <button
             type="button"
@@ -122,7 +122,7 @@
             <Plus size={11} />10
           </button>
           {#if need > 0}
-            <CheckFillButton
+            <InventoryQuickFillButton
               filled={deficit <= 0}
               fillAmount={need}
               itemName={item.name}

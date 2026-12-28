@@ -1,18 +1,19 @@
-import { clampInt } from "#lib/utils/math";
 import type { OperatorId } from "#lib/domains/operators/operators.gen";
+import { minBreakForLevel } from "#lib/domains/operators/progression";
 import {
   ensurePlannerCatalog,
   getPlannerCatalog,
   getPlannerOperator,
 } from "#lib/domains/planner/catalog";
-import { minBreakForLevel } from "#lib/domains/planner/constants";
-import { scanImageWithTemplates } from "./detector";
+import { clampInt } from "#lib/utils/math";
+import { scanImageWithTemplates, type RawDetection } from "./detector";
 import { readBadgeNumber, type BadgeNumberResult } from "./ocr-digits";
 import {
   areItemTemplatesCached,
   areOperatorTemplatesCached,
   getItemTemplates,
   getOperatorTemplates,
+  type MaskedTemplate,
 } from "./templates";
 
 export interface VisionScanProgress {
@@ -49,79 +50,94 @@ export interface RecognizedRosterHit {
   userEdited?: boolean;
 }
 
-export function inventoryHitQuality(
-  hit: Pick<RecognizedInventoryHit, "countRecognized" | "countConfidence">,
-): number {
-  return (hit.countRecognized ? 2 : 0) + (hit.countConfidence === "high" ? 1 : 0);
+interface HitQualityMetrics {
+  recognized: boolean;
+  confidence: "high" | "low";
+  matchScore: number;
 }
 
-export function isBetterInventoryHit(
-  candidate: Pick<
-    RecognizedInventoryHit,
-    "countRecognized" | "countConfidence" | "matchScore"
-  >,
-  existing: Pick<
-    RecognizedInventoryHit,
-    "countRecognized" | "countConfidence" | "matchScore"
-  >,
+interface BaseRecognizedHit {
+  rarity: number;
+  matchScore: number;
+  selected: boolean;
+  userEdited?: boolean;
+}
+
+function hitQualityScore(metrics: HitQualityMetrics): number {
+  return (metrics.recognized ? 2 : 0) + (metrics.confidence === "high" ? 1 : 0);
+}
+
+function isBetterHit(
+  candidate: HitQualityMetrics,
+  existing: HitQualityMetrics,
 ): boolean {
-  const candQ = inventoryHitQuality(candidate);
-  const prevQ = inventoryHitQuality(existing);
+  const candQ = hitQualityScore(candidate);
+  const prevQ = hitQualityScore(existing);
   return candQ !== prevQ ? candQ > prevQ : candidate.matchScore > existing.matchScore;
 }
 
-export function rosterHitQuality(
-  hit: Pick<RecognizedRosterHit, "levelRecognized" | "levelConfidence">,
-): number {
-  return (hit.levelRecognized ? 2 : 0) + (hit.levelConfidence === "high" ? 1 : 0);
+function sortRecognizedHits<THit extends BaseRecognizedHit>(
+  hits: Iterable<THit>,
+): THit[] {
+  return [...hits].sort((a, b) => b.rarity - a.rarity || b.matchScore - a.matchScore);
 }
 
-export function isBetterRosterHit(
-  candidate: Pick<
-    RecognizedRosterHit,
-    "levelRecognized" | "levelConfidence" | "matchScore"
-  >,
-  existing: Pick<
-    RecognizedRosterHit,
-    "levelRecognized" | "levelConfidence" | "matchScore"
-  >,
-): boolean {
-  const candQ = rosterHitQuality(candidate);
-  const prevQ = rosterHitQuality(existing);
-  return candQ !== prevQ ? candQ > prevQ : candidate.matchScore > existing.matchScore;
-}
-
-export function mergeInventoryHits(
-  existing: readonly RecognizedInventoryHit[],
-  incoming: readonly RecognizedInventoryHit[],
-): RecognizedInventoryHit[] {
-  const map = new Map(existing.map((h) => [h.itemId, h]));
+function mergeRecognizedHits<THit extends BaseRecognizedHit, TKey>(
+  existing: readonly THit[],
+  incoming: readonly THit[],
+  getKey: (hit: THit) => TKey,
+  getQuality: (hit: THit) => HitQualityMetrics,
+  mergeUnrecognizedHigherScore: (incomingHit: THit, prevHit: THit) => THit,
+): THit[] {
+  const map = new Map(existing.map((h) => [getKey(h), h]));
   for (const h of incoming) {
-    const prev = map.get(h.itemId);
+    const key = getKey(h);
+    const prev = map.get(key);
     if (!prev) {
-      map.set(h.itemId, h);
+      map.set(key, h);
       continue;
     }
     if (prev.userEdited) {
       continue;
     }
-    if (!h.countRecognized) {
-      if (prev.countRecognized || prev.selected || h.matchScore <= prev.matchScore) {
+    const candQ = getQuality(h);
+    const prevQ = getQuality(prev);
+    if (!candQ.recognized) {
+      if (prevQ.recognized || prev.selected || h.matchScore <= prev.matchScore) {
         continue;
       }
-      map.set(h.itemId, {
-        ...h,
-        count: prev.count,
-        selected: prev.selected,
-      });
+      map.set(key, mergeUnrecognizedHigherScore(h, prev));
       continue;
     }
-    if (isBetterInventoryHit(h, prev)) {
-      map.set(h.itemId, h);
+    if (isBetterHit(candQ, prevQ)) {
+      map.set(key, h);
     }
   }
-  return [...map.values()].sort(
-    (a, b) => b.rarity - a.rarity || b.matchScore - a.matchScore,
+  return sortRecognizedHits(map.values());
+}
+
+const inventoryHitMetrics = (hit: RecognizedInventoryHit): HitQualityMetrics => ({
+  recognized: hit.countRecognized,
+  confidence: hit.countConfidence,
+  matchScore: hit.matchScore,
+});
+
+const rosterHitMetrics = (hit: RecognizedRosterHit): HitQualityMetrics => ({
+  recognized: hit.levelRecognized,
+  confidence: hit.levelConfidence,
+  matchScore: hit.matchScore,
+});
+
+export function mergeInventoryHits(
+  existing: readonly RecognizedInventoryHit[],
+  incoming: readonly RecognizedInventoryHit[],
+): RecognizedInventoryHit[] {
+  return mergeRecognizedHits(
+    existing,
+    incoming,
+    (h) => h.itemId,
+    inventoryHitMetrics,
+    (h, prev) => ({ ...h, count: prev.count, selected: prev.selected }),
   );
 }
 
@@ -129,45 +145,28 @@ export function mergeRosterHits(
   existing: readonly RecognizedRosterHit[],
   incoming: readonly RecognizedRosterHit[],
 ): RecognizedRosterHit[] {
-  const map = new Map(existing.map((h) => [h.operatorId, h]));
-  for (const h of incoming) {
-    const prev = map.get(h.operatorId);
-    if (!prev) {
-      map.set(h.operatorId, h);
-      continue;
-    }
-    if (prev.userEdited) {
-      continue;
-    }
-    if (!h.levelRecognized) {
-      if (prev.levelRecognized || prev.selected || h.matchScore <= prev.matchScore) {
-        continue;
-      }
-      map.set(h.operatorId, {
-        ...h,
-        level: prev.level,
-        elite: prev.elite,
-        selected: prev.selected,
-      });
-      continue;
-    }
-    if (isBetterRosterHit(h, prev)) {
-      map.set(h.operatorId, h);
-    }
-  }
-  return [...map.values()].sort(
-    (a, b) => b.rarity - a.rarity || b.matchScore - a.matchScore,
+  return mergeRecognizedHits(
+    existing,
+    incoming,
+    (h) => h.operatorId,
+    rosterHitMetrics,
+    (h, prev) => ({
+      ...h,
+      level: prev.level,
+      elite: prev.elite,
+      selected: prev.selected,
+    }),
   );
 }
 
-export interface ResolvedInventoryBadge {
+interface ResolvedInventoryBadge {
   count: number;
   countRecognized: boolean;
   countConfidence: "high" | "low";
   selected: boolean;
 }
 
-export interface ResolvedRosterBadge {
+interface ResolvedRosterBadge {
   level: number;
   elite: number;
   levelRecognized: boolean;
@@ -182,7 +181,7 @@ export interface ResolvedRosterBadge {
  * - Ambiguous small value `< 1,000` without detected `万` suffix, or unrecognized value:
  *   left unselected with low confidence so the user confirms before writing.
  */
-export function resolveTcredsBadgeValue(
+function resolveTcredsBadgeValue(
   parsed: Pick<BadgeNumberResult, "value" | "confidence"> & { unitSuffix?: "wan" | null },
 ): ResolvedInventoryBadge {
   if (parsed.value === null || !Number.isFinite(parsed.value) || parsed.value < 0) {
@@ -221,7 +220,7 @@ export function resolveTcredsBadgeValue(
  * Resolves a scanned inventory item badge into count, confidence, and default selection.
  * Unrecognized counts stay unselected by default so existing inventory is never overwritten with `1`.
  */
-export function resolveInventoryBadgeValue(
+function resolveInventoryBadgeValue(
   itemId: string,
   parsed: Pick<BadgeNumberResult, "value" | "confidence"> & { unitSuffix?: "wan" | null },
 ): ResolvedInventoryBadge {
@@ -248,7 +247,7 @@ export function resolveInventoryBadgeValue(
  * Resolves a scanned operator card level badge.
  * Unrecognized levels stay unselected with neutral Lv.1 E0 instead of silently defaulting to Lv.80 E4.
  */
-export function resolveRosterLevelBadge(
+function resolveRosterLevelBadge(
   parsed: Pick<BadgeNumberResult, "value" | "confidence">,
 ): ResolvedRosterBadge {
   if (parsed.value === null || !Number.isFinite(parsed.value) || parsed.value < 1) {
@@ -302,31 +301,66 @@ function toBlobList(files: Blob | readonly Blob[]): readonly Blob[] {
   return Array.isArray(files) ? files : [files as Blob];
 }
 
+async function scanScreenshotsBatch<THit extends BaseRecognizedHit, TKey>(options: {
+  files: Blob | readonly Blob[];
+  isPortrait: boolean;
+  areTemplatesCached: () => boolean;
+  loadTemplates: () => Promise<MaskedTemplate[]>;
+  getKey: (hit: THit) => TKey;
+  getQuality: (hit: THit) => HitQualityMetrics;
+  buildHit: (
+    det: RawDetection,
+    workCanvas: OffscreenCanvas,
+  ) => Promise<THit | null>;
+  onProgress?: (progress: VisionScanProgress) => void;
+}): Promise<THit[]> {
+  const list = toBlobList(options.files);
+  if (list.length === 0) return [];
+
+  if (!options.areTemplatesCached()) {
+    options.onProgress?.({ phase: "templates", completed: 0, total: list.length });
+  }
+  await ensurePlannerCatalog();
+  const templates = await options.loadTemplates();
+  const byKey = new Map<TKey, THit>();
+
+  for (let i = 0; i < list.length; i++) {
+    options.onProgress?.({ phase: "scanning", completed: i, total: list.length });
+    const { workCanvas, detections } = await scanImageWithTemplates(
+      list[i],
+      templates,
+      options.isPortrait,
+    );
+    for (const det of detections) {
+      const candidate = await options.buildHit(det, workCanvas);
+      if (!candidate) continue;
+      const key = options.getKey(candidate);
+      const prev = byKey.get(key);
+      if (!prev || isBetterHit(options.getQuality(candidate), options.getQuality(prev))) {
+        byKey.set(key, candidate);
+      }
+    }
+    options.onProgress?.({ phase: "scanning", completed: i + 1, total: list.length });
+  }
+
+  return sortRecognizedHits(byKey.values());
+}
+
 export async function scanInventoryScreenshot(
   files: Blob | readonly Blob[],
   onProgress?: (progress: VisionScanProgress) => void,
 ): Promise<RecognizedInventoryHit[]> {
-  const list = toBlobList(files);
-  if (list.length === 0) return [];
-
-  if (!areItemTemplatesCached()) {
-    onProgress?.({ phase: "templates", completed: 0, total: list.length });
-  }
-  await ensurePlannerCatalog();
-  const catalog = getPlannerCatalog();
-  const templates = await getItemTemplates();
-  const byItem = new Map<string, RecognizedInventoryHit>();
-
-  for (let i = 0; i < list.length; i++) {
-    onProgress?.({ phase: "scanning", completed: i, total: list.length });
-    const { workCanvas, detections } = await scanImageWithTemplates(
-      list[i],
-      templates,
-      false,
-    );
-    for (const det of detections) {
-      const item = catalog.items[det.templateId];
-      if (!item) continue;
+  return scanScreenshotsBatch({
+    files,
+    isPortrait: false,
+    areTemplatesCached: areItemTemplatesCached,
+    loadTemplates: getItemTemplates,
+    getKey: (hit) => hit.itemId,
+    getQuality: inventoryHitMetrics,
+    onProgress,
+    async buildHit(det, workCanvas) {
+      const item = getPlannerCatalog().items[det.templateId];
+      if (!item) return null;
 
       const isGold = item.id === "item_gold";
       const parsed = readBadgeNumber(
@@ -338,9 +372,7 @@ export async function scanInventoryScreenshot(
         isGold ? 99_999_999 : 99_999,
         { detectUnit: isGold },
       );
-
       const resolved = resolveInventoryBadgeValue(item.id, parsed);
-
       const cropDataUrl = await cropToDataUrl(
         workCanvas,
         det.x - det.size * 0.1,
@@ -348,7 +380,6 @@ export async function scanInventoryScreenshot(
         det.size * 1.2,
         det.size * 1.42,
       );
-
       const unit =
         item.id === "item_gold"
           ? "万"
@@ -356,7 +387,7 @@ export async function scanInventoryScreenshot(
             ? "本"
             : "个";
 
-      const candidate: RecognizedInventoryHit = {
+      return {
         itemId: item.id,
         name: item.name,
         icon: item.icon,
@@ -369,43 +400,25 @@ export async function scanInventoryScreenshot(
         cropDataUrl,
         selected: resolved.selected,
       };
-      const prev = byItem.get(item.id);
-      if (!prev || isBetterInventoryHit(candidate, prev)) {
-        byItem.set(item.id, candidate);
-      }
-    }
-    onProgress?.({ phase: "scanning", completed: i + 1, total: list.length });
-  }
-
-  return [...byItem.values()].sort(
-    (a, b) => b.rarity - a.rarity || b.matchScore - a.matchScore,
-  );
+    },
+  });
 }
 
 export async function scanRosterScreenshot(
   files: Blob | readonly Blob[],
   onProgress?: (progress: VisionScanProgress) => void,
 ): Promise<RecognizedRosterHit[]> {
-  const list = toBlobList(files);
-  if (list.length === 0) return [];
-
-  if (!areOperatorTemplatesCached()) {
-    onProgress?.({ phase: "templates", completed: 0, total: list.length });
-  }
-  await ensurePlannerCatalog();
-  const templates = await getOperatorTemplates();
-  const byOp = new Map<OperatorId, RecognizedRosterHit>();
-
-  for (let i = 0; i < list.length; i++) {
-    onProgress?.({ phase: "scanning", completed: i, total: list.length });
-    const { workCanvas, detections } = await scanImageWithTemplates(
-      list[i],
-      templates,
-      true,
-    );
-    for (const det of detections) {
+  return scanScreenshotsBatch({
+    files,
+    isPortrait: true,
+    areTemplatesCached: areOperatorTemplatesCached,
+    loadTemplates: getOperatorTemplates,
+    getKey: (hit) => hit.operatorId,
+    getQuality: rosterHitMetrics,
+    onProgress,
+    async buildHit(det, workCanvas) {
       const op = getPlannerOperator(det.templateId);
-      if (!op) continue;
+      if (!op) return null;
 
       // det is the central 80%x74% portrait face crop; card level footer sits at +0.85..+1.90 of det.size
       const parsedLv = readBadgeNumber(
@@ -417,7 +430,6 @@ export async function scanRosterScreenshot(
         90,
       );
       const resolvedLv = resolveRosterLevelBadge(parsedLv);
-
       const cropDataUrl = await cropToDataUrl(
         workCanvas,
         det.x - det.size * 0.14,
@@ -426,7 +438,7 @@ export async function scanRosterScreenshot(
         det.size * 1.85,
       );
 
-      const candidate: RecognizedRosterHit = {
+      return {
         operatorId: op.id,
         rarity: op.rarity,
         level: resolvedLv.level,
@@ -437,15 +449,6 @@ export async function scanRosterScreenshot(
         cropDataUrl,
         selected: resolvedLv.selected,
       };
-      const prev = byOp.get(op.id);
-      if (!prev || isBetterRosterHit(candidate, prev)) {
-        byOp.set(op.id, candidate);
-      }
-    }
-    onProgress?.({ phase: "scanning", completed: i + 1, total: list.length });
-  }
-
-  return [...byOp.values()].sort(
-    (a, b) => b.rarity - a.rarity || b.matchScore - a.matchScore,
-  );
+    },
+  });
 }

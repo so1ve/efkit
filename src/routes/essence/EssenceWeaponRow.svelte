@@ -6,6 +6,13 @@
     name: string;
     weaponLevel: number;
   }
+
+  export interface EssenceWeaponDragPayload {
+    channel: "essence-weapon";
+    weaponId: string;
+    fromIndex: number;
+    weaponName: string;
+  }
 </script>
 
 <script lang="ts">
@@ -24,7 +31,7 @@
     computeVerticalEdge,
     efDraggable,
     efDropZone,
-    type EssenceWeaponDragPayload,
+    isDragPayloadChannel,
   } from "#lib/utils/dnd.svelte";
   import { rarityColorVar } from "#lib/utils/format";
 
@@ -66,7 +73,8 @@
   class={["eqr-row", graduated && "is-dim", isFocused && !graduated && "is-focused"]}
   {@attach efDropZone({
     accept: (p): p is EssenceWeaponDragPayload =>
-      p.channel === "essence-weapon" && p.weaponId !== weapon.id,
+      isDragPayloadChannel<EssenceWeaponDragPayload>(p, "essence-weapon") &&
+      p.weaponId !== weapon.id,
     computePosition: (_x, y, el) => computeVerticalEdge(el, y),
     onStateChange: ({ isOver, position }) => (dropEdge = isOver ? position : null),
     onDrop: (p, pos) => onDropWeapon(p, pos),

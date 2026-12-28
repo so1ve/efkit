@@ -1,4 +1,5 @@
 <script lang="ts">
+  import { combatStore } from "#lib/stores/combat.svelte";
   import { useCombatUi } from "../context";
   import BuffCoverageList from "./BuffCoverageList.svelte";
   import ComboTriggerChainList from "./ComboTriggerChainList.svelte";
@@ -6,7 +7,7 @@
   import SynergyScoreCard from "./SynergyScoreCard.svelte";
 
   const ui = useCombatUi();
-  const synergy = $derived(ui.store.synergyReport);
+  const synergy = $derived(combatStore.synergyReport);
 </script>
 
 {#if synergy}

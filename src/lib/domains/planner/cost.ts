@@ -13,17 +13,17 @@ import {
   type CatalogItem,
   type OperatorNodeCost,
 } from "./catalog";
+import {
+  COGNITIVE_EQUIV_FACTOR,
+  CURRENCY_EXP_STAGES,
+  CURRENCY_EXP_UNIT_VALUE,
+  EXP_EQUIV_PER_SANITY,
+  TCREDS_PER_SANITY,
+} from "./constants";
 import { resolveGoalWithRoster, type UpgradeGoal } from "./goal";
 
-const COMBAT_EXP_PER_80 = 170_000;
-const COGNITIVE_RAW_EXP_PER_80 = 68_000;
-const TCREDS_PER_80 = 34_000;
-const EXP_EQUIV_PER_SANITY = COMBAT_EXP_PER_80 / 80;
-const COGNITIVE_EQUIV_FACTOR = COMBAT_EXP_PER_80 / COGNITIVE_RAW_EXP_PER_80;
-const TCREDS_PER_SANITY = TCREDS_PER_80 / 80;
-
 export function expToBooks(exp: number): number {
-  return exp > 0 ? Math.ceil(exp / 10_000) : 0;
+  return exp > 0 ? Math.ceil(exp / CURRENCY_EXP_UNIT_VALUE) : 0;
 }
 
 export function computeItemEquivalentSanity(
@@ -175,7 +175,6 @@ export function computeGoalCost(
     }
   };
 
-  // 1. Operator leveling (1..90 exact table)
   for (let lv = goal.curLevel; lv < goal.targetLevel; lv++) {
     const row = catalog.charLevelUp[lv - 1];
     if (!row) continue;
@@ -188,7 +187,6 @@ export function computeGoalCost(
   }
 
   if (op) {
-    // 2. Elite breakthroughs + equip tier breaks
     for (let e = goal.curElite + 1; e <= goal.targetElite; e++) {
       const brk = op.breaks[String(e)];
       if (brk) {
@@ -202,7 +200,6 @@ export function computeGoalCost(
       }
     }
 
-    // 3. Four battle skills (Lv.2..12)
     for (let s = 0; s < Math.min(4, op.skills.length); s++) {
       const sk = op.skills[s];
       for (let lv = goal.curSkills[s] + 1; lv <= goal.targetSkills[s]; lv++) {
@@ -214,7 +211,6 @@ export function computeGoalCost(
       }
     }
 
-    // 4. Optional Talent / Attribute nodes in (curElite, targetElite] & BaseSkill actual node diff
     if (goal.includeTalents) {
       for (const n of op.talents) {
         if (n.breakStage > goal.curElite && n.breakStage <= goal.targetElite) {
@@ -250,7 +246,6 @@ export function computeGoalCost(
     }
   }
 
-  // 5. Companion weapon exact leveling & tuning breakthroughs
   if (goal.includeWeapon && hasPlannerWeapon(catalog, goal.weaponId)) {
     const wpn = catalog.weapons[goal.weaponId];
     const curve = catalog.weaponLevelCurves[wpn.levelTemplate] ?? [];
@@ -278,7 +273,6 @@ export function computeGoalCost(
     tcredsByPart.nodes +
     tcredsByPart.weapon;
 
-  // Equivalent sanity (EXP + T-Creds + farmable dungeon mats + boss hunter mats)
   let matSanity = 0;
   for (const [iid, cnt] of Object.entries(items)) {
     matSanity += computeItemEquivalentSanity(catalog.items[iid], cnt);
@@ -299,6 +293,28 @@ export function computeGoalCost(
     items,
     sanityEquiv,
   };
+}
+
+/**
+ * Converts a goal's cost breakdown into inventory-unit item quantities
+ * (EXP books, T-Creds in `万`, and exact material counts).
+ */
+export function goalCostToItemAmounts(
+  cost: GoalCostBreakdown,
+): Record<string, number> {
+  const amounts: Record<string, number> = {};
+  const goldWan = Math.round((cost.tcreds / CURRENCY_EXP_UNIT_VALUE) * 10) / 10;
+  if (goldWan > 0) amounts[CURRENCY_EXP_STAGES.tcreds.itemId] = goldWan;
+  const combatBooks = expToBooks(cost.combatExp);
+  if (combatBooks > 0) amounts[CURRENCY_EXP_STAGES.combatExp.itemId] = combatBooks;
+  const cognitiveBooks = expToBooks(cost.cognitiveExp);
+  if (cognitiveBooks > 0) amounts[CURRENCY_EXP_STAGES.cognitiveExp.itemId] = cognitiveBooks;
+  const weaponBooks = expToBooks(cost.weaponExp);
+  if (weaponBooks > 0) amounts[CURRENCY_EXP_STAGES.weaponExp.itemId] = weaponBooks;
+  for (const [iid, cnt] of Object.entries(cost.items)) {
+    if (cnt > 0) amounts[iid] = cnt;
+  }
+  return amounts;
 }
 
 export interface ItemOperatorDemand {
@@ -327,13 +343,7 @@ export function selectOperatorsByItem(
   for (const g of goals) {
     if (!g.enabled) continue;
     const cost = computeGoalCost(g, roster?.[g.operatorId]);
-    add("item_gold", g.operatorId, cost.tcreds / 10_000);
-    add("item_expcard_stage1_high", g.operatorId, expToBooks(cost.combatExp));
-    add("item_expcard_stage2_high", g.operatorId, expToBooks(cost.cognitiveExp));
-    if (g.includeWeapon) {
-      add("item_weapon_expcard_high", g.operatorId, expToBooks(cost.weaponExp));
-    }
-    for (const [iid, cnt] of Object.entries(cost.items)) {
+    for (const [iid, cnt] of Object.entries(goalCostToItemAmounts(cost))) {
       add(iid, g.operatorId, cnt);
     }
   }

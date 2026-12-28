@@ -13,9 +13,14 @@
   import SegmentedControl from "#lib/components/ui/SegmentedControl.svelte";
   import TabsBar, { type TabItem } from "#lib/components/ui/TabsBar.svelte";
   import type { DerivedMovePolicyMode, TierKey } from "#lib/domains/combat/api.gen";
-  import { DERIVED_POLICY_MODE_LABELS, TIER_LABELS } from "#lib/domains/combat/catalog";
-  import { formatDerivedPolicyMeta } from "#lib/i18n/combat-core";
+  import { hasLockableAutoGear } from "#lib/domains/combat/locks";
+  import {
+    DERIVED_POLICY_MODE_LABELS,
+    formatDerivedPolicyMeta,
+    TIER_LABELS,
+  } from "#lib/i18n/combat-core";
   import { formatCycleBadge } from "#lib/i18n/combat-reports";
+  import { combatStore } from "#lib/stores/combat.svelte";
   import { formatWan } from "#lib/utils/format";
   import { useCombatUi } from "../context";
   import OverrideStatusBar from "../toolbar/OverrideStatusBar.svelte";
@@ -30,38 +35,29 @@
   ];
 
   const ui = useCombatUi();
-  const store = ui.store;
   let policyOpen = $state(false);
 
-  const solution = $derived(store.activeSolution);
-  const tiers = $derived(store.solveResponse?.tiers ?? []);
-  const synergy = $derived(store.synergyReport);
+  const solution = $derived(combatStore.activeSolution);
+  const tiers = $derived(combatStore.solveResponse?.tiers ?? []);
+  const synergy = $derived(combatStore.synergyReport);
   const isFixedWindow = $derived(
-    store.state.scenario === "hot_burst" || store.state.scenario === "timed",
+    combatStore.state.scenario === "hot_burst" || combatStore.state.scenario === "timed",
   );
-  const isBusy = $derived(store.isSolving || store.isReplaying || store.isOptimizingCustomGear);
-  const activePolicyCount = $derived(store.overrideSummary.policyCount);
+  const isBusy = $derived(
+    combatStore.isSolving || combatStore.isReplaying || combatStore.isOptimizingCustomGear,
+  );
+  const activePolicyCount = $derived(combatStore.overrideSummary.policyCount);
 
-  const hasUnlockedGearDiff = $derived.by(() => {
-    if (store.isCustom || !solution) return false;
-    if (store.resolvedSquad.some((slot) =>
-      (slot.userInput.tacticalItemAuto && slot.tacticalItemId) ||
-      (slot.userInput.prebattlePotionAuto && slot.prebattlePotionId),
-    )) return true;
-    if (store.state.gearScope === "locked_only") return false;
-    return store.state.squad.some(
-      (slot) =>
-        slot.equipOverrides.some((eq) => eq === null) ||
-        (store.state.gearScope === "weapons_and_equips" && slot.weaponOverride === null),
-    );
-  });
+  const hasUnlockedGearDiff = $derived(
+    Boolean(solution) && hasLockableAutoGear(combatStore.state, combatStore.resolvedSquad),
+  );
 
   const tierTabItems = $derived.by((): TabItem<TierTabValue>[] =>
     (["easy", "standard", "limit"] as const).map((tierKey) => {
       const tierSol = tiers.find((t) => t.tier === tierKey);
-      const avail = store.tierAvailability[tierKey];
-      const disabled = !store.isSolving && Boolean(avail?.disabled);
-      const badge = store.isSolving
+      const avail = combatStore.tierAvailability[tierKey];
+      const disabled = !combatStore.isSolving && Boolean(avail?.disabled);
+      const badge = combatStore.isSolving
         ? null
         : disabled && avail?.sameAsStandard
           ? "同标准"
@@ -77,11 +73,11 @@
   function handleSelectTier(next: TierTabValue) {
     if (next === "custom") return;
     ui.selectedStepIndex = null;
-    store.setActiveTier(next);
+    combatStore.setActiveTier(next);
   }
 </script>
 
-{#if !store.isEmptyDraft}
+{#if !combatStore.isEmptyDraft}
   <div class="cth-hero">
     <div class="cth-tel">
       <div class="cth-tel-main">
@@ -116,7 +112,7 @@
           {/if}
         </div>
         <div>
-          <small>Lv.{store.state.target.level}削血</small>
+          <small>Lv.{combatStore.state.target.level}削血</small>
           {#if solution}
             <strong class="font-display-num">{solution.hpCutPct.toFixed(1)}%</strong>
           {:else}
@@ -134,7 +130,7 @@
 
     <div class="cth-hero-r">
       <TabsBar
-        value={store.isCustom ? "custom" : store.state.activeTier}
+        value={combatStore.isCustom ? "custom" : combatStore.state.activeTier}
         items={tierTabItems}
         variant="segment"
         size="sm"
@@ -150,23 +146,23 @@
 
 <div class="cth-util">
   <div class="cth-util-l">
-    {#if store.isCustom}
-      {#if !store.isEmptyDraft}
-        <button type="button" disabled={store.isOptimizingCustomGear} class="ef-btn ef-btn--xs" onclick={() => store.optimizeGearForCustomProgram()}>
-          <Sparkles size={11} /><span>{store.isOptimizingCustomGear ? "配装中..." : "按当前轴自动配装"}</span>
+    {#if combatStore.isCustom}
+      {#if !combatStore.isEmptyDraft}
+        <button type="button" disabled={combatStore.isOptimizingCustomGear} class="ef-btn ef-btn--xs" onclick={() => combatStore.optimizeGearForCustomProgram()}>
+          <Sparkles size={11} /><span>{combatStore.isOptimizingCustomGear ? "配装中..." : "按当前轴自动配装"}</span>
         </button>
       {/if}
     {:else if solution}
       <span class="ef-badge">{formatCycleBadge(solution.cycleKind, solution.elapsedMs, solution.combatMs)}</span>
       <span class="cth-meta-txt">
-        主控 <strong>{store.mainControlName}</strong> / {solution.buttonPressCount} 键
+        主控 <strong>{combatStore.mainControlName}</strong> / {solution.buttonPressCount} 键
         {#if solution.tightestSlackMs != null && solution.tightestSlackMs > 0} / 余量 {solution.tightestSlackMs}ms{/if}
       </span>
     {/if}
   </div>
 
   <div class="cth-util-r">
-    {#if !store.isEmptyDraft}
+    {#if !combatStore.isEmptyDraft}
       <button type="button" aria-pressed={ui.showMultiLane} class={["cth-tool-btn", ui.showMultiLane && "is-on"]} onclick={() => (ui.showMultiLane = !ui.showMultiLane)}>
         <GanttChartSquare size={14} /><span>多轨时间轴</span>
       </button>
@@ -174,13 +170,13 @@
         <Plus size={14} /><span>手动编轴</span>
       </button>
     {/if}
-    {#if store.derivedPolicyMetas.length > 0}
+    {#if combatStore.derivedPolicyMetas.length > 0}
       {#snippet policyFooter()}
         <span class="cth-pol-count">已调整 {activePolicyCount} 项</span>
         <button
           type="button"
           class="ef-btn ef-btn--xs"
-          onclick={() => store.clearDerivedPolicies()}
+          onclick={() => combatStore.clearDerivedPolicies()}
         >
           全部重置
         </button>
@@ -203,7 +199,7 @@
           </button>
         {/snippet}
         <div class="cth-pol-list">
-          {#each store.derivedPolicyMetas as meta (meta.key)}
+          {#each combatStore.derivedPolicyMetas as meta (meta.key)}
             {const copy = $derived(formatDerivedPolicyMeta(meta))}
             <div class="cth-pol-item">
               <div class="cth-pol-title">
@@ -212,11 +208,11 @@
               </div>
               <p>{copy.detail}</p>
               <SegmentedControl
-                value={store.state.derivedPolicies[meta.key] ?? "auto"}
+                value={combatStore.state.derivedPolicies[meta.key] ?? "auto"}
                 options={POLICY_OPTIONS}
                 fullWidth
                 ariaLabel={copy.title}
-                onchange={(m) => store.setDerivedPolicy(meta.key, m)}
+                onchange={(m) => combatStore.setDerivedPolicy(meta.key, m)}
               />
             </div>
           {/each}
@@ -226,8 +222,8 @@
     <button type="button" class="cth-tool-btn" onclick={() => ui.openImportModal()}>
       <ClipboardPaste size={14} /><span>轴文本导入</span>
     </button>
-    {#if !store.isCustom && hasUnlockedGearDiff}
-      <button type="button" class="ef-btn ef-btn--sm" onclick={() => store.lockCurrentLoadoutIntoOverrides()}>
+    {#if !combatStore.isCustom && hasUnlockedGearDiff}
+      <button type="button" class="ef-btn ef-btn--sm" onclick={() => combatStore.lockCurrentLoadoutIntoOverrides()}>
         <Lock size={12} /><span>锁定当前配装</span>
       </button>
     {/if}

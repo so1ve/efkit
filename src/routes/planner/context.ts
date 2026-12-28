@@ -2,7 +2,12 @@ import { Context } from "runed";
 import type { EssenceRouteStop } from "#lib/domains/essence/route";
 import type { OperatorId } from "#lib/domains/operators/operators.gen";
 import type { PlannerSummary } from "#lib/domains/planner/summary";
-import type { PlannerGoalDragPayload } from "#lib/utils/dnd.svelte";
+
+export interface PlannerGoalDragPayload {
+  channel: "planner-goal";
+  operatorId: OperatorId;
+  fromIndex: number;
+}
 
 export interface PlannerUiContext {
   readonly summary: PlannerSummary;

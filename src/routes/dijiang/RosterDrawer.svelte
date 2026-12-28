@@ -1,27 +1,27 @@
 <script lang="ts">
   import { Check, Download, Plus, Sparkles, Trash2, Upload } from "@lucide/svelte";
+  import OperatorAvatar from "#lib/components/game/OperatorAvatar.svelte";
+  import ShipSkillNodeGrid from "#lib/components/game/ShipSkillNodeGrid.svelte";
+  import FilterChipBar, { type FilterChipOption } from "#lib/components/ui/FilterChipBar.svelte";
+  import ResponsiveModal from "#lib/components/ui/ResponsiveModal.svelte";
+  import SearchInput from "#lib/components/ui/SearchInput.svelte";
+  import SegmentedControl from "#lib/components/ui/SegmentedControl.svelte";
   import {
     getShipCatalog,
     maxSkillNodesFor,
-    operatorTagSummary,
     type CatalogOperator,
     type CatalogSkill,
   } from "#lib/domains/dijiang/catalog";
   import type { RosterSolverEntry } from "#lib/domains/dijiang/types";
+  import { ELITE_MAX_LEVEL, ELITE_MIN_LEVEL } from "#lib/domains/operators/progression";
   import { compareOperatorsFeaturedFirst } from "#lib/domains/operators/sort";
-  import { ELITE_MAX_LEVEL, ELITE_MIN_LEVEL } from "#lib/domains/planner/constants";
   import { profileRosterToSolverEntries } from "#lib/domains/roster/profile";
-  import { formatDijiangRoom } from "#lib/i18n/dijiang";
+  import { formatDijiangRoom, operatorTagSummary } from "#lib/i18n/dijiang";
   import { promptImportArchive } from "#lib/stores/archive-actions";
   import { rosterStore } from "#lib/stores/roster.svelte";
-  import { getSkillPicture } from "#lib/utils/assets/skills";
-  import { downloadJson, rarityColorVar } from "#lib/utils/format";
+  import { downloadJson } from "#lib/utils/file";
+  import { rarityColorVar } from "#lib/utils/format";
   import { clamp } from "#lib/utils/math";
-  import EnhancedImg from "#lib/components/ui/EnhancedImg.svelte";
-  import FilterChipBar, { type FilterChipOption } from "#lib/components/ui/FilterChipBar.svelte";
-  import ResponsiveModal from "#lib/components/ui/ResponsiveModal.svelte";
-  import SearchInput from "#lib/components/ui/SearchInput.svelte";
-  import OperatorAvatar from "#lib/components/game/OperatorAvatar.svelte";
 
   let { open = $bindable(false) }: { open: boolean } = $props();
 
@@ -40,6 +40,7 @@
     { key: "manufacture", label: "制造舱" },
     { key: "growth_chamber", label: formatDijiangRoom("growth_chamber") },
   ];
+  const ELITE_OPTIONS = [0, 1, 2, 3, 4].map((lv) => ({ value: lv, label: `E${lv}` }));
 
   function matchesRoomFilter(skill: CatalogSkill, filter: RoomFilterKey): boolean {
     switch (filter) {
@@ -114,25 +115,6 @@
       latestSpaceshipSkillNodes: maxSkillNodesFor(op, elite),
     });
   }
-
-  function toggleSkillNode(op: CatalogOperator, skillId: string, slot: number, unlock: number) {
-    const entry = ownedMap.get(op.id);
-    if (!entry) return;
-    const current = new Set(entry.latestSpaceshipSkillNodes ?? maxSkillNodesFor(op, entry.elite));
-    const sameSlotIds = op.skills.filter((s) => s.slot === slot).map((s) => s.skillId);
-    if (current.has(skillId)) current.delete(skillId);
-    else {
-      sameSlotIds.forEach((id) => current.delete(id));
-      current.add(skillId);
-    }
-    const nextElite = Math.max(entry.elite, unlock);
-    const curLv = rosterStore.roster[op.id]?.level ?? ELITE_MIN_LEVEL[nextElite];
-    rosterStore.updateEntry(op.id, {
-      elite: nextElite,
-      level: Math.max(curLv, ELITE_MIN_LEVEL[nextElite]),
-      latestSpaceshipSkillNodes: [...current],
-    });
-  }
 </script>
 
 <ResponsiveModal bind:open maxWidth="48rem" title="快速管理排班干员（{solverEntries.length} / {shipCatalog.length}）">
@@ -165,7 +147,6 @@
       {#each filtered as op (op.id)}
         {const entry = $derived(ownedMap.get(op.id))}
         {const owned = $derived(Boolean(entry))}
-        {const activeNodes = $derived(new Set(entry ? (entry.latestSpaceshipSkillNodes ?? maxSkillNodesFor(op, entry.elite)) : []))}
         {const tags = $derived(operatorTagSummary(op))}
         <article class={["rd-card", !owned && "is-unowned"]}>
           <div class="rd-card-head">
@@ -190,28 +171,20 @@
               <div class="rd-elite-row">
                 <span class="rd-muted">精英化阶段</span>
                 <div class="rd-elites">
-                  {#each [0, 1, 2, 3, 4] as lv (lv)}
-                    <button type="button" class={["rd-elite-btn tabular-nums", entry.elite === lv && "is-active"]} onclick={() => setElite(op, lv)}>
-                      E{lv}
-                    </button>
-                  {/each}
+                  <SegmentedControl
+                    value={entry.elite}
+                    options={ELITE_OPTIONS}
+                    ariaLabel="{op.name} 精英化阶段"
+                    onchange={(lv) => setElite(op, lv)}
+                  />
                 </div>
               </div>
-              <div class="rd-skills">
-                {#each op.skills as s (s.skillId)}
-                  {const pic = $derived(getSkillPicture(s.icon))}
-                  <button
-                    type="button"
-                    class={["rd-sk-btn", activeNodes.has(s.skillId) && "is-active"]}
-                    title={s.desc}
-                    onclick={() => toggleSkillNode(op, s.skillId, s.slot, s.unlock)}
-                  >
-                    {#if pic}<EnhancedImg picture={pic} alt="" class="rd-sk-icon" />{/if}
-                    <span class="ef-trunc rd-sk-name">{s.name}</span>
-                    <span class="rd-muted tabular-nums">E{s.unlock}</span>
-                  </button>
-                {/each}
-              </div>
+              <ShipSkillNodeGrid
+                shipOp={op}
+                elite={entry.elite}
+                selectedNodes={entry.latestSpaceshipSkillNodes}
+                variant="compact"
+              />
             </div>
           {/if}
         </article>
@@ -241,12 +214,6 @@
   .rd-toggle.is-owned { border-color: var(--ink); background: var(--ink); color: var(--surface); }
   .rd-detail { margin-top: 0.625rem; padding-top: 0.625rem; border-top: 1px solid var(--border-subtle); display: flex; flex-direction: column; gap: 0.5rem; }
   .rd-elite-row { display: flex; align-items: center; justify-content: space-between; font-size: 0.75rem; }
-  .rd-elites { display: flex; gap: 0.2rem; }
-  .rd-elite-btn { width: 1.75rem; height: 1.5rem; border-radius: 3px; border: 1px solid var(--border); background: var(--surface-subtle); color: var(--ink-muted); font-size: 0.7rem; font-weight: 600; }
-  .rd-elite-btn.is-active { background: var(--ink); border-color: var(--ink); color: var(--surface); }
-  .rd-skills { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 0.25rem; }
-  .rd-sk-btn { display: flex; align-items: center; gap: 0.35rem; padding: 0.25rem 0.4rem; border-radius: 4px; border: 1px solid var(--border); background: var(--surface-subtle); color: var(--ink-muted); font-size: 0.6875rem; text-align: left; }
-  .rd-sk-btn.is-active { border-color: var(--accent); background: var(--accent-bg); color: var(--ink); }
-  :global(.rd-sk-icon) { width: 1rem; height: 1rem; border-radius: 3px; flex-shrink: 0; object-fit: cover; }
-  .rd-sk-name { flex: 1; }
+  .rd-elites :global(.seg-root) { height: 1.55rem; }
+  .rd-elites :global(.seg-item) { padding: 0 0.375rem; font-size: 0.6875rem; }
 </style>

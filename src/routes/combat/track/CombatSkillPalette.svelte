@@ -1,54 +1,48 @@
 <script lang="ts">
-  import { COMBAT_TRACK_LABELS } from "#lib/i18n/combat-core";
   import { ArrowLeftRight, Clock, Layers, Package } from "@lucide/svelte";
   import OperatorAvatar from "#lib/components/game/OperatorAvatar.svelte";
   import EnhancedImg from "#lib/components/ui/EnhancedImg.svelte";
   import type { HoldKind, InstructionActionKind } from "#lib/domains/combat/api.gen";
   import { resolveCueSkillIcon } from "#lib/domains/combat/catalog";
+  import { isSpecialAccentForm } from "#lib/domains/combat/forms";
   import {
     buildOperatorPaletteMoves,
     resolveActiveControllerAtCursor,
+    type CombatStepDragPayload,
   } from "#lib/domains/combat/timeline-editor";
   import {
     OPERATOR_META,
     type OperatorId,
   } from "#lib/domains/operators/operators.gen";
+  import { COMBAT_TRACK_LABELS } from "#lib/i18n/combat-core";
+  import { combatStore } from "#lib/stores/combat.svelte";
   import { getSkillPicture } from "#lib/utils/assets/skills";
   import { efDraggable } from "#lib/utils/dnd.svelte";
   import { useCombatUi } from "../context";
+  import { resolveOrbGhostColors } from "./orb-ghost";
 
   const ui = useCombatUi();
-  const store = ui.store;
 
-  const squad = $derived(store.resolvedSquad);
-  const paletteBySlot = $derived(store.paletteBySlot);
+  const squad = $derived(combatStore.resolvedSquad);
+  const paletteBySlot = $derived(combatStore.paletteBySlot);
   const activeControllerOperatorId = $derived(
     resolveActiveControllerAtCursor({
       squad,
-      fallbackMainControlId: store.mainControlOperatorId,
+      fallbackMainControlId: combatStore.mainControlOperatorId,
       selectedStepIndex: ui.selectedStepIndex,
-      cues: store.activeSolution?.cues,
-      mainControlSlot: store.activeSolution?.mainControlSlot,
-      draftProgram: store.state.customProgram,
+      cues: combatStore.activeSolution?.cues,
+      mainControlSlot: combatStore.activeSolution?.mainControlSlot,
+      draftProgram: combatStore.state.customProgram,
     }),
   );
   const hasDamagePool = $derived(paletteBySlot.some((p) => p.hasDamagePool));
-
-  const SPEC_FORM_IDS = new Set([
-    "liino_cancel",
-    "arcane_detonate",
-    "mimino_cancel",
-    "purrchena_headbutt",
-    "argent_flow_benting",
-    "si_ink_close",
-  ]);
-  const isEditLocked = $derived(store.isCustomReplayStale);
+  const isEditLocked = $derived(combatStore.isCustomReplayStale);
 
   function chipTone(action: InstructionActionKind, formId?: string): string {
     if (action === "ultimate") return "is-ult";
     if (action === "combo") return "is-combo";
     if (action === "switch_controller") return "is-switch";
-    if (action === "plunge" || action === "pickup" || (formId && SPEC_FORM_IDS.has(formId))) {
+    if (action === "plunge" || action === "pickup" || isSpecialAccentForm(formId)) {
       return "is-spec";
     }
     if (action === "hold") return "is-wait";
@@ -56,8 +50,9 @@
   }
 
   function insertMove(operatorId: OperatorId, action: InstructionActionKind, formId?: string) {
-    const wasEmptyDraft = store.isEmptyDraft;
-    const next = store.insertInstruction({
+    const wasEmptyDraft = combatStore.isEmptyDraft;
+    const next = combatStore.editCustomProgram({
+      type: "insert",
       operatorId,
       action,
       formId,
@@ -68,8 +63,9 @@
   }
 
   function insertHold(holdKind: HoldKind, holdMs?: number) {
-    const wasEmptyDraft = store.isEmptyDraft;
-    const next = store.insertInstruction({
+    const wasEmptyDraft = combatStore.isEmptyDraft;
+    const next = combatStore.editCustomProgram({
+      type: "insert",
       operatorId: activeControllerOperatorId,
       action: "hold",
       holdKind,
@@ -106,10 +102,10 @@
                 operatorId: slot.operatorId,
                 action: m.action,
                 formId: m.formId,
-              },
-              ghost: { kind: "orb", action: m.action, formId: m.formId },
+              } satisfies CombatStepDragPayload,
+              ghost: { kind: "circle", ...resolveOrbGhostColors(m.action, m.formId) },
               onDragStart: () => {
-                if (store.isEmptyDraft) ui.showPalette = true;
+                if (combatStore.isEmptyDraft) ui.showPalette = true;
               },
             })}
             onclick={() => insertMove(slot.operatorId, m.action, m.formId)}
@@ -178,9 +174,9 @@
     align-items: center;
     gap: 0.25rem;
     border-radius: 999px;
-    border: 1px solid #3b6998;
-    background: #1a2430;
-    color: #93c5fd;
+    border: 1px solid var(--skill-battle-border);
+    background: var(--skill-battle-bg);
+    color: var(--skill-battle-ink);
     padding: 0 0.55rem;
     font-size: 0.6875rem;
     font-weight: 700;
@@ -188,10 +184,10 @@
     cursor: grab;
   }
   .csp-chip:hover { filter: brightness(1.1); }
-  .csp-chip.is-ult { border-color: #d8b11e; background: #211f19; color: #f7db5a; }
-  .csp-chip.is-combo { border-color: #26966b; background: #172821; color: #6ee7b7; }
-  .csp-chip.is-switch { border-color: var(--accent); background: #232018; color: var(--accent-bright); }
-  .csp-chip.is-spec { border-color: #b55e28; background: #281c16; color: #fdba74; }
+  .csp-chip.is-ult { border-color: var(--skill-ult-border); background: var(--skill-ult-bg); color: var(--skill-ult-ink); }
+  .csp-chip.is-combo { border-color: var(--skill-combo-border); background: var(--skill-combo-bg); color: var(--skill-combo-ink); }
+  .csp-chip.is-switch { border-color: var(--accent); background: var(--skill-switch-bg); color: var(--accent-bright); }
+  .csp-chip.is-spec { border-color: var(--skill-spec-border); background: var(--skill-spec-bg); color: var(--skill-spec-ink); }
   .csp-chip.is-wait { border-style: dashed; border-color: var(--border-strong); background: var(--surface-subtle); color: var(--ink-secondary); }
   .csp-chip :global(.csp-chip-ic) { width: 1rem; height: 1rem; object-fit: contain; pointer-events: none; }
   @media (min-width: 640px) { .csp-chip { height: 1.75rem; padding: 0 0.5rem; } }

@@ -1,18 +1,18 @@
 import type {
-  DijiangManualAssignment,
-  DijiangRoomLock,
+  ManualRoomAssignment,
+  RoomLock,
   DijiangSolveOutput,
   RoomKey,
 } from "#lib/domains/dijiang/types";
 import type { OperatorId } from "#lib/domains/operators/operators.gen";
 
 export function pruneLocksForAssignments(
-  locks: readonly DijiangRoomLock[],
-  assignments: readonly DijiangManualAssignment[],
-): DijiangRoomLock[] {
+  locks: readonly RoomLock[],
+  assignments: readonly ManualRoomAssignment[],
+): RoomLock[] {
   if (assignments.length === 0) return [...locks];
   const byRoom = new Map(assignments.map((a) => [a.room_key, a]));
-  const out: DijiangRoomLock[] = [];
+  const out: RoomLock[] = [];
   for (const l of locks) {
     const asgn = byRoom.get(l.room_key);
     if (!asgn) continue;
@@ -31,12 +31,12 @@ export function pruneLocksForAssignments(
 }
 
 export function toggleOperatorLockInList(
-  locks: readonly DijiangRoomLock[],
+  locks: readonly RoomLock[],
   roomKey: RoomKey,
   shift: "A" | "B",
   operatorId: OperatorId,
-  assignments?: readonly DijiangManualAssignment[],
-): DijiangRoomLock[] {
+  assignments?: readonly ManualRoomAssignment[],
+): RoomLock[] {
   const baseLocks =
     assignments && assignments.length > 0
       ? pruneLocksForAssignments(locks, assignments)
@@ -76,10 +76,10 @@ export function toggleOperatorLockInList(
 }
 
 export function toggleHourLockInList(
-  locks: readonly DijiangRoomLock[],
+  locks: readonly RoomLock[],
   roomKey: RoomKey,
   hour: number,
-): DijiangRoomLock[] {
+): RoomLock[] {
   const existing = locks.find((l) => l.room_key === roomKey);
   if (existing) {
     return locks
@@ -91,7 +91,7 @@ export function toggleHourLockInList(
 
 export function buildManualAssignments(
   result: DijiangSolveOutput | null,
-): DijiangManualAssignment[] {
+): ManualRoomAssignment[] {
   if (!result?.center) return [];
   return [
     {
@@ -118,12 +118,12 @@ export function buildManualAssignments(
 }
 
 export function swapOperatorInAssignments(
-  assignments: DijiangManualAssignment[],
+  assignments: ManualRoomAssignment[],
   roomKey: RoomKey,
   shift: "A" | "B",
   oldOperatorId: OperatorId,
   newOperatorId: OperatorId,
-): DijiangManualAssignment[] | null {
+): ManualRoomAssignment[] | null {
   const tgt = assignments.find((a) => a.room_key === roomKey);
   if (!tgt) return null;
   const tgtList = shift === "A" ? tgt.a : tgt.b;

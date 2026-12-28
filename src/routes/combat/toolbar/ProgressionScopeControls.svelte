@@ -2,8 +2,8 @@
   import { Sparkles } from "@lucide/svelte";
   import SegmentedControl from "#lib/components/ui/SegmentedControl.svelte";
   import type { GearScope } from "#lib/domains/combat/api.gen";
-  import { GEAR_SCOPE_LABELS, PROGRESSION_SOURCE_LABELS } from "#lib/domains/combat/catalog";
   import type { ProgressionSource } from "#lib/domains/combat/types";
+  import { GEAR_SCOPE_LABELS, PROGRESSION_SOURCE_LABELS } from "#lib/i18n/combat-core";
   import { combatStore } from "#lib/stores/combat.svelte";
   import AutoConsumablesPopover from "./AutoConsumablesPopover.svelte";
 

@@ -1,13 +1,12 @@
 import { toast } from "svelte-sonner";
 import {
   buildEfkitArchive,
-  isRealLocalStorageAvailable,
   parseImportedArchive,
   type EfkitArchiveSnapshot,
 } from "#lib/domains/archive";
-import { pickJsonFile } from "#lib/utils/file";
-import { downloadJson } from "#lib/utils/format";
+import { downloadJson, pickJsonFile } from "#lib/utils/file";
 import { snapshotClone } from "#lib/utils/snapshot.svelte";
+import { isRealLocalStorageAvailable } from "#lib/utils/storage";
 import { combatStore } from "./combat.svelte";
 import { dijiangStore } from "./dijiang.svelte";
 import { essenceStore } from "./essence.svelte";

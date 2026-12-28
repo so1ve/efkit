@@ -3,9 +3,9 @@
   import { Select } from "bits-ui";
   import { Check, ChevronDown } from "@lucide/svelte";
   import { viewport } from "#lib/stores/viewport.svelte";
-  import BottomSheet from "./BottomSheet.svelte";
   import EnhancedImg from "./EnhancedImg.svelte";
-  import ScrollArea, { scrollTargetIntoScrollArea } from "./ScrollArea.svelte";
+  import ResponsiveModal from "./ResponsiveModal.svelte";
+  import ScrollArea, { scheduleScrollSelectedIntoView } from "./ScrollArea.svelte";
 
   export interface SelectOption<V extends string | number = string> {
     value: V;
@@ -24,7 +24,6 @@
     surface = "raised",
     highlighted = false,
     compact = false,
-    borderless = false,
     align = "start",
     class: className = "",
     onchange,
@@ -36,7 +35,6 @@
     surface?: "raised" | "subtle";
     highlighted?: boolean;
     compact?: boolean;
-    borderless?: boolean;
     align?: "start" | "end";
     class?: string;
     onchange: (next: T) => void;
@@ -47,31 +45,27 @@
   let sheetListEl = $state<HTMLDivElement | null>(null);
   let popContentEl = $state<HTMLElement | null>(null);
 
-  $effect(() => {
-    const root = sheetOpen ? sheetListEl : popOpen ? popContentEl : null;
-    if (!root) return;
-    void strValue;
-    let raf2 = 0;
-    const scrollSelected = () => {
-      const target = root.querySelector<HTMLElement>(
-        '[aria-selected="true"], [data-selected]',
-      );
-      scrollTargetIntoScrollArea(root, target, "center");
-    };
-    const raf1 = requestAnimationFrame(() => {
-      scrollSelected();
-      raf2 = requestAnimationFrame(scrollSelected);
-    });
-    return () => {
-      cancelAnimationFrame(raf1);
-      if (raf2) cancelAnimationFrame(raf2);
-    };
-  });
-
   const strValue = $derived(String(value));
   const current = $derived(
     options.find((o) => String(o.value) === strValue) ?? options[0],
   );
+  const triggerClass = $derived(
+    [
+      `sel-trigger sel-trigger--${size} sel-trigger--${surface}`,
+      className,
+      compact && "is-compact",
+      highlighted && "is-highlighted",
+    ]
+      .filter(Boolean)
+      .join(" "),
+  );
+
+  $effect(() => {
+    const root = sheetOpen ? sheetListEl : popOpen ? popContentEl : null;
+    if (!root) return;
+    void strValue;
+    return scheduleScrollSelectedIntoView(root);
+  });
 
   function pickByString(v: string) {
     const found = options.find((o) => String(o.value) === v);
@@ -79,29 +73,47 @@
   }
 </script>
 
+{#snippet triggerContent(isOpen: boolean)}
+  <span class="sel-inner">
+    {#if current?.picture || current?.icon}
+      <EnhancedImg picture={current.picture} fallbackSrc={current.icon} alt="" class="sel-icon" />
+    {/if}
+    <span class="ef-trunc">{current?.triggerLabel ?? current?.label ?? strValue}</span>
+  </span>
+  <span class={["sel-chev", isOpen && "is-open"]}><ChevronDown size={14} /></span>
+{/snippet}
+
+{#snippet optionContent(opt: SelectOption<T>, isSelected: boolean)}
+  <span class="sel-opt-label">
+    {#if opt.picture || opt.icon}
+      <EnhancedImg picture={opt.picture} fallbackSrc={opt.icon} alt="" class="sel-opt-icon" />
+    {/if}
+    {#if opt.description}
+      <span class="sel-opt-text">
+        <span class="ef-trunc">{opt.label}</span>
+        <small class="sel-opt-desc">{opt.description}</small>
+      </span>
+    {:else}
+      <span class="ef-trunc">{opt.label}</span>
+    {/if}
+  </span>
+  {#if isSelected}
+    <Check size={14} />
+  {/if}
+{/snippet}
+
 {#if viewport.isMobile}
   <button
     type="button"
     aria-label={ariaLabel}
     aria-haspopup="listbox"
     aria-expanded={sheetOpen}
-    class={[
-      `sel-trigger sel-trigger--${size} sel-trigger--${surface} ${className}`,
-      compact && "is-compact",
-      highlighted && "is-highlighted",
-      borderless && "is-borderless",
-    ]}
+    class={triggerClass}
     onclick={() => (sheetOpen = true)}
   >
-    <span class="sel-inner">
-      {#if current?.picture || current?.icon}
-        <EnhancedImg picture={current.picture} fallbackSrc={current.icon} alt="" class="sel-icon" />
-      {/if}
-      <span class="ef-trunc">{current?.triggerLabel ?? current?.label ?? strValue}</span>
-    </span>
-    <span class={["sel-chev", sheetOpen && "is-open"]}><ChevronDown size={14} /></span>
+    {@render triggerContent(sheetOpen)}
   </button>
-  <BottomSheet bind:open={sheetOpen} title={ariaLabel}>
+  <ResponsiveModal bind:open={sheetOpen} variant="sheet" title={ariaLabel}>
     <div bind:this={sheetListEl} class="sel-sheet-list" role="listbox" aria-label={ariaLabel}>
       {#each options as opt (String(opt.value))}
         {const active = $derived(String(opt.value) === strValue)}
@@ -115,26 +127,11 @@
             sheetOpen = false;
           }}
         >
-          <span class="sel-opt-label">
-            {#if opt.picture || opt.icon}
-              <EnhancedImg picture={opt.picture} fallbackSrc={opt.icon} alt="" class="sel-opt-icon" />
-            {/if}
-            {#if opt.description}
-              <span class="sel-opt-text">
-                <span class="ef-trunc">{opt.label}</span>
-                <small class="sel-opt-desc">{opt.description}</small>
-              </span>
-            {:else}
-              <span class="ef-trunc">{opt.label}</span>
-            {/if}
-          </span>
-          {#if active}
-            <Check size={14} />
-          {/if}
+          {@render optionContent(opt, active)}
         </button>
       {/each}
     </div>
-  </BottomSheet>
+  </ResponsiveModal>
 {:else}
   <Select.Root
     type="single"
@@ -143,17 +140,8 @@
     onOpenChange={(v) => (popOpen = v)}
     onValueChange={pickByString}
   >
-    <Select.Trigger
-      aria-label={ariaLabel}
-      class="sel-trigger sel-trigger--{size} sel-trigger--{surface} {className} {compact ? 'is-compact' : ''} {highlighted ? 'is-highlighted' : ''} {borderless ? 'is-borderless' : ''}"
-    >
-      <span class="sel-inner">
-        {#if current?.picture || current?.icon}
-          <EnhancedImg picture={current.picture} fallbackSrc={current.icon} alt="" class="sel-icon" />
-        {/if}
-        <span class="ef-trunc">{current?.triggerLabel ?? current?.label ?? strValue}</span>
-      </span>
-      <span class={["sel-chev", popOpen && "is-open"]}><ChevronDown size={14} /></span>
+    <Select.Trigger aria-label={ariaLabel} class={triggerClass}>
+      {@render triggerContent(popOpen)}
     </Select.Trigger>
     <Select.Portal>
       <Select.Content bind:ref={popContentEl} {align} sideOffset={4} collisionPadding={8} class="ef-select-content">
@@ -166,22 +154,7 @@
                 class="ef-menu-item tabular-nums {opt.description ? 'sel-item-desc' : ''}"
               >
                 {#snippet children({ selected })}
-                  <span class="sel-opt-label">
-                    {#if opt.picture || opt.icon}
-                      <EnhancedImg picture={opt.picture} fallbackSrc={opt.icon} alt="" class="sel-opt-icon" />
-                    {/if}
-                    {#if opt.description}
-                      <span class="sel-opt-text">
-                        <span class="ef-trunc">{opt.label}</span>
-                        <small class="sel-opt-desc">{opt.description}</small>
-                      </span>
-                    {:else}
-                      <span class="ef-trunc">{opt.label}</span>
-                    {/if}
-                  </span>
-                  {#if selected}
-                    <Check size={14} />
-                  {/if}
+                  {@render optionContent(opt, selected)}
                 {/snippet}
               </Select.Item>
             {/each}
@@ -228,10 +201,6 @@
     border-color: var(--accent);
     background: var(--accent-bg);
   }
-  :global(.sel-trigger.is-borderless) {
-    border: 0;
-    background: transparent;
-  }
   .sel-inner {
     display: inline-flex;
     align-items: center;
@@ -244,7 +213,7 @@
     flex-shrink: 0;
     border-radius: 3px;
     border: 1px solid var(--border-subtle);
-    background: #1e2026;
+    background: var(--avatar-dark-bg);
     object-fit: cover;
   }
   .sel-chev {
@@ -300,7 +269,7 @@
     flex-shrink: 0;
     border-radius: 3px;
     border: 1px solid var(--border-subtle);
-    background: #1e2026;
+    background: var(--avatar-dark-bg);
     object-fit: cover;
   }
 </style>

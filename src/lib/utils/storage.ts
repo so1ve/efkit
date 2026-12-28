@@ -1,4 +1,6 @@
+import { PersistedState } from "runed";
 import { toast } from "svelte-sonner";
+import { createSubscriber } from "svelte/reactivity";
 
 export interface JsonSerializer<T> {
   serialize: (value: T) => string;
@@ -9,6 +11,223 @@ export interface MemoizedStorageOptions<T> {
   label: string;
   fallback: () => T;
   sanitize: (raw: unknown) => T;
+}
+
+export interface SafeStorageOptions {
+  onStorageUnavailable?: (error: unknown) => void;
+  onWriteError?: (key: string, error: unknown) => void;
+}
+
+export interface SafeStorageState {
+  readonly memoryFallback: boolean;
+  readonly lastWriteError: unknown;
+  clearLastWriteError(): void;
+}
+
+export interface SafeStorageWindowResult {
+  window: (typeof globalThis & Window) | undefined;
+  state: SafeStorageState;
+}
+
+export interface PersistedSliceOptions<T> {
+  key: string;
+  label: string;
+  initial?: T;
+  fallback: () => T;
+  sanitize: (raw: unknown) => T;
+  warnOnUnavailable?: boolean;
+}
+
+export interface PersistedSlice<T> {
+  current: T;
+  readonly isMemoryFallback: boolean;
+  readonly lastPersistError: unknown;
+  clearLastPersistError(): void;
+}
+
+function isSecurityStorageError(err: unknown): boolean {
+  if (!err || typeof err !== "object") return false;
+  const name = "name" in err ? String((err as { name?: unknown }).name ?? "") : "";
+  return name === "SecurityError" || /security/i.test(name);
+}
+
+/**
+ * Checks whether real `window.localStorage` can be read without throwing `SecurityError`.
+ */
+export function isRealLocalStorageAvailable(): boolean {
+  if (typeof globalThis.window === "undefined") return false;
+  try {
+    const storage = globalThis.window.localStorage;
+    if (!storage) return false;
+    storage.getItem("__efkit_storage_probe__");
+    return true;
+  } catch {
+    return false;
+  }
+}
+
+/**
+ * Wraps `window.localStorage` for `runed` `PersistedState` so:
+ * - `SecurityError` during storage access or `getItem` cleanly degrades into a reactive in-memory store.
+ * - Non-security write errors (e.g. `QuotaExceededError`) record `lastWriteError` and propagate to the caller
+ *   instead of silently overwriting memory state with unpersisted values.
+ * - Non-browser environments return `window: undefined` without synthesizing a fake `Window`.
+ */
+export function createSafeLocalStorageWindow(
+  options?: SafeStorageOptions,
+): SafeStorageWindowResult {
+  const mem = new Map<string, string>();
+  let memoryFallback = false;
+  let notifiedUnavailable = false;
+  let lastWriteError: unknown = null;
+
+  const enterMemoryFallback = (err: unknown) => {
+    memoryFallback = true;
+    if (!notifiedUnavailable) {
+      notifiedUnavailable = true;
+      options?.onStorageUnavailable?.(err);
+    }
+  };
+
+  const getRealStorage = (): Storage | null => {
+    if (memoryFallback || typeof globalThis.window === "undefined") return null;
+    try {
+      return globalThis.window.localStorage ?? null;
+    } catch (err) {
+      enterMemoryFallback(err);
+      return null;
+    }
+  };
+
+  const safeStorage: Storage = {
+    get length(): number {
+      const real = getRealStorage();
+      if (!real) return mem.size;
+      try {
+        return real.length;
+      } catch (err) {
+        enterMemoryFallback(err);
+        return mem.size;
+      }
+    },
+    clear(): void {
+      mem.clear();
+      const real = getRealStorage();
+      if (!real) return;
+      try {
+        real.clear();
+      } catch (err) {
+        if (isSecurityStorageError(err)) enterMemoryFallback(err);
+      }
+    },
+    key(index: number): string | null {
+      const real = getRealStorage();
+      if (!real) return [...mem.keys()][index] ?? null;
+      try {
+        return real.key(index);
+      } catch (err) {
+        enterMemoryFallback(err);
+        return [...mem.keys()][index] ?? null;
+      }
+    },
+    getItem(key: string): string | null {
+      const real = getRealStorage();
+      if (!real) return mem.get(key) ?? null;
+      try {
+        const val = real.getItem(key);
+        if (val !== null) mem.set(key, val);
+        return val;
+      } catch (err) {
+        enterMemoryFallback(err);
+        return mem.get(key) ?? null;
+      }
+    },
+    setItem(key: string, value: string): void {
+      lastWriteError = null;
+      const real = getRealStorage();
+      if (!real) {
+        mem.set(key, value);
+        return;
+      }
+      try {
+        real.setItem(key, value);
+        mem.set(key, value);
+      } catch (err) {
+        if (isSecurityStorageError(err)) {
+          enterMemoryFallback(err);
+          mem.set(key, value);
+          return;
+        }
+        lastWriteError = err;
+        options?.onWriteError?.(key, err);
+        throw err;
+      }
+    },
+    removeItem(key: string): void {
+      mem.delete(key);
+      const real = getRealStorage();
+      if (!real) return;
+      try {
+        real.removeItem(key);
+      } catch (err) {
+        if (isSecurityStorageError(err)) enterMemoryFallback(err);
+      }
+    },
+  };
+
+  const hostWindow =
+    typeof globalThis.window !== "undefined" ? globalThis.window : undefined;
+
+  const safeWindow = hostWindow
+    ? new Proxy(hostWindow, {
+        get(target, prop) {
+          if (prop === "localStorage") return safeStorage;
+          if (prop === "addEventListener") {
+            return (
+              type: string,
+              listener: EventListenerOrEventListenerObject,
+              opts?: boolean | AddEventListenerOptions,
+            ) => {
+              try {
+                target.addEventListener?.(type, listener, opts);
+              } catch {
+                // Ignore restricted environments
+              }
+            };
+          }
+          if (prop === "removeEventListener") {
+            return (
+              type: string,
+              listener: EventListenerOrEventListenerObject,
+              opts?: boolean | AddEventListenerOptions,
+            ) => {
+              try {
+                target.removeEventListener?.(type, listener, opts);
+              } catch {
+                // Ignore restricted environments
+              }
+            };
+          }
+          const value = Reflect.get(target, prop, target);
+          return typeof value === "function" ? value.bind(target) : value;
+        },
+      })
+    : undefined;
+
+  return {
+    window: safeWindow,
+    state: {
+      get memoryFallback() {
+        return memoryFallback;
+      },
+      get lastWriteError() {
+        return lastWriteError;
+      },
+      clearLastWriteError() {
+        lastWriteError = null;
+      },
+    },
+  };
 }
 
 /**
@@ -50,6 +269,89 @@ export function createMemoizedJsonSerializer<T>(
         lastParsed = fb;
         return fb;
       }
+    },
+  };
+}
+
+/**
+ * Unified persisted reactive slice used by all efkit stores:
+ * - In browser/window environments, backs state with `runed` `PersistedState`,
+ *   memoized JSON sanitization, and `SecurityError`/`QuotaExceededError` tracking.
+ * - In non-browser environments (SSR / pure Node unit tests), uses a reactive
+ *   `createSubscriber` memory cell without synthesizing a fake `Window`.
+ */
+export function createPersistedSlice<T>(
+  options: PersistedSliceOptions<T>,
+): PersistedSlice<T> {
+  const initialValue = options.initial !== undefined ? options.initial : options.fallback();
+  const warnOnUnavailable = options.warnOnUnavailable !== false;
+
+  const storage = createSafeLocalStorageWindow({
+    onStorageUnavailable: () => {
+      if (warnOnUnavailable && typeof window !== "undefined") {
+        toast.warning(
+          `本地存储不可用，${options.label}已切换为仅内存模式（刷新后不保留）`,
+          { id: "efkit-storage-unavailable" },
+        );
+      }
+    },
+  });
+
+  if (storage.window) {
+    const persisted = new PersistedState<T>(options.key, initialValue, {
+      window: storage.window,
+      serializer: createMemoizedJsonSerializer<T>({
+        label: options.label,
+        fallback: options.fallback,
+        sanitize: options.sanitize,
+      }),
+    });
+
+    return {
+      get current(): T {
+        return persisted.current;
+      },
+      set current(value: T) {
+        persisted.current = value;
+      },
+      get isMemoryFallback(): boolean {
+        return storage.state.memoryFallback;
+      },
+      get lastPersistError(): unknown {
+        return storage.state.lastWriteError;
+      },
+      clearLastPersistError(): void {
+        storage.state.clearLastWriteError();
+      },
+    };
+  }
+
+  let value = initialValue;
+  let notify: (() => void) | undefined;
+  const subscribe = createSubscriber((update) => {
+    notify = update;
+    return () => {
+      notify = undefined;
+    };
+  });
+
+  return {
+    get current(): T {
+      subscribe();
+      return value;
+    },
+    set current(next: T) {
+      value = next;
+      notify?.();
+    },
+    get isMemoryFallback(): boolean {
+      return false;
+    },
+    get lastPersistError(): unknown {
+      return null;
+    },
+    clearLastPersistError(): void {
+      // No-op in memory-only mode
     },
   };
 }

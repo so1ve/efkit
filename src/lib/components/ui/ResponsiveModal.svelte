@@ -8,6 +8,8 @@
   let {
     open = $bindable(false),
     title,
+    variant = "responsive",
+    scrollable = true,
     onClose,
     header,
     toolbar,
@@ -18,6 +20,8 @@
   }: {
     open: boolean;
     title: string;
+    variant?: "responsive" | "sheet";
+    scrollable?: boolean;
     onClose?: () => void;
     header?: Snippet;
     toolbar?: Snippet;
@@ -26,6 +30,9 @@
     bodyClass?: string;
     children: Snippet;
   } = $props();
+
+  const isSheet = $derived(variant === "sheet" || viewport.isMobile);
+  const sheetMaxHeight = $derived(variant === "sheet" ? "84dvh" : "88dvh");
 
   function handleOpenChange(next: boolean) {
     open = next;
@@ -37,11 +44,11 @@
   <Dialog.Portal>
     <Dialog.Overlay class="ef-dialog-overlay" />
     <Dialog.Content
-      class={viewport.isMobile ? "ef-sheet-content" : "ef-dialog-content"}
-      style={viewport.isMobile ? "--ef-sheet-max-h: 88dvh;" : `--ef-modal-max-w: ${maxWidth};`}
+      class={isSheet ? "ef-sheet-content" : "ef-dialog-content"}
+      style={isSheet ? `--ef-sheet-max-h: ${sheetMaxHeight};` : `--ef-modal-max-w: ${maxWidth};`}
       aria-label={title}
     >
-      {#if viewport.isMobile}
+      {#if isSheet}
         <div class="ef-sheet-handle" aria-hidden="true"></div>
       {/if}
       <header class="ef-overlay-header">
@@ -59,14 +66,14 @@
           {@render toolbar()}
         </div>
       {/if}
-      {#if bodyClass.includes("ef-overlay-body--flex")}
-        <div class="ef-overlay-body {bodyClass}">
-          {@render children()}
-        </div>
-      {:else}
+      {#if scrollable}
         <ScrollArea class="ef-overlay-scroll" contentClass="ef-overlay-body--os {bodyClass}">
           {@render children()}
         </ScrollArea>
+      {:else}
+        <div class="ef-overlay-body ef-overlay-body--flex {bodyClass}">
+          {@render children()}
+        </div>
       {/if}
       {#if footer}
         <div class="ef-overlay-footer">

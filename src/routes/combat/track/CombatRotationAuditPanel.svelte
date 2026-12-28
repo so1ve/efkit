@@ -10,20 +10,20 @@
   import EnhancedImg from "#lib/components/ui/EnhancedImg.svelte";
   import { getTacticalItemById } from "#lib/domains/combat/catalog";
   import { resolveOperatorName } from "#lib/domains/operators/operators.gen";
-  import { TIER_LABELS } from "#lib/i18n/combat-core";
-  import { formatAuditIssue, formatDamageDelta } from "#lib/i18n/combat-reports";
+  import { formatAuditIssue, formatDamageDelta } from "#lib/i18n/combat-audit";
   import { CONSUMABLE_LABELS, formatTacticalItemTriggerEnergy, formatTacticalItemTriggerTime } from "#lib/i18n/combat-consumables";
+  import { TIER_LABELS } from "#lib/i18n/combat-core";
+  import { combatStore } from "#lib/stores/combat.svelte";
   import { getItemPicture } from "#lib/utils/assets/items";
   import { formatWan } from "#lib/utils/format";
   import { useCombatUi } from "../context";
   import RotationStepLedger from "./RotationStepLedger.svelte";
 
   const ui = useCombatUi();
-  const store = ui.store;
 
-  const solution = $derived(store.activeSolution);
-  const benchmark = $derived(store.activeAutoSolution?.feasible ? store.activeAutoSolution : null);
-  const comparison = $derived(store.isCustom && !store.isReplaying && benchmark ? store.customReplay?.comparison : null);
+  const solution = $derived(combatStore.activeSolution);
+  const benchmark = $derived(combatStore.activeAutoSolution?.feasible ? combatStore.activeAutoSolution : null);
+  const comparison = $derived(combatStore.isCustom && !combatStore.isReplaying && benchmark ? combatStore.customReplay?.comparison : null);
   const actionableIssues = $derived(
     (solution?.issues ?? []).filter((iss) => iss.severity === "error" || iss.severity === "warn"),
   );
@@ -47,7 +47,7 @@
     <section aria-label="排轴诊断" class="ef-panel aud-card">
       <div class="ef-sec-head aud-head">
         <div class="aud-head-left">
-          <span class="aud-title">{store.isCustom && comparison && benchmark ? "自定义轴检查与对比" : "排轴检查"}</span>
+          <span class="aud-title">{combatStore.isCustom && comparison && benchmark ? "自定义轴检查与对比" : "排轴检查"}</span>
           {#if actionableIssues.length > 0}
             <span class="ef-badge ef-badge--warn">发现 {actionableIssues.length} 项问题</span>
           {:else}
@@ -55,23 +55,23 @@
           {/if}
         </div>
 
-        {#if store.isCustom}
+        {#if combatStore.isCustom}
           <div class="aud-actions">
             <button
               type="button"
-              disabled={store.isOptimizingCustomGear}
+              disabled={combatStore.isOptimizingCustomGear}
               class="ef-btn ef-btn--sm"
-              onclick={() => store.optimizeGearForCustomProgram()}
+              onclick={() => combatStore.optimizeGearForCustomProgram()}
             >
               <Sparkles size={12} class="aud-ico-accent" />
-              <span>{store.isOptimizingCustomGear ? "配装中..." : "按当前轴自动配装"}</span>
+              <span>{combatStore.isOptimizingCustomGear ? "配装中..." : "按当前轴自动配装"}</span>
             </button>
             <button
               type="button"
               class="ef-btn ef-btn--sm aud-btn-reset"
               onclick={() => {
                 ui.selectedStepIndex = null;
-                store.exitCustomProgram();
+                combatStore.exitCustomProgram();
               }}
             >
               <RotateCcw size={12} /><span>恢复自动排轴</span>
@@ -80,7 +80,7 @@
         {/if}
       </div>
 
-      {#if store.isCustom && comparison && benchmark}
+      {#if combatStore.isCustom && comparison && benchmark}
         <div class="aud-cmp">
           <div class="ef-grid-4 aud-kpis tabular-nums">
             <div class="ef-subcard aud-kpi">
@@ -177,7 +177,7 @@
 
     <RotationStepLedger
       cues={solution.cues}
-      squadOperatorIds={store.resolvedSquad.map((slot) => slot.operatorId)}
+      squadOperatorIds={combatStore.resolvedSquad.map((slot) => slot.operatorId)}
       selectedStepIndex={ui.selectedStepIndex}
       onSelectStep={(idx) => (ui.selectedStepIndex = idx)}
     />

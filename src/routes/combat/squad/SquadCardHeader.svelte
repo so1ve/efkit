@@ -123,12 +123,16 @@
   .sch-icon-btn:hover { background: var(--surface-subtle); color: var(--ink); }
   .sch-mc-pill {
     display: inline-flex; height: 1.25rem; flex-shrink: 0; align-items: center; gap: 2px;
-    border: 0; border-radius: 3px; background: transparent; padding: 0 0.35rem;
+    border: 1px solid transparent; border-radius: 3px; background: transparent; padding: 0 0.35rem;
     font-size: 0.656rem; font-weight: 500; color: var(--ink-muted); white-space: nowrap;
   }
   .sch-mc-pill:hover { background: var(--surface-subtle); color: var(--ink); }
-  .sch-mc-pill.is-pinned { background: var(--accent-bg); font-weight: 700; color: var(--ink); }
-  .sch-mc-pill.is-auto { background: var(--auto-bg); font-weight: 700; color: var(--auto); }
+  .sch-mc-pill.is-pinned {
+    border-color: var(--accent); background: var(--accent-bg); font-weight: 700; color: var(--ink);
+  }
+  .sch-mc-pill.is-auto {
+    border: 1px dashed var(--auto-border); background: var(--auto-bg); font-weight: 700; color: var(--auto);
+  }
   .sch-mob-col {
     display: inline-flex; height: 1.45rem; align-items: center; gap: 2px; border-radius: 3px;
     border: 1px solid var(--border); background: var(--surface-subtle); padding: 0 0.35rem;

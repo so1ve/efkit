@@ -207,22 +207,6 @@
   cursor: not-allowed;
 }
 
-.ef-combobox-content {
-  z-index: var(--z-popover);
-  min-width: var(--bits-combobox-anchor-width, 160px);
-  max-width: min(380px, calc(100vw - 16px));
-  max-height: min(340px, var(--bits-combobox-content-available-height, 340px));
-  overflow-y: auto;
-  overscroll-behavior: contain;
-  border-radius: var(--radius-md);
-  border: 1px solid var(--border-strong);
-  background: var(--surface);
-  color: var(--ink);
-  box-shadow: var(--shadow-popover);
-  padding: 0.25rem;
-  outline: none;
-}
-
 .ef-tooltip-content {
   z-index: var(--z-tooltip);
   max-width: min(280px, calc(100vw - 24px));

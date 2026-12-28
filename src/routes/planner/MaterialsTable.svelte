@@ -3,7 +3,7 @@
   import EnemyAvatar from "#lib/components/game/EnemyAvatar.svelte";
   import { matchBossIdsInText } from "#lib/components/game/enemy-avatar";
   import ItemIconBox from "#lib/components/game/ItemIconBox.svelte";
-  import CheckFillButton from "#lib/components/ui/CheckFillButton.svelte";
+  import InventoryQuickFillButton from "#lib/components/game/InventoryQuickFillButton.svelte";
   import type { MaterialRequirementRow } from "#lib/domains/planner/summary";
   import { inventoryStore } from "#lib/stores/inventory.svelte";
   import { usePlannerUi } from "./context";
@@ -155,10 +155,10 @@
                 oninput={(e) =>
                   inventoryStore.setCount(
                     row.item.id,
-                    Math.max(0, Number((e.currentTarget as HTMLInputElement).value) || 0),
+                    Math.max(0, Number(e.currentTarget.value) || 0),
                   )}
               />
-              <CheckFillButton
+              <InventoryQuickFillButton
                 filled={done}
                 fillAmount={row.gross}
                 itemName={row.item.name}

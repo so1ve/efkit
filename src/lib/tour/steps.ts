@@ -123,9 +123,6 @@ export function buildTourSteps(
           null;
 
       if (isOperatorDetail) {
-        if (typeof window !== "undefined" && typeof window.dispatchEvent === "function") {
-          window.dispatchEvent(new CustomEvent("efkit:tour-operators-dossier"));
-        }
         return [
           {
             element: () => findVisibleElement('[data-tour="atlas-directory"]'),

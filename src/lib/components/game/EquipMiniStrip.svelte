@@ -1,7 +1,7 @@
 <script lang="ts">
   import { getEquipById } from "#lib/domains/combat/catalog";
   import type { GearOverrideSource } from "#lib/domains/combat/types";
-  import { getEquipStatChips } from "../equip-helpers";
+  import { getEquipStatChips } from "./equip-helpers";
   import EquipThumb from "./EquipThumb.svelte";
 
   const PART_MAP = [0, 1, 2, 2] as const;
@@ -15,7 +15,6 @@
     mainLabel = "主能力",
     subLabel = "副能力",
     size = "xs",
-    showNames = false,
   }: {
     equipIds: readonly string[];
     equipSources?: readonly GearOverrideSource[];
@@ -25,11 +24,10 @@
     mainLabel?: string;
     subLabel?: string;
     size?: "xs" | "sm";
-    showNames?: boolean;
   } = $props();
 </script>
 
-<span class={["ems-root", showNames && "is-wrap"]}>
+<span class="ems-root">
   {#each equipIds.slice(0, 4) as eid, idx (`${eid}-${idx}`)}
     {const eq = $derived(getEquipById(eid))}
     {const part = $derived(PART_MAP[idx] ?? 2)}
@@ -54,9 +52,6 @@
       {#if isAutoScope && isPieceLocked}
         <span class="ems-lock-dot" aria-hidden="true"></span>
       {/if}
-      {#if showNames && eq}
-        <span class="ems-name">{eq.name}</span>
-      {/if}
     </span>
   {/each}
 </span>
@@ -68,10 +63,6 @@
     flex-wrap: nowrap;
     align-items: center;
     gap: 0.25rem;
-  }
-  .ems-root.is-wrap {
-    flex-shrink: 1;
-    flex-wrap: wrap;
   }
   .ems-item {
     position: relative;
@@ -89,9 +80,5 @@
     border-radius: 999px;
     background: var(--accent);
     box-shadow: 0 0 0 1px var(--surface);
-  }
-  .ems-name {
-    font-size: 0.6875rem;
-    color: var(--ink-secondary);
   }
 </style>

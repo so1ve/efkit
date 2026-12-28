@@ -88,9 +88,9 @@ export const CONSTRAINT_LABELS = {
   clearEquips: "解除金装锁定",
   clearPolicies: "清除高级约束",
   exitCustomProgram: "恢复自动排轴",
-  clearAll: "全部清除",
-  group: "当前约束",
-  loadoutLocked: "已锁定当前配装",
+  clearAll: "全部解锁",
+  group: "当前锁定与约束",
+  loadoutLocked: "已锁定当前推荐配装",
 };
 
 export function formatEquippedConsumables(count: number): string {

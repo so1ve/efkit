@@ -40,27 +40,16 @@
 
   const ui = useCombatUi();
 
-  const resolved = $derived(combatStore.resolvedSquad[slotIndex]);
-  const equipped = $derived(combatStore.activeConsumablesBySlot[slotIndex]);
+  const snap = $derived(combatStore.slotSnapshots[slotIndex]);
+  const resolved = $derived(snap.resolved);
+  const equipped = $derived(snap.consumables);
   const operatorLabel = $derived(OPERATOR_META[resolved.operatorId].name);
   const squadIds = $derived(combatStore.resolvedSquad.map((s) => s.operatorId));
-  const panel = $derived(
-    combatStore.activePanels.find((p) => p?.operatorId === resolved.operatorId) ??
-      combatStore.panelsResponse?.panels.find((p) => p?.operatorId === resolved.operatorId) ??
-      null,
-  );
-  const roleReport = $derived(
-    combatStore.resolvedRoles.find(
-      (r) => r.slot === slotIndex && r.operatorId === resolved.operatorId,
-    ) ?? combatStore.resolvedRoles.find((r) => r.slot === slotIndex),
-  );
-  const chargeReport = $derived(
-    combatStore.activeSolution?.chargeBySlot.find(
-      (c) => c.slot === slotIndex && c.operatorId === resolved.operatorId,
-    ),
-  );
-  const isMainControl = $derived(combatStore.mainControlOperatorId === resolved.operatorId);
-  const isMainPinned = $derived(combatStore.state.pinnedMainControl === resolved.operatorId);
+  const panel = $derived(snap.panel);
+  const roleReport = $derived(snap.roleReport);
+  const chargeReport = $derived(snap.chargeReport);
+  const isMainControl = $derived(snap.isMainControl);
+  const isMainPinned = $derived(snap.isMainPinned);
   const isPending = $derived(
     combatStore.isSolving && !combatStore.isCustom && !combatStore.activeSolution,
   );

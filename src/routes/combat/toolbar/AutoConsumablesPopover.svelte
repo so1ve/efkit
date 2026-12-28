@@ -5,6 +5,7 @@
   import ResponsivePopover from "#lib/components/ui/ResponsivePopover.svelte";
   import { OPERATOR_META } from "#lib/domains/operators/operators.gen";
   import { CONSUMABLE_EDITOR_LABELS, CONSUMABLE_LABELS as labels } from "#lib/i18n/combat-consumables";
+  import { combatStore } from "#lib/stores/combat.svelte";
   import { getItemPicture } from "#lib/utils/assets/items";
   import { useCombatUi } from "../context";
 
@@ -15,12 +16,11 @@
   } = $props();
 
   const ui = useCombatUi();
-  const store = ui.store;
   let open = $state(false);
 
   const tacticalEligible = $derived(
-    store.state.squad.map((slot, idx) => {
-      const charge = store.activeSolution?.chargeBySlot.find(
+    combatStore.state.squad.map((slot, idx) => {
+      const charge = combatStore.activeSolution?.chargeBySlot.find(
         (c) => c.slot === idx && c.operatorId === slot.operatorId,
       );
       return charge ? charge.acceptsSpConvert : true;
@@ -30,20 +30,20 @@
   const eligibleTotal = $derived(
     tacticalEligible.reduce((sum, ok) => sum + (ok ? 2 : 1), 0),
   );
-  const autoCount = $derived(store.autoConsumableSlotCount);
+  const autoCount = $derived(combatStore.autoConsumableSlotCount);
   const hasAuto = $derived(autoCount > 0);
-  const isSolved = $derived(Boolean(store.activeSolution) && !store.isSolving && !store.isReplaying);
+  const isSolved = $derived(Boolean(combatStore.activeSolution) && !combatStore.isSolving && !combatStore.isReplaying);
 
   const allTacticalAuto = $derived(
-    store.state.squad.every((slot, idx) => !tacticalEligible[idx] || slot.tacticalItemAuto || slot.tacticalItemId !== null) &&
-      store.state.squad.some((slot, idx) => tacticalEligible[idx] && slot.tacticalItemAuto),
+    combatStore.state.squad.every((slot, idx) => !tacticalEligible[idx] || slot.tacticalItemAuto || slot.tacticalItemId !== null) &&
+      combatStore.state.squad.some((slot, idx) => tacticalEligible[idx] && slot.tacticalItemAuto),
   );
   const allPotionAuto = $derived(
-    store.state.squad.every((slot) => slot.prebattlePotionAuto || slot.prebattlePotionId !== null) &&
-      store.state.squad.some((slot) => slot.prebattlePotionAuto),
+    combatStore.state.squad.every((slot) => slot.prebattlePotionAuto || slot.prebattlePotionId !== null) &&
+      combatStore.state.squad.some((slot) => slot.prebattlePotionAuto),
   );
-  const anyTacticalAuto = $derived(store.state.squad.some((slot) => slot.tacticalItemAuto));
-  const anyPotionAuto = $derived(store.state.squad.some((slot) => slot.prebattlePotionAuto));
+  const anyTacticalAuto = $derived(combatStore.state.squad.some((slot) => slot.tacticalItemAuto));
+  const anyPotionAuto = $derived(combatStore.state.squad.some((slot) => slot.prebattlePotionAuto));
 
   const isAllMode = $derived(allTacticalAuto && allPotionAuto);
   const isTacticalOnlyMode = $derived(allTacticalAuto && !anyPotionAuto);
@@ -55,10 +55,10 @@
 
   function handleMainToggle() {
     if (hasAuto) {
-      store.clearAutoConsumables();
+      combatStore.clearAutoConsumables();
       return;
     }
-    const hasEmptyEligible = store.state.squad.some(
+    const hasEmptyEligible = combatStore.state.squad.some(
       (slot, idx) =>
         (tacticalEligible[idx] && slot.tacticalItemId === null) ||
         slot.prebattlePotionId === null,
@@ -67,15 +67,15 @@
       open = true;
       return;
     }
-    store.setSquadAutoConsumablesScope("all", tacticalEligible);
+    combatStore.setSquadAutoConsumablesScope("all", tacticalEligible);
   }
 
   function toggleSlot(slotIndex: number, kind: "tactical" | "potion") {
-    const slot = store.state.squad[slotIndex];
+    const slot = combatStore.state.squad[slotIndex];
     if (kind === "tactical") {
-      store.setSlotTacticalItem(slotIndex, null, !slot.tacticalItemAuto);
+      combatStore.setSlotTacticalItem(slotIndex, null, !slot.tacticalItemAuto);
     } else {
-      store.setSlotPrebattlePotion(slotIndex, null, !slot.prebattlePotionAuto);
+      combatStore.setSlotPrebattlePotion(slotIndex, null, !slot.prebattlePotionAuto);
     }
   }
 
@@ -124,23 +124,23 @@
         <button
           type="button"
           class={["acp-qbtn", isAllMode && "is-active"]}
-          onclick={() => store.setSquadAutoConsumablesScope("all", tacticalEligible)}
+          onclick={() => combatStore.setSquadAutoConsumablesScope("all", tacticalEligible)}
         >{labels.autoAll}</button>
         <button
           type="button"
           class={["acp-qbtn", isTacticalOnlyMode && "is-active"]}
-          onclick={() => store.setSquadAutoConsumablesScope("tactical", tacticalEligible)}
+          onclick={() => combatStore.setSquadAutoConsumablesScope("tactical", tacticalEligible)}
         >{labels.autoTacticalOnly}</button>
         <button
           type="button"
           class={["acp-qbtn", isPotionOnlyMode && "is-active"]}
-          onclick={() => store.setSquadAutoConsumablesScope("potion", tacticalEligible)}
+          onclick={() => combatStore.setSquadAutoConsumablesScope("potion", tacticalEligible)}
         >{labels.autoPotionOnly}</button>
         <button
           type="button"
           class="acp-qbtn"
           disabled={!hasAuto}
-          onclick={() => store.setSquadAutoConsumablesScope("off")}
+          onclick={() => combatStore.setSquadAutoConsumablesScope("off")}
         >{labels.autoOff}</button>
       </div>
 
@@ -152,10 +152,10 @@
           <span aria-hidden="true"></span>
         </div>
 
-        {#each store.state.squad as slot, idx (slot.operatorId + "-" + idx)}
+        {#each combatStore.state.squad as slot, idx (slot.operatorId + "-" + idx)}
           {const opId = $derived(slot.operatorId)}
           {const name = $derived(OPERATOR_META[opId].name)}
-          {const equipped = $derived(store.activeConsumablesBySlot[idx])}
+          {const equipped = $derived(combatStore.activeConsumablesBySlot[idx])}
           {const canTactical = $derived(tacticalEligible[idx])}
           {const rowAllAuto = $derived(slot.prebattlePotionAuto && (!canTactical || slot.tacticalItemAuto))}
           {const rowHasAuto = $derived(slot.prebattlePotionAuto || slot.tacticalItemAuto)}
@@ -166,7 +166,7 @@
               class={["acp-op", rowAllAuto && "is-all", rowHasAuto && !rowAllAuto && "is-part"]}
               aria-pressed={rowAllAuto}
               title={`点击切换 ${name} 自动配药`}
-              onclick={() => store.setSlotConsumablesAuto(idx, !rowAllAuto, canTactical)}
+              onclick={() => combatStore.setSlotConsumablesAuto(idx, !rowAllAuto, canTactical)}
             >
               <OperatorAvatar name={opId} size="xs" />
               <span class="ef-trunc">{name}</span>

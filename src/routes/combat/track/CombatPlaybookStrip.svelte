@@ -1,6 +1,6 @@
 <script lang="ts">
   import type { ScenarioMode, TierSolutionReport } from "#lib/domains/combat/api.gen";
-  import { deriveCombatPlaybook } from "#lib/domains/combat/playbook";
+  import { deriveCombatPlaybook } from "#lib/i18n/combat-playbook";
   import { COMBAT_TRACK_LABELS } from "#lib/i18n/combat-core";
 
   let {
@@ -18,8 +18,21 @@
   <dl class="cpb-strip" aria-label={COMBAT_TRACK_LABELS.playbookAriaLabel}>
     {#each rules as item (item.key)}
       <div class="cpb-item">
-        <dt class={["cpb-tag", `is-${item.key}`]}>{item.label}</dt>
-        <dd class="cpb-txt">{item.summary}</dd>
+        <dt class={["cpb-tag", `is-${item.key}`, item.comboOrder?.hasConflict && "is-warn"]}>{item.label}</dt>
+        <dd class="cpb-txt">
+          {#if item.comboOrder}
+            {#if item.comboOrder.hasConflict}
+              <span class="cpb-order-warn">存在冲突（同亮先后矛盾，无法用单一设置复现）</span>
+            {:else}
+              <strong class="cpb-order-seq">{item.comboOrder.operatorNames.join(" > ")}</strong>{#if !item.comboOrder.constrained}<span class="cpb-order-muted">（默认即可）</span>{/if}
+            {/if}
+            {#if item.comboOrder.tailSummary}
+              <span class="cpb-order-tail">；{item.comboOrder.tailSummary}</span>
+            {/if}
+          {:else}
+            {item.summary}
+          {/if}
+        </dd>
       </div>
     {/each}
   </dl>
@@ -75,6 +88,11 @@
     background: color-mix(in srgb, var(--ok) 12%, var(--surface));
     color: var(--ok);
   }
+  .cpb-tag.is-warn {
+    border-color: color-mix(in srgb, var(--warn) 55%, transparent);
+    background: color-mix(in srgb, var(--warn) 14%, var(--surface));
+    color: var(--warn);
+  }
   .cpb-tag.is-burst {
     border-color: color-mix(in srgb, var(--accent) 65%, transparent);
     background: var(--accent-bg);
@@ -85,5 +103,19 @@
     min-width: 0;
     color: var(--ink);
     font-weight: 500;
+  }
+  .cpb-order-seq {
+    font-weight: 700;
+    color: var(--ink);
+  }
+  .cpb-order-muted {
+    color: var(--ink-muted);
+  }
+  .cpb-order-tail {
+    color: var(--ink-secondary);
+  }
+  .cpb-order-warn {
+    font-weight: 600;
+    color: var(--warn);
   }
 </style>

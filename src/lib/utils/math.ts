@@ -14,3 +14,15 @@ export function clampInt(
   if (!Number.isFinite(n)) return fallback;
   return clamp(n, min, max);
 }
+
+export function mapTuple4<T, U>(
+  tuple: readonly [T, T, T, T],
+  fn: (item: T, index: 0 | 1 | 2 | 3) => U,
+): [U, U, U, U] {
+  return [
+    fn(tuple[0], 0),
+    fn(tuple[1], 1),
+    fn(tuple[2], 2),
+    fn(tuple[3], 3),
+  ];
+}

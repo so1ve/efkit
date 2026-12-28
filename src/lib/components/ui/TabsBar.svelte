@@ -1,6 +1,6 @@
 <script lang="ts" generics="T extends string">
   import { Tabs } from "bits-ui";
-  import type { Component, Snippet } from "svelte";
+  import type { Component } from "svelte";
 
   export interface TabItem<V extends string = string> {
     value: V;
@@ -18,7 +18,6 @@
     size = "sm",
     class: className = "",
     onchange,
-    trailing,
   }: {
     value: T;
     items: readonly TabItem<T>[];
@@ -27,7 +26,6 @@
     size?: "sm" | "md";
     class?: string;
     onchange?: (next: T) => void;
-    trailing?: Snippet;
   } = $props();
 
   function handleChange(next: string) {
@@ -58,11 +56,6 @@
         </Tabs.Trigger>
       {/each}
     </Tabs.List>
-    {#if trailing}
-      <div class="ef-tabs-trailing">
-        {@render trailing()}
-      </div>
-    {/if}
   </div>
 </Tabs.Root>
 
@@ -161,11 +154,5 @@
     color: var(--ink-secondary);
     font-size: 0.625rem;
     font-weight: 700;
-  }
-  .ef-tabs-trailing {
-    display: flex;
-    align-items: center;
-    gap: 0.375rem;
-    flex-shrink: 0;
   }
 </style>

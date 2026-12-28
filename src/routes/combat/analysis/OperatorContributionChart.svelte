@@ -2,8 +2,9 @@
   import { clamp } from "#lib/utils/math";
   import OperatorAvatar from "#lib/components/game/OperatorAvatar.svelte";
   import type { TierSolutionReport } from "#lib/domains/combat/api.gen";
-  import { ELEMENT_COLORS, formatSpBars } from "#lib/domains/combat/catalog";
+  import { ELEMENT_COLORS } from "#lib/domains/combat/catalog";
   import { resolveOperatorName } from "#lib/domains/operators/operators.gen";
+  import { formatSpBars } from "#lib/i18n/combat-core";
   import { formatWan } from "#lib/utils/format";
 
   let { solution }: { solution: TierSolutionReport } = $props();

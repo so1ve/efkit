@@ -4,16 +4,19 @@
   import ResponsivePopover from "#lib/components/ui/ResponsivePopover.svelte";
   import SegmentedControl from "#lib/components/ui/SegmentedControl.svelte";
   import {
-    formatPrebattlePotionEffects,
-    formatTacticalItemRule,
-    formatTacticalItemSummary,
     getCombatCatalog,
-    PREBATTLE_POTION_CATEGORY_LABELS,
     type CombatPrebattlePotion,
     type CombatTacticalItem,
     type PrebattlePotionCategory,
   } from "#lib/domains/combat/catalog";
-  import { CONSUMABLE_EDITOR_LABELS, CONSUMABLE_LABELS as labels } from "#lib/i18n/combat-consumables";
+  import {
+    CONSUMABLE_EDITOR_LABELS,
+    CONSUMABLE_LABELS as labels,
+    formatPrebattlePotionEffects,
+    formatTacticalItemRule,
+    formatTacticalItemSummary,
+    PREBATTLE_POTION_CATEGORY_LABELS,
+  } from "#lib/i18n/combat-consumables";
   import { combatStore } from "#lib/stores/combat.svelte";
   import { getItemPicture } from "#lib/utils/assets/items";
   import { rarityColorVar } from "#lib/utils/format";

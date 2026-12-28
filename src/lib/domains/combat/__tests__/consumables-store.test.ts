@@ -1,33 +1,20 @@
 import { flushSync } from "svelte";
 import { expect, it, vi } from "vitest";
-import { createNeutralEquipIds, createNeutralWeaponId } from "../loadout";
-import { replayCombatSync, computeCombatPanelsSync, computeCombatTablesSync } from "../client";
-import { buildCombatReplayRequest, buildCombatTablesRequest, createDefaultCombatState } from "../state";
+import { computeCombatPanelsSync } from "../client";
+import { resolveSquadLoadout } from "../loadout";
+import { createDefaultCombatState } from "../state";
+import { computeCombatTablesSync, replayCombatSync } from "./test-helpers";
 
 vi.mock("$app/env", () => ({ browser: true }));
-vi.mock("#lib/domains/combat/combat-worker-client", () => ({}));
+vi.mock("#lib/domains/combat/combat-worker-client", () => ({
+  computeCombatPanelsAsync: vi.fn(async (squad) => computeCombatPanelsSync(squad)),
+  computeCombatTablesAsync: vi.fn(async (req) => computeCombatTablesSync(req)),
+  replayCombatAsync: vi.fn(async (req) => replayCombatSync(req)),
+  solveCombatAsync: vi.fn(async () => null),
+  invalidateCombatWorkerForWasm: vi.fn(),
+  warmCombatWorker: vi.fn(),
+}));
 vi.mock("svelte-sonner", () => ({ toast: {} }));
-
-vi.mock("runed", async (importOriginal) => {
-  const runed = await importOriginal<typeof import("runed")>();
-  const data = new Map<string, string>();
-  const localStorage: Storage = {
-    get length() { return data.size; },
-    clear: () => data.clear(),
-    getItem: (key) => data.get(key) ?? null,
-    key: (index) => [...data.keys()][index] ?? null,
-    removeItem: (key) => { data.delete(key); },
-    setItem: (key, value) => { data.set(key, value); },
-  };
-  return {
-    ...runed,
-    PersistedState: class<T> extends runed.PersistedState<T> {
-      constructor(key: string, initial: T, options?: ConstructorParameters<typeof runed.PersistedState<T>>[2]) {
-        super(key, initial, { ...options, syncTabs: false, window: { localStorage } as typeof globalThis & Window });
-      }
-    },
-  };
-});
 
 const tacticalItemId = "item_dog_1_slimeml_1_1";
 const potionId = "item_agrange_1_erhound_1_sp_1_1";
@@ -79,10 +66,11 @@ function constrainedState() {
   state.pinnedMainControl = first.operatorId;
   state.derivedPolicies = { sample: "forbid" };
   state.customProgram = [];
+  const resolvedBase = resolveSquadLoadout(state.squad, null);
   first.roleIntent = "pure_support";
-  first.weaponOverride = createNeutralWeaponId(first.operatorId);
+  first.weaponOverride = resolvedBase[0].weaponId;
   first.suitOverride = "__scatter__";
-  first.equipOverrides[0] = createNeutralEquipIds(first.operatorId)[0];
+  first.equipOverrides[0] = resolvedBase[0].equipIds[0];
   first.tacticalItemAuto = false;
   first.prebattlePotionAuto = true;
   second.tacticalItemAuto = true;
@@ -195,11 +183,15 @@ it("supports per-slot auto toggling and invalidates resolved outputs without res
 
   // Equip manual item on slot 0, verify invalidation when switching to auto
   combatStore.setSlotTacticalItem(0, tacticalItemId, false);
-  const { resolvedSquad } = combatStore;
-  const options = { squad: resolvedSquad, program: [], mainControlOperatorId: resolvedSquad[0].operatorId };
-  combatStore.panelsResponse = computeCombatPanelsSync(resolvedSquad);
-  combatStore.tablesResponse = computeCombatTablesSync(buildCombatTablesRequest(combatStore.state, { ...options, focusSlot: 0 }));
-  combatStore.customReplay = replayCombatSync(buildCombatReplayRequest(combatStore.state, options));
+  combatStore.catalogReady = true;
+  combatStore.setCustomProgram([
+    { slot: 0, operatorId: combatStore.state.squad[0].operatorId, action: "battle", cue: "on_ready", cueValue: 0, section: "charge_loop", loopRound: 1 },
+  ]);
+  await combatStore.syncCompute();
+  await combatStore.loadTablesForSlot(0);
+  expect(combatStore.panelsResponse).not.toBeNull();
+  expect(combatStore.tablesResponse).not.toBeNull();
+  expect(combatStore.customReplay).not.toBeNull();
   combatStore.setSlotTacticalItem(0, null, true);
   expect(combatStore.panelsResponse).toBeNull();
   expect(combatStore.tablesResponse).toBeNull();

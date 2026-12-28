@@ -1,5 +1,6 @@
 import { tick } from "svelte";
 import type { ToolRouteId } from "#lib/routes";
+import { viewport } from "#lib/stores/viewport.svelte";
 import { buildTourSteps } from "./steps";
 
 export interface TourPageHooks {
@@ -40,7 +41,7 @@ export async function startOnboardingTour({
     import("./tour.css"),
   ]);
 
-  const isCompact = window.innerWidth < 1024;
+  const isCompact = viewport.isCompact;
   const hooks = pageHooksRegistry.get(page);
   const setMobileConfigOpen = hooks?.setMobileConfigOpen ?? (() => {});
 
@@ -49,6 +50,9 @@ export async function startOnboardingTour({
     if (isCompact) {
       setMobileConfigOpen(true);
     }
+    await tick();
+  } else if (page === "operators" && hooks?.setActiveTab) {
+    hooks.setActiveTab("dossier");
     await tick();
   }
 

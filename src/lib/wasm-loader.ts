@@ -1,36 +1,51 @@
-import init, { initSync, type SyncInitInput } from "#lib/wasm/endfield_solver.js";
-import wasmUrl from "#lib/wasm/endfield_solver_bg.wasm?url";
+export type WasmSyncInitInput = BufferSource | WebAssembly.Module;
 
-let wasmReady = false;
-let initPromise: Promise<void> | null = null;
-
-export function isWasmReady(): boolean {
-  return wasmReady;
+export interface WasmLoaderConfig {
+  init: (opts: { module_or_path: string }) => Promise<unknown>;
+  initSync: (opts: { module: WasmSyncInitInput }) => unknown;
+  wasmUrl: string;
 }
 
-export function initWasmSync(module: SyncInitInput): void {
-  if (wasmReady) return;
-  initSync({ module });
-  wasmReady = true;
+export interface WasmLoader {
+  isReady(): boolean;
+  initSync(module: WasmSyncInitInput): void;
+  ensureReady(): Promise<void>;
 }
 
 /**
- * Instantiates the unified endfield_solver WASM module once per thread.
- * Resets `initPromise` on failure so transient network/load errors can recover on retry.
+ * Creates a per-thread WASM instantiation guard for a single wasm-bindgen bundle.
+ * Resets the in-flight promise on failure so transient network/load errors can recover on retry.
  */
-export async function ensureWasmReady(): Promise<void> {
-  if (wasmReady) return;
-  if (!initPromise) {
-    initPromise = (async () => {
-      const moduleUrl = import.meta.env.DEV
-        ? `${wasmUrl}${wasmUrl.includes("?") ? "&" : "?"}t=${Date.now()}`
-        : wasmUrl;
-      await init({ module_or_path: moduleUrl });
-      wasmReady = true;
-    })().catch((err: unknown) => {
-      initPromise = null;
-      throw err;
-    });
-  }
-  await initPromise;
+export function createWasmLoader(config: WasmLoaderConfig): WasmLoader {
+  let ready = false;
+  let initPromise: Promise<void> | null = null;
+
+  return {
+    isReady(): boolean {
+      return ready;
+    },
+
+    initSync(module: WasmSyncInitInput): void {
+      if (ready) return;
+      config.initSync({ module });
+      ready = true;
+    },
+
+    async ensureReady(): Promise<void> {
+      if (ready) return;
+      if (!initPromise) {
+        initPromise = (async () => {
+          const moduleUrl = import.meta.env.DEV
+            ? `${config.wasmUrl}${config.wasmUrl.includes("?") ? "&" : "?"}t=${Date.now()}`
+            : config.wasmUrl;
+          await config.init({ module_or_path: moduleUrl });
+          ready = true;
+        })().catch((err: unknown) => {
+          initPromise = null;
+          throw err;
+        });
+      }
+      await initPromise;
+    },
+  };
 }

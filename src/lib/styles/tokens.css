@@ -34,12 +34,32 @@
   --rarity-6: #d97706;
   --rarity-5: #ca8a04;
   --rarity-4: #7c6f9c;
+  --skill-attack-border: #64748b;
+  --skill-attack-bg: #1e242c;
+  --skill-battle-border: #4d7bb0;
+  --skill-battle-bg: #1c232d;
+  --skill-battle-ink: #93c5fd;
+  --skill-combo-border: #34d399;
+  --skill-combo-bg: #182428;
+  --skill-combo-ink: #6ee7b7;
+  --skill-ult-border: #f2ca27;
+  --skill-ult-bg: #1e2129;
+  --skill-ult-ink: #f7db5a;
+  --skill-switch-bg: #242119;
+  --skill-spec-border: #d97736;
+  --skill-spec-bg: #281e19;
+  --skill-spec-ink: #fdba74;
+  --skill-blocked-bg: #261417;
+  --skill-blocked-ink: #fca5a5;
+  --skill-warn-bg: #261d12;
+  --skill-warn-ink: #fde68a;
+  --equip-gold-edge: #d99b16;
+  --avatar-dark-bg: #1e2026;
 
   --radius-xs: 3px;
   --radius-sm: 4px;
   --radius-md: 6px;
   --radius-lg: 10px;
-  --radius-xl: 16px;
   --shadow-xs: 0 1px 2px rgba(20, 20, 18, 0.05);
   --shadow-popover: 0 14px 36px rgba(15, 16, 18, 0.18);
   --shadow-modal: 0 24px 60px rgba(15, 16, 18, 0.28);
@@ -48,7 +68,6 @@
   --z-dialog: 70;
   --z-popover: 85;
   --z-tooltip: 95;
-  --z-toast: 100;
   --font-sans: "Noto Sans SC", "PingFang SC", "Microsoft YaHei", system-ui, -apple-system, sans-serif;
   --font-display: "Barlow Condensed", "DIN Condensed", ui-sans-serif, system-ui, sans-serif;
 }

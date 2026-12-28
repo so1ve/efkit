@@ -1,19 +1,18 @@
 <script lang="ts">
   import { ExternalLink } from "@lucide/svelte";
   import { OPERATOR_META } from "#lib/domains/operators/operators.gen";
-  import { getPlannerOperator } from "#lib/domains/planner/catalog";
   import {
     ELITE_MIN_LEVEL,
-    formatSkillLevel,
     maxSkillForElite,
-  } from "#lib/domains/planner/constants";
+  } from "#lib/domains/operators/progression";
+  import { getPlannerOperator } from "#lib/domains/planner/catalog";
   import type { ResolvedUpgradeGoal, UpgradeGoal } from "#lib/domains/planner/goal";
   import { operatorBuildHref } from "#lib/routes";
   import { plannerStore } from "#lib/stores/planner.svelte";
   import { clamp } from "#lib/utils/math";
   import SkillLevelSelect from "#lib/components/game/SkillLevelSelect.svelte";
   import StageLevelControl from "#lib/components/game/StageLevelControl.svelte";
-  import { ELITE_LABELS } from "#lib/utils/format";
+  import { ELITE_LABELS, formatSkillLevel } from "#lib/utils/format";
 
   let {
     goal,
@@ -116,7 +115,7 @@
                 checked={goal[field]}
                 onchange={(e) =>
                   plannerStore.updateGoal(goal.operatorId, {
-                    [field]: (e.currentTarget as HTMLInputElement).checked,
+                    [field]: e.currentTarget.checked,
                   })}
               />
               <span>{label}</span>

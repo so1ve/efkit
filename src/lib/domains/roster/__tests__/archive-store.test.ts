@@ -2,12 +2,22 @@ import { flushSync } from "svelte";
 import { describe, expect, it, vi } from "vitest";
 import { buildEfkitArchive } from "#lib/domains/archive";
 import { createDefaultCombatState } from "#lib/domains/combat/state";
-import { defaultDijiangConfig } from "#lib/domains/dijiang/types";
+import { defaultDijiangConfig } from "#lib/domains/dijiang/config";
 import { defaultEssenceState } from "#lib/domains/essence/catalog";
 import { OPERATOR_ID } from "#lib/domains/operators/operators.gen";
 import { defaultPlannerState } from "#lib/domains/planner/goal";
 import { createDefaultProfileRoster } from "#lib/domains/roster/profile";
+import { registerTourHooks, startOnboardingTour } from "#lib/tour";
 import { buildTourSteps } from "#lib/tour/steps";
+
+vi.mock("driver.js", () => ({
+  driver: vi.fn(() => ({
+    drive: vi.fn(),
+    moveNext: vi.fn(),
+    movePrevious: vi.fn(),
+  })),
+}));
+vi.mock("#lib/tour/tour.css", () => ({}));
 
 vi.mock("$app/env", () => ({ browser: true }));
 vi.mock("svelte-sonner", () => ({
@@ -145,7 +155,7 @@ describe("archive persistence rollback, SecurityError fallback, and tour selecto
     expect(rosterStore.roster[OPERATOR_ID.laevatain].level).toBe(85);
   });
 
-  it("P2 #16: tour steps distinguish /operators list vs /operators/[slug] detail and omit stale combat drag-swap copy", () => {
+  it("P2 #16: tour steps distinguish /operators list vs /operators/[slug] detail and omit stale combat drag-swap copy", async () => {
     const ctx = {
       isCompact: false,
       setMobileConfigOpen: () => {},
@@ -197,19 +207,21 @@ describe("archive persistence rollback, SecurityError fallback, and tour selecto
     const step4El = typeof combatSteps[3]?.element === "function" ? combatSteps[3].element() : null;
     expect(step3El).not.toBe(step4El);
 
-    // P1-13: launching tour on /operators/[slug]?tab=build dispatches dossier tab switch event
-    const dispatchEvent = vi.fn();
-    vi.stubGlobal("window", { dispatchEvent });
+    // P1-13: launching tour on /operators/[slug] invokes registered dossier tab hook (no CustomEvent)
+    const setActiveTab = vi.fn();
+    const unregister = registerTourHooks("operators", { setActiveTab });
     vi.stubGlobal("document", {
       querySelector: (sel: string) => (sel.includes("atlas-directory") ? {} : null),
       querySelectorAll: () => [],
       body: {},
     });
-    buildTourSteps("operators", ctx);
-    expect(dispatchEvent).toHaveBeenCalledTimes(1);
-    expect((dispatchEvent.mock.calls[0]?.[0] as CustomEvent).type).toBe(
-      "efkit:tour-operators-dossier",
-    );
+    try {
+      await startOnboardingTour({ page: "operators" });
+      expect(setActiveTab).toHaveBeenCalledTimes(1);
+      expect(setActiveTab).toHaveBeenCalledWith("dossier");
+    } finally {
+      unregister();
+    }
   });
 
   it("P1-15: checks and clears lastPersistError and warns on isMemoryFallback across all 6 stores (including dijiangStore and combatStore)", async () => {

@@ -11,16 +11,20 @@
   import TabsBar, { type TabItem } from "#lib/components/ui/TabsBar.svelte";
   import {
     ELEMENT_COLORS,
-    ELEMENT_LABELS,
-    formatPrebattlePotionEffects,
-    formatTacticalItemSummary,
     getCombatCatalog,
     getCombatOperator,
-    PROFESSION_LABELS,
   } from "#lib/domains/combat/catalog";
   import { decomposeWeaponRanks, formatWeaponPotentialLabel } from "#lib/domains/combat/loadout";
   import { OPERATOR_META } from "#lib/domains/operators/operators.gen";
-  import { ROLE_BADGE_LABELS } from "#lib/i18n/combat-core";
+  import {
+    formatPrebattlePotionEffects,
+    formatTacticalItemSummary,
+  } from "#lib/i18n/combat-consumables";
+  import {
+    ELEM_LABELS,
+    PROFESSION_LABELS,
+    ROLE_BADGE_LABELS,
+  } from "#lib/i18n/combat-core";
   import { operatorAtlasHref } from "#lib/routes";
   import { combatStore } from "#lib/stores/combat.svelte";
   import { getItemPicture } from "#lib/utils/assets/items";
@@ -107,7 +111,7 @@
           <div class="csi-id-line">
             <h2>{op.name}</h2>
             <span style:color={rarityColorVar(op.rarity)}>{op.rarity}★</span>
-            <span class="csi-elem" style:color={ELEMENT_COLORS[op.element]}>{ELEMENT_LABELS[op.element]}</span>
+            <span class="csi-elem" style:color={ELEMENT_COLORS[op.element]}>{ELEM_LABELS[op.element]}</span>
             <small>
               {PROFESSION_LABELS[op.profession] ? `${PROFESSION_LABELS[op.profession]} / ` : ""}
               {WEAPON_TYPE_LABEL[op.weaponType] ?? "武器"}

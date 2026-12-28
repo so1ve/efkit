@@ -1,9 +1,12 @@
 <script lang="ts">
   import { fade } from "svelte/transition";
-  import type { CueInstructionReport } from "#lib/domains/combat/api.gen";
-  import { computeCueBuffCoverage, formatInfeasibleReason } from "#lib/i18n/combat-reports";
-  import type { CueDropTarget } from "#lib/domains/combat/timeline-editor";
-  import type { CombatStepDragPayload } from "#lib/utils/dnd.svelte";
+  import { computeCueBuffCoverage } from "#lib/domains/combat/report-metrics";
+  import type {
+    CombatStepDragPayload,
+    CueDropTarget,
+  } from "#lib/domains/combat/timeline-editor";
+  import { formatInfeasibleReason } from "#lib/i18n/combat-audit";
+  import { combatStore } from "#lib/stores/combat.svelte";
   import { useCombatUi } from "../context";
   import CombatPlaybookStrip from "./CombatPlaybookStrip.svelte";
   import CueRoundRow from "./CueRoundRow.svelte";
@@ -11,32 +14,26 @@
   import { buildCueDisplayRows } from "./track-rows";
 
   const ui = useCombatUi();
-  const store = ui.store;
 
   let expandedSectionKeys = $state<string[]>([]);
 
-  const solution = $derived(store.activeSolution);
+  const solution = $derived(combatStore.activeSolution);
   const showSolvingBar = $derived(
-    store.isSolving || store.isReplaying || store.isOptimizingCustomGear,
+    combatStore.isSolving || combatStore.isReplaying || combatStore.isOptimizingCustomGear,
   );
-
-  const cueByProgramIdx = $derived.by(() => {
-    const map = new Map<number, CueInstructionReport>();
-    if (solution) for (const c of solution.cues) map.set(c.programIndex, c);
-    return map;
-  });
+  const cueByProgramIdx = $derived(combatStore.activeCueByProgramIdx);
 
   const expandedSet = $derived(new Set(expandedSectionKeys));
   const displayRows = $derived(
     solution
       ? buildCueDisplayRows(solution.sections, solution.cycleKind, {
           expandedSectionKeys: expandedSet,
-          forceExpandAll: ui.showPalette || store.isCustom,
+          forceExpandAll: ui.showPalette || combatStore.isCustom,
           selectedStepIndex: ui.selectedStepIndex,
         })
       : [],
   );
-  const squadOperatorIds = $derived(store.resolvedSquad.map((s) => s.operatorId));
+  const squadOperatorIds = $derived(combatStore.resolvedSquad.map((s) => s.operatorId));
   const buffSpans = $derived(solution?.multiLane.buffSpans ?? []);
   const coveredStepIndices = $derived.by((): ReadonlySet<number> => {
     if (!solution || ui.selectedStepIndex == null) return new Set<number>();
@@ -50,7 +47,7 @@
   }
 
   function handleDropCue(payload: CombatStepDragPayload, target: CueDropTarget) {
-    const nextIdx = store.dropInstruction(payload, target);
+    const nextIdx = combatStore.editCustomProgram({ type: "drop", payload, target });
     if (nextIdx != null) ui.selectedStepIndex = nextIdx;
   }
 
@@ -72,17 +69,17 @@
 
   <CueTrackHeader />
 
-  {#if solution && !store.isEmptyDraft}
-    <CombatPlaybookStrip {solution} scenario={store.state.scenario} />
+  {#if solution && !combatStore.isEmptyDraft}
+    <CombatPlaybookStrip {solution} scenario={combatStore.state.scenario} />
   {/if}
 
   <div class="cct-body">
-    {#if store.isEmptyDraft}
+    {#if combatStore.isEmptyDraft}
       <div class="ef-empty">从下方选择技能，添加第一步</div>
     {:else if solution && displayRows.length > 0}
       <div
-        class={["cct-rounds", ((store.isSolving && !store.isCustom) || store.isCustomReplayStale) && "is-stale"]}
-        aria-busy={(store.isSolving && !store.isCustom) || store.isCustomReplayStale}
+        class={["cct-rounds", ((combatStore.isSolving && !combatStore.isCustom) || combatStore.isCustomReplayStale) && "is-stale"]}
+        aria-busy={(combatStore.isSolving && !combatStore.isCustom) || combatStore.isCustomReplayStale}
       >
         {#each displayRows as row, rowIdx (row.key)}
           <CueRoundRow
@@ -100,12 +97,12 @@
           />
         {/each}
       </div>
-    {:else if store.isReplaying}
+    {:else if combatStore.isReplaying}
       <div class="ef-empty">正在回放自定义轴...</div>
-    {:else if store.isSolving || !store.catalogReady}
+    {:else if combatStore.isSolving || !combatStore.catalogReady}
       <div class="ef-empty" data-testid="combat-cue-track-skeleton">正在求解排轴与配装...</div>
     {:else}
-      <div class="ef-empty">{(solution?.infeasibleReason ? formatInfeasibleReason(solution.infeasibleReason) : null) ?? store.solveError ?? "暂无可用排轴"}</div>
+      <div class="ef-empty">{(solution?.infeasibleReason ? formatInfeasibleReason(solution.infeasibleReason) : null) ?? combatStore.solveError ?? "暂无可用排轴"}</div>
     {/if}
   </div>
 </div>

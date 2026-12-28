@@ -2,8 +2,9 @@
   import { TableProperties } from "@lucide/svelte";
   import type { OperatorPanelReport, SlotChargeReport } from "#lib/domains/combat/api.gen";
   import { formatChargeStatus } from "#lib/i18n/combat-reports";
-  import { ATTR_LABELS, getCombatOperator } from "#lib/domains/combat/catalog";
+  import { getCombatOperator } from "#lib/domains/combat/catalog";
   import type { OperatorId } from "#lib/domains/operators/operators.gen";
+  import { ATTR_KEY_LABELS } from "#lib/i18n/combat-core";
   import { EMPTY_CELL } from "#lib/utils/format";
 
   let {
@@ -49,7 +50,7 @@
       <strong class="font-display-num">攻 {Math.round(panel.panelAtk).toLocaleString()}</strong>
       <span class="scf-stat-sub">
         <span class="ef-trunc">
-          {ATTR_LABELS[op.mainAttr]} {panel.mainStatVal} / {ATTR_LABELS[op.subAttr]} {panel.subStatVal}
+          {ATTR_KEY_LABELS[op.mainAttr]} {panel.mainStatVal} / {ATTR_KEY_LABELS[op.subAttr]} {panel.subStatVal}
           {panel.artsIntensity > 0
             ? ` / 技艺 ${panel.artsIntensity}`
             : ` / 暴 ${(panel.critRate * 100).toFixed(0)}%`}

@@ -1,13 +1,13 @@
 <script lang="ts">
   import StageLevelControl from "#lib/components/game/StageLevelControl.svelte";
-  import { ATTR_LABELS } from "#lib/domains/combat/catalog";
   import {
     computeAtlasBaseStatsAsync,
     getAtlasMilestoneStats,
     type AtlasBaseStats,
     type AtlasOperator,
-  } from "#lib/domains/operators/atlas";
+  } from "#lib/domains/atlas";
   import type { OperatorProfileEntry } from "#lib/domains/roster/profile";
+  import { ATTR_KEY_LABELS } from "#lib/i18n/combat-core";
   import { atlasText as t } from "#lib/i18n/operator-atlas";
   import { ELITE_LABELS } from "#lib/utils/format";
 
@@ -17,7 +17,7 @@
     { elite: 4, level: 90, label: t.level90 },
     { elite: 3, level: 80, label: t.level80 },
   ];
-  const labels = { hp: t.hp, atk: t.atk, ...ATTR_LABELS };
+  const labels = { hp: t.hp, atk: t.atk, ...ATTR_KEY_LABELS };
   const keys = ["hp", "atk", "str", "agi", "wisd", "will"] as const;
   let selection = $state<{ elite: number; level: number } | "roster">(presets[0]);
   const useRoster = $derived(selection === "roster" && !!rosterEntry?.owned);

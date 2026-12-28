@@ -1,5 +1,5 @@
+import { formatSpBars } from "#lib/i18n/combat-core";
 import { clamp } from "#lib/utils/math";
-import { formatSpBars } from "../catalog";
 import type {
   SquadSynergyFacts,
   SynergyDimensionScore,

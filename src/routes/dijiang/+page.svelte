@@ -1,15 +1,19 @@
 <script lang="ts">
+  import { Activity, PieChart, Table2 } from "@lucide/svelte";
   import { onMount } from "svelte";
   import { toast } from "svelte-sonner";
-  import BottomSheet from "#lib/components/ui/BottomSheet.svelte";
+  import ResponsiveModal from "#lib/components/ui/ResponsiveModal.svelte";
+  import TabsBar, { type TabItem } from "#lib/components/ui/TabsBar.svelte";
   import { getShipCatalog } from "#lib/domains/dijiang/catalog";
   import {
     areRoomLocksEqual,
     filterLocksByOwnedOperators,
-    type CluePolicy,
-    type ClueSnipeMode,
-    type DijiangConfig,
-    type RoomKey,
+  } from "#lib/domains/dijiang/config";
+  import type {
+    CluePolicy,
+    ClueSnipeMode,
+    DijiangConfig,
+    RoomKey,
   } from "#lib/domains/dijiang/types";
   import type { OperatorId } from "#lib/domains/operators/operators.gen";
   import { compareOperatorsFeaturedFirst } from "#lib/domains/operators/sort";
@@ -22,12 +26,12 @@
   import { dijiangStore } from "#lib/stores/dijiang.svelte";
   import { plannerStore } from "#lib/stores/planner.svelte";
   import { rosterStore } from "#lib/stores/roster.svelte";
+  import { viewport } from "#lib/stores/viewport.svelte";
   import { registerTourHooks } from "#lib/tour";
   import { snapshotClone } from "#lib/utils/snapshot.svelte";
   import ClueDistributionPanel from "./ClueDistributionPanel.svelte";
   import { setDijiangUiContext } from "./context";
   import DijiangKpiBar from "./DijiangKpiBar.svelte";
-  import DijiangViewTabs, { type DijiangTab } from "./DijiangViewTabs.svelte";
   import FacilityConfigPanel from "./FacilityConfigPanel.svelte";
   import MoodTimelineView from "./MoodTimelineView.svelte";
   import QuickTweakBar from "./QuickTweakBar.svelte";
@@ -40,6 +44,14 @@
     toggleOperatorLockInList,
   } from "./schedule-actions";
   import ScheduleBoard from "./ScheduleBoard.svelte";
+
+  type DijiangTab = "schedule" | "mood" | "clues";
+
+  const VIEW_TAB_ITEMS: readonly TabItem<DijiangTab>[] = [
+    { value: "schedule", label: "两班排班表", icon: Table2 },
+    { value: "mood", label: "24h 心情曲线", icon: Activity },
+    { value: "clues", label: "线索分布与策略", icon: PieChart },
+  ];
 
   const shipCatalog = getShipCatalog();
 
@@ -215,13 +227,15 @@
 </svelte:head>
 
 <div class="dj-layout">
-  <aside class="ef-panel dj-sidebar">
-    <FacilityConfigPanel />
-  </aside>
-
-  <BottomSheet bind:open={mobileConfigOpen} title="帝江号配置">
-    <FacilityConfigPanel />
-  </BottomSheet>
+  {#if viewport.isCompact}
+    <ResponsiveModal bind:open={mobileConfigOpen} variant="sheet" title="帝江号配置">
+      <FacilityConfigPanel />
+    </ResponsiveModal>
+  {:else}
+    <aside class="ef-panel dj-sidebar">
+      <FacilityConfigPanel />
+    </aside>
+  {/if}
 
   <div class="dj-main">
     <DijiangKpiBar />
@@ -238,7 +252,13 @@
       onToggleKeepOtherRooms={(keep) => applySnipePatch({}, keep)}
     />
 
-    <DijiangViewTabs bind:value={activeTab} />
+    <TabsBar
+      bind:value={activeTab}
+      items={VIEW_TAB_ITEMS}
+      ariaLabel="排班视图切换"
+      variant="underline"
+      size="md"
+    />
 
     {#if !result || !result.center}
       <div class="ef-empty">{solving ? "正在求解最优两班制排班..." : "点击右上角「生成排班」开始计算。"}</div>
@@ -266,7 +286,6 @@
 <style>
   .dj-layout { display: grid; grid-template-columns: 1fr; gap: 1rem; align-items: start; }
   @media (min-width: 1024px) { .dj-layout { grid-template-columns: 280px minmax(0, 1fr); gap: 1.25rem; } }
-  .dj-sidebar { display: none; overflow: hidden; }
-  @media (min-width: 1024px) { .dj-sidebar { display: block; } }
+  .dj-sidebar { overflow: hidden; }
   .dj-main { display: flex; flex-direction: column; gap: 0.875rem; min-width: 0; }
 </style>

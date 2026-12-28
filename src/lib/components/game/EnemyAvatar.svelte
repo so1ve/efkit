@@ -28,7 +28,7 @@
     flex-shrink: 0;
     overflow: hidden;
     border: 1px solid var(--border-subtle);
-    background: #1e2026;
+    background: var(--avatar-dark-bg);
   }
   :global(.enemy-avatar-img) {
     width: 100%;

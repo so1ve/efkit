@@ -24,11 +24,23 @@ let initialized = false;
 
 beforeAll(async () => {
   if (initialized) return;
-  const { initWasmSync } = await import("#lib/wasm-loader");
-  const wasmBytes = readFileSync(
-    path.resolve(process.cwd(), "src/lib/wasm/endfield_solver_bg.wasm"),
+  const [{ combatWasm }, { dijiangWasm }] = await Promise.all([
+    import("#lib/domains/combat/wasm"),
+    import("#lib/domains/dijiang/wasm"),
+  ]);
+  combatWasm.initSync(
+    readFileSync(
+      path.resolve(process.cwd(), "src/lib/wasm/combat/endfield_solver_bg.wasm"),
+    ),
   );
-  initWasmSync(wasmBytes);
+  dijiangWasm.initSync(
+    readFileSync(
+      path.resolve(
+        process.cwd(),
+        "src/lib/wasm/dijiang/endfield_dijiang_solver_bg.wasm",
+      ),
+    ),
+  );
   await Promise.all([
     ensureCombatCatalog(),
     ensureCombatPresets(),

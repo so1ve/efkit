@@ -1,5 +1,5 @@
 import { flushSync, untrack } from "svelte";
-import { beforeEach, describe, expect, it, vi } from "vitest";
+import { afterAll, beforeEach, describe, expect, it, vi } from "vitest";
 import type {
   CombatReplayRequest,
   CombatReplayResponse,
@@ -11,20 +11,21 @@ import type {
   SlotGearChoice,
   SlotLoadoutInput,
 } from "../api.gen";
-import {
-  computeCombatPanelsSync,
-  computeCombatTablesSync,
-  replayCombatSync,
-  solveCombatSync,
-} from "../client";
-import type { CombatSolveStats } from "../combat-worker-client";
+import { computeCombatPanelsSync } from "../client";
+import type { SolveCombatOptions } from "../combat-worker-client";
 import { getActiveT4Suits } from "../catalog";
 import { pickRecommendedEquipSetForSuit, resolveSquadLoadout } from "../loadout";
 import { buildTheorycraftMarkdown } from "../../../../routes/combat/sheets/markdown-export";
 import { OPERATOR_ID } from "#lib/domains/operators/operators.gen";
-import { makeSyntheticSolution, stateForPreset } from "./test-helpers";
+import {
+  computeCombatTablesSync,
+  makeSyntheticSolution,
+  replayCombatSync,
+  solveCombatSync,
+  stateForPreset,
+} from "./test-helpers";
 
-type SolveOutcome = { response: CombatSolveResponse; stats: CombatSolveStats } | null;
+type SolveOutcome = CombatSolveResponse | null;
 
 interface Deferred<T> {
   promise: Promise<T>;
@@ -89,7 +90,7 @@ function dispatchCrossTabStorage(key: string, newValue: string): void {
 
 const workerMocks = vi.hoisted(() => ({
   solveCombatAsync: vi.fn<
-    (req: CombatSolveRequest, isStale?: () => boolean) => Promise<SolveOutcome>
+    (req: CombatSolveRequest, options?: SolveCombatOptions) => Promise<SolveOutcome>
   >(),
   replayCombatAsync: vi.fn<(req: CombatReplayRequest) => Promise<CombatReplayResponse>>(),
   computeCombatTablesAsync: vi.fn<(req: CombatTablesRequest) => Promise<CombatTablesResponse>>(),
@@ -107,27 +108,14 @@ vi.mock("svelte-sonner", () => ({
     success: vi.fn(),
     error: vi.fn(),
     info: vi.fn(),
+    warning: vi.fn(),
   },
 }));
 
-vi.mock("runed", async (importOriginal) => {
-  const runed = await importOriginal<typeof import("runed")>();
-  return {
-    ...runed,
-    PersistedState: class<T> extends runed.PersistedState<T> {
-      constructor(
-        key: string,
-        initial: T,
-        options?: ConstructorParameters<typeof runed.PersistedState<T>>[2],
-      ) {
-        super(key, initial, {
-          ...options,
-          syncTabs: true,
-          window: mockWindow as unknown as typeof globalThis & Window,
-        });
-      }
-    },
-  };
+vi.stubGlobal("window", mockWindow);
+
+afterAll(() => {
+  vi.unstubAllGlobals();
 });
 
 async function loadStore() {
@@ -188,14 +176,11 @@ function makeSyntheticSolveResponse(
 }
 
 function defaultWorkerImpls() {
-  workerMocks.solveCombatAsync.mockImplementation(async (req, isStale) => {
-    if (isStale?.()) return null;
+  workerMocks.solveCombatAsync.mockImplementation(async (req, options) => {
+    if (options?.isStale?.()) return null;
     const response = makeSyntheticSolveResponse(req);
-    if (isStale?.()) return null;
-    return {
-      response,
-      stats: { wasmElapsedMs: 1, totalElapsedMs: 1, simsEvaluated: response.simsEvaluated },
-    };
+    if (options?.isStale?.()) return null;
+    return response;
   });
   workerMocks.replayCombatAsync.mockImplementation(async (req) => replayCombatSync(req));
   workerMocks.computeCombatTablesAsync.mockImplementation(async (req) =>
@@ -332,10 +317,7 @@ describe("CombatStore audit regression suite", () => {
       workerMocks.solveCombatAsync.mockImplementationOnce(async (req) => {
         const response = solveCombatSync(req);
         solvedPinned = response.pinnedSolution;
-        return {
-          response,
-          stats: { wasmElapsedMs: 1, totalElapsedMs: 1, simsEvaluated: response.simsEvaluated },
-        };
+        return response;
       });
 
       await store.optimizeGearForCustomProgram();
@@ -372,10 +354,7 @@ describe("CombatStore audit regression suite", () => {
 
     // Late auto-solve returns with a different mainControlSlot (slot 1)
     const lateAuto = makeSyntheticSolveResponse(capturedReq, { mainControlSlot: 1 });
-    lateSolve.resolve({
-      response: lateAuto,
-      stats: { wasmElapsedMs: 1, totalElapsedMs: 1, simsEvaluated: lateAuto.simsEvaluated },
-    });
+    lateSolve.resolve(lateAuto);
     await solvePromise;
 
     // Late auto-solve must NOT overwrite solveResponse or change custom mainControl
@@ -409,18 +388,18 @@ describe("CombatStore audit regression suite", () => {
     expect(store.isCustomReplayStale).toBe(false);
 
     // Delete step 0 (s0) -> program becomes [s1, s2], replay is immediately stale!
-    store.deleteInstruction(0, 0);
+    store.editCustomProgram({ type: "delete", programIndex: 0, prevSelected: 0 });
     expect(store.state.customProgram?.map((i) => i.operatorId)).toEqual([s1.operatorId, s2.operatorId]);
     expect(store.isCustomReplayStale).toBe(true);
 
     // Attempting a second delete at stale index 1 (formerly s1, now s2) must be blocked!
-    store.deleteInstruction(1, 1);
+    store.editCustomProgram({ type: "delete", programIndex: 1, prevSelected: 1 });
     expect(store.state.customProgram?.map((i) => i.operatorId)).toEqual([s1.operatorId, s2.operatorId]);
 
     // After fresh replay resolves, editing is unblocked
     await store.runCustomReplay();
     expect(store.isCustomReplayStale).toBe(false);
-    store.deleteInstruction(0, 0);
+    store.editCustomProgram({ type: "delete", programIndex: 0, prevSelected: 0 });
     expect(store.state.customProgram?.map((i) => i.operatorId)).toEqual([s2.operatorId]);
   });
 
@@ -481,10 +460,7 @@ describe("CombatStore audit regression suite", () => {
         changedWeapon: slot === 0,
         changedEquips: true,
       }));
-      return {
-        response: makeSyntheticSolveResponse(req, { squadLoadout: loadout }),
-        stats: { wasmElapsedMs: 1, totalElapsedMs: 1, simsEvaluated: 10 },
-      };
+      return makeSyntheticSolveResponse(req, { squadLoadout: loadout });
     });
 
     await store.syncCompute();
@@ -496,17 +472,23 @@ describe("CombatStore audit regression suite", () => {
     expect(store.state.gearScope).toBe("locked_only");
     expect(store.state.squad.map((s) => s.weaponOverride)).toEqual(beforeWeapons);
     expect(store.state.squad.map((s) => s.equipOverrides)).toEqual(beforeEquips);
-    // Existing manual suit lock and consumable settings are preserved intact
-    expect(store.state.squad[0].suitOverride).toBe(lockedSuitId);
+    // Stale suitOverride is cleared on locked_only while consumables remain intact
+    expect(store.state.squad[0].suitOverride).toBeNull();
     expect(store.state.squad[1].tacticalItemAuto).toBe(true);
     expect(store.state.squad[2].prebattlePotionId).toBe("item_inn_drink_5");
+
+    // Widening locked_only -> keep_weapons unlocks equips cleanly (no stuck 16-piece lock)
+    store.setGearScope("keep_weapons");
+    expect(store.state.gearScope).toBe("keep_weapons");
+    expect(store.state.squad.map((s) => s.weaponOverride)).toEqual(beforeWeapons);
+    expect(store.state.squad.every((s) => s.equipOverrides.every((eq) => eq === null))).toBe(true);
 
     // Narrowing weapons_and_equips -> keep_weapons also preserves solver-recommended weapons
     const state2 = stateForPreset("cryst_si_last_rite");
     state2.gearScope = "weapons_and_equips";
     store.replaceState(state2);
-    workerMocks.solveCombatAsync.mockImplementationOnce(async (req) => ({
-      response: makeSyntheticSolveResponse(req, {
+    workerMocks.solveCombatAsync.mockImplementationOnce(async (req) =>
+      makeSyntheticSolveResponse(req, {
         squadLoadout: req.squad.map((s, slot) => ({
           slot,
           operatorId: s.operatorId,
@@ -516,12 +498,15 @@ describe("CombatStore audit regression suite", () => {
           changedEquips: true,
         })),
       }),
-      stats: { wasmElapsedMs: 1, totalElapsedMs: 1, simsEvaluated: 10 },
-    }));
+    );
     await store.syncCompute();
     store.setGearScope("keep_weapons");
     expect(store.state.squad[0].weaponOverride).toBe("wpn_claym_0008");
     expect(store.state.squad[0].equipOverrides).toEqual([null, null, null, null]);
+
+    // Widening keep_weapons -> weapons_and_equips unlocks weapons so auto-weapon resumes cleanly
+    store.setGearScope("weapons_and_equips");
+    expect(store.state.squad.every((s) => s.weaponOverride === null)).toBe(true);
   });
 
   it("F-P1-7: replaceSlotOperator is a no-op on same operator and delegates teammate swap while preserving customProgram", async () => {

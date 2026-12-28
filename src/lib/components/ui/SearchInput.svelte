@@ -8,9 +8,15 @@
     surface = "subtle",
     allowClear = false,
     ariaLabel,
+    role,
+    ariaExpanded,
+    ariaControls,
+    ariaActivedescendant,
+    ariaAutocomplete,
     class: className = "",
     inputEl = $bindable<HTMLInputElement | null>(null),
     oninput,
+    onkeydown,
   }: {
     value?: string;
     placeholder?: string;
@@ -18,9 +24,15 @@
     surface?: "raised" | "subtle";
     allowClear?: boolean;
     ariaLabel?: string;
+    role?: string;
+    ariaExpanded?: boolean;
+    ariaControls?: string;
+    ariaActivedescendant?: string;
+    ariaAutocomplete?: "list" | "none";
     class?: string;
     inputEl?: HTMLInputElement | null;
     oninput?: (next: string) => void;
+    onkeydown?: (e: KeyboardEvent) => void;
   } = $props();
 </script>
 
@@ -33,10 +45,16 @@
     type="text"
     {value}
     {placeholder}
+    {role}
     aria-label={ariaLabel}
+    aria-expanded={ariaExpanded}
+    aria-controls={ariaControls}
+    aria-activedescendant={ariaActivedescendant}
+    aria-autocomplete={ariaAutocomplete}
     class={[`search-input search-input--${surface}`, allowClear && Boolean(value) && "has-clear"]}
+    {onkeydown}
     oninput={(e) => {
-      const v = (e.currentTarget as HTMLInputElement).value;
+      const v = e.currentTarget.value;
       value = v;
       oninput?.(v);
     }}
@@ -49,6 +67,7 @@
       onclick={() => {
         value = "";
         oninput?.("");
+        inputEl?.focus();
       }}
     >
       <X size={14} />

@@ -1,28 +1,29 @@
 import { describe, expect, it } from "vitest";
-import {
-  computeCombatPanelsSync,
-  computeCombatTablesSync,
-  solveCombatSync,
-  replayCombatSync,
-} from "#lib/domains/combat/client";
+import { computeAtlasBaseStatsAsync, ensureAtlasCatalog } from "#lib/domains/atlas";
+import { computeCombatPanelsSync } from "#lib/domains/combat/client";
 import { createSlotUserInput, resolveSquadLoadout, toPlainSlotLoadoutInput, toSolverSlotInput } from "#lib/domains/combat/loadout";
+import { isStanceCapsuleOp } from "#lib/domains/combat/report-metrics";
 import { buildCombatReplayRequest, buildCombatSolveRequest, buildCombatTablesRequest } from "#lib/domains/combat/state";
 import { getShipCatalog } from "#lib/domains/dijiang/catalog";
-import { defaultDijiangConfig, normalizeDijiangSolveOutput, type SolveOutput } from "#lib/domains/dijiang/types";
-import { computeAtlasBaseStatsAsync, ensureAtlasCatalog } from "#lib/domains/operators/atlas";
+import { defaultDijiangConfig } from "#lib/domains/dijiang/config";
+import type { SolveOutput } from "#lib/domains/dijiang/types";
 import { OPERATOR_ID } from "#lib/domains/operators/operators.gen";
 import { createDefaultProfileRoster, profileRosterToSolverEntries } from "#lib/domains/roster/profile";
+import { formatCueActionLabel, formatCueHint } from "#lib/i18n/combat-action-keys";
+import { formatMoveBlockReason } from "#lib/i18n/combat-audit";
 import { COMBO_TRIGGER_LABELS, formatCombatError } from "#lib/i18n/combat-core";
-import { formatCueActionLabel, formatCueHint } from "#lib/i18n/combat-keys";
 import {
-  formatMoveBlockReason,
   formatOrbEffectiveNote,
   formatOrbTopTag,
   formatStanceCapsuleWing,
-  isStanceCapsuleOp,
-} from "#lib/i18n/combat-reports";
-import { solve_json } from "#lib/wasm/endfield_solver.js";
-import { stateForPreset } from "./test-helpers";
+} from "#lib/i18n/combat-timeline";
+import { solve_json } from "#lib/wasm/dijiang/endfield_dijiang_solver.js";
+import {
+  computeCombatTablesSync,
+  replayCombatSync,
+  solveCombatSync,
+  stateForPreset,
+} from "./test-helpers";
 
 describe("WASM FFI contract smoke", () => {
   it("attributes a non-damaging parry and reports secondary targets and incoming damage", () => {
@@ -48,8 +49,7 @@ describe("WASM FFI contract smoke", () => {
     expect(before.squadHealthShields).toBeUndefined();
     expect(guard.secondarySummary?.count).toBe(2);
     expect(guard.directDamage).toBe(0);
-    expect(guard.playerOps?.[0]).toEqual(guard.playerOp);
-    expect(guard.playerOp).toMatchObject({ kind: "guard_counter_window", triggeredCounter: true });
+    expect(guard.playerOps?.[0]).toMatchObject({ kind: "guard_counter_window", triggeredCounter: true });
     expect(guard.defenseEvents).toContainEqual(expect.objectContaining({ kind: "counter_triggered", combatMs: 3000 }));
     const unguarded = replayCombatSync(buildCombatReplayRequest(state, {
       squad,
@@ -83,7 +83,7 @@ describe("WASM FFI contract smoke", () => {
     }));
     const baseline = replay();
     expect(baseline.ok, formatCombatError(baseline.error)).toBe(true);
-    expect(baseline.tacticalItemEvents).toEqual([]);
+    expect(baseline.report!.tacticalItemEvents).toEqual([]);
 
     perlica.prebattlePotionId = "item_agrange_1_erhound_1_sp_1_1";
     perlica.tacticalItemId = "item_dog_1_slimeml_1_1";
@@ -95,13 +95,13 @@ describe("WASM FFI contract smoke", () => {
     expect(atk.permanentAtkPct - baseAtk.permanentAtkPct).toBeCloseTo(0.27);
     expect(atk.panelAtk).toBeCloseTo(baseAtk.panelAtk + baseAtk.baseAtkTotal * (1 + baseAtk.abilityAtkScalar) * 0.27, 6);
     expect(1 - cdr.comboCdReduction).toBeCloseTo((1 - baseCdr.comboCdReduction) * 0.742094, 6);
-    expect(equipped.tacticalItemEvents).toEqual(equipped.report!.tacticalItemEvents);
-    expect(equipped.tacticalItemEvents[0]).toMatchObject({
+    const tacticalEvents = equipped.report!.tacticalItemEvents;
+    expect(tacticalEvents[0]).toMatchObject({
       slot: 0, itemId: perlica.tacticalItemId, triggerElapsedMs: 0, landElapsedMs: 2000,
       energyRatio: 0.2, isTeam: false, chargeIndex: 1,
     });
     const [charge, allyCharge] = equipped.report!.chargeBySlot;
-    expect(charge.tacticalItemUses).toBe(equipped.tacticalItemEvents.length);
+    expect(charge.tacticalItemUses).toBe(tacticalEvents.length);
     expect(charge.tacticalItemEnergy).toBeCloseTo(charge.ultCost * 0.2 * charge.tacticalItemUses);
     expect(allyCharge.tacticalItemEnergy).toBe(0);
   });
@@ -248,11 +248,9 @@ describe("WASM FFI contract smoke", () => {
           : {}),
       }),
     );
-    const dj = normalizeDijiangSolveOutput(
-      JSON.parse(
-        solve_json(JSON.stringify({ operators: ops, levels: cfg.levels, mfg: cfg.mfg, grow: cfg.grow, priority: cfg.priority, objective: cfg.objective, weights: cfg.weights, assist: cfg.assist, clue_policy: cfg.cluePolicy, locks: [], max_nodes: 5_000 })),
-      ) as SolveOutput,
-    );
+    const dj = JSON.parse(
+      solve_json(JSON.stringify({ operators: ops, levels: cfg.levels, mfg: cfg.mfg, grow: cfg.grow, priority: cfg.priority, objective: cfg.objective, weights: cfg.weights, assist: cfg.assist, clue_policy: cfg.cluePolicy, locks: [], max_nodes: 5_000 })),
+    ) as SolveOutput;
     expect(dj.ok, dj.error ? JSON.stringify(dj.error) : undefined).toBe(true);
     expect(dj.center?.a.length).toBeGreaterThan(0);
     expect(dj.rooms[0]?.room_key).toBeTruthy();
@@ -293,8 +291,7 @@ describe("WASM FFI contract smoke", () => {
     const pickupCue = rep.cues[1]!;
     expect(pickupCue.blockedReason).toBeUndefined();
     expect(pickupCue.isOffField).toBe(false);
-    expect(pickupCue.playerOps).toEqual([pickupCue.playerOp]);
-    expect(pickupCue.playerOp).toMatchObject({ kind: "controller_ground_pickup", footworkMs: 650 });
+    expect(pickupCue.playerOps?.[0]).toMatchObject({ kind: "controller_ground_pickup", footworkMs: 650 });
     expect(formatOrbTopTag(pickupCue)?.text).toBe("主控走位");
     expect(formatOrbEffectiveNote(pickupCue)).toBe("拾取 +0.7s");
 
@@ -302,9 +299,10 @@ describe("WASM FFI contract smoke", () => {
     expect(ultCue.hudBadges).toEqual(expect.arrayContaining([
       expect.objectContaining({ slot: 1, badgeKey: "zhuang_fangyi_ult" }),
     ]));
-    expect(isStanceCapsuleOp(ultCue.playerOp)).toBe(true);
-    if (isStanceCapsuleOp(ultCue.playerOp)) {
-      expect(formatStanceCapsuleWing(ultCue.playerOp).badge).toContain("驻场");
+    const ultOp = ultCue.playerOps?.[0];
+    expect(isStanceCapsuleOp(ultOp)).toBe(true);
+    if (isStanceCapsuleOp(ultOp)) {
+      expect(formatStanceCapsuleWing(ultOp).badge).toContain("驻场");
     }
 
     const switchCue = rep.cues[3]!;

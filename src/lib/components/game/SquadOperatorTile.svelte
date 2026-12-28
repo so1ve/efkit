@@ -1,7 +1,8 @@
 <script lang="ts">
   import { Check } from "@lucide/svelte";
-  import { ELEMENT_COLORS, ELEMENT_LABELS } from "#lib/domains/combat/catalog";
+  import { ELEMENT_COLORS } from "#lib/domains/combat/catalog";
   import type { SquadMemberPreview } from "#lib/domains/combat/presets";
+  import { ELEM_LABELS } from "#lib/i18n/combat-core";
   import { getOperatorPicture } from "#lib/utils/assets/operators";
   import { getWeaponPicture } from "#lib/utils/assets/weapons";
   import { rarityColorVar } from "#lib/utils/format";
@@ -14,7 +15,6 @@
     owned = false,
     queued = false,
     href,
-    onSelect,
   }: {
     member: SquadMemberPreview;
     size?: "sm" | "md";
@@ -22,13 +22,12 @@
     owned?: boolean;
     queued?: boolean;
     href?: string;
-    onSelect?: () => void;
   } = $props();
 
   const portraitPic = $derived(getOperatorPicture(member.portrait));
   const weaponPic = $derived(getWeaponPicture(member.weaponIcon));
   const titleText = $derived(
-    `${member.name} (${member.rarity}★ ${ELEMENT_LABELS[member.element]})${
+    `${member.name} (${member.rarity}★ ${ELEM_LABELS[member.element]})${
       member.isMainControl ? " [驻场主控]" : ""
     }${member.weaponName ? ` / 推荐武器: ${member.weaponName}` : ""}`,
   );
@@ -70,25 +69,10 @@
     {href}
     class={["tile-root is-clickable", member.isHighlightedNew && "is-highlighted"]}
     title={titleText}
-    onclick={(e) => {
-      e.stopPropagation();
-      onSelect?.();
-    }}
+    onclick={(e) => e.stopPropagation()}
   >
     {@render inner()}
   </a>
-{:else if onSelect}
-  <button
-    type="button"
-    class={["tile-root is-clickable", member.isHighlightedNew && "is-highlighted"]}
-    title={titleText}
-    onclick={(e) => {
-      e.stopPropagation();
-      onSelect();
-    }}
-  >
-    {@render inner()}
-  </button>
 {:else}
   <div class={["tile-root", member.isHighlightedNew && "is-highlighted"]} title={titleText}>
     {@render inner()}

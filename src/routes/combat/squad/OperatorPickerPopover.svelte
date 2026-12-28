@@ -4,10 +4,10 @@
   import OperatorPicker from "#lib/components/game/OperatorPicker.svelte";
   import {
     ELEMENT_COLORS,
-    ELEMENT_LABELS,
     getCombatOperator,
   } from "#lib/domains/combat/catalog";
   import type { OperatorId } from "#lib/domains/operators/operators.gen";
+  import { ELEM_LABELS } from "#lib/i18n/combat-core";
   import { rarityColorVar } from "#lib/utils/format";
 
   let {
@@ -45,7 +45,7 @@
                 {currentOp.rarity}★
               </span>
               <span class="opp-elem" style:color={ELEMENT_COLORS[currentOp.element]}>
-                {ELEMENT_LABELS[currentOp.element]}
+                {ELEM_LABELS[currentOp.element]}
               </span>
             {/if}
           </span>

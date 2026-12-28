@@ -3,21 +3,18 @@
   import OperatorAvatar from "#lib/components/game/OperatorAvatar.svelte";
   import DragGrip from "#lib/components/ui/DragGrip.svelte";
   import SearchablePicker from "#lib/components/ui/SearchablePicker.svelte";
-  import {
-    getShipCatalogOperator,
-    operatorRoomTag,
-    operatorTagSummary,
-  } from "#lib/domains/dijiang/catalog";
+  import { getShipCatalogOperator } from "#lib/domains/dijiang/catalog";
   import type { Category, RoomKey } from "#lib/domains/dijiang/types";
   import { OPERATOR_META, type OperatorId } from "#lib/domains/operators/operators.gen";
+  import { operatorRoomTag, operatorTagSummary } from "#lib/i18n/dijiang";
   import { operatorAtlasHref } from "#lib/routes";
   import {
     efDraggable,
     efDropZone,
-    type DijiangOperatorDragPayload,
+    isDragPayloadChannel,
   } from "#lib/utils/dnd.svelte";
   import { EMPTY_CELL, rarityColorVar } from "#lib/utils/format";
-  import { useDijiangUi } from "./context";
+  import { useDijiangUi, type DijiangOperatorDragPayload } from "./context";
 
   let {
     roomKey,
@@ -63,7 +60,9 @@
   data-testid="dijiang-slot-{slotKey}"
   class={["sb-slot", locked && "is-locked", changed && "is-changed", isOver && "ef-drop-active"]}
   {@attach efDropZone({
-    accept: (p): p is DijiangOperatorDragPayload => p.channel === "dijiang-operator" && p.operatorId !== operatorId,
+    accept: (p): p is DijiangOperatorDragPayload =>
+      isDragPayloadChannel<DijiangOperatorDragPayload>(p, "dijiang-operator") &&
+      p.operatorId !== operatorId,
     onStateChange: (s) => (isOver = s.isOver),
     onDrop: (p) => ui.swapOperator(roomKey, shift, operatorId, p.operatorId),
   })}

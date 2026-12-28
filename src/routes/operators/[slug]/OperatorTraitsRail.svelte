@@ -1,6 +1,6 @@
 <script lang="ts">
   import SegmentedControl from "#lib/components/ui/SegmentedControl.svelte";
-  import type { AtlasOperator } from "#lib/domains/operators/atlas";
+  import type { AtlasOperator } from "#lib/domains/atlas";
   import { atlasText as t } from "#lib/i18n/operator-atlas";
 
   let { op }: { op: AtlasOperator } = $props();

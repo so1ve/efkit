@@ -1,6 +1,12 @@
 import type { OperatorId } from "#lib/domains/operators/operators.gen";
 import { ensureWeaponsMeta } from "#lib/domains/weapons/catalog";
-import { loadJsonModule } from "#lib/utils/json";
+import {
+  createLazyCatalog,
+  isPlainObject,
+  isSafeRecordKey,
+  loadJsonModule,
+} from "#lib/utils/json";
+
 export interface EssenceTerm {
   id: string;
   tagId: string;
@@ -65,11 +71,6 @@ const DEFAULT_ESSENCE_FALLBACK_WEAPONS = [
   "wpn_sword_0021",
 ] as const;
 
-let cachedCatalog: EssenceCatalog | null = null;
-let cachedTermsByType: EssenceTermsByType | null = null;
-let cachedWeapons: EssenceWeapon[] | null = null;
-let loadPromise: Promise<EssenceCatalog> | null = null;
-
 interface RawEssenceWeapon {
   terms: [string, string, string];
   specialtySkill: string;
@@ -79,84 +80,74 @@ interface RawEssenceCatalog extends Omit<EssenceCatalog, "weapons"> {
   weapons: Record<string, RawEssenceWeapon>;
 }
 
-export async function ensureEssenceCatalog(): Promise<EssenceCatalog> {
-  if (cachedCatalog) return cachedCatalog;
-  if (!loadPromise) {
-    loadPromise = Promise.all([
-      loadJsonModule<RawEssenceCatalog>(() => import("#lib/data/essence-catalog.json")),
-      ensureWeaponsMeta(),
-    ])
-      .then(([raw, weaponsMeta]) => {
-        const weapons: Record<string, EssenceWeapon> = {};
-        for (const [wid, rawW] of Object.entries(raw.weapons)) {
-          const meta = weaponsMeta.weapons[wid];
-          if (!meta) continue;
-          weapons[wid] = {
-            id: meta.id,
-            name: meta.name,
-            rarity: meta.rarity,
-            weaponType: meta.weaponType,
-            icon: meta.icon,
-            terms: rawW.terms,
-            specialtySkill: rawW.specialtySkill,
-            signatureFor: meta.signatureFor,
-            recommendedFor: meta.recommendedFor,
-          };
-        }
-        const hydrated: EssenceCatalog = { ...raw, weapons };
-        const termsList = Object.values(hydrated.terms);
-        cachedCatalog = hydrated;
-        cachedTermsByType = {
-          prim: termsList
-            .filter((t) => t.termType === 0)
-            .sort((a, b) => a.sortOrder - b.sortOrder),
-          sec: termsList
-            .filter((t) => t.termType === 1)
-            .sort((a, b) => a.sortOrder - b.sortOrder),
-          skill: termsList
-            .filter((t) => t.termType === 2)
-            .sort((a, b) => a.sortOrder - b.sortOrder),
-        };
-        cachedWeapons = Object.values(hydrated.weapons).sort(
-          (a, b) =>
-            b.rarity - a.rarity ||
-            b.signatureFor.length - a.signatureFor.length ||
-            a.weaponType - b.weaponType ||
-            a.name.localeCompare(b.name, "zh-CN"),
-        );
-        return hydrated;
-      })
-      .catch((err: unknown) => {
-        loadPromise = null;
-        throw err;
-      });
+interface LoadedEssenceCatalog {
+  catalog: EssenceCatalog;
+  termsByType: EssenceTermsByType;
+  weapons: EssenceWeapon[];
+}
+
+const essenceCatalog = createLazyCatalog<LoadedEssenceCatalog>(async () => {
+  const [raw, weaponsMeta] = await Promise.all([
+    loadJsonModule<RawEssenceCatalog>(() => import("#lib/data/essence-catalog.json")),
+    ensureWeaponsMeta(),
+  ]);
+  const weapons: Record<string, EssenceWeapon> = {};
+  for (const [wid, rawW] of Object.entries(raw.weapons)) {
+    const meta = weaponsMeta.weapons[wid];
+    if (!meta) continue;
+    weapons[wid] = {
+      id: meta.id,
+      name: meta.name,
+      rarity: meta.rarity,
+      weaponType: meta.weaponType,
+      icon: meta.icon,
+      terms: rawW.terms,
+      specialtySkill: rawW.specialtySkill,
+      signatureFor: meta.signatureFor,
+      recommendedFor: meta.recommendedFor,
+    };
   }
-  return loadPromise;
+  const catalog: EssenceCatalog = { ...raw, weapons };
+  const termsList = Object.values(catalog.terms);
+  const termsByType: EssenceTermsByType = {
+    prim: termsList
+      .filter((t) => t.termType === 0)
+      .sort((a, b) => a.sortOrder - b.sortOrder),
+    sec: termsList
+      .filter((t) => t.termType === 1)
+      .sort((a, b) => a.sortOrder - b.sortOrder),
+    skill: termsList
+      .filter((t) => t.termType === 2)
+      .sort((a, b) => a.sortOrder - b.sortOrder),
+  };
+  const sortedWeapons = Object.values(catalog.weapons).sort(
+    (a, b) =>
+      b.rarity - a.rarity ||
+      b.signatureFor.length - a.signatureFor.length ||
+      a.weaponType - b.weaponType ||
+      a.name.localeCompare(b.name, "zh-CN"),
+  );
+  return { catalog, termsByType, weapons: sortedWeapons };
+}, "Essence catalog not loaded. Call ensureEssenceCatalog() first.");
+
+export async function ensureEssenceCatalog(): Promise<EssenceCatalog> {
+  return (await essenceCatalog.ensure()).catalog;
 }
 
 export function isEssenceCatalogLoaded(): boolean {
-  return cachedCatalog !== null;
+  return essenceCatalog.isLoaded();
 }
 
 export function getEssenceCatalog(): EssenceCatalog {
-  if (!cachedCatalog) {
-    throw new Error("Essence catalog not loaded. Call ensureEssenceCatalog() first.");
-  }
-  return cachedCatalog;
+  return essenceCatalog.get().catalog;
 }
 
 export function getEssenceTermsByType(): EssenceTermsByType {
-  if (!cachedTermsByType) {
-    throw new Error("Essence catalog not loaded. Call ensureEssenceCatalog() first.");
-  }
-  return cachedTermsByType;
+  return essenceCatalog.get().termsByType;
 }
 
 export function getAllEssenceWeapons(): EssenceWeapon[] {
-  if (!cachedWeapons) {
-    throw new Error("Essence catalog not loaded. Call ensureEssenceCatalog() first.");
-  }
-  return cachedWeapons;
+  return essenceCatalog.get().weapons;
 }
 
 export function hasEssenceWeapon(
@@ -183,14 +174,15 @@ export function shortPrimName(termId: string): string {
 }
 
 function filterValidWeaponIds(list: readonly unknown[]): string[] {
-  const catalog = cachedCatalog;
+  const catalog = essenceCatalog.peek()?.catalog ?? null;
   const seen = new Set<string>();
   const out: string[] = [];
   for (const item of list) {
     if (typeof item !== "string") continue;
     const id = item.trim();
-    if (!id || seen.has(id)) continue;
-    if (Object.hasOwn(Object.prototype, id) || id === "__proto__") continue;
+    if (!isSafeRecordKey(id) || Object.hasOwn(Object.prototype, id) || seen.has(id)) {
+      continue;
+    }
     if (catalog && !hasEssenceWeapon(catalog, id)) continue;
     seen.add(id);
     out.push(id);
@@ -218,19 +210,15 @@ export function defaultEssenceState(
 }
 
 export function sanitizeEssenceState(raw: unknown): EssencePlannerState {
-  if (!raw || typeof raw !== "object" || Array.isArray(raw)) {
-    return defaultEssenceState();
-  }
-  const obj = raw as Record<string, unknown>;
-  if (!Array.isArray(obj.selectedWeaponIds)) {
+  if (!isPlainObject(raw) || !Array.isArray(raw.selectedWeaponIds)) {
     return defaultEssenceState();
   }
   return {
-    selectedWeaponIds: filterValidWeaponIds(obj.selectedWeaponIds),
-    graduatedWeaponIds: Array.isArray(obj.graduatedWeaponIds)
-      ? filterValidWeaponIds(obj.graduatedWeaponIds)
+    selectedWeaponIds: filterValidWeaponIds(raw.selectedWeaponIds),
+    graduatedWeaponIds: Array.isArray(raw.graduatedWeaponIds)
+      ? filterValidWeaponIds(raw.graduatedWeaponIds)
       : [],
-    mode: obj.mode === "raw" ? "raw" : "engrave",
-    initialized: obj.initialized !== false,
+    mode: raw.mode === "raw" ? "raw" : "engrave",
+    initialized: raw.initialized !== false,
   };
 }

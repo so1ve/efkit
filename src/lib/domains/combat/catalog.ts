@@ -5,44 +5,22 @@ import {
   type OperatorSlug,
 } from "#lib/domains/operators/operators.gen";
 import { ensureWeaponsMeta } from "#lib/domains/weapons/catalog";
-import { loadJsonModule } from "#lib/utils/json";
+import { createLazyCatalog, loadJsonModule } from "#lib/utils/json";
 import { clamp } from "#lib/utils/math";
+import { getOperatorFormSpec } from "./forms";
 import type {
   AttrKey,
   CombatElement,
-  CueConditionKind,
-  DerivedMovePolicyMode,
   EnemyTargetConfig,
-  GearScope,
   InstructionActionKind,
-  ProgressionSource,
-  ResolvedRole,
-  RoleIntent,
-  ScenarioMode,
-  SectionKind,
-  TierKey,
 } from "./types";
 
 export type { AttrKey, CombatElement, EnemyTargetConfig };
-export {
-  formatPrebattlePotionEffects,
-  formatTacticalItemRule,
-  formatTacticalItemSummary,
-  PREBATTLE_POTION_CATEGORY_LABELS,
-} from "#lib/i18n/combat-consumables";
 
 /** Official Endfield SP bar natural recovery: 1 bar (100 SP) per 12.5s = 8.0 SP/s */
 export const SP_NATURAL_REGEN_PER_SEC = 8.0;
 /** Base Ultimate Energy earned per 100 SP (1 bar) consumed by the team */
 export const SP_TO_ULT_BASE_PER_BAR = 6.5;
-
-export const ELEMENT_LABELS: Record<CombatElement, string> = {
-  Physical: "物理",
-  Fire: "灼热",
-  Pulse: "电磁",
-  Cryst: "寒冷",
-  Natural: "自然",
-};
 
 export const ELEMENT_COLORS: Record<CombatElement, string> = {
   Physical: "var(--ink-secondary)",
@@ -51,122 +29,6 @@ export const ELEMENT_COLORS: Record<CombatElement, string> = {
   Cryst: "#2d87b8",
   Natural: "#2c9665",
 };
-
-export const ATTR_LABELS: Record<AttrKey, string> = {
-  str: "力量",
-  agi: "敏捷",
-  wisd: "智识",
-  will: "意志",
-};
-
-export const ROLE_INTENT_LABELS: Record<RoleIntent, string> = {
-  auto: "自动识别",
-  primary_core: "主C",
-  sub_core: "副C",
-  pure_support: "辅助",
-};
-
-export const RESOLVED_ROLE_LABELS: Record<ResolvedRole, string> = {
-  primary_core: "主C",
-  sub_core: "副C",
-  pure_support: "辅助",
-};
-
-export const PROFESSION_LABELS: Record<number, string> = {
-  0: "近卫",
-  2: "重装",
-  4: "辅助",
-  5: "术师",
-  7: "先锋",
-  8: "突击",
-};
-
-export const PROGRESSION_SOURCE_LABELS: Record<ProgressionSource, string> = {
-  roster: "我的名册",
-  benchmark_01: "0+1基准",
-  benchmark_56: "5+6满配",
-  custom: "自定义",
-};
-
-export const GEAR_SCOPE_LABELS: Record<GearScope, string> = {
-  keep_weapons: "仅配装备",
-  weapons_and_equips: "武器+装备全自动",
-  locked_only: "全部手动",
-};
-
-export const SCENARIO_MODE_LABELS: Record<ScenarioMode, string> = {
-  sustained: "常态循环",
-  hot_burst: "满能爆发",
-  timed: "限时挑战",
-};
-
-export const TIER_LABELS: Record<TierKey, string> = {
-  easy: "省心循环",
-  standard: "进阶标准",
-  limit: "极限上限",
-};
-
-export const DERIVED_POLICY_MODE_LABELS: Record<DerivedMovePolicyMode, string> = {
-  auto: "自动权衡",
-  prefer: "偏好编入",
-  once_per_round: "每轮限1次",
-  forbid: "不使用",
-};
-
-export const SECTION_KIND_LABELS: Record<SectionKind, string> = {
-  opener: "起手铺垫",
-  charge_loop: "充能循环",
-  charge_tail: "末轮微调",
-  burst_payoff: "爆发收尾",
-};
-
-export const CUE_CONDITION_LABELS: Record<CueConditionKind, string> = {
-  on_ready: "就绪即按",
-  after_final_strike: "打完重击后按",
-  at_inflict_stacks: "等附着叠满后按",
-  at_break_stacks: "等破防叠满后按",
-  inside_field: "等水阵/领域生效",
-  immediate: "不等待直接按",
-};
-
-export const RESISTANCE_GRADES: readonly {
-  grade: string;
-  label: string;
-  value: number;
-  multiplierLabel: string;
-}[] = [
-  { grade: "弱点", label: "弱点 (-20)", value: -20, multiplierLabel: "120%" },
-  { grade: "D", label: "D级 (0)", value: 0, multiplierLabel: "100%" },
-  { grade: "C", label: "C级 (20)", value: 20, multiplierLabel: "80%" },
-  { grade: "B", label: "B级 (35)", value: 35, multiplierLabel: "65%" },
-  { grade: "A", label: "A级 (50)", value: 50, multiplierLabel: "50%" },
-  { grade: "S", label: "S级 (70)", value: 70, multiplierLabel: "30%" },
-];
-
-export function resistanceToGrade(res: number): string {
-  if (res < 0) return "弱点";
-  if (res <= 5) return "D";
-  if (res <= 25) return "C";
-  if (res <= 42) return "B";
-  if (res <= 58) return "A";
-  return "S";
-}
-
-/**
- * Formats internal 0..300 SP points into Endfield HUD SP bars (`1 格 = 100 技力`, max `3 格`).
- */
-export function formatSpBars(spPoints: number, withUnit = true): string {
-  const bars = Math.max(0, spPoints) / 100;
-  let numStr: string;
-  if (Math.abs(bars - Math.round(bars)) < 0.04) {
-    numStr = String(Math.round(bars));
-  } else if (Math.abs(bars * 4 - Math.round(bars * 4)) < 0.04 && bars < 1) {
-    numStr = bars.toFixed(2).replace(/0$/, "");
-  } else {
-    numStr = bars.toFixed(1).replace(/\.0$/, "");
-  }
-  return withUnit ? `${numStr}格` : numStr;
-}
 
 export interface CombatSkillSubIcon {
   index: number;
@@ -345,11 +207,14 @@ interface RawCombatUiJson {
   prebattlePotions?: CombatPrebattlePotion[];
 }
 
-let catalogCache: CombatCatalog | null = null;
-let catalogPromise: Promise<CombatCatalog> | null = null;
-let equipByIdCache: Map<string, CombatT4Equip> | null = null;
-let equipsByPartCache: Record<0 | 1 | 2, CombatT4Equip[]> | null = null;
-let activeT4SuitsCache: readonly CombatEquipSuit[] | null = null;
+interface LoadedCombatCatalog {
+  catalog: CombatCatalog;
+  equipById: Map<string, CombatT4Equip>;
+  equipsByPart: Record<0 | 1 | 2, CombatT4Equip[]>;
+  activeT4Suits: readonly CombatEquipSuit[];
+  tacticalItemById: Map<string, CombatTacticalItem>;
+  prebattlePotionById: Map<string, CombatPrebattlePotion>;
+}
 
 function hydrateSkill(raw: RawUiSkillEntry): CombatSkillEntry {
   return {
@@ -363,10 +228,9 @@ function hydrateSkill(raw: RawUiSkillEntry): CombatSkillEntry {
   };
 }
 
-function hydrateCatalogCaches(catalog: CombatCatalog): void {
-  catalogCache = catalog;
-  equipByIdCache = new Map(catalog.t4Equips.map((e) => [e.id, e]));
-  equipsByPartCache = {
+function buildLoadedCatalog(catalog: CombatCatalog): LoadedCombatCatalog {
+  const equipById = new Map(catalog.t4Equips.map((e) => [e.id, e]));
+  const equipsByPart: Record<0 | 1 | 2, CombatT4Equip[]> = {
     0: catalog.t4Equips.filter((e) => e.part === 0),
     1: catalog.t4Equips.filter((e) => e.part === 1),
     2: catalog.t4Equips.filter((e) => e.part === 2),
@@ -376,131 +240,121 @@ function hydrateCatalogCaches(catalog: CombatCatalog): void {
     if (!eq.suitId) continue;
     countBySuit.set(eq.suitId, (countBySuit.get(eq.suitId) ?? 0) + 1);
   }
-  activeT4SuitsCache = Object.values(catalog.suits).filter(
+  const activeT4Suits = Object.values(catalog.suits).filter(
     (suit) => (countBySuit.get(suit.id) ?? 0) >= 3,
   );
+  return {
+    catalog,
+    equipById,
+    equipsByPart,
+    activeT4Suits,
+    tacticalItemById: new Map(catalog.tacticalItems.map((item) => [item.id, item])),
+    prebattlePotionById: new Map(catalog.prebattlePotions.map((potion) => [potion.id, potion])),
+  };
 }
 
-export async function ensureCombatCatalog(): Promise<CombatCatalog> {
-  if (catalogCache) return catalogCache;
-  if (!catalogPromise) {
-    catalogPromise = Promise.all([
-      loadJsonModule<RawCombatUiJson>(() => import("#lib/data/combat-ui.json")),
-      ensureWeaponsMeta(),
-    ])
-      .then(([raw, weaponsMeta]) => {
-        const operators: Record<string, CombatCatalogOperator> = {};
-        for (const [rawId, rawOp] of Object.entries(raw.operators)) {
-          const id = resolveOperatorId(rawId);
-          if (!id) continue;
-          const meta = OPERATOR_META[id];
-          operators[id] = {
-            id,
-            slug: meta.slug,
-            name: meta.name,
-            enName: meta.enName,
-            portrait: meta.portrait,
-            rarity: rawOp.rarity,
-            element: rawOp.element,
-            profession: meta.profession,
-            weaponType: rawOp.weaponType,
-            mainAttr: rawOp.mainAttr,
-            subAttr: rawOp.subAttr,
-            recommendedWeapons: rawOp.recommendedWeapons,
-            defaultWeaponId: rawOp.defaultWeaponId,
-            skills: {
-              attack: hydrateSkill(rawOp.skills.attack),
-              battle: hydrateSkill(rawOp.skills.battle),
-              combo: hydrateSkill(rawOp.skills.combo),
-              ultimate: hydrateSkill(rawOp.skills.ultimate),
-            },
-          };
-        }
+const combatCatalog = createLazyCatalog<LoadedCombatCatalog>(async () => {
+  const [raw, weaponsMeta] = await Promise.all([
+    loadJsonModule<RawCombatUiJson>(() => import("#lib/data/combat-ui.json")),
+    ensureWeaponsMeta(),
+  ]);
 
-        const weapons: Record<string, CombatCatalogWeapon> = {};
-        for (const [wid, rawW] of Object.entries(raw.weapons)) {
-          const wMeta = weaponsMeta.weapons[wid];
-          if (!wMeta) continue;
-          weapons[wid] = {
-            id: wMeta.id,
-            name: wMeta.name,
-            rarity: wMeta.rarity,
-            weaponType: wMeta.weaponType,
-            icon: wMeta.icon,
-            skills: rawW.skills,
-          };
-        }
-
-        const catalog: CombatCatalog = {
-          version: raw.version,
-          operators,
-          weapons,
-          suits: raw.suits,
-          t4Equips: raw.t4Equips,
-          enemies: raw.enemies,
-          tacticalItems: raw.tacticalItems ?? [],
-          prebattlePotions: raw.prebattlePotions ?? [],
-        };
-        hydrateCatalogCaches(catalog);
-        return catalog;
-      })
-      .catch((err: unknown) => {
-        catalogPromise = null;
-        throw err;
-      });
+  const operators: Record<string, CombatCatalogOperator> = {};
+  for (const [rawId, rawOp] of Object.entries(raw.operators)) {
+    const id = resolveOperatorId(rawId);
+    if (!id) continue;
+    const meta = OPERATOR_META[id];
+    operators[id] = {
+      id,
+      slug: meta.slug,
+      name: meta.name,
+      enName: meta.enName,
+      portrait: meta.portrait,
+      rarity: rawOp.rarity,
+      element: rawOp.element,
+      profession: meta.profession,
+      weaponType: rawOp.weaponType,
+      mainAttr: rawOp.mainAttr,
+      subAttr: rawOp.subAttr,
+      recommendedWeapons: rawOp.recommendedWeapons,
+      defaultWeaponId: rawOp.defaultWeaponId,
+      skills: {
+        attack: hydrateSkill(rawOp.skills.attack),
+        battle: hydrateSkill(rawOp.skills.battle),
+        combo: hydrateSkill(rawOp.skills.combo),
+        ultimate: hydrateSkill(rawOp.skills.ultimate),
+      },
+    };
   }
-  return catalogPromise;
+
+  const weapons: Record<string, CombatCatalogWeapon> = {};
+  for (const [wid, rawW] of Object.entries(raw.weapons)) {
+    const wMeta = weaponsMeta.weapons[wid];
+    if (!wMeta) continue;
+    weapons[wid] = {
+      id: wMeta.id,
+      name: wMeta.name,
+      rarity: wMeta.rarity,
+      weaponType: wMeta.weaponType,
+      icon: wMeta.icon,
+      skills: rawW.skills,
+    };
+  }
+
+  return buildLoadedCatalog({
+    version: raw.version,
+    operators,
+    weapons,
+    suits: raw.suits,
+    t4Equips: raw.t4Equips,
+    enemies: raw.enemies,
+    tacticalItems: raw.tacticalItems ?? [],
+    prebattlePotions: raw.prebattlePotions ?? [],
+  });
+}, "Combat catalog not loaded; call ensureCombatCatalog() first");
+
+export async function ensureCombatCatalog(): Promise<CombatCatalog> {
+  return (await combatCatalog.ensure()).catalog;
 }
 
 export function isCombatCatalogLoaded(): boolean {
-  return catalogCache !== null;
+  return combatCatalog.isLoaded();
 }
 
 export function getCombatCatalog(): CombatCatalog {
-  if (!catalogCache) {
-    throw new Error("Combat catalog not loaded; call ensureCombatCatalog() first");
-  }
-  return catalogCache;
+  return combatCatalog.get().catalog;
 }
 
 export function getCombatOperator(
   idOrName: string | null | undefined,
 ): CombatCatalogOperator | undefined {
-  if (!catalogCache) return undefined;
+  const loaded = combatCatalog.peek();
+  if (!loaded) return undefined;
   const id = resolveOperatorId(idOrName);
-  return id ? catalogCache.operators[id] : undefined;
+  return id ? loaded.catalog.operators[id] : undefined;
 }
 
 export function getEquipById(id: string): CombatT4Equip | undefined {
-  return equipByIdCache?.get(id);
+  return combatCatalog.peek()?.equipById.get(id);
 }
 
 export function getTacticalItemById(id: string | null | undefined): CombatTacticalItem | undefined {
-  return catalogCache?.tacticalItems.find((item) => item.id === id);
+  if (!id) return undefined;
+  return combatCatalog.peek()?.tacticalItemById.get(id);
 }
 
 export function getPrebattlePotionById(id: string | null | undefined): CombatPrebattlePotion | undefined {
-  return catalogCache?.prebattlePotions.find((potion) => potion.id === id);
+  if (!id) return undefined;
+  return combatCatalog.peek()?.prebattlePotionById.get(id);
 }
 
 export function getEquipsByPart(part: 0 | 1 | 2): readonly CombatT4Equip[] {
-  return equipsByPartCache?.[part] ?? [];
+  return combatCatalog.peek()?.equipsByPart[part] ?? [];
 }
 
 export function getActiveT4Suits(): readonly CombatEquipSuit[] {
-  return activeT4SuitsCache ?? [];
+  return combatCatalog.peek()?.activeT4Suits ?? [];
 }
-
-const BATTLE_SUB1_FORM_IDS = new Set([
-  "mifu_s2",
-  "liino_cancel",
-  "mimino_cancel",
-  "arcane_detonate",
-  "si_ink_open",
-  "si_ink_close",
-  "argent_flow_benting",
-  "purrchena_headbutt",
-]);
 
 export function resolveCueSkillIcon(
   operatorIdOrName: string,
@@ -572,14 +426,11 @@ export function resolveCueSkillIcon(
       if (!fid || fid === "battle" || fid === "normal_skill") {
         return op.skills.battle.icon;
       }
-      if (fid === "camille_hunt") {
-        return op.skills.combo.icon;
-      }
-      if (fid === "mifu_s3") {
-        return battleSubIcon(2);
-      }
-      if (BATTLE_SUB1_FORM_IDS.has(fid)) {
-        return battleSubIcon(1);
+      const spec = getOperatorFormSpec(fid);
+      if (spec) {
+        if (spec.iconSlot === "combo") return op.skills.combo.icon;
+        if (spec.iconSlot === "battle_sub2") return battleSubIcon(2);
+        if (spec.iconSlot === "battle_sub1") return battleSubIcon(1);
       }
       const matchedSub = op.skills.battle.subIcons?.find((s) => s.id === fid);
       return matchedSub?.icon ?? op.skills.battle.icon;
@@ -612,12 +463,13 @@ export function resolveSuitIcon(suitId: string | null | undefined): string {
   if (!suitId || suitId === "__custom__" || suitId === "__scatter__") {
     return resolveEquipPartIcon(0);
   }
-  if (!catalogCache) return resolveEquipPartIcon(0);
-  const suit = catalogCache.suits[suitId];
+  const loaded = combatCatalog.peek();
+  if (!loaded) return resolveEquipPartIcon(0);
+  const suit = loaded.catalog.suits[suitId];
   if (suit?.icon) return suit.icon;
   const firstBody = getEquipsByPart(0).find((e) => e.suitId === suitId);
   if (firstBody) return resolveEquipIcon(firstBody, 0);
-  const firstAny = catalogCache.t4Equips.find((e) => e.suitId === suitId);
+  const firstAny = loaded.catalog.t4Equips.find((e) => e.suitId === suitId);
   return firstAny
     ? resolveEquipIcon(firstAny, firstAny.part)
     : resolveEquipPartIcon(0);

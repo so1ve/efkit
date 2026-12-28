@@ -1,5 +1,5 @@
 <script lang="ts">
-  import { Tooltip } from "bits-ui";
+  import RichTooltip from "#lib/components/ui/RichTooltip.svelte";
   import type {
     CueInstructionReport,
     CueWaitReport,
@@ -7,7 +7,7 @@
   import {
     formatCueWaitDetail,
     formatCueWaitPill,
-  } from "#lib/i18n/combat-reports";
+  } from "#lib/i18n/combat-timeline";
 
   let {
     wait,
@@ -23,42 +23,32 @@
     hasStanceRail?: boolean;
   } = $props();
 
-  let open = $state(false);
-
   const context = $derived({ targetCue, squadOperatorIds, cueByProgramIdx });
   const pill = $derived(formatCueWaitPill(wait, context));
   const detail = $derived(formatCueWaitDetail(wait, context));
 </script>
 
-<Tooltip.Provider>
-  <Tooltip.Root bind:open delayDuration={140} disableCloseOnTriggerClick>
-    <Tooltip.Trigger
-      type="button"
-      class={["cgp-root", pill.isCausal && "is-causal", hasStanceRail && "has-rail"]}
-      aria-label="前置等待 {pill.top} {pill.bottom}，{detail.reasonLine}"
-      onclick={() => (open = !open)}
-    >
-      <span class="cgp-top">{pill.top}</span>
-      <span class="cgp-line" aria-hidden="true"></span>
-      <small class="font-display-num">{pill.bottom}</small>
-    </Tooltip.Trigger>
-    <Tooltip.Portal>
-      <Tooltip.Content side="top" sideOffset={6} collisionPadding={10} class="ef-tooltip-content">
-        <div class="cgp-tip">
-          <div class="cgp-tip-head">
-            <strong>前置等待详情</strong>
-            <span class="font-display-num tabular-nums cgp-tip-clock">{detail.timingLine}</span>
-          </div>
-          <p class="cgp-tip-reason">{detail.reasonLine}</p>
-          <div class="cgp-tip-meta">
-            <span>{detail.controllerLine}</span>
-            <span>期间动作：{detail.attackLine}</span>
-          </div>
-        </div>
-      </Tooltip.Content>
-    </Tooltip.Portal>
-  </Tooltip.Root>
-</Tooltip.Provider>
+<RichTooltip
+  triggerClass={["cgp-root", pill.isCausal && "is-causal", hasStanceRail && "has-rail"]}
+  ariaLabel="前置等待 {pill.top} {pill.bottom}，{detail.reasonLine}"
+>
+  {#snippet trigger()}
+    <span class="cgp-top">{pill.top}</span>
+    <span class="cgp-line" aria-hidden="true"></span>
+    <small class="font-display-num">{pill.bottom}</small>
+  {/snippet}
+  <div class="cgp-tip">
+    <div class="cgp-tip-head">
+      <strong>前置等待详情</strong>
+      <span class="font-display-num tabular-nums cgp-tip-clock">{detail.timingLine}</span>
+    </div>
+    <p class="cgp-tip-reason">{detail.reasonLine}</p>
+    <div class="cgp-tip-meta">
+      <span>{detail.controllerLine}</span>
+      <span>期间动作：{detail.attackLine}</span>
+    </div>
+  </div>
+</RichTooltip>
 
 <style>
   :global(.cgp-root) {

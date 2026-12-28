@@ -1,4 +1,5 @@
 import { browser } from "$app/env";
+import { ensureAtlasCatalog } from "#lib/domains/atlas";
 import { getCombatPresetById } from "#lib/domains/combat/presets";
 import { ensureEssenceCatalog } from "#lib/domains/essence/catalog";
 import { resolveOperatorId } from "#lib/domains/operators/operators.gen";
@@ -9,6 +10,7 @@ import type { PageLoad } from "./$types";
 export const load: PageLoad = async ({ url }) => {
   await Promise.all([
     combatStore.ensureLoaded(),
+    ensureAtlasCatalog(),
     ensurePlannerCatalog(),
     ensureEssenceCatalog(),
   ]);

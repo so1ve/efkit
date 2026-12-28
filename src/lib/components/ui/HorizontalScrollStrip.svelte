@@ -6,13 +6,11 @@
   let {
     children,
     class: className = "",
-    contentClass = "",
     fadeFrom = "surface",
     ariaLabel,
   }: {
     children: Snippet;
     class?: string;
-    contentClass?: string;
     fadeFrom?: "surface" | "subtle";
     ariaLabel?: string;
   } = $props();
@@ -67,7 +65,7 @@
 
 <div class="strip-root {className}">
   <div bind:this={scrollEl} aria-label={ariaLabel} class="strip-scroll no-scrollbar">
-    <div bind:this={contentEl} class="strip-content {contentClass}">
+    <div bind:this={contentEl} class="strip-content">
       {@render children()}
     </div>
   </div>

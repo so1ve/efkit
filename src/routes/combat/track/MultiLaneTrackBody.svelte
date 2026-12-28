@@ -1,28 +1,44 @@
 <script lang="ts">
-  import { COMBAT_TRACK_LABELS } from "#lib/i18n/combat-core";
-  import { clamp } from "#lib/utils/math";
   import { ArrowLeftRight, Package } from "@lucide/svelte";
   import OperatorAvatar from "#lib/components/game/OperatorAvatar.svelte";
-  import ScrollArea from "#lib/components/ui/ScrollArea.svelte";
   import EnhancedImg from "#lib/components/ui/EnhancedImg.svelte";
-  import { formatBadgeLabel, formatBuffKey, formatCueActionLabel, formatHitKey } from "#lib/i18n/combat-keys";
-  import { formatTacticalItemTriggerTitle } from "#lib/i18n/combat-consumables";
-  import { formatBuffCoverageValue } from "#lib/i18n/combat-reports";
+  import ScrollArea from "#lib/components/ui/ScrollArea.svelte";
   import type {
     BuffCategory,
     BuffCoverageSpan,
     CueInstructionReport,
     InstructionActionKind,
+    MultiLaneReport,
+    TacticalItemTriggerReport,
     TierSolutionReport,
   } from "#lib/domains/combat/api.gen";
-  import { ELEMENT_COLORS, getTacticalItemById, resolveCueSkillIcon } from "#lib/domains/combat/catalog";
+  import {
+    ELEMENT_COLORS,
+    getTacticalItemById,
+    resolveCueSkillIcon,
+  } from "#lib/domains/combat/catalog";
   import type { ResolvedSlotLoadout } from "#lib/domains/combat/types";
   import { OPERATOR_META } from "#lib/domains/operators/operators.gen";
-  import { getSkillPicture } from "#lib/utils/assets/skills";
+  import { formatCueActionLabel } from "#lib/i18n/combat-action-keys";
+  import { formatBadgeLabel, formatBuffKey } from "#lib/i18n/combat-buff-keys";
+  import { formatTacticalItemTriggerTitle } from "#lib/i18n/combat-consumables";
+  import { COMBAT_TRACK_LABELS } from "#lib/i18n/combat-core";
+  import { formatHitKey } from "#lib/i18n/combat-hit-keys";
+  import { formatBuffCoverageValue } from "#lib/i18n/combat-reports";
   import { getItemPicture } from "#lib/utils/assets/items";
+  import { getSkillPicture } from "#lib/utils/assets/skills";
   import { formatWan } from "#lib/utils/format";
-
+  import { clamp } from "#lib/utils/math";
   import type { TrackRow } from "./track-rows";
+
+  interface SlotTrackBucket {
+    actorSpans: MultiLaneReport["actorSpans"];
+    chains: MultiLaneReport["controllerChains"];
+    ctrlSpans: NonNullable<MultiLaneReport["controllerSpans"]>;
+    stanceSpans: NonNullable<MultiLaneReport["stanceSpans"]>;
+    hits: MultiLaneReport["hits"];
+    items: TacticalItemTriggerReport[];
+  }
 
   let {
     solution,
@@ -33,10 +49,10 @@
     groupedBuffLanes,
     trackMinPx,
     selectedStepIndex,
-    cursorSec,
+    selectedStepSec,
     onHoverIdx,
     onSelectStep,
-    onSeekRatio,
+    onSelectAtRatio,
   }: {
     solution: TierSolutionReport;
     squad: readonly ResolvedSlotLoadout[];
@@ -46,10 +62,10 @@
     groupedBuffLanes: ReadonlyArray<[string, BuffCoverageSpan[]]>;
     trackMinPx: number;
     selectedStepIndex: number | null;
-    cursorSec: number | null;
+    selectedStepSec: number | null;
     onHoverIdx: (idx: number | null) => void;
     onSelectStep: (idx: number) => void;
-    onSeekRatio: (ratio: number) => void;
+    onSelectAtRatio: (ratio: number) => void;
   } = $props();
 
   let rulerTrackEl: HTMLElement | undefined = $state();
@@ -57,14 +73,45 @@
   const totalMs = $derived(Math.max(1000, ml.totalElapsedMs));
   const totalSec = $derived(totalMs / 1000);
   const pctOfMs = (ms: number) => clamp((ms / totalMs) * 100, 0, 100);
+  const markerLeftPct = $derived(
+    selectedStepSec != null ? Math.min(100, (selectedStepSec / totalSec) * 100) : null,
+  );
   const liveControllerSlot = $derived.by(() => {
     const spans = ml.controllerSpans ?? [];
-    if (cursorSec != null && spans.length > 0) {
-      const curMs = cursorSec * 1000;
+    if (selectedStepSec != null && spans.length > 0) {
+      const curMs = selectedStepSec * 1000;
       const found = spans.find((s) => curMs >= s.startElapsedMs && curMs <= s.endElapsedMs);
       if (found) return found.slot;
     }
     return solution.mainControlSlot;
+  });
+
+  // Pre-bucket all timeline spans once per solution instead of re-filtering inside each lane.
+  const slotBuckets = $derived.by((): readonly SlotTrackBucket[] => {
+    const buckets: SlotTrackBucket[] = Array.from({ length: squad.length }, () => ({
+      actorSpans: [],
+      chains: [],
+      ctrlSpans: [],
+      stanceSpans: [],
+      hits: [],
+      items: [],
+    }));
+    for (const span of ml.actorSpans) buckets[span.slot]?.actorSpans.push(span);
+    for (const b of buckets) {
+      b.actorSpans.sort((a, c) => a.startElapsedMs - c.startElapsedMs);
+    }
+    for (const ch of ml.controllerChains) buckets[ch.slot]?.chains.push(ch);
+    for (const cs of ml.controllerSpans ?? []) buckets[cs.slot]?.ctrlSpans.push(cs);
+    for (const st of ml.stanceSpans ?? []) buckets[st.slot]?.stanceSpans.push(st);
+    for (const h of ml.hits) {
+      if ((h.isAnchorHit || h.isReaction) && h.damage > 0) {
+        buckets[h.slot]?.hits.push(h);
+      }
+    }
+    for (const event of solution.tacticalItemEvents ?? []) {
+      buckets[event.slot]?.items.push(event);
+    }
+    return buckets;
   });
 
   function buffAccent(cat: BuffCategory | undefined, elem?: string | null) {
@@ -89,7 +136,7 @@
     if (!rulerTrackEl) return;
     const rect = rulerTrackEl.getBoundingClientRect();
     if (rect.width <= 0) return;
-    onSeekRatio(clamp((clientX - rect.left) / rect.width, 0, 1));
+    onSelectAtRatio(clamp((clientX - rect.left) / rect.width, 0, 1));
   }
 </script>
 
@@ -132,16 +179,11 @@
 
     {#each squad as slot, slotIdx (`lane-op-${slotIdx}`)}
       {const opLabel = $derived(OPERATOR_META[slot.operatorId].name)}
-      {const opSpans = $derived(ml.actorSpans.filter((a) => a.slot === slotIdx).slice().sort((a, b) => a.startElapsedMs - b.startElapsedMs))}
-      {const slotChains = $derived(ml.controllerChains.filter((ch) => ch.slot === slotIdx))}
-      {const slotCtrlSpans = $derived((ml.controllerSpans ?? []).filter((cs) => cs.slot === slotIdx))}
-      {const slotStanceSpans = $derived((ml.stanceSpans ?? []).filter((st) => st.slot === slotIdx))}
-      {const slotHits = $derived(ml.hits.filter((h) => h.slot === slotIdx && (h.isAnchorHit || h.isReaction) && h.damage > 0))}
-      {const slotItems = $derived((solution.tacticalItemEvents ?? []).filter((event) => event.slot === slotIdx))}
+      {const bucket = $derived(slotBuckets[slotIdx]!)}
       {const isController = $derived(slotIdx === liveControllerSlot)}
-      {const hasTakeoverSpan = $derived(!isController && slotCtrlSpans.some((cs) => cs.endElapsedMs > cs.startElapsedMs))}
-      {const hasRail = $derived(isController || slotChains.length > 0 || slotCtrlSpans.length > 0 || slotStanceSpans.length > 0)}
-      <div class={["mlt-row", isController && "is-ctrl", slotItems.length > 0 && "has-items"]}>
+      {const hasTakeoverSpan = $derived(!isController && bucket.ctrlSpans.some((cs) => cs.endElapsedMs > cs.startElapsedMs))}
+      {const hasRail = $derived(isController || bucket.chains.length > 0 || bucket.ctrlSpans.length > 0 || bucket.stanceSpans.length > 0)}
+      <div class={["mlt-row", isController && "is-ctrl", bucket.items.length > 0 && "has-items"]}>
         <div class={["mlt-lbl", hasRail && "is-tall"]}>
           <div class="mlt-lbl-op">
             <OperatorAvatar name={slot.operatorId} size="xs" />
@@ -154,7 +196,7 @@
           </div>
         </div>
         <div class={["mlt-track", hasRail && "is-tall"]} role="presentation" onclick={(e) => handleTrackClick(e.clientX)}>
-          {#each slotCtrlSpans as cs, csIdx (`cs-${slotIdx}-${csIdx}`)}
+          {#each bucket.ctrlSpans as cs, csIdx (`cs-${slotIdx}-${csIdx}`)}
             {const cLeft = $derived(pctOfMs(cs.startElapsedMs))}
             {const cWidth = $derived(Math.max(0.4, pctOfMs(cs.endElapsedMs) - cLeft))}
             <span
@@ -164,7 +206,7 @@
               title="{opLabel} 驻场主控 ({(cs.startElapsedMs / 1000).toFixed(2)}s - {(cs.endElapsedMs / 1000).toFixed(2)}s)"
             ></span>
           {/each}
-          {#each slotStanceSpans as st, stIdx (`st-${slotIdx}-${stIdx}`)}
+          {#each bucket.stanceSpans as st, stIdx (`st-${slotIdx}-${stIdx}`)}
             {const sLeft = $derived(pctOfMs(st.startElapsedMs))}
             {const sWidth = $derived(Math.max(1.0, pctOfMs(st.endElapsedMs) - sLeft))}
             {const stLabel = $derived(formatBadgeLabel(st.stanceKey))}
@@ -180,7 +222,7 @@
           {#each ml.cinematicSpans as cin, cIdx (`cin-${slotIdx}-${cIdx}`)}
             <span class="mlt-cin" style:left="{pctOfMs(cin.startElapsedMs)}%" style:width="{Math.max(0.35, pctOfMs(cin.endElapsedMs) - pctOfMs(cin.startElapsedMs))}%"></span>
           {/each}
-          {#each slotChains as ch, cIdx (`ch-${slotIdx}-${cIdx}`)}
+          {#each bucket.chains as ch, cIdx (`ch-${slotIdx}-${cIdx}`)}
             {#if ch.hitElapsedMs >= ch.startElapsedMs && ch.damage >= 0}
               {#if ch.isFinisher}
                 <span class="mlt-heavy is-finisher" style:left="{pctOfMs(ch.hitElapsedMs)}%" title="{opLabel} 失衡处决 {formatWan(ch.damage)}">处</span>
@@ -205,10 +247,10 @@
               {/if}
             {/if}
           {/each}
-          {#each slotHits as hit, hIdx (`hit-${slotIdx}-${hIdx}`)}
+          {#each bucket.hits as hit, hIdx (`hit-${slotIdx}-${hIdx}`)}
             <span class={["mlt-hit", hit.isReaction && "is-react"]} style:left="{pctOfMs(hit.elapsedMs)}%" title="{formatHitKey(hit.hitKey, hit.operatorId)} {formatWan(hit.damage)}"></span>
           {/each}
-          {#each opSpans as sp, aIdx (`sp-${slotIdx}-${aIdx}`)}
+          {#each bucket.actorSpans as sp, aIdx (`sp-${slotIdx}-${aIdx}`)}
             {const cue = $derived(sp.programIndex != null ? cueByIdx.get(sp.programIndex) : undefined)}
             {const l = $derived(pctOfMs(sp.startElapsedMs))}
             {const w = $derived(Math.max(0.8, pctOfMs(sp.endElapsedMs) - l))}
@@ -231,7 +273,7 @@
               {#if isBar && w > 4}<span class="ef-trunc">{sp.pressNumber ? `#${sp.pressNumber} ` : ""}{spLabels.shortLabel}</span>{/if}
             </button>
           {/each}
-          {#each slotItems as event, idx (event.landElapsedMs)}
+          {#each bucket.items as event, idx (event.landElapsedMs)}
             {const item = $derived(getTacticalItemById(event.itemId))}
             <span
               class="mlt-item-cast"
@@ -247,8 +289,8 @@
               <EnhancedImg picture={getItemPicture(item?.icon)} alt={item?.name ?? event.itemId} class="mlt-item-img" />
             </span>
           {/each}
-          {#if cursorSec != null}
-            <span class="mlt-cursor" style:left="{Math.min(100, (cursorSec / totalSec) * 100)}%"></span>
+          {#if markerLeftPct != null}
+            <span class="mlt-marker" style:left="{markerLeftPct}%"></span>
           {/if}
         </div>
       </div>
@@ -270,8 +312,8 @@
                   {valText}
                 </span>
               {/each}
-              {#if cursorSec != null}
-                <span class="mlt-cursor" style:left="{Math.min(100, (cursorSec / totalSec) * 100)}%"></span>
+              {#if markerLeftPct != null}
+                <span class="mlt-marker" style:left="{markerLeftPct}%"></span>
               {/if}
             </div>
           </div>
@@ -344,7 +386,7 @@
   }
   .mlt-heavy { position: absolute; bottom: 3px; z-index: 2; display: inline-flex; height: 14px; min-width: 13px; align-items: center; justify-content: center; border-radius: 2px; border: 1px solid var(--accent); background: var(--accent-bg); padding: 0 2px; font-size: 8.5px; font-weight: 700; color: var(--ink); }
   .mlt-heavy.is-enh { border-color: var(--accent-bright); background: var(--accent-bright); color: var(--accent-ink); }
-  .mlt-heavy.is-finisher { border-color: #d97706; background: #fef3c7; color: #92400e; }
+  .mlt-heavy.is-finisher { border-color: var(--warn); background: var(--warn-bg); color: var(--warn); }
   .mlt-heavy.is-aerial { border-color: var(--ok); background: var(--ok-bg); color: var(--ok); }
   .mlt-heavy.is-aerial-heavy { border-color: var(--ok); background: var(--ok); color: var(--surface); }
   .mlt-enh-tick {
@@ -359,12 +401,12 @@
   }
   .mlt-hit { position: absolute; bottom: 2px; z-index: 1; width: 3px; height: 6px; border-radius: 1px; background: var(--ink-muted); opacity: 0.55; pointer-events: none; }
   .mlt-hit.is-react { background: var(--accent); opacity: 0.85; height: 8px; }
-  .mlt-act { position: absolute; top: 4px; z-index: 3; display: inline-flex; height: 1.25rem; min-width: 1.25rem; align-items: center; justify-content: center; gap: 3px; border-radius: 999px; border: 1px solid #3b6998; background: #1a2430; color: #93c5fd; padding: 0 3px; font-size: 0.625rem; font-weight: 700; }
+  .mlt-act { position: absolute; top: 4px; z-index: 3; display: inline-flex; height: 1.25rem; min-width: 1.25rem; align-items: center; justify-content: center; gap: 3px; border-radius: 999px; border: 1px solid var(--skill-battle-border); background: var(--skill-battle-bg); color: var(--skill-battle-ink); padding: 0 3px; font-size: 0.625rem; font-weight: 700; }
   .mlt-act.is-bar { border-radius: 4px; justify-content: flex-start; padding: 0 4px; }
-  .mlt-act.is-ult { border-color: #d8b11e; background: #211f19; color: #fae06b; }
-  .mlt-act.is-combo { border-color: #26966b; background: #172821; color: #86efac; }
-  .mlt-act.is-switch { border-color: var(--accent); background: #242118; color: var(--accent-bright); }
-  .mlt-act.is-spec { border-color: #c2662d; background: #2a1d15; color: #fdba74; }
+  .mlt-act.is-ult { border-color: var(--skill-ult-border); background: var(--skill-ult-bg); color: var(--skill-ult-ink); }
+  .mlt-act.is-combo { border-color: var(--skill-combo-border); background: var(--skill-combo-bg); color: var(--skill-combo-ink); }
+  .mlt-act.is-switch { border-color: var(--accent); background: var(--skill-switch-bg); color: var(--accent-bright); }
+  .mlt-act.is-spec { border-color: var(--skill-spec-border); background: var(--skill-spec-bg); color: var(--skill-spec-ink); }
   .mlt-act.is-sel { box-shadow: 0 0 0 2px var(--accent-bright); z-index: 5; }
   .mlt-act :global(.mlt-act-ic) { width: 13px; height: 13px; object-fit: contain; flex-shrink: 0; pointer-events: none; }
   .mlt-item-cast {
@@ -376,7 +418,7 @@
     transform: translateX(-50%); border: 1px solid var(--accent); border-radius: 50%; background: var(--surface);
   }
   .mlt-item-land :global(.mlt-item-img) { display: block; width: 13px; height: 13px; object-fit: contain; }
-  .mlt-cursor { position: absolute; inset-block: 0; z-index: 7; width: 1.5px; background: var(--accent); pointer-events: none; }
+  .mlt-marker { position: absolute; inset-block: 0; z-index: 7; width: 1.5px; background: var(--accent); pointer-events: none; }
   .mlt-buffs { border-top: 1px solid var(--border); }
   .mlt-bf-span { position: absolute; top: 2px; bottom: 2px; display: flex; align-items: center; overflow: hidden; border-radius: 2px; border: 1px solid; border-left-width: 2.5px; padding: 0 4px; font-size: 0.59rem; font-weight: 700; color: var(--ink); white-space: nowrap; }
 </style>

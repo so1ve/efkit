@@ -4,7 +4,7 @@ export type ActorActionSpan = { slot: number, operatorId: string, programIndex: 
 
 export type AttrKey = "str" | "agi" | "wisd" | "will";
 
-export type AuditIssueCode = "action_blocked" | "buff_coverage_dropped" | "tight_coverage_slack" | "coverage_slack_info" | "charge_deficit" | "charge_unreachable" | "tactical_item_finite_charges" | "sp_overflow" | "healthy_with_coverage" | "healthy_clean";
+export type AuditIssueCode = "action_blocked" | "buff_coverage_dropped" | "tight_coverage_slack" | "coverage_slack_info" | "charge_deficit" | "charge_unreachable" | "tactical_item_finite_charges" | "sp_overflow" | "combo_priority_conflict" | "healthy_with_coverage" | "healthy_clean";
 
 export type AuditIssueReport = { code: AuditIssueCode, severity: AuditSeverity, slot?: number, operatorId?: string, programIndex?: number, pressNumber?: number, actionKey?: string, blockReason?: MoveBlockReason, coverageWarning?: CoverageWarning, limitingCast?: LimitingCastKind, valueA?: number, valueB?: number, };
 
@@ -38,7 +38,7 @@ export type CombatErrorCode = "invalid_input" | "empty_squad" | "unknown_operato
 
 export type CombatReplayRequest = { tier?: TierKey, resolvedRoles?: Array<ResolvedRole>, squad: Array<SlotLoadoutInput>, target: TargetInput, scenario: ScenarioMode, timedSeconds: number, mainControlOperatorId: string, program: Array<ProgramInstruction>, benchmarkProgram?: Array<ProgramInstruction>, };
 
-export type CombatReplayResponse = { ok: boolean, error?: CombatError, report?: TierSolutionReport, comparison?: ProgramComparisonReport, tacticalItemEvents: Array<TacticalItemTriggerReport>, };
+export type CombatReplayResponse = { ok: boolean, error?: CombatError, report?: TierSolutionReport, comparison?: ProgramComparisonReport, };
 
 export type CombatSolveRequest = { squad: Array<SlotLoadoutInput>, target: TargetInput, scenario: ScenarioMode, timedSeconds: number, gearScope: GearScope, pinnedMainControl: string | null, derivedPolicies: Array<DerivedPolicyEntry>, 
 /**
@@ -78,7 +78,7 @@ programIndex: number,
 /**
  * 1-based player button number (`None` for semantic hold nodes)
  */
-pressNumber: number | null, slot: number, operatorId: string, action: InstructionActionKind, formId: string, actionKey: string, variantKey?: string, iconKind: string, cueHintKey: string, cueHintSec?: number, elemHint?: Elem, section: SectionKind, loopRound: number, isOffField: boolean, comboSourceSlot?: number, isTailAdjustment: boolean, pressElapsedMs: number, releaseElapsedMs: number, pressCombatMs: number, releaseCombatMs: number, cinematicMs: number, spBefore: number, spAfter: number, spCost: number, spDelta: number, ultPctAfter: [number, number, number, number], directDamage: number, reactionDamage: number, followUpDamage: number, followUpOperatorId?: string, totalDamage: number, cumulativeDamage: number, slackMs: number | null, enemyBadges: Array<EnemyBadgeEntry>, coveredBuffs: Array<string>, blockedReason?: MoveBlockReason, coverageWarning?: CoverageWarning, primaryBreakdown?: DamageBreakdownReport, reactionBreakdown?: DamageBreakdownReport, waitBefore?: CueWaitReport, linkage?: CueLinkageKind, playerOp?: PlayerOperationKind, playerOps?: Array<PlayerOperationKind>, hudBadges?: Array<HudBadgeSpec>, defenseEvents?: Array<StepDefenseSupportEvent>, secondarySummary?: SecondaryTargetSummary, squadHealthShields?: [SlotHealthShieldSnap, SlotHealthShieldSnap, SlotHealthShieldSnap, SlotHealthShieldSnap], chargeUlt?: ChargeUltReport, grantsLink: boolean, consumedLinkStacks: number, controllerSlotAtPress: number, controllerSlotAfter: number, activeStanceOwnerSlot?: number, };
+pressNumber: number | null, slot: number, operatorId: string, action: InstructionActionKind, formId: string, actionKey: string, variantKey?: string, iconKind: string, cueHintKey: string, cueHintSec?: number, elemHint?: Elem, section: SectionKind, loopRound: number, isOffField: boolean, comboSourceSlot?: number, isTailAdjustment: boolean, pressElapsedMs: number, releaseElapsedMs: number, pressCombatMs: number, releaseCombatMs: number, cinematicMs: number, spBefore: number, spAfter: number, spCost: number, spDelta: number, ultPctAfter: [number, number, number, number], directDamage: number, reactionDamage: number, followUpDamage: number, followUpOperatorId?: string, totalDamage: number, cumulativeDamage: number, slackMs: number | null, enemyBadges: Array<EnemyBadgeEntry>, coveredBuffs: Array<string>, blockedReason?: MoveBlockReason, coverageWarning?: CoverageWarning, primaryBreakdown?: DamageBreakdownReport, reactionBreakdown?: DamageBreakdownReport, waitBefore?: CueWaitReport, linkage?: CueLinkageKind, playerOps?: Array<PlayerOperationKind>, hudBadges?: Array<HudBadgeSpec>, defenseEvents?: Array<StepDefenseSupportEvent>, secondarySummary?: SecondaryTargetSummary, squadHealthShields?: [SlotHealthShieldSnap, SlotHealthShieldSnap, SlotHealthShieldSnap, SlotHealthShieldSnap], chargeUlt?: ChargeUltReport, grantsLink: boolean, consumedLinkStacks: number, controllerSlotAtPress: number, controllerSlotAfter: number, activeStanceOwnerSlot?: number, };
 
 export type CueLinkageKind = { "kind": "combo_from_trigger", trigger: ComboTriggerKind, sourceSlot?: number, sourceProgramIndex?: number, triggerEventSeq: number, } | { "kind": "derived_follow_up", parentProgramIndex?: number, windowKey: string, isPreciseTiming: boolean, windowRemainMs?: number, } | { "kind": "field_interaction", fieldKey: string, fieldOwnerSlot: number, fieldProgramIndex?: number, remainCombatMs: number, };
 
@@ -224,7 +224,15 @@ export type TargetStateReq = "arts_inflict" | "armor_break" | "cryst_inflict" | 
 
 export type TierKey = "easy" | "standard" | "limit";
 
-export type TierSolutionReport = { tier: TierKey, feasible: boolean, infeasibleReason?: InfeasibleReason, cycleKind: CycleSummaryKind, mainControlSlot: number, mainControlOperatorId: string, resolvedRoles: Array<SlotRoleReport>, squadLoadout: Array<SlotGearChoice>, panels: Array<OperatorPanelReport>, chargeBySlot: Array<SlotChargeReport>, tacticalItemEvents: Array<TacticalItemTriggerReport>, elapsedMs: number, combatMs: number, totalDamage: number, burstDamage: number, elapsedDps: number, combatDps: number, burstElapsedDps: number, enemyHp: number, hpCutPct: number, spConsumedTotal: number, spRecoveredTotal: number, expectedExtraSp: number, spOverflowTotal: number, buttonPressCount: number, chargeRepeatCount: number, hasTailVariation: boolean, tightestSlackMs: number | null, program: Array<ProgramInstruction>, sections: Array<CueSectionReport>, cues: Array<CueInstructionReport>, multiLane: MultiLaneReport, byOperator: Array<OperatorContributionReport>, resistanceCurve: Array<ResistanceTierEvalReport>, masteryBySlot: Array<OperatorMasteryPriorityReport>, issues: Array<AuditIssueReport>, tailSpan?: TailExecutionReport, };
+export type TierSolutionReport = { tier: TierKey, feasible: boolean, infeasibleReason?: InfeasibleReason, cycleKind: CycleSummaryKind, mainControlSlot: number, mainControlOperatorId: string, 
+/**
+ * Recommended in-game global Combo Skill trigger priority order (formation slots, highest first).
+ */
+comboPrioritySlots: Array<number>, 
+/**
+ * Whether simultaneous/overlapping Combo triggers constrained `combo_priority_slots`.
+ */
+comboPriorityConstrained: boolean, resolvedRoles: Array<SlotRoleReport>, squadLoadout: Array<SlotGearChoice>, panels: Array<OperatorPanelReport>, chargeBySlot: Array<SlotChargeReport>, tacticalItemEvents: Array<TacticalItemTriggerReport>, elapsedMs: number, combatMs: number, totalDamage: number, burstDamage: number, elapsedDps: number, combatDps: number, burstElapsedDps: number, enemyHp: number, hpCutPct: number, spConsumedTotal: number, spRecoveredTotal: number, expectedExtraSp: number, spOverflowTotal: number, buttonPressCount: number, chargeRepeatCount: number, hasTailVariation: boolean, tightestSlackMs: number | null, program: Array<ProgramInstruction>, sections: Array<CueSectionReport>, cues: Array<CueInstructionReport>, multiLane: MultiLaneReport, byOperator: Array<OperatorContributionReport>, resistanceCurve: Array<ResistanceTierEvalReport>, masteryBySlot: Array<OperatorMasteryPriorityReport>, issues: Array<AuditIssueReport>, tailSpan?: TailExecutionReport, };
 
 export type WeaponPotentialTierReport = { potential: number, weaponRanks: [number, number, number], panelAtk: number, ultChargeEff: number, personalDamage: number, teamElapsedDps: number, relPersonalPct: number, relTeamPct: number, meetsCharge: boolean, };
 

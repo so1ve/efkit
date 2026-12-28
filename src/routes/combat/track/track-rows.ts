@@ -3,12 +3,12 @@ import type {
   CueSectionReport,
   CycleSummaryKind,
 } from "#lib/domains/combat/api.gen";
-import { COMBAT_TRACK_LABELS } from "#lib/i18n/combat-core";
 import {
-  formatPhaseTitle,
   isIsomorphicChargeLoop,
   shouldShowCueWaitPill,
-} from "#lib/i18n/combat-reports";
+} from "#lib/domains/combat/report-metrics";
+import { COMBAT_TRACK_LABELS } from "#lib/i18n/combat-core";
+import { formatPhaseTitle } from "#lib/i18n/combat-reports";
 
 export interface TrackRow {
   key: string;

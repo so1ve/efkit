@@ -1,18 +1,15 @@
 import {
   OPERATOR_ID,
   OPERATOR_META,
-  resolveOperatorId,
   type OperatorId,
 } from "#lib/domains/operators/operators.gen";
-import { resolveOperatorName, TIER_LABELS } from "#lib/i18n/combat-core";
-import { CUE_SUFFIXES } from "./keywords";
-import { deriveCombatPlaybook } from "../playbook";
-import { formatCycleBadge } from "#lib/i18n/combat-reports";
+import { resolveOperatorName, SCENARIO_LABELS } from "#lib/i18n/combat-core";
 import type {
   ProgramInstruction,
   ScenarioMode,
-  TierSolutionReport,
 } from "../api.gen";
+import { getOperatorFormSpec } from "../forms";
+import { CUE_SUFFIXES } from "./keywords";
 
 interface SquadMemberLike {
   readonly operatorId: OperatorId;
@@ -29,38 +26,14 @@ function formatActionToken(inst: ProgramInstruction): string {
   if (inst.action === "switch_controller") return `${opName}切主控`;
   if (inst.action === "plunge") return `${opName}下落`;
   if (inst.action === "pickup") return `${opName}拾取`;
-  if (inst.action === "ultimate" && inst.formId === "ult_p2") return `${opName}二段`;
+
+  const formSpec = getOperatorFormSpec(inst.formId);
+  if (formSpec && formSpec.action === inst.action) {
+    return `${opName}${formSpec.shortToken}`;
+  }
   if (inst.action === "ultimate") return `${opName}终结`;
-  if (inst.action === "combo") {
-    if (inst.formId === "rossi_combo_p2") {
-      return `${opName}二段连携`;
-    }
-    return `${opName}连携`;
-  }
-  switch (inst.formId) {
-    case "si_ink_open":
-      return `${opName}起墨`;
-    case "si_ink_close":
-      return `${opName}收笔`;
-    case "liino_cancel":
-      return `${opName}中止`;
-    case "camille_hunt":
-      return `${opName}追猎`;
-    case "mimino_cancel":
-      return `${opName}肃清`;
-    case "arcane_detonate":
-      return `${opName}引爆`;
-    case "mifu_s2":
-      return `${opName}追形`;
-    case "mifu_s3":
-      return `${opName}开天`;
-    case "argent_flow_benting":
-      return `${opName}奔霆`;
-    case "purrchena_headbutt":
-      return `${opName}头槌`;
-    default:
-      return `${opName}战技`;
-  }
+  if (inst.action === "combo") return `${opName}连携`;
+  return `${opName}战技`;
 }
 
 export function formatInstructionToken(inst: ProgramInstruction): string {
@@ -80,13 +53,17 @@ export function formatProgramJson(
   mainControlOperatorId: OperatorId,
   scenario: ScenarioMode,
 ): string {
-  return JSON.stringify({
-    version: 1,
-    scenario,
-    mainControlOperatorId,
-    squad: squad.map((slot) => slot.operatorId),
-    program,
-  }, null, 2);
+  return JSON.stringify(
+    {
+      version: 1,
+      scenario,
+      mainControlOperatorId,
+      squad: squad.map((slot) => slot.operatorId),
+      program,
+    },
+    null,
+    2,
+  );
 }
 
 function sameLoopInstruction(a: ProgramInstruction, b: ProgramInstruction): boolean {
@@ -110,13 +87,7 @@ export function formatProgramBlueprint(
 ): string {
   const squadNames = squad.map((s) => OPERATOR_META[s.operatorId].name);
   const mainControlName = OPERATOR_META[mainControlOperatorId].name;
-  const scenarioLabel =
-    scenario === "hot_burst"
-      ? "满能爆发"
-      : scenario === "timed"
-        ? "限时挑战"
-        : "常态循环";
-  const header = `# efkit 排轴 | 编队: ${squadNames.join(" / ")} | 主控: ${mainControlName} | ${scenarioLabel}`;
+  const header = `# efkit 排轴 | 编队: ${squadNames.join(" / ")} | 主控: ${mainControlName} | ${SCENARIO_LABELS[scenario]}`;
 
   const rawGroups: Array<{
     section: ProgramInstruction["section"];
@@ -155,23 +126,31 @@ export function formatProgramBlueprint(
   const lines: string[] = [];
   let idx = 0;
   while (idx < rawGroups.length) {
-    const first = rawGroups[idx]!;
+    const first = rawGroups[idx];
+    if (!first) break;
     if (first.section === "charge_loop" && first.loopRound === 1 && first.items.length > 0) {
       let end = idx + 1;
-      while (
-        end < rawGroups.length &&
-        rawGroups[end]!.section === "charge_loop" &&
-        rawGroups[end]!.loopRound === end - idx + 1 &&
-        rawGroups[end]!.items.length === first.items.length &&
-        rawGroups[end]!.items.every((inst, k) => sameLoopInstruction(inst, first.items[k]!))
-      ) {
+      while (end < rawGroups.length) {
+        const candidate = rawGroups[end];
+        if (
+          !candidate ||
+          candidate.section !== "charge_loop" ||
+          candidate.loopRound !== end - idx + 1 ||
+          candidate.items.length !== first.items.length ||
+          !candidate.items.every((inst, k) => {
+            const ref = first.items[k];
+            return ref !== undefined && sameLoopInstruction(inst, ref);
+          })
+        ) {
+          break;
+        }
         end += 1;
       }
       const repeatCount = end - idx;
+      const nextGroup = rawGroups[end];
       const hasMoreChargeRounds =
-        end < rawGroups.length &&
-        (rawGroups[end]!.section === "charge_loop" ||
-          rawGroups[end]!.section === "charge_tail");
+        nextGroup !== undefined &&
+        (nextGroup.section === "charge_loop" || nextGroup.section === "charge_tail");
       if (repeatCount >= 2 && !hasMoreChargeRounds) {
         lines.push(`充能小循环 ×${repeatCount}: ${first.tokens.join(" > ")}`);
         idx = end;
@@ -182,30 +161,6 @@ export function formatProgramBlueprint(
     idx += 1;
   }
   return [header, ...lines].join("\n");
-}
-
-export function formatSolutionBlueprint(
-  solution: TierSolutionReport,
-  squad: readonly SquadMemberLike[],
-  scenario: ScenarioMode,
-): string {
-  const mainControlId =
-    resolveOperatorId(solution.mainControlOperatorId) ??
-    squad[solution.mainControlSlot]?.operatorId ??
-    squad[0]?.operatorId ??
-    OPERATOR_ID.endministrator;
-  const blueprint = formatProgramBlueprint(
-    solution.program,
-    squad,
-    mainControlId,
-    scenario,
-  );
-  const cycleBadge = formatCycleBadge(solution.cycleKind, solution.elapsedMs, solution.combatMs);
-  const metaLine = `# 挡位: ${TIER_LABELS[solution.tier]} | ${cycleBadge} | 综合DPS: ${Math.round(solution.elapsedDps)}`;
-  const playbookLines = deriveCombatPlaybook(solution, scenario).map(
-    (rule) => `# ${rule.label}: ${rule.summary}`,
-  );
-  return [blueprint, metaLine, ...playbookLines].join("\n");
 }
 
 export function buildMisalignedSampleBlueprint(

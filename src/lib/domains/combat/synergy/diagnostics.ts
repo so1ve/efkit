@@ -1,6 +1,8 @@
 import { OPERATOR_META } from "#lib/domains/operators/operators.gen";
-import { formatAuditIssue } from "#lib/i18n/combat-reports";
-import { ELEMENT_LABELS, formatSpBars } from "../catalog";
+import { formatAuditIssue } from "#lib/i18n/combat-audit";
+import { ELEM_LABELS, formatSpBars } from "#lib/i18n/combat-core";
+import { formatWan } from "#lib/utils/format";
+import type { Slot0Recommendation } from "../slot0-advice";
 import type {
   SquadSynergyFacts,
   SynergyDiagnosticItem,
@@ -9,6 +11,7 @@ import type {
 
 export function buildSynergyDiagnostics(
   facts: SquadSynergyFacts,
+  slot0Recommendation: Slot0Recommendation | null = null,
 ): SynergyDiagnosticItem[] {
   const diagnostics: SynergyDiagnosticItem[] = [];
   const idleCount = Math.max(0, facts.totalSlots - facts.activeNonIdleSlots);
@@ -30,12 +33,38 @@ export function buildSynergyDiagnostics(
       facts.slot0OperatorId &&
       loop.comboStatus !== "idle"
     ) {
-      const slot0Name = OPERATOR_META[facts.slot0OperatorId].name;
-      diagnostics.push({
-        severity: "ok",
-        title: `01 号位联动生效（${slot0Name}）`,
-        detail: `${OPERATOR_META[loop.operatorId].name} 与 01 号位 ${slot0Name} 联动，冷却缩减 ${loop.slot0CdReduceSec.toFixed(1)}s。`,
-      });
+      const providerName = OPERATOR_META[loop.operatorId].name;
+      if (
+        slot0Recommendation &&
+        slot0Recommendation.providerOperatorId === loop.operatorId
+      ) {
+        const recName = OPERATOR_META[slot0Recommendation.recommendedOperatorId].name;
+        const extra =
+          slot0Recommendation.reasonTags.length > 0
+            ? `（${slot0Recommendation.reasonTags.join("，")}）`
+            : "";
+        if (slot0Recommendation.fixesInfeasible) {
+          diagnostics.push({
+            severity: "warn",
+            title: `01 号位建议放 ${recName}（当前循环可闭环）`,
+            detail: `${providerName} 为 01 号位提供 ${loop.slot0CdReduceSec.toFixed(0)}s 连携冷却缩减；将 ${recName} 换至 01 号位后循环可闭环，实机秒伤预计达 ${formatWan(slot0Recommendation.recommendedDps)}/s${extra}。`,
+          });
+        } else {
+          const pctStr = `+${(slot0Recommendation.dpsGainPct * 100).toFixed(1)}%`;
+          diagnostics.push({
+            severity: "warn",
+            title: `01 号位建议放 ${recName}（预计 ${pctStr} 秒伤）`,
+            detail: `${providerName} 为 01 号位提供 ${loop.slot0CdReduceSec.toFixed(0)}s 连携冷却缩减；将 ${recName} 换至 01 号位后，实机秒伤预计由 ${formatWan(slot0Recommendation.currentDps)}/s 提升至 ${formatWan(slot0Recommendation.recommendedDps)}/s${extra}。`,
+          });
+        }
+      } else {
+        const slot0Name = OPERATOR_META[facts.slot0OperatorId].name;
+        diagnostics.push({
+          severity: "ok",
+          title: `01 号位联动生效（${slot0Name}）`,
+          detail: `${providerName} 与 01 号位 ${slot0Name} 联动，冷却缩减 ${loop.slot0CdReduceSec.toFixed(1)}s。`,
+        });
+      }
     }
   }
 
@@ -57,7 +86,7 @@ export function buildSynergyDiagnostics(
       severity: "warn",
       title: "多属性法术附着竞争",
       detail: `队伍战技同时包含 ${facts.battleInflictElems
-        .map((e) => ELEMENT_LABELS[e])
+        .map((e) => ELEM_LABELS[e])
         .join(" / ")} ${facts.battleInflictElemCount} 种法术附着，容易互相消耗附着层数。`,
     });
   }

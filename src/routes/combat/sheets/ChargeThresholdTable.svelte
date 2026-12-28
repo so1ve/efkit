@@ -87,14 +87,14 @@
       <thead>
         <tr>
           <th>干员 / 实际定位</th>
-          <th class="r">大招能量</th>
-          <th class="r">全队耗技转化</th>
-          <th class="r">战技基础能</th>
-          <th class="r">连携基础能</th>
-          <th class="r">固定返能</th>
-          <th class="r">精确充能阈值</th>
-          <th class="r">当前面板充能</th>
-          <th class="r">达标状态</th>
+          <th class="is-num">大招能量</th>
+          <th class="is-num">全队耗技转化</th>
+          <th class="is-num">战技基础能</th>
+          <th class="is-num">连携基础能</th>
+          <th class="is-num">固定返能</th>
+          <th class="is-num">精确充能阈值</th>
+          <th class="is-num">当前面板充能</th>
+          <th class="is-num">达标状态</th>
         </tr>
       </thead>
       <tbody>
@@ -110,17 +110,17 @@
                   <span class="ctt-role">{rl?.badge ? ROLE_BADGE_LABELS[rl.badge] : RESOLVED_ROLE_LABELS[rl?.resolved ?? "sub_core"]}</span>
                 </div>
               </td>
-              <td class="r ctt-semi">
+              <td class="is-num ctt-semi">
                 {Math.round(ch.ultCost)}{#if ch.ultCasts > 1}<small class="ctt-casts"> (×{ch.ultCasts}大)</small>{/if}
               </td>
-              <td class="r ctt-sec">{ch.acceptsSpConvert ? `+${ch.baseFromSpConvert.toFixed(1)}` : "不吃耗技"}</td>
-              <td class="r ctt-sec">+{ch.baseFromBattle.toFixed(1)}</td>
-              <td class="r ctt-sec">+{ch.baseFromCombo.toFixed(1)}</td>
-              <td class="r ctt-sec">
+              <td class="is-num ctt-sec">{ch.acceptsSpConvert ? `+${ch.baseFromSpConvert.toFixed(1)}` : "不吃耗技"}</td>
+              <td class="is-num ctt-sec">+{ch.baseFromBattle.toFixed(1)}</td>
+              <td class="is-num ctt-sec">+{ch.baseFromCombo.toFixed(1)}</td>
+              <td class="is-num ctt-sec">
                 {talentEnergy(ch) > 0 ? `+${talentEnergy(ch).toFixed(1)}` : "0.0"}
                 {@render itemEnergy(ch, CONSUMABLE_LABELS.chargeBadge)}
               </td>
-              <td class="r">
+              <td class="is-num">
                 {#if ch.status === "no_target" || ch.status === "unreachable"}
                   <span class="ctt-big font-display-num">{EMPTY_CELL}</span>
                 {:else}
@@ -132,8 +132,8 @@
                   </div>
                 {/if}
               </td>
-              <td class="r ctt-big font-display-num">{(ch.actualEff * 100).toFixed(1)}%</td>
-              <td class="r">
+              <td class="is-num ctt-big font-display-num">{(ch.actualEff * 100).toFixed(1)}%</td>
+              <td class="is-num">
                 {#if ch.status === "no_target"}
                   <span class="ctt-muted">{formatChargeStatus(ch)}</span>
                 {:else if ch.status === "hot_start_full"}
@@ -173,7 +173,6 @@
   .ctt-mgrid .ctt-item-energy { grid-column: span 2; }
   .ctt-table { min-width: 740px; }
   .ctt-row { cursor: pointer; }
-  .r { text-align: right; }
   .ctt-semi { font-weight: 600; color: var(--ink); }
   .ctt-sec { color: var(--ink-secondary); }
   .ctt-big { font-size: 0.875rem; font-weight: 700; color: var(--ink); }

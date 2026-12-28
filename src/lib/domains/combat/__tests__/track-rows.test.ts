@@ -1,8 +1,7 @@
 import { describe, expect, it } from "vitest";
 import type { CueSectionReport } from "#lib/domains/combat/api.gen";
-import { replayCombatSync } from "#lib/domains/combat/client";
 import { buildCombatReplayRequest, buildCombatSolveRequest } from "#lib/domains/combat/state";
-import { stateForPreset } from "./test-helpers";
+import { replayCombatSync, stateForPreset } from "./test-helpers";
 import { buildCueDisplayRows, buildTrackRows } from "../../../../routes/combat/track/track-rows";
 
 describe("buildTrackRows", () => {

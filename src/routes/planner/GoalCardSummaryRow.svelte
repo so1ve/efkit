@@ -9,11 +9,18 @@
   import { rosterStore } from "#lib/stores/roster.svelte";
   import DragGrip from "#lib/components/ui/DragGrip.svelte";
   import EnhancedImg from "#lib/components/ui/EnhancedImg.svelte";
+  import SegmentedControl from "#lib/components/ui/SegmentedControl.svelte";
   import OperatorAvatar from "#lib/components/game/OperatorAvatar.svelte";
   import { getWeaponPicture } from "#lib/utils/assets/weapons";
   import { efDraggable } from "#lib/utils/dnd.svelte";
   import { rarityColorVar } from "#lib/utils/format";
   import { detectMatchingPreset, GOAL_PRESETS } from "./planner-presets";
+
+  const GOAL_PRESET_OPTIONS = GOAL_PRESETS.map((p) => ({
+    value: p.id,
+    label: p.label,
+    title: p.hint,
+  }));
 
   let {
     goal,
@@ -58,7 +65,7 @@
       aria-label="计入 {opName} 养成目标"
       onchange={(e) =>
         plannerStore.updateGoal(goal.operatorId, {
-          enabled: (e.currentTarget as HTMLInputElement).checked,
+          enabled: e.currentTarget.checked,
         })}
     />
 
@@ -99,17 +106,15 @@
   </div>
 
   <div class="gs-actions">
-    <div class="gs-presets" role="group" aria-label="{opName} 目标预设">
-      {#each GOAL_PRESETS as p (p.id)}
-        <button
-          type="button"
-          class={["gs-preset-btn", activePreset === p.id && "is-active"]}
-          title={p.hint}
-          onclick={() => plannerStore.applyPresetToGoal(goal.operatorId, p.id)}
-        >
-          {p.label}
-        </button>
-      {/each}
+    <div class="gs-presets">
+      <SegmentedControl
+        value={activePreset ?? ""}
+        options={GOAL_PRESET_OPTIONS}
+        ariaLabel="{opName} 目标预设"
+        onchange={(presetId) => {
+          if (presetId) plannerStore.applyPresetToGoal(goal.operatorId, presetId);
+        }}
+      />
     </div>
 
     <span class="gs-sanity tabular-nums">
@@ -154,16 +159,8 @@
   :global(.gs-wpn-ic) { width: 0.875rem; height: 0.875rem; object-fit: contain; }
   .gs-wpn-name { max-width: 5.5rem; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
   .gs-actions { display: flex; flex-wrap: wrap; align-items: center; gap: 0.35rem; }
-  .gs-presets {
-    display: inline-flex; height: 1.75rem; padding: 2px; border-radius: 4px;
-    border: 1px solid var(--border); background: var(--surface-subtle);
-  }
-  .gs-preset-btn {
-    height: 100%; padding: 0 0.4rem; border: 0; border-radius: 3px;
-    background: transparent; color: var(--ink-muted); font-size: 0.6875rem; font-weight: 600; white-space: nowrap;
-  }
-  .gs-preset-btn:hover:not(.is-active) { color: var(--ink); }
-  .gs-preset-btn.is-active { background: var(--accent-bright); color: var(--accent-ink); }
+  .gs-presets :global(.seg-item) { padding: 0 0.4rem; font-size: 0.6875rem; font-weight: 600; }
+  .gs-presets :global(.seg-item[data-state="checked"]) { background: var(--accent-bright); color: var(--accent-ink); }
   .gs-sanity { font-size: 0.72rem; color: var(--ink-muted); margin-left: 0.15rem; }
   .gs-sanity strong { font-size: 1rem; color: var(--ink); }
 </style>

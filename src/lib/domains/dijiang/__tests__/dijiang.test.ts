@@ -6,9 +6,11 @@ import {
   filterLocksByOwnedOperators,
   hasDuplicateRoomLocks,
   sanitizeDijiangConfig,
-  type DijiangMoodCurve,
-  type DijiangRoomLock,
-  type DijiangSolveOutput,
+} from "#lib/domains/dijiang/config";
+import type {
+  DijiangSolveOutput,
+  OperatorMoodCurve,
+  RoomLock,
 } from "#lib/domains/dijiang/types";
 import { OPERATOR_ID } from "#lib/domains/operators/operators.gen";
 import {
@@ -121,7 +123,7 @@ describe("dijiang config sanitization, RIIC import & mood sampling", () => {
   it("deep-clones assist payloads in buildManualAssignments so Proxies pass structuredClone", () => {
     const rawAssist = {
       points: 1,
-      shift: "A",
+      shift: "A" as const,
       cycle: [[OPERATOR_ID.arclight], [OPERATOR_ID.perlica]],
     };
     // Wrap assist & nested cycle arrays in Proxies simulating Svelte 5 $state proxies
@@ -197,7 +199,7 @@ describe("dijiang config sanitization, RIIC import & mood sampling", () => {
   });
 
   it("samples mood curves with half-open [start, end) intervals without early shift swaps", () => {
-    const shiftA: DijiangMoodCurve = {
+    const shiftA: OperatorMoodCurve = {
       operator_id: OPERATOR_ID.arclight,
       shift: "A",
       start_mood: 1,
@@ -218,7 +220,7 @@ describe("dijiang config sanitization, RIIC import & mood sampling", () => {
         { t: 24, mood: 1.0, state: "resting" },
       ],
     };
-    const shiftB: DijiangMoodCurve = {
+    const shiftB: OperatorMoodCurve = {
       operator_id: OPERATOR_ID.perlica,
       shift: "B",
       start_mood: 0.136,
@@ -287,7 +289,7 @@ describe("dijiang config sanitization, RIIC import & mood sampling", () => {
     ]);
 
     // Manual swap on a fully-locked 3-slot room must prune the swapped-out operator so the swapped-in operator can be locked
-    const initialLocks: DijiangRoomLock[] = [
+    const initialLocks: RoomLock[] = [
       {
         room_key: "manufacture1",
         hour: null,

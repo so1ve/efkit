@@ -1,4 +1,3 @@
-import { loadJsonModule } from "#lib/utils/json";
 import {
   OPERATOR_ID,
   OPERATOR_META,
@@ -11,6 +10,7 @@ import {
   getWeaponMeta,
   isWeaponsMetaLoaded,
 } from "#lib/domains/weapons/catalog";
+import { createLazyCatalog, loadJsonModule } from "#lib/utils/json";
 import type { CombatElement } from "./catalog";
 import { createSlotUserInput } from "./loadout";
 import type { CombatRosterEntry, SlotUserInput } from "./types";
@@ -121,6 +121,12 @@ interface RawSquadPresetDef {
   ];
 }
 
+interface LoadedPresets {
+  all: readonly CombatSquadPreset[];
+  featured: readonly CombatSquadPreset[];
+  byId: Map<string, CombatSquadPreset>;
+}
+
 function resolvePreviewWeaponId(
   opId: OperatorId,
   overrideWeaponId?: string,
@@ -195,8 +201,8 @@ export function buildSquadMemberPreviewsFromIds(
 
 function instantiatePresets(
   defs: readonly RawSquadPresetDef[],
-): readonly CombatSquadPreset[] {
-  return defs.map((def) => {
+): LoadedPresets {
+  const all = defs.map((def): CombatSquadPreset => {
     const members = [
       buildMemberPreview(def.slots[0], 0),
       buildMemberPreview(def.slots[1], 1),
@@ -233,50 +239,39 @@ function instantiatePresets(
       },
     };
   });
+  return {
+    all,
+    featured: all.filter((p) => p.featured),
+    byId: new Map(all.map((p) => [p.id, p])),
+  };
 }
 
-let presetsCache: readonly CombatSquadPreset[] | null = null;
-let featuredCache: readonly CombatSquadPreset[] | null = null;
-let presetByIdCache: Map<string, CombatSquadPreset> | null = null;
-let presetsPromise: Promise<readonly CombatSquadPreset[]> | null = null;
+const combatPresetsCatalog = createLazyCatalog<LoadedPresets>(async () => {
+  const [, defs] = await Promise.all([
+    ensureWeaponsMeta(),
+    loadJsonModule<readonly RawSquadPresetDef[]>(
+      () => import("#lib/data/combat-presets.json"),
+    ),
+  ]);
+  return instantiatePresets(defs);
+}, "Combat presets not loaded; call ensureCombatPresets() first");
 
 export async function ensureCombatPresets(): Promise<readonly CombatSquadPreset[]> {
-  if (presetsCache) return presetsCache;
-  if (!presetsPromise) {
-    presetsPromise = Promise.all([
-      ensureWeaponsMeta(),
-      loadJsonModule<readonly RawSquadPresetDef[]>(() => import("#lib/data/combat-presets.json")),
-    ])
-      .then(([, defs]) => {
-        const built = instantiatePresets(defs);
-        presetsCache = built;
-        featuredCache = built.filter((p) => p.featured);
-        presetByIdCache = new Map(built.map((p) => [p.id, p]));
-        return built;
-      })
-      .catch((err: unknown) => {
-        presetsPromise = null;
-        throw err;
-      });
-  }
-  return presetsPromise;
+  return (await combatPresetsCatalog.ensure()).all;
 }
 
 export function isCombatPresetsLoaded(): boolean {
-  return presetsCache !== null;
+  return combatPresetsCatalog.isLoaded();
 }
 
 export function getCombatPresets(): readonly CombatSquadPreset[] {
-  if (!presetsCache) {
-    throw new Error("Combat presets not loaded; call ensureCombatPresets() first");
-  }
-  return presetsCache;
+  return combatPresetsCatalog.get().all;
 }
 
 export function getFeaturedCombatPresets(): readonly CombatSquadPreset[] {
-  return featuredCache ?? [];
+  return combatPresetsCatalog.peek()?.featured ?? [];
 }
 
 export function getCombatPresetById(id: string): CombatSquadPreset | undefined {
-  return presetByIdCache?.get(id);
+  return combatPresetsCatalog.peek()?.byId.get(id);
 }

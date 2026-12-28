@@ -1,15 +1,15 @@
-import { snapshotClone } from "#lib/utils/snapshot.svelte";
-import { PersistedState } from "runed";
-import { toast } from "svelte-sonner";
-import { createSafeLocalStorageWindow } from "#lib/domains/archive";
+import {
+  getShipCatalogOperator,
+  isShipCatalogLoaded,
+  maxSkillNodesFor,
+  type CatalogOperator,
+} from "#lib/domains/dijiang/catalog";
+import type { RosterSolverEntry } from "#lib/domains/dijiang/types";
 import {
   ALL_OPERATOR_IDS,
-  resolveOperatorId,
   type OperatorId,
 } from "#lib/domains/operators/operators.gen";
-import { defaultWeaponForOperator } from "#lib/domains/planner/catalog";
-import type { CatalogOperator } from "#lib/domains/dijiang/catalog";
-import type { RosterSolverEntry } from "#lib/domains/dijiang/types";
+import { ELITE_MIN_LEVEL } from "#lib/domains/operators/progression";
 import {
   createDefaultProfileRoster,
   mergeSolverEntriesIntoProfile,
@@ -18,65 +18,51 @@ import {
   type OperatorProfileEntry,
   type ProfileRosterMap,
 } from "#lib/domains/roster/profile";
-import { createMemoizedJsonSerializer } from "#lib/utils/storage";
+import { defaultWeaponForOperator } from "#lib/domains/weapons/catalog";
+import { snapshotClone } from "#lib/utils/snapshot.svelte";
+import { createPersistedSlice } from "#lib/utils/storage";
 
 class RosterStore {
-  private readonly storage = createSafeLocalStorageWindow({
-    onStorageUnavailable: () => {
-      if (typeof window !== "undefined") {
-        toast.warning("本地存储不可用，干员名册已切换为仅内存模式（刷新后不保留）", {
-          id: "efkit-storage-unavailable",
-        });
-      }
-    },
+  private readonly slice = createPersistedSlice<ProfileRosterMap>({
+    key: "efkit:roster",
+    label: "干员名册",
+    fallback: () => createDefaultProfileRoster("maxed"),
+    sanitize: sanitizeProfileRoster,
   });
 
-  private readonly persisted = new PersistedState<ProfileRosterMap>(
-    "efkit:roster",
-    createDefaultProfileRoster("maxed"),
-    {
-      window: this.storage.window,
-      serializer: createMemoizedJsonSerializer<ProfileRosterMap>({
-        label: "干员名册",
-        fallback: () => createDefaultProfileRoster("maxed"),
-        sanitize: sanitizeProfileRoster,
-      }),
-    },
-  );
-
   get isMemoryFallback(): boolean {
-    return this.storage.state.memoryFallback;
+    return this.slice.isMemoryFallback;
   }
 
   get lastPersistError(): unknown {
-    return this.storage.state.lastWriteError;
+    return this.slice.lastPersistError;
   }
 
   clearLastPersistError(): void {
-    this.storage.state.clearLastWriteError();
+    this.slice.clearLastPersistError();
   }
 
   get roster(): ProfileRosterMap {
-    return this.persisted.current;
+    return this.slice.current;
   }
 
-  get ownedCount(): number {
+  readonly ownedCount = $derived.by((): number => {
     let count = 0;
-    const map = this.persisted.current;
+    const map = this.slice.current;
     for (const id of ALL_OPERATOR_IDS) {
       if (map[id]?.owned) count += 1;
     }
     return count;
-  }
+  });
 
   get totalCount(): number {
     return ALL_OPERATOR_IDS.length;
   }
 
-  get weaponIds(): string[] {
+  readonly weaponIds = $derived.by((): string[] => {
     const seen = new Set<string>();
     const out: string[] = [];
-    const map = this.persisted.current;
+    const map = this.slice.current;
     for (const id of ALL_OPERATOR_IDS) {
       const e = map[id];
       if (!e?.owned) continue;
@@ -87,45 +73,70 @@ class RosterStore {
       }
     }
     return out;
-  }
-
-  getEntry(idOrName: string | null | undefined): OperatorProfileEntry | undefined {
-    const id = resolveOperatorId(idOrName);
-    return id ? this.persisted.current[id] : undefined;
-  }
-
-  isOwned(idOrName: string | null | undefined): boolean {
-    return Boolean(this.getEntry(idOrName)?.owned);
-  }
+  });
 
   updateEntry(id: OperatorId, patch: Partial<OperatorProfileEntry>): void {
-    const cur = snapshotClone(this.persisted.current);
+    const cur = snapshotClone(this.slice.current);
     const prev = cur[id];
     cur[id] = sanitizeProfileEntry({ ...prev, ...patch, id });
-    this.persisted.current = cur;
+    this.slice.current = cur;
+  }
+
+  toggleShipSkillNode(
+    operatorId: OperatorId,
+    skillId: string,
+    shipOp?: CatalogOperator,
+  ): void {
+    const entry = this.slice.current[operatorId];
+    const catOp =
+      shipOp ?? (isShipCatalogLoaded() ? getShipCatalogOperator(operatorId) : undefined);
+    if (!entry || !catOp) return;
+    const skill = catOp.skills.find((s) => s.skillId === skillId);
+    if (!skill) return;
+
+    const current = new Set(
+      entry.latestSpaceshipSkillNodes ?? maxSkillNodesFor(catOp, entry.elite),
+    );
+    if (current.has(skillId)) {
+      current.delete(skillId);
+    } else {
+      for (const s of catOp.skills) {
+        if (s.slot === skill.slot) current.delete(s.skillId);
+      }
+      current.add(skillId);
+    }
+    const nextElite = Math.max(entry.elite, skill.unlock);
+    this.updateEntry(operatorId, {
+      elite: nextElite,
+      level: Math.max(entry.level, ELITE_MIN_LEVEL[nextElite]),
+      latestSpaceshipSkillNodes: [...current],
+    });
   }
 
   restoreEntry(id: OperatorId, exact: OperatorProfileEntry): void {
-    const cur = snapshotClone(this.persisted.current);
+    const cur = snapshotClone(this.slice.current);
     cur[id] = sanitizeProfileEntry({ ...exact, id });
-    this.persisted.current = cur;
+    this.slice.current = cur;
   }
 
   replaceRoster(next: ProfileRosterMap): void {
-    this.persisted.current = sanitizeProfileRoster(next);
+    this.slice.current = sanitizeProfileRoster(next);
   }
 
-  applySolverEntries(entries: readonly RosterSolverEntry[], shipCatalog?: readonly CatalogOperator[]): void {
-    const cur = snapshotClone(this.persisted.current);
-    this.persisted.current = mergeSolverEntriesIntoProfile(cur, entries, shipCatalog);
+  applySolverEntries(
+    entries: readonly RosterSolverEntry[],
+    shipCatalog?: readonly CatalogOperator[],
+  ): void {
+    const cur = snapshotClone(this.slice.current);
+    this.slice.current = mergeSolverEntriesIntoProfile(cur, entries, shipCatalog);
   }
 
   applyMaxedAll(): void {
-    this.persisted.current = createDefaultProfileRoster("maxed");
+    this.slice.current = createDefaultProfileRoster("maxed");
   }
 
   applyFreshStart(): void {
-    this.persisted.current = createDefaultProfileRoster("fresh");
+    this.slice.current = createDefaultProfileRoster("fresh");
   }
 }
 

@@ -4,7 +4,7 @@
   import { Loader2 } from "@lucide/svelte";
   import { OPERATOR_META } from "#lib/domains/operators/operators.gen";
   import { formatCombatError } from "#lib/i18n/combat-core";
-  import { useCombatUi } from "../context";
+  import { combatStore } from "#lib/stores/combat.svelte";
   import ChargeGearSheet from "./ChargeGearSheet.svelte";
   import ChargeThresholdTable from "./ChargeThresholdTable.svelte";
   import { buildTheorycraftMarkdown } from "./markdown-export";
@@ -18,14 +18,11 @@
   } from "./TheorycraftToolbar.svelte";
   import WeaponSpreadsheetSheet from "./WeaponSpreadsheetSheet.svelte";
 
-  const ui = useCombatUi();
-  const store = ui.store;
-
   let subTab = $state<SheetSubTab>("mastery");
 
-  const activeSlotIdx = $derived(clamp(store.tablesFocusSlot, 0, 3));
-  const solution = $derived(store.activeSolution);
-  const squad = $derived(store.resolvedSquad);
+  const activeSlotIdx = $derived(clamp(combatStore.tablesFocusSlot, 0, 3));
+  const solution = $derived(combatStore.activeSolution);
+  const squad = $derived(combatStore.resolvedSquad);
   const focusSlot = $derived(squad[activeSlotIdx] ?? squad[0]);
   const focusRole = $derived(
     solution?.resolvedRoles[activeSlotIdx]?.resolved ?? "sub_core",
@@ -42,7 +39,7 @@
   const focusCharge = $derived(
     solution?.chargeBySlot.find((c) => c.slot === activeSlotIdx),
   );
-  const tables = $derived(store.activeTablesResponse);
+  const tables = $derived(combatStore.activeTablesResponse);
   const hasTablesForSlot = $derived(
     Boolean(
       tables?.ok &&
@@ -51,30 +48,30 @@
   );
 
   function selectFocusSlot(idx: number) {
-    store.tablesFocusSlot = clamp(idx, 0, 3);
+    combatStore.tablesFocusSlot = clamp(idx, 0, 3);
   }
 
   $effect(() => {
-    const ready = store.catalogReady;
-    const busy = store.isSolving || store.isReplaying;
-    const tablesKey = store.currentTablesKey;
+    const ready = combatStore.catalogReady;
+    const busy = combatStore.isSolving || combatStore.isReplaying;
+    const tablesKey = combatStore.currentTablesKey;
     const tab = subTab;
     const slot = activeSlotIdx;
     if (ready && !busy && tablesKey && tab !== "mastery") {
       untrack(() => {
-        void store.loadTablesForSlot(slot);
+        void combatStore.loadTablesForSlot(slot);
       });
     }
   });
 
   async function handleRequestMarkdown(): Promise<string> {
-    if (!solution || !focusSlot || store.isSolving || store.isReplaying || store.isCustomReplayStale) {
+    if (!solution || !focusSlot || combatStore.isSolving || combatStore.isReplaying || combatStore.isCustomReplayStale) {
       return "";
     }
-    const expectedKey = store.currentTablesKey;
-    const freshTables = await store.loadTablesForSlot(activeSlotIdx);
+    const expectedKey = combatStore.currentTablesKey;
+    const freshTables = await combatStore.loadTablesForSlot(activeSlotIdx);
     const matchedTables =
-      expectedKey && store.currentTablesKey === expectedKey && freshTables?.ok
+      expectedKey && combatStore.currentTablesKey === expectedKey && freshTables?.ok
         ? freshTables
         : null;
     return buildTheorycraftMarkdown({
@@ -104,7 +101,7 @@
         <TheorycraftToolbar
           bind:subTab
           bind:metricBasis
-          isComputing={store.isComputingTables && subTab !== "mastery"}
+          isComputing={combatStore.isComputingTables && subTab !== "mastery"}
           onRequestMarkdown={handleRequestMarkdown}
         />
       </div>
@@ -116,7 +113,7 @@
           {activeSlotIdx}
           onSelectSlot={selectFocusSlot}
         />
-      {:else if store.isComputingTables && !hasTablesForSlot}
+      {:else if combatStore.isComputingTables && !hasTablesForSlot}
         <div class="tcp-state" role="status" aria-live="polite">
           <Loader2 size={15} class="ef-spin" />
           <span>正在后台 Worker 计算 {OPERATOR_META[focusSlot.operatorId].name} 拉表数据...</span>
@@ -127,7 +124,7 @@
           <button
             type="button"
             class="ef-btn ef-btn--xs"
-            onclick={() => store.loadTablesForSlot(activeSlotIdx, true)}
+            onclick={() => combatStore.loadTablesForSlot(activeSlotIdx, true)}
           >
             重试
           </button>

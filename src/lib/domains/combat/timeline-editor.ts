@@ -1,11 +1,8 @@
-import { COMBAT_TRACK_LABELS } from "#lib/i18n/combat-core";
 import {
-  OPERATOR_META,
   resolveOperatorId,
   type OperatorId,
 } from "#lib/domains/operators/operators.gen";
-import { formatPaletteMoveLabel } from "#lib/i18n/combat-keys";
-import type { CombatStepDragPayload } from "#lib/utils/dnd.svelte";
+import { formatPaletteMoveLabel } from "#lib/i18n/combat-action-keys";
 import type {
   CueConditionKind,
   CueInstructionReport,
@@ -17,11 +14,54 @@ import type {
   SectionKind,
 } from "./types";
 
+export type CombatStepDragPayload =
+  | {
+      channel: "combat-step";
+      mode: "move";
+      fromIndex: number;
+      action?: InstructionActionKind;
+      formId?: string;
+    }
+  | {
+      channel: "combat-step";
+      mode: "new";
+      operatorId: OperatorId;
+      action: InstructionActionKind;
+      formId?: string;
+      waitSeconds?: number;
+    };
+
 export interface PaletteMoveOption {
   action: InstructionActionKind;
   formId?: string;
   label: string;
 }
+
+export interface CueDropTarget {
+  anchorProgramIndex: number;
+  position: "before" | "after";
+  section: SectionKind;
+  loopRound: number;
+  collapsedRoundProgramIndices?: readonly (readonly number[])[];
+}
+
+export type CustomProgramEdit =
+  | {
+      type: "insert";
+      operatorId: OperatorId;
+      action: InstructionActionKind;
+      formId?: string;
+      cue?: CueConditionKind;
+      cueValue?: number;
+      holdKind?: HoldKind;
+      holdMs?: number;
+      afterProgramIndex: number | null;
+    }
+  | { type: "drop"; payload: CombatStepDragPayload; target: CueDropTarget }
+  | { type: "patch"; programIndex: number; patch: Partial<ProgramInstruction> }
+  | { type: "move"; programIndex: number; delta: -1 | 1 }
+  | { type: "duplicate"; programIndex: number }
+  | { type: "delete"; programIndex: number; prevSelected: number | null };
 
 interface SquadSlotRef {
   readonly operatorId: OperatorId;
@@ -95,14 +135,6 @@ export function buildOperatorPaletteMoves(
   ];
 }
 
-export interface CueDropTarget {
-  anchorProgramIndex: number;
-  position: "before" | "after";
-  section: SectionKind;
-  loopRound: number;
-  collapsedRoundProgramIndices?: readonly (readonly number[])[];
-}
-
 function resolveSlotByOperatorId(
   squad: readonly SquadSlotRef[],
   operatorId: OperatorId,
@@ -126,6 +158,21 @@ function makeProgramInstruction(
   };
 }
 
+function resolveValidCollapsedRounds(
+  raw: readonly (readonly number[])[] | undefined,
+  programLength: number,
+): { rounds: readonly (readonly number[])[]; template: readonly number[] } | null {
+  if (!raw || raw.length < 2) return null;
+  const template = raw[0];
+  if (!template || template.length === 0) return null;
+  const valid = raw.every(
+    (round) =>
+      round.length === template.length &&
+      round.every((idx) => idx >= 0 && idx < programLength),
+  );
+  return valid ? { rounds: raw, template } : null;
+}
+
 export function insertProgramInstruction(
   program: readonly ProgramInstruction[],
   squad: readonly SquadSlotRef[],
@@ -142,14 +189,12 @@ export function insertProgramInstruction(
   },
 ): {
   program: ProgramInstruction[];
-  label: string;
   nextSelectedIndex: number;
 } {
   const list = program.map((x) => ({ ...x }));
   let insertAt = list.length;
   let section: SectionKind =
-    opts.scenario === "hot_burst" ||
-    opts.action === "ultimate"
+    opts.scenario === "hot_burst" || opts.action === "ultimate"
       ? "burst_payoff"
       : "charge_loop";
   let loopRound = section === "charge_loop" ? 1 : 0;
@@ -184,10 +229,6 @@ export function insertProgramInstruction(
   list.splice(insertAt, 0, inst);
   return {
     program: list,
-    label:
-      opts.action === "hold"
-        ? COMBAT_TRACK_LABELS.insertWait
-        : `插入「${OPERATOR_META[targetOp.operatorId].name}」动作`,
     nextSelectedIndex: insertAt,
   };
 }
@@ -200,20 +241,13 @@ export function applyCueTrackDrop(
   target: CueDropTarget,
 ): {
   program: ProgramInstruction[];
-  label: string;
   nextSelectedIndex: number;
 } | null {
   const list = program.map((x) => ({ ...x }));
-  const collapsedRounds = target.collapsedRoundProgramIndices;
-  const hasValidCollapsedRounds =
-    Boolean(collapsedRounds) &&
-    collapsedRounds!.length >= 2 &&
-    collapsedRounds![0]!.length > 0 &&
-    collapsedRounds!.every(
-      (r) =>
-        r.length === collapsedRounds![0]!.length &&
-        r.every((idx) => idx >= 0 && idx < list.length),
-    );
+  const collapsed = resolveValidCollapsedRounds(
+    target.collapsedRoundProgramIndices,
+    list.length,
+  );
 
   if (payload.mode === "new") {
     const opId = payload.action === "hold" ? mainControlOperatorId : payload.operatorId;
@@ -237,25 +271,27 @@ export function applyCueTrackDrop(
         loopRound,
       });
 
-    if (hasValidCollapsedRounds) {
-      const r0 = collapsedRounds![0]!;
-      const anchorOffset = r0.indexOf(target.anchorProgramIndex);
+    if (collapsed) {
+      const anchorOffset = collapsed.template.indexOf(target.anchorProgramIndex);
       if (anchorOffset >= 0) {
-        for (let rIdx = collapsedRounds!.length - 1; rIdx >= 0; rIdx--) {
-          const round = collapsedRounds![rIdx]!;
-          const roundAnchorIdx = round[anchorOffset]!;
-          const refInst = list[roundAnchorIdx]!;
+        for (let rIdx = collapsed.rounds.length - 1; rIdx >= 0; rIdx -= 1) {
+          const round = collapsed.rounds[rIdx];
+          const roundAnchorIdx = round?.[anchorOffset];
+          if (roundAnchorIdx === undefined) continue;
+          const refInst = list[roundAnchorIdx];
+          if (!refInst) continue;
           const spliceAt =
             target.position === "before" ? roundAnchorIdx : roundAnchorIdx + 1;
           list.splice(spliceAt, 0, makeInstFor(refInst.section, refInst.loopRound));
         }
-        const nextIdx =
-          target.position === "before" ? r0[anchorOffset]! : r0[anchorOffset]! + 1;
-        return {
-          program: list,
-          label: `拖入「${OPERATOR_META[targetOp.operatorId].name}」动作`,
-          nextSelectedIndex: nextIdx,
-        };
+        const firstAnchor = collapsed.template[anchorOffset];
+        if (firstAnchor !== undefined) {
+          return {
+            program: list,
+            nextSelectedIndex:
+              target.position === "before" ? firstAnchor : firstAnchor + 1,
+          };
+        }
       }
     }
 
@@ -266,11 +302,9 @@ export function applyCueTrackDrop(
           ? target.anchorProgramIndex
           : target.anchorProgramIndex + 1;
     }
-    const inst = makeInstFor(target.section, target.loopRound);
-    list.splice(insertAt, 0, inst);
+    list.splice(insertAt, 0, makeInstFor(target.section, target.loopRound));
     return {
       program: list,
-      label: `拖入「${OPERATOR_META[targetOp.operatorId].name}」动作`,
       nextSelectedIndex: insertAt,
     };
   }
@@ -279,39 +313,39 @@ export function applyCueTrackDrop(
   if (fromIdx < 0 || fromIdx >= list.length) return null;
   if (fromIdx === target.anchorProgramIndex) return null;
 
-  if (hasValidCollapsedRounds) {
-    const r0 = collapsedRounds![0]!;
-    const fromOffset = r0.indexOf(fromIdx);
-    const anchorOffset = r0.indexOf(target.anchorProgramIndex);
+  if (collapsed) {
+    const fromOffset = collapsed.template.indexOf(fromIdx);
+    const anchorOffset = collapsed.template.indexOf(target.anchorProgramIndex);
     if (fromOffset >= 0 && anchorOffset >= 0) {
       let adj = anchorOffset;
       if (fromOffset < anchorOffset) adj -= 1;
       const insertOffset =
         target.position === "before"
           ? Math.max(0, adj)
-          : Math.min(r0.length - 1, adj + 1);
+          : Math.min(collapsed.template.length - 1, adj + 1);
       if (insertOffset === fromOffset) return null;
-      const movedRef = list[fromIdx]!;
-      for (const round of collapsedRounds!) {
-        const roundSlice = round.map((idx) => ({ ...list[idx]! }));
+      for (const round of collapsed.rounds) {
+        const roundSlice = round.map((idx) => ({ ...list[idx] }));
         const [movedItem] = roundSlice.splice(fromOffset, 1);
-        roundSlice.splice(insertOffset, 0, movedItem!);
-        for (let j = 0; j < round.length; j++) {
-          list[round[j]!] = roundSlice[j]!;
+        if (!movedItem) continue;
+        roundSlice.splice(insertOffset, 0, movedItem);
+        for (let j = 0; j < round.length; j += 1) {
+          const targetIdx = round[j];
+          const item = roundSlice[j];
+          if (targetIdx !== undefined && item) {
+            list[targetIdx] = item;
+          }
         }
       }
-      const movedOpId =
-        resolveOperatorId(movedRef.operatorId) ?? squad[movedRef.slot]?.operatorId;
-      const movedLabel = movedOpId ? OPERATOR_META[movedOpId].name : movedRef.operatorId;
-      return {
-        program: list,
-        label: `调整「${movedLabel}」按键顺序`,
-        nextSelectedIndex: r0[insertOffset]!,
-      };
+      const selectedIdx = collapsed.template[insertOffset];
+      return selectedIdx !== undefined
+        ? { program: list, nextSelectedIndex: selectedIdx }
+        : null;
     }
   }
 
   const [moved] = list.splice(fromIdx, 1);
+  if (!moved) return null;
   let insertAt = list.length;
   if (target.anchorProgramIndex >= 0) {
     let adj = target.anchorProgramIndex;
@@ -329,12 +363,8 @@ export function applyCueTrackDrop(
     loopRound: target.loopRound,
   };
   list.splice(insertAt, 0, updated);
-  const movedOpId =
-    resolveOperatorId(moved.operatorId) ?? squad[moved.slot]?.operatorId;
-  const movedLabel = movedOpId ? OPERATOR_META[movedOpId].name : moved.operatorId;
   return {
     program: list,
-    label: `调整「${movedLabel}」按键顺序`,
     nextSelectedIndex: insertAt,
   };
 }
@@ -427,4 +457,47 @@ export function deleteProgramInstruction(
     program: list,
     nextSelectedIndex,
   };
+}
+
+export function applyCustomProgramEdit(
+  baseProgram: readonly ProgramInstruction[],
+  squad: readonly SquadSlotRef[],
+  ctx: {
+    mainControlOperatorId: OperatorId;
+    scenario: ScenarioMode;
+  },
+  edit: CustomProgramEdit,
+): { program: ProgramInstruction[]; nextSelectedIndex: number | null } | null {
+  switch (edit.type) {
+    case "insert": {
+      const { type: _t, ...opts } = edit;
+      return insertProgramInstruction(baseProgram, squad, {
+        ...opts,
+        scenario: ctx.scenario,
+      });
+    }
+    case "drop":
+      return applyCueTrackDrop(
+        baseProgram,
+        squad,
+        ctx.mainControlOperatorId,
+        edit.payload,
+        edit.target,
+      );
+    case "patch": {
+      const program = patchProgramInstruction(
+        baseProgram,
+        squad,
+        edit.programIndex,
+        edit.patch,
+      );
+      return program ? { program, nextSelectedIndex: edit.programIndex } : null;
+    }
+    case "move":
+      return moveProgramInstruction(baseProgram, edit.programIndex, edit.delta);
+    case "duplicate":
+      return duplicateProgramInstruction(baseProgram, edit.programIndex);
+    case "delete":
+      return deleteProgramInstruction(baseProgram, edit.programIndex, edit.prevSelected);
+  }
 }

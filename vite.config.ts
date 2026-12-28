@@ -7,110 +7,131 @@ import { vitePreprocess } from "@sveltejs/vite-plugin-svelte";
 
 const WASM_HMR_EVENT = "efkit:wasm-updated";
 const wasmDir = path.resolve("src/lib/wasm");
-const wasmStagingDir = path.join(wasmDir, ".staging");
-const wasmBgFile = path.join(wasmDir, "endfield_solver_bg.wasm");
 
 function isWithinDir(filePath: string, dirPath: string): boolean {
   const rel = path.relative(dirPath, filePath);
   return rel !== "" && !rel.startsWith("..") && !path.isAbsolute(rel);
 }
 
+function isWithinWasmStaging(resolved: string): boolean {
+  if (!isWithinDir(resolved, wasmDir)) return false;
+  return path.relative(wasmDir, resolved).split(path.sep).includes(".staging");
+}
+
+function isWasmBinary(resolved: string): boolean {
+  return isWithinDir(resolved, wasmDir) && resolved.endsWith("_bg.wasm");
+}
+
 const coopCoepHeaders = {
   "Cross-Origin-Opener-Policy": "same-origin",
   "Cross-Origin-Embedder-Policy": "require-corp",
-};
+} as const;
 
-const coopCoepPlugin: Plugin = {
-  name: "coop-coep-headers",
-  configureServer(server) {
-    server.middlewares.use((_req, res, next) => {
-      res.setHeader("Cross-Origin-Opener-Policy", "same-origin");
-      res.setHeader("Cross-Origin-Embedder-Policy", "require-corp");
-      next();
-    });
-  },
-  configurePreviewServer(server) {
-    server.middlewares.use((_req, res, next) => {
-      res.setHeader("Cross-Origin-Opener-Policy", "same-origin");
-      res.setHeader("Cross-Origin-Embedder-Policy", "require-corp");
-      next();
-    });
-  },
-};
+function applyCoopCoepMiddleware(middlewares: {
+  use: (
+    fn: (
+      _req: unknown,
+      res: { setHeader(name: string, value: string): void },
+      next: () => void,
+    ) => void,
+  ) => void;
+}): void {
+  middlewares.use((_req, res, next) => {
+    for (const [key, value] of Object.entries(coopCoepHeaders)) {
+      res.setHeader(key, value);
+    }
+    next();
+  });
+}
 
-let wasmNotifyTimer: ReturnType<typeof setTimeout> | null = null;
-let lastWasmVersion = 0;
+function createCoopCoepPlugin(): Plugin {
+  return {
+    name: "coop-coep-headers",
+    configureServer(server) {
+      applyCoopCoepMiddleware(server.middlewares);
+    },
+    configurePreviewServer(server) {
+      applyCoopCoepMiddleware(server.middlewares);
+    },
+  };
+}
 
-const wasmHmrPlugin: Plugin = {
-  name: "efkit-wasm-hmr",
-  apply: "serve",
-  configureServer(server) {
-    server.middlewares.use((req, res, next) => {
-      const pathname = req.url?.split("?", 1)[0];
-      if (pathname?.startsWith("/src/lib/wasm/")) {
-        res.setHeader("Cache-Control", "no-store");
+function createWasmHmrPlugin(): Plugin {
+  let wasmNotifyTimer: ReturnType<typeof setTimeout> | null = null;
+  let lastWasmVersion = 0;
+
+  return {
+    name: "efkit-wasm-hmr",
+    apply: "serve",
+    configureServer(server) {
+      server.middlewares.use((req, res, next) => {
+        const pathname = req.url?.split("?", 1)[0];
+        if (pathname?.startsWith("/src/lib/wasm/")) {
+          res.setHeader("Cache-Control", "no-store");
+        }
+        next();
+      });
+
+      server.httpServer?.once("close", () => {
+        if (wasmNotifyTimer) {
+          clearTimeout(wasmNotifyTimer);
+          wasmNotifyTimer = null;
+        }
+      });
+    },
+    hotUpdate({ file, type, timestamp, modules, server }) {
+      const resolved = path.resolve(file);
+      if (resolved !== wasmDir && !isWithinDir(resolved, wasmDir)) {
+        return;
       }
-      next();
-    });
-
-    server.httpServer?.once("close", () => {
-      if (wasmNotifyTimer) {
-        clearTimeout(wasmNotifyTimer);
-        wasmNotifyTimer = null;
+      if (isWithinWasmStaging(resolved)) {
+        return [];
       }
-    });
-  },
-  hotUpdate({ file, type, timestamp, modules, server }) {
-    const resolved = path.resolve(file);
-    if (resolved !== wasmDir && !isWithinDir(resolved, wasmDir)) {
-      return;
-    }
-    if (resolved === wasmStagingDir || isWithinDir(resolved, wasmStagingDir)) {
-      return [];
-    }
 
-    const { moduleGraph } = this.environment;
-    const seen = new Set<typeof modules[number]>();
-    for (const mod of modules) {
-      moduleGraph.invalidateModule(mod, seen, timestamp, true);
-    }
+      const { moduleGraph } = this.environment;
+      const seen = new Set<(typeof modules)[number]>();
+      for (const mod of modules) {
+        moduleGraph.invalidateModule(mod, seen, timestamp, true);
+      }
 
-    if (resolved === wasmBgFile && type !== "delete") {
-      for (const mod of moduleGraph.idToModuleMap.values()) {
-        if (!mod.file) continue;
-        const modFile = path.resolve(mod.file);
-        if (modFile === wasmDir || isWithinDir(modFile, wasmDir)) {
-          moduleGraph.invalidateModule(mod, seen, timestamp, true);
+      if (isWasmBinary(resolved) && type !== "delete") {
+        const bundleDir = path.dirname(resolved);
+        for (const mod of moduleGraph.idToModuleMap.values()) {
+          if (!mod.file) continue;
+          const modFile = path.resolve(mod.file);
+          if (modFile === bundleDir || isWithinDir(modFile, bundleDir)) {
+            moduleGraph.invalidateModule(mod, seen, timestamp, true);
+          }
+        }
+
+        if (this.environment.name === "client") {
+          if (wasmNotifyTimer) clearTimeout(wasmNotifyTimer);
+          const clientHot = this.environment.hot;
+          wasmNotifyTimer = setTimeout(() => {
+            wasmNotifyTimer = null;
+            lastWasmVersion = Math.max(Date.now(), lastWasmVersion + 1);
+            clientHot.send({
+              type: "custom",
+              event: WASM_HMR_EVENT,
+              data: { version: lastWasmVersion },
+            });
+            server.config.logger.info(
+              "WASM updated; hot-reloading workers without page refresh",
+              { timestamp: true },
+            );
+          }, 80);
         }
       }
 
-      if (this.environment.name === "client") {
-        if (wasmNotifyTimer) clearTimeout(wasmNotifyTimer);
-        const clientHot = this.environment.hot;
-        wasmNotifyTimer = setTimeout(() => {
-          wasmNotifyTimer = null;
-          lastWasmVersion = Math.max(Date.now(), lastWasmVersion + 1);
-          clientHot.send({
-            type: "custom",
-            event: WASM_HMR_EVENT,
-            data: { version: lastWasmVersion },
-          });
-          server.config.logger.info(
-            "WASM updated; hot-reloading workers without page refresh",
-            { timestamp: true },
-          );
-        }, 80);
-      }
-    }
-
-    return [];
-  },
-};
+      return [];
+    },
+  };
+}
 
 export default defineConfig({
   plugins: [
-    coopCoepPlugin,
-    wasmHmrPlugin,
+    createCoopCoepPlugin(),
+    createWasmHmrPlugin(),
     enhancedImages(),
     sveltekit({
       preprocess: vitePreprocess(),
@@ -133,7 +154,7 @@ export default defineConfig({
       allow: ["."],
     },
     watch: {
-      ignored: ["**/src/lib/wasm/.staging/**"],
+      ignored: ["**/src/lib/wasm/**/.staging/**"],
     },
     headers: coopCoepHeaders,
   },

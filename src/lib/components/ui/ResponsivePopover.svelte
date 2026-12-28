@@ -3,7 +3,7 @@
   import { X } from "@lucide/svelte";
   import type { Snippet } from "svelte";
   import { viewport } from "#lib/stores/viewport.svelte";
-  import BottomSheet from "./BottomSheet.svelte";
+  import ResponsiveModal from "./ResponsiveModal.svelte";
   import ScrollArea from "./ScrollArea.svelte";
 
   let {
@@ -11,15 +11,12 @@
     title,
     align = "start",
     side = "bottom",
-    sideOffset = 4,
-    disableMobileSheet = false,
     scrollable = true,
     showDesktopHeader = false,
     panelClass = "",
     panelStyle = "",
     trigger,
     anchorEl = null,
-    mobileHeader,
     toolbar,
     footer,
     onClose,
@@ -29,22 +26,19 @@
     title: string;
     align?: "start" | "center" | "end";
     side?: "bottom" | "top" | "left" | "right";
-    sideOffset?: number;
-    disableMobileSheet?: boolean;
     scrollable?: boolean;
     showDesktopHeader?: boolean;
     panelClass?: string;
     panelStyle?: string;
     trigger?: Snippet<[{ props: Record<string, unknown> }]>;
     anchorEl?: HTMLElement | null;
-    mobileHeader?: Snippet;
     toolbar?: Snippet;
     footer?: Snippet;
     onClose?: () => void;
     children: Snippet;
   } = $props();
 
-  const useSheet = $derived(!disableMobileSheet && viewport.isMobile);
+  const useSheet = $derived(viewport.isMobile);
   const hasChrome = $derived(showDesktopHeader || Boolean(toolbar) || Boolean(footer));
 
   function handleOpenChange(next: boolean) {
@@ -63,17 +57,17 @@
       },
     })}
   {/if}
-  <BottomSheet
+  <ResponsiveModal
     bind:open
+    variant="sheet"
     {title}
-    bodyClass={scrollable ? "" : "ef-overlay-body--flex"}
+    {scrollable}
     {onClose}
-    header={mobileHeader}
     {toolbar}
     {footer}
   >
     {@render children()}
-  </BottomSheet>
+  </ResponsiveModal>
 {:else}
   <Popover.Root {open} onOpenChange={handleOpenChange}>
     {#if trigger}
@@ -88,7 +82,7 @@
         customAnchor={trigger ? undefined : anchorEl}
         {align}
         {side}
-        {sideOffset}
+        sideOffset={4}
         collisionPadding={8}
         aria-label={title}
         class="ef-popover-content {hasChrome || !scrollable ? 'ef-popover-content--flex' : ''} {panelClass}"

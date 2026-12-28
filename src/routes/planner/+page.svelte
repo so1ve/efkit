@@ -12,12 +12,9 @@
   import { essenceStore } from "#lib/stores/essence.svelte";
   import { plannerStore } from "#lib/stores/planner.svelte";
   import { rosterStore } from "#lib/stores/roster.svelte";
-  import {
-    reorderArrayByDrop,
-    type PlannerGoalDragPayload,
-  } from "#lib/utils/dnd.svelte";
+  import { reorderArrayByDrop } from "#lib/utils/dnd.svelte";
   import { snapshotClone } from "#lib/utils/snapshot.svelte";
-  import { setPlannerUiContext } from "./context";
+  import { setPlannerUiContext, type PlannerGoalDragPayload } from "./context";
   import PlannerGoalCard from "./PlannerGoalCard.svelte";
   import PlannerMaterialsPanel from "./PlannerMaterialsPanel.svelte";
   import PlannerSummaryStrip from "./PlannerSummaryStrip.svelte";

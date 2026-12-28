@@ -15,7 +15,8 @@
   import CombatStatsInspectorModal, {
     type StatsInspectorTab,
   } from "./modals/CombatStatsInspectorModal.svelte";
-  import SquadDesktopGrid from "./squad/SquadDesktopGrid.svelte";
+  import CombatSquadCard from "./squad/CombatSquadCard.svelte";
+  import Slot0RecommendationBar from "./squad/Slot0RecommendationBar.svelte";
   import SquadMobileStrip from "./squad/SquadMobileStrip.svelte";
   import CombatPlannerToolbar from "./toolbar/CombatPlannerToolbar.svelte";
   import CombatCueTrack from "./track/CombatCueTrack.svelte";
@@ -49,9 +50,6 @@
   }
 
   const uiCtx: CombatUiContext = {
-    get store() {
-      return combatStore;
-    },
     get selectedStepIndex() {
       return selectedStepIndex;
     },
@@ -112,8 +110,7 @@
   });
 
   const hasValidSelectedStep = $derived(
-    selectedStepIndex !== null &&
-      Boolean(combatStore.activeSolution?.cues.some((c) => c.programIndex === selectedStepIndex)),
+    selectedStepIndex !== null && combatStore.activeCueByProgramIdx.has(selectedStepIndex),
   );
 </script>
 
@@ -129,8 +126,18 @@
       {#if viewport.isMobile}
         <SquadMobileStrip {fineTuneSlot} onInspectTheorycraft={inspectSlotTheorycraft} />
       {:else}
-        <SquadDesktopGrid {fineTuneSlot} onInspectTheorycraft={inspectSlotTheorycraft} />
+        <div class="cp-squad-grid">
+          {#each combatStore.resolvedSquad as _slot, idx (`squad-card-${idx}`)}
+            <CombatSquadCard
+              slotIndex={idx}
+              slot0CdReduceSec={idx === 0 ? combatStore.slot0CdReduceSec : 0}
+              isFineTuning={fineTuneSlot === idx}
+              onInspectTheorycraft={() => inspectSlotTheorycraft(idx)}
+            />
+          {/each}
+        </div>
       {/if}
+      <Slot0RecommendationBar />
     </section>
 
     <section data-tour="combat-horizontal-axis" class="cp-track-sec">
@@ -197,5 +204,20 @@
     display: flex;
     flex-direction: column;
     gap: 0.625rem;
+  }
+  .cp-squad-grid {
+    display: grid;
+    grid-template-columns: 1fr;
+    gap: 0.625rem;
+  }
+  @media (min-width: 640px) {
+    .cp-squad-grid {
+      grid-template-columns: repeat(2, minmax(0, 1fr));
+    }
+  }
+  @media (min-width: 1280px) {
+    .cp-squad-grid {
+      grid-template-columns: repeat(4, minmax(0, 1fr));
+    }
   }
 </style>

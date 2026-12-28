@@ -1,10 +1,8 @@
 import { Context } from "runed";
-import type { combatStore } from "#lib/stores/combat.svelte";
 
 export type CombatReferenceTab = "theorycraft" | "synergy" | "analytics" | "audit";
 
 export interface CombatUiContext {
-  readonly store: typeof combatStore;
   selectedStepIndex: number | null;
   showMultiLane: boolean;
   showPalette: boolean;

@@ -1,7 +1,7 @@
 import type { CombatTablesResponse, TierSolutionReport } from "#lib/domains/combat/api.gen";
 import { formatInstructionToken } from "#lib/domains/combat/rotation-io/formatter";
 import { buildCueDisplayRows } from "../track/track-rows";
-import { deriveCombatPlaybook } from "#lib/domains/combat/playbook";
+import { deriveCombatPlaybook } from "#lib/i18n/combat-playbook";
 import { COMBAT_TRACK_LABELS, RESOLVED_ROLE_LABELS, ROLE_BADGE_LABELS, SKILL_SLOT_LABELS, TIER_LABELS } from "#lib/i18n/combat-core";
 import { formatChargeStatus, formatMasteryExpression, formatSkillMasteryNote, formatWeaponDisplayName } from "#lib/i18n/combat-reports";
 import type { ResolvedSlotLoadout } from "#lib/domains/combat/types";

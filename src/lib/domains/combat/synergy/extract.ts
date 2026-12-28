@@ -5,16 +5,16 @@ import {
 } from "#lib/domains/operators/operators.gen";
 import {
   COMBO_TRIGGER_LABELS,
-  isFinalStrikeComboTrigger,
-  isReactiveComboTrigger,
   RESOLVED_ROLE_LABELS,
   ROLE_BADGE_LABELS,
 } from "#lib/i18n/combat-core";
-import {
-  formatBuffKey,
-  formatCueActionLabel,
-} from "#lib/i18n/combat-keys";
+import { formatCueActionLabel } from "#lib/i18n/combat-action-keys";
+import { formatBuffKey } from "#lib/i18n/combat-buff-keys";
 import { formatBuffCoverageValue } from "#lib/i18n/combat-reports";
+import {
+  isFinalStrikeComboTrigger,
+  isReactiveComboTrigger,
+} from "../report-metrics";
 import type {
   BuffCoverageSpan,
   ComboPromptSpan,

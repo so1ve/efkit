@@ -1,20 +1,24 @@
 <script lang="ts">
   import OperatorAvatar from "#lib/components/game/OperatorAvatar.svelte";
   import type { CueInstructionReport } from "#lib/domains/combat/api.gen";
-  import { formatSpBars, SECTION_KIND_LABELS } from "#lib/domains/combat/catalog";
-  import { resolveOperatorName } from "#lib/domains/operators/operators.gen";
-  import { formatCueActionLabel } from "#lib/i18n/combat-keys";
   import {
-    formatCoverageWarning,
-    formatCueWaitPill,
-    formatMoveBlockReason,
-    formatOrbEffectiveNote,
-    formatOrbTopTag,
-    formatStanceCapsuleWing,
     getCuePlayerOps,
     isStanceCapsuleOp,
     shouldShowCueWaitPill,
-  } from "#lib/i18n/combat-reports";
+  } from "#lib/domains/combat/report-metrics";
+  import { resolveOperatorName } from "#lib/domains/operators/operators.gen";
+  import { formatCueActionLabel } from "#lib/i18n/combat-action-keys";
+  import {
+    formatCoverageWarning,
+    formatMoveBlockReason,
+  } from "#lib/i18n/combat-audit";
+  import { formatSpBars, SECTION_KIND_LABELS } from "#lib/i18n/combat-core";
+  import {
+    formatCueWaitPill,
+    formatOrbEffectiveNote,
+    formatOrbTopTag,
+    formatStanceCapsuleWing,
+  } from "#lib/i18n/combat-timeline";
   import { EMPTY_CELL, formatWan } from "#lib/utils/format";
 
   let {
@@ -91,9 +95,9 @@
           <th>停表时间</th>
           <th>干员与动作</th>
           <th>前置与本步作用</th>
-          <th class="r">技力变化</th>
-          <th class="r">本步伤害</th>
-          <th class="r">按键归因累计</th>
+          <th class="is-num">技力变化</th>
+          <th class="is-num">本步伤害</th>
+          <th class="is-num">按键归因累计</th>
         </tr>
       </thead>
       <tbody>
@@ -126,9 +130,9 @@
                 {#if waitPill}<span class="rsl-wait-chip font-display-num">{waitPill.top} {waitPill.bottom}</span> {/if}{hintText || EMPTY_CELL}
               {/if}
             </td>
-            <td class="r rsl-sec">{formatSpBars(c.spBefore)} → {formatSpBars(c.spAfter)}</td>
-            <td class="r rsl-strong font-display-num">{c.totalDamage > 0 ? formatWan(c.totalDamage) : EMPTY_CELL}</td>
-            <td class="r rsl-sec font-display-num">{formatWan(c.cumulativeDamage)}</td>
+            <td class="is-num rsl-sec">{formatSpBars(c.spBefore)} → {formatSpBars(c.spAfter)}</td>
+            <td class="is-num rsl-strong font-display-num">{c.totalDamage > 0 ? formatWan(c.totalDamage) : EMPTY_CELL}</td>
+            <td class="is-num rsl-sec font-display-num">{formatWan(c.cumulativeDamage)}</td>
           </tr>
         {/each}
       </tbody>
@@ -172,5 +176,4 @@
   }
   .is-danger { color: var(--danger); }
   .is-warn { color: var(--warn); }
-  .r { text-align: right; }
 </style>

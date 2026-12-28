@@ -1,9 +1,9 @@
 <script lang="ts">
   import type {
-    DijiangCenterResult,
-    DijiangRoomLock,
-    DijiangRoomResult,
+    CenterResult,
     RoomKey,
+    RoomLock,
+    RoomResult,
   } from "#lib/domains/dijiang/types";
   import type { OperatorId } from "#lib/domains/operators/operators.gen";
   import { formatDijiangRoom } from "#lib/i18n/dijiang";
@@ -14,8 +14,8 @@
     center,
     rooms,
   }: {
-    center: DijiangCenterResult;
-    rooms: DijiangRoomResult[];
+    center: CenterResult;
+    rooms: RoomResult[];
   } = $props();
 
   const ui = useDijiangUi();
@@ -43,7 +43,7 @@
     })),
   ]);
 
-  function lockFor(roomKey: RoomKey): DijiangRoomLock | undefined {
+  function lockFor(roomKey: RoomKey): RoomLock | undefined {
     return ui.locks.find((x) => x.room_key === roomKey);
   }
 

@@ -8,10 +8,13 @@ import {
 import {
   ACTION_KEY_LABELS,
   VARIANT_KEY_LABELS,
-} from "#lib/i18n/combat-keys";
+} from "#lib/i18n/combat-action-keys";
 import { clamp } from "#lib/utils/math";
-import type { CueConditionKind, HoldKind, InstructionActionKind, SkillSlotKey } from "../api.gen";
+import type { CueConditionKind, HoldKind, InstructionActionKind } from "../api.gen";
 import { getCombatCatalog, isCombatCatalogLoaded } from "../catalog";
+import { OPERATOR_FORM_SPECS, PICKUP_OPERATOR_IDS } from "../forms";
+
+export { PICKUP_OPERATOR_IDS };
 
 export const CUE_SUFFIXES = {
   on_ready: "就绪",
@@ -20,7 +23,7 @@ export const CUE_SUFFIXES = {
   immediate: "立即",
 } satisfies Partial<Record<CueConditionKind, string>>;
 
-export const OPERATOR_ALIASES: Record<string, OperatorId> = {
+const OPERATOR_ALIASES: Record<string, OperatorId> = {
   "42": OPERATOR_ID.laevatain,
   安洁: OPERATOR_ID.gilberta,
   安洁莉娜: OPERATOR_ID.gilberta,
@@ -35,35 +38,6 @@ export interface SkillKeywordRule {
   action: InstructionActionKind;
   formId?: string;
 }
-
-interface OperatorVariantSpec {
-  operatorId: OperatorId;
-  action: InstructionActionKind;
-  skillSlot: SkillSlotKey;
-  variantKey: string;
-  formId?: string;
-}
-
-const OPERATOR_VARIANT_SPECS: readonly OperatorVariantSpec[] = [
-  { operatorId: OPERATOR_ID.arcane, action: "battle", skillSlot: "battle", variantKey: "arcane_detonate", formId: "arcane_detonate" },
-  { operatorId: OPERATOR_ID.arcane, action: "ultimate", formId: "ult_p2", skillSlot: "ultimate", variantKey: "arcane_ult_p2" },
-  { operatorId: OPERATOR_ID.ardelia, action: "pickup", skillSlot: "battle", variantKey: "ardelia_pickup" },
-  { operatorId: OPERATOR_ID.argent_flow, action: "battle", skillSlot: "battle", variantKey: "argent_flow_benting", formId: "argent_flow_benting" },
-  { operatorId: OPERATOR_ID.camille, action: "battle", skillSlot: "battle", variantKey: "camille_hunt", formId: "camille_hunt" },
-  { operatorId: OPERATOR_ID.kay, action: "pickup", skillSlot: "battle", variantKey: "kay_pickup" },
-  { operatorId: OPERATOR_ID.liino, action: "battle", skillSlot: "battle", variantKey: "liino_cancel", formId: "liino_cancel" },
-  { operatorId: OPERATOR_ID.mifu, action: "battle", skillSlot: "battle", variantKey: "mifu_s2", formId: "mifu_s2" },
-  { operatorId: OPERATOR_ID.mifu, action: "battle", skillSlot: "battle", variantKey: "mifu_s3", formId: "mifu_s3" },
-  { operatorId: OPERATOR_ID.mimino, action: "battle", skillSlot: "battle", variantKey: "mimino_cancel", formId: "mimino_cancel" },
-  { operatorId: OPERATOR_ID.purrchena, action: "battle", skillSlot: "battle", variantKey: "purrchena_headbutt", formId: "purrchena_headbutt" },
-  { operatorId: OPERATOR_ID.rossi, action: "combo", skillSlot: "combo", variantKey: "rossi_combo_p2", formId: "rossi_combo_p2" },
-  { operatorId: OPERATOR_ID.si, action: "battle", skillSlot: "battle", variantKey: "si_ink_open", formId: "si_ink_open" },
-  { operatorId: OPERATOR_ID.si, action: "battle", skillSlot: "battle", variantKey: "si_ink_close", formId: "si_ink_close" },
-];
-
-export const PICKUP_OPERATOR_IDS: ReadonlySet<OperatorId> = new Set(
-  OPERATOR_VARIANT_SPECS.filter((s) => s.action === "pickup").map((s) => s.operatorId),
-);
 
 /**
  * Compact community shorthand aliases that are not verbatim official skill names in `combat-ui.json`.
@@ -183,7 +157,7 @@ export function getCatalogSkillRules(): readonly SkillKeywordRule[] {
   }
 
   const catalog = isCombatCatalogLoaded() ? getCombatCatalog() : null;
-  for (const spec of OPERATOR_VARIANT_SPECS) {
+  for (const spec of OPERATOR_FORM_SPECS) {
     const varLabel = VARIANT_KEY_LABELS[spec.variantKey];
     const actLabel = ACTION_KEY_LABELS[spec.variantKey];
     const baseName = catalog?.operators[spec.operatorId]?.skills[spec.skillSlot].name;
@@ -195,7 +169,13 @@ export function getCatalogSkillRules(): readonly SkillKeywordRule[] {
         formId: spec.formId,
       });
     }
-    if (varLabel && varLabel !== "二段" && varLabel !== "拾取" && varLabel !== "中止" && varLabel !== "引爆") {
+    if (
+      varLabel &&
+      varLabel !== "二段" &&
+      varLabel !== "拾取" &&
+      varLabel !== "中止" &&
+      varLabel !== "引爆"
+    ) {
       pushUniqueRule(rules, seen, {
         keyword: varLabel,
         operatorId: spec.operatorId,
@@ -329,7 +309,7 @@ export interface ActionSuffixMatch {
   formId?: string;
 }
 
-export const ACTION_SUFFIX_PATTERNS: ReadonlyArray<{
+const ACTION_SUFFIX_PATTERNS: ReadonlyArray<{
   pattern: RegExp;
   match: ActionSuffixMatch;
 }> = [
@@ -365,7 +345,7 @@ export function resolveActionSuffix(raw: string): ActionSuffixMatch | null {
   return null;
 }
 
-export const HOLD_KEYWORD_PATTERNS: ReadonlyArray<{
+const HOLD_KEYWORD_PATTERNS: ReadonlyArray<{
   pattern: RegExp;
   holdKind: HoldKind;
 }> = [

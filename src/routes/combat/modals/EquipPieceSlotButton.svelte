@@ -3,8 +3,8 @@
   import { getCombatCatalog, getEquipById } from "#lib/domains/combat/catalog";
   import type { GearOverrideSource } from "#lib/domains/combat/types";
   import { OPERATOR_META, type OperatorId } from "#lib/domains/operators/operators.gen";
-  import { getEquipStatChips } from "../equip-helpers";
-  import EquipThumb from "../squad/EquipThumb.svelte";
+  import EquipThumb from "#lib/components/game/EquipThumb.svelte";
+  import { getEquipStatChips } from "#lib/components/game/equip-helpers";
 
   let {
     operatorId,
@@ -50,7 +50,7 @@
     Boolean(activeSuitId && eq?.suitId && eq.suitId === activeSuitId),
   );
   const chips = $derived(getEquipStatChips(eq, forge, mainLabel, subLabel));
-  const isLocked = $derived(source === "locked");
+  const isLocked = $derived(isAutoScope && source === "locked");
 </script>
 
 <div
@@ -64,12 +64,12 @@
 >
   <button
     type="button"
-    class={["eps-body", (isAutoScope || isLocked) && "has-lock-pad"]}
+    class={["eps-body", isAutoScope && "has-lock-pad"]}
     aria-expanded={isPicking}
     aria-label="更换 {OPERATOR_META[operatorId].name} {partLabel} ({eq?.name ?? '未装备'})"
     onclick={() => onPick(cardEl)}
   >
-    <EquipThumb equipOrId={eq} {part} size="lg" {inActiveSuit} {source} />
+    <EquipThumb equipOrId={eq} {part} size="lg" {inActiveSuit} locked={isLocked} />
     <div class="eps-meta">
       <div class="eps-top">
         <span class="eps-part">{partLabel}</span>
@@ -94,7 +94,7 @@
     </div>
   </button>
 
-  {#if isAutoScope || isLocked}
+  {#if isAutoScope}
     <button
       type="button"
       aria-pressed={isLocked}

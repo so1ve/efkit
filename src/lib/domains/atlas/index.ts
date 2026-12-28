@@ -1,8 +1,4 @@
-import {
-  PROFESSION_LABELS,
-  type AttrKey,
-  type CombatElement,
-} from "#lib/domains/combat/catalog";
+import type { AttrKey, CombatElement } from "#lib/domains/combat/catalog";
 import { getCombatPresets, type CombatSquadPreset } from "#lib/domains/combat/presets";
 import { getShipCatalogOperator, type CatalogOperator } from "#lib/domains/dijiang/catalog";
 import { getEssenceCatalog, type EssenceWeapon } from "#lib/domains/essence/catalog";
@@ -10,6 +6,13 @@ import {
   getBestSpotForSingleWeapon,
   type EssenceRouteStop,
 } from "#lib/domains/essence/route";
+import {
+  ALL_OPERATOR_IDS,
+  OPERATOR_META,
+  type OperatorId,
+  type OperatorSlug,
+} from "#lib/domains/operators/operators.gen";
+import { compareOperatorsFeaturedFirst } from "#lib/domains/operators/sort";
 import { getPlannerOperator, type PlannerOperatorCatalog } from "#lib/domains/planner/catalog";
 import {
   ensureWeaponsMeta,
@@ -17,16 +20,10 @@ import {
   getWeaponMeta,
   type WeaponMeta,
 } from "#lib/domains/weapons/catalog";
-import { loadJsonModule } from "#lib/utils/json";
+import { PROFESSION_LABELS } from "#lib/i18n/combat-core";
+import { createLazyCatalog, loadJsonModule } from "#lib/utils/json";
 import { clampInt } from "#lib/utils/math";
 import { registerWasmHotReload } from "#lib/wasm-hmr";
-import {
-  ALL_OPERATOR_IDS,
-  OPERATOR_META,
-  type OperatorId,
-  type OperatorSlug,
-} from "./operators.gen";
-import { compareOperatorsFeaturedFirst } from "./sort";
 
 export interface AtlasBaseStats {
   hp: number;
@@ -150,60 +147,48 @@ export interface OperatorAtlasEntry {
   matchingPresets: CombatSquadPreset[];
 }
 
-let atlasCache: AtlasCatalog | null = null;
-let atlasPromise: Promise<AtlasCatalog> | null = null;
 const customStatsCache = new Map<string, AtlasBaseStats>();
 
-export async function ensureAtlasCatalog(): Promise<AtlasCatalog> {
-  if (atlasCache) return atlasCache;
-  if (!atlasPromise) {
-    atlasPromise = Promise.all([
-      loadJsonModule<RawAtlasDetailsJson>(() => import("#lib/data/atlas-details.json")),
-      ensureWeaponsMeta(),
-    ])
-      .then(([raw]) => {
-        const operators: Record<string, AtlasOperator> = {};
-        for (const id of ALL_OPERATOR_IDS) {
-          const detail = raw.operators[id];
-          if (!detail) continue;
-          const meta = OPERATOR_META[id];
-          operators[id] = {
-            id,
-            slug: meta.slug,
-            name: meta.name,
-            enName: meta.enName,
-            portrait: meta.portrait,
-            rarity: meta.rarity,
-            element: meta.element as CombatElement,
-            profession: meta.profession,
-            weaponType: meta.weaponType,
-            ...detail,
-          };
-        }
-        atlasCache = {
-          version: raw.version,
-          operators,
-          weapons: raw.weapons,
-        };
-        return atlasCache;
-      })
-      .catch((err: unknown) => {
-        atlasPromise = null;
-        throw err;
-      });
+const atlasCatalog = createLazyCatalog<AtlasCatalog>(async () => {
+  const [raw] = await Promise.all([
+    loadJsonModule<RawAtlasDetailsJson>(() => import("#lib/data/atlas-details.json")),
+    ensureWeaponsMeta(),
+  ]);
+  const operators: Record<string, AtlasOperator> = {};
+  for (const id of ALL_OPERATOR_IDS) {
+    const detail = raw.operators[id];
+    if (!detail) continue;
+    const meta = OPERATOR_META[id];
+    operators[id] = {
+      id,
+      slug: meta.slug,
+      name: meta.name,
+      enName: meta.enName,
+      portrait: meta.portrait,
+      rarity: meta.rarity,
+      element: meta.element as CombatElement,
+      profession: meta.profession,
+      weaponType: meta.weaponType,
+      ...detail,
+    };
   }
-  return atlasPromise;
+  return {
+    version: raw.version,
+    operators,
+    weapons: raw.weapons,
+  };
+}, "Atlas catalog not loaded; call ensureAtlasCatalog() first");
+
+export function ensureAtlasCatalog(): Promise<AtlasCatalog> {
+  return atlasCatalog.ensure();
 }
 
 export function isAtlasCatalogLoaded(): boolean {
-  return atlasCache !== null;
+  return atlasCatalog.isLoaded();
 }
 
 export function getAtlasCatalog(): AtlasCatalog {
-  if (!atlasCache) {
-    throw new Error("Atlas catalog not loaded; call ensureAtlasCatalog() first");
-  }
-  return atlasCache;
+  return atlasCatalog.get();
 }
 
 export function getAllAtlasOperatorIds(): OperatorId[] {

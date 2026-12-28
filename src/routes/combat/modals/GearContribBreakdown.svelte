@@ -1,9 +1,9 @@
 <script lang="ts">
   import { Lock, Shield, Sparkles } from "@lucide/svelte";
+  import EquipThumb from "#lib/components/game/EquipThumb.svelte";
   import EnhancedImg from "#lib/components/ui/EnhancedImg.svelte";
   import type { GearScope, OperatorPanelReport } from "#lib/domains/combat/api.gen";
   import {
-    ATTR_LABELS,
     getCombatCatalog,
     getEquipById,
     interpolateGameDesc,
@@ -13,12 +13,12 @@
   } from "#lib/domains/combat/catalog";
   import { decomposeWeaponRanks, formatWeaponPotentialLabel } from "#lib/domains/combat/loadout";
   import type { ResolvedSlotLoadout } from "#lib/domains/combat/types";
-  import { formatGearStatLabel } from "#lib/i18n/combat-keys";
+  import { ATTR_KEY_LABELS } from "#lib/i18n/combat-core";
+  import { formatGearStatLabel } from "#lib/i18n/combat-hit-keys";
   import { getEquipPicture } from "#lib/utils/assets/equips";
   import { getWeaponPicture } from "#lib/utils/assets/weapons";
   import { formatAttrMod, rarityColorVar } from "#lib/utils/format";
   import { clampInt } from "#lib/utils/math";
-  import EquipThumb from "../squad/EquipThumb.svelte";
 
   const SLOT_TITLES = ["护甲", "护手", "配件 1", "配件 2"] as const;
   const SLOT_PARTS = [0, 1, 2, 2] as const;
@@ -38,8 +38,8 @@
     scope: "all_gear" | "equips_only";
   } = $props();
 
-  const mainLabel = $derived(ATTR_LABELS[op.mainAttr]);
-  const subLabel = $derived(ATTR_LABELS[op.subAttr]);
+  const mainLabel = $derived(ATTR_KEY_LABELS[op.mainAttr]);
+  const subLabel = $derived(ATTR_KEY_LABELS[op.subAttr]);
   const weapon = $derived(getCombatCatalog().weapons[resolved.weaponId]);
   const weaponPot = $derived(decomposeWeaponRanks(resolved.weaponRanks));
 
@@ -134,18 +134,19 @@
   {#each SLOT_TITLES as slotTitle, idx (`${slotTitle}-${idx}`)}
     {const eq = $derived(getEquipById(resolved.equipIds[idx] ?? ""))}
     {const part = $derived(SLOT_PARTS[idx] ?? 2)}
-    {const isLocked = $derived(resolved.equipSources[idx] === "locked")}
+    {const isAutoScope = $derived(gearScope !== "locked_only")}
+    {const isLocked = $derived(isAutoScope && resolved.equipSources[idx] === "locked")}
     {const inSuit = $derived(Boolean(primarySuit.active && eq?.suitId && eq.suitId === primarySuit.suit?.id))}
     <div class="ef-panel gcb-eq-card">
       <div class="gcb-eq-top">
         <div class="gcb-eq-id">
-          <EquipThumb equipOrId={eq} {part} size="lg" inActiveSuit={inSuit} source={resolved.equipSources[idx]} />
+          <EquipThumb equipOrId={eq} {part} size="lg" inActiveSuit={inSuit} locked={isLocked} />
           <div class="gcb-eq-meta">
             <small>{slotTitle}{eq?.suitId && getCombatCatalog().suits[eq.suitId] ? ` / ${getCombatCatalog().suits[eq.suitId].name}` : ""}</small>
             <strong>{eq?.name ?? "未穿戴装备"}</strong>
           </div>
         </div>
-        {#if gearScope !== "locked_only" || isLocked}
+        {#if isAutoScope}
           <span class={["ef-badge", isLocked ? "ef-badge--accent" : "ef-badge--auto"]}>
             {#if isLocked}<Lock size={10} />已锁{:else}<Sparkles size={10} />自动{/if}
           </span>

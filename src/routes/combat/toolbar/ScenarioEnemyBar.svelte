@@ -6,20 +6,21 @@
   import ResponsivePopover from "#lib/components/ui/ResponsivePopover.svelte";
   import SegmentedControl from "#lib/components/ui/SegmentedControl.svelte";
   import SelectMenu, { type SelectOption } from "#lib/components/ui/SelectMenu.svelte";
+  import UnitNumberInput from "#lib/components/ui/UnitNumberInput.svelte";
   import type { ScenarioMode } from "#lib/domains/combat/api.gen";
-  import { getCombatCatalog, SCENARIO_MODE_LABELS } from "#lib/domains/combat/catalog";
+  import { getCombatCatalog } from "#lib/domains/combat/catalog";
   import { DEFAULT_PICKUP_FOOTWORK_MS, sanitizeConditions } from "#lib/domains/combat/state";
   import type { TargetCount } from "#lib/domains/combat/types";
   import { OPERATOR_ID, OPERATOR_META } from "#lib/domains/operators/operators.gen";
+  import { SCENARIO_LABELS } from "#lib/i18n/combat-core";
   import { combatStore } from "#lib/stores/combat.svelte";
   import { getEnemyPicture } from "#lib/utils/assets/enemies";
-  import { clampInt } from "#lib/utils/math";
   import { useCombatUi } from "../context";
 
   const SCENARIO_OPTIONS: readonly { value: ScenarioMode; label: string }[] = [
-    { value: "sustained", label: SCENARIO_MODE_LABELS.sustained },
-    { value: "hot_burst", label: SCENARIO_MODE_LABELS.hot_burst },
-    { value: "timed", label: SCENARIO_MODE_LABELS.timed },
+    { value: "sustained", label: SCENARIO_LABELS.sustained },
+    { value: "hot_burst", label: SCENARIO_LABELS.hot_burst },
+    { value: "timed", label: SCENARIO_LABELS.timed },
   ];
 
   const CONDITIONS = [
@@ -39,8 +40,6 @@
   } = $props();
 
   const ui = useCombatUi();
-  let editingTimed = $state<string | null>(null);
-  let editingFootwork = $state<string | null>(null);
   let mainCtrlOpen = $state(false);
 
   const stacked = $derived(layout === "stacked");
@@ -72,11 +71,9 @@
   const activeWindowSeconds = $derived(
     isHotBurst ? combatStore.state.hotBurstSeconds : combatStore.state.timedSeconds,
   );
-  const timedValue = $derived(editingTimed ?? String(activeWindowSeconds));
   const pickupFootworkMs = $derived(
     combatStore.state.target.conditions.pickupFootworkMs ?? DEFAULT_PICKUP_FOOTWORK_MS,
   );
-  const footworkValue = $derived(editingFootwork ?? String(pickupFootworkMs));
   const footworkHint = `${OPERATOR_META[OPERATOR_ID.kay].name}武器/蜜饼与多利影子主控触碰耗时`;
 
   function setActiveWindowSeconds(next: number) {
@@ -85,40 +82,6 @@
     } else {
       combatStore.setTimedSeconds(next);
     }
-  }
-
-  function onTimedInput(raw: string) {
-    editingTimed = raw;
-    const parsed = Number(raw);
-    if (raw.trim() !== "" && Number.isFinite(parsed) && parsed >= 3 && parsed <= 300) {
-      setActiveWindowSeconds(Math.round(parsed));
-    }
-  }
-
-  function commitTimed() {
-    if (editingTimed === null) return;
-    const clamped = clampInt(editingTimed, 3, 300, activeWindowSeconds);
-    if (clamped !== activeWindowSeconds) setActiveWindowSeconds(clamped);
-    editingTimed = null;
-  }
-
-  function setPickupFootworkMs(next: number) {
-    combatStore.patchTarget({ conditions: { pickupFootworkMs: next } });
-  }
-
-  function onFootworkInput(raw: string) {
-    editingFootwork = raw;
-    const parsed = Number(raw);
-    if (raw.trim() !== "" && Number.isFinite(parsed) && parsed >= 0 && parsed <= 5000) {
-      setPickupFootworkMs(Math.round(parsed));
-    }
-  }
-
-  function commitFootwork() {
-    if (editingFootwork === null) return;
-    const clamped = clampInt(editingFootwork, 0, 5000, pickupFootworkMs);
-    if (clamped !== pickupFootworkMs) setPickupFootworkMs(clamped);
-    editingFootwork = null;
   }
 </script>
 
@@ -134,32 +97,32 @@
           fullWidth={stacked}
           ariaLabel="战斗场景模式"
           onchange={(next) => {
-            editingTimed = null;
             ui.selectedStepIndex = null;
             combatStore.setScenario(next);
           }}
         />
       </div>
       {#if hasWindowInput}
-        <label
-          class={["seb-timed", !stacked && "seb-timed--sm"]}
-          title={isHotBurst
-            ? "2 格技力 + 满终结技进战，最大化设定停表窗口内总伤（3–300s）"
-            : "自定义限时挑战停表秒数（3–300s）"}
-        >
-          <input
-            type="number"
-            min="3"
-            max="300"
-            step="1"
-            aria-label={isHotBurst ? "满能爆发窗口秒数" : "自定义限时秒数"}
-            value={timedValue}
-            oninput={(e) => onTimedInput((e.currentTarget as HTMLInputElement).value)}
-            onblur={commitTimed}
-            onkeydown={(e) => { if (e.key === "Enter") (e.currentTarget as HTMLInputElement).blur(); }}
+        {#key combatStore.state.scenario}
+          <UnitNumberInput
+            value={activeWindowSeconds}
+            min={3}
+            max={300}
+            integer
+            suffix="s"
+            size={ctrlSize}
+            surface="raised"
+            displayNum
+            commitMode="immediate"
+            ariaLabel={isHotBurst ? "满能爆发窗口秒数" : "自定义限时秒数"}
+            title={isHotBurst
+              ? "2 格技力 + 满终结技进战，最大化设定停表窗口内总伤（3–300s）"
+              : "自定义限时挑战停表秒数（3–300s）"}
+            class={stacked ? "seb-timed" : "seb-timed seb-timed--sm"}
+            inputClass="seb-num-in"
+            onchange={setActiveWindowSeconds}
           />
-          <span>s</span>
-        </label>
+        {/key}
       {/if}
     </div>
   </div>
@@ -227,34 +190,29 @@
             />
           </label>
         {/each}
-        <label class="seb-condition seb-condition--num">
+        <div class="seb-condition seb-condition--num">
           <span>走位拾取耗时<small>{footworkHint}</small></span>
-          <span class="seb-footwork-ctrl">
-            <span class="seb-ms-box">
-              <input
-                type="number"
-                min="0"
-                max="5000"
-                step="1"
-                aria-label="走位拾取耗时"
-                value={footworkValue}
-                oninput={(e) => onFootworkInput((e.currentTarget as HTMLInputElement).value)}
-                onblur={commitFootwork}
-                onkeydown={(e) => { if (e.key === "Enter") (e.currentTarget as HTMLInputElement).blur(); }}
-              />
-              <small>ms</small>
-            </span>
-          </span>
-        </label>
+          <UnitNumberInput
+            value={pickupFootworkMs}
+            min={0}
+            max={5000}
+            integer
+            suffix="ms"
+            surface="raised"
+            displayNum
+            commitMode="immediate"
+            ariaLabel="走位拾取耗时"
+            class="seb-ms-box"
+            inputClass="seb-ms-in"
+            onchange={(ms) => combatStore.patchTarget({ conditions: { pickupFootworkMs: ms } })}
+          />
+        </div>
         {#if conditionCount}
           <div class="seb-reset">
             <button
               type="button"
               class="ef-btn ef-btn--sm"
-              onclick={() => {
-                editingFootwork = null;
-                combatStore.patchTarget({ conditions: sanitizeConditions() });
-              }}
+              onclick={() => combatStore.patchTarget({ conditions: sanitizeConditions() })}
             >
               重置
             </button>
@@ -306,15 +264,9 @@
   .seb-hint { margin-left: auto; font-size: 0.625rem; font-weight: 500; color: var(--ink-muted); }
   .seb-div { height: 0.875rem; width: 1px; background: var(--border); }
   :global(.seb-enemy-sel) { max-width: 10.5rem; }
-  .seb-timed {
-    display: inline-flex; height: 2rem; width: 4.25rem; flex-shrink: 0; align-items: center; justify-content: space-between;
-    border-radius: 4px; border: 1px solid var(--border-strong); background: var(--surface); padding: 0 0.45rem; font-size: 0.6875rem; color: var(--ink-muted);
-  }
-  .seb-timed--sm { height: 1.75rem; width: 4rem; padding: 0 0.375rem; }
-  .seb-timed input {
-    width: 2.25rem; border: 0; background: transparent; text-align: right;
-    font-family: var(--font-display); font-size: 0.75rem; font-weight: 700; color: var(--ink); outline: none;
-  }
+  :global(.seb-timed) { width: 4.25rem; border-color: var(--border-strong); }
+  :global(.seb-timed--sm) { width: 4rem; padding: 0 0.375rem; }
+  :global(.seb-num-in) { width: 2.25rem; font-weight: 700; }
   .seb-conditions-btn { min-width: 4.5rem; flex-shrink: 0; }
   .seb-count { display: inline-flex; align-items: center; gap: 0.25rem; }
   .seb-count::before { content: ""; width: 2px; height: 2px; border-radius: 50%; background: currentColor; }
@@ -329,17 +281,9 @@
   .seb-condition small { display: block; color: var(--ink-secondary); font-size: 0.6875rem; font-weight: 400; }
   .seb-condition input[type="checkbox"] { width: 1rem; height: 1rem; flex-shrink: 0; accent-color: var(--accent); cursor: pointer; }
   .seb-condition--num { cursor: default; }
-  .seb-footwork-ctrl { display: inline-flex; flex-shrink: 0; align-items: center; gap: 0.25rem; }
-  .seb-ms-box {
-    display: inline-flex; height: 1.75rem; width: 4.85rem; align-items: center; justify-content: space-between;
-    border-radius: 4px; border: 1px solid var(--border-strong); background: var(--surface); padding: 0 0.375rem;
-  }
-  .seb-ms-box input {
-    width: 3rem; border: 0; background: transparent; text-align: right;
-    font-family: var(--font-display); font-size: 0.75rem; font-weight: 700; color: var(--ink); outline: none;
-  }
-  .seb-ms-box small { display: inline; font-size: 0.656rem; font-weight: 500; color: var(--ink-muted); }
-  .seb-condition input[type="checkbox"]:focus-visible, .seb-ms-box:focus-within, .seb-conditions-btn:focus-visible, .seb-reset button:focus-visible {
+  :global(.seb-ms-box) { width: 4.85rem; border-color: var(--border-strong); padding: 0 0.375rem; }
+  :global(.seb-ms-in) { width: 3rem; font-weight: 700; }
+  .seb-condition input[type="checkbox"]:focus-visible, .seb-conditions-btn:focus-visible, .seb-reset button:focus-visible {
     outline: 2px solid var(--accent); outline-offset: 2px;
   }
   .seb-reset { display: flex; justify-content: flex-end; border-top: 1px solid var(--border-subtle); padding: 0.375rem 0.5rem 0; }

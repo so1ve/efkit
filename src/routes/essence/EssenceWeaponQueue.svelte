@@ -5,15 +5,13 @@
   import { essenceStore } from "#lib/stores/essence.svelte";
   import { plannerStore } from "#lib/stores/planner.svelte";
   import { rosterStore } from "#lib/stores/roster.svelte";
-  import {
-    reorderArrayByDrop,
-    type EssenceWeaponDragPayload,
-  } from "#lib/utils/dnd.svelte";
+  import { reorderArrayByDrop } from "#lib/utils/dnd.svelte";
   import EssenceWeaponAddPicker, {
     type WeaponPickerFilter,
   } from "./EssenceWeaponAddPicker.svelte";
   import EssenceWeaponRow, {
     type EquippedWeaponOwner,
+    type EssenceWeaponDragPayload,
   } from "./EssenceWeaponRow.svelte";
 
   let {

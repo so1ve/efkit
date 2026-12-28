@@ -10,10 +10,12 @@ import type {
   CombatError,
   CombatErrorCode,
   ComboTriggerKind,
+  CueConditionKind,
   DerivedMovePolicyMode,
   DerivedPolicyMeta,
   DummyTriggerKind,
   Elem,
+  GearScope,
   HoldKind,
   InstructionActionKind,
   MasteryTier,
@@ -28,6 +30,7 @@ import type {
   TargetStateReq,
   TierKey,
 } from "#lib/domains/combat/api.gen";
+import type { ProgressionSource } from "#lib/domains/combat/types";
 
 export function opName(id: OperatorId): string {
   return OPERATOR_META[id].name;
@@ -52,6 +55,28 @@ export const ATTR_KEY_LABELS: Record<AttrKey, string> = {
   agi: "敏捷",
   wisd: "智识",
   will: "意志",
+};
+
+export const PROFESSION_LABELS: Record<number, string> = {
+  0: "近卫",
+  2: "重装",
+  4: "辅助",
+  5: "术师",
+  7: "先锋",
+  8: "突击",
+};
+
+export const PROGRESSION_SOURCE_LABELS: Record<ProgressionSource, string> = {
+  roster: "我的名册",
+  benchmark_01: "0+1基准",
+  benchmark_56: "5+6满配",
+  custom: "自定义",
+};
+
+export const GEAR_SCOPE_LABELS: Record<GearScope, string> = {
+  keep_weapons: "仅配装备",
+  weapons_and_equips: "武器+装备全自动",
+  locked_only: "全部手动",
 };
 
 export const SKILL_SLOT_LABELS: Record<SkillSlotKey, string> = {
@@ -119,6 +144,61 @@ export const PROGRAM_SECTION_LABELS: Record<SectionKind, string> = {
   charge_tail: "充能",
   burst_payoff: "爆发",
 };
+
+export const SECTION_KIND_LABELS: Record<SectionKind, string> = {
+  opener: "起手铺垫",
+  charge_loop: "充能循环",
+  charge_tail: "末轮微调",
+  burst_payoff: "爆发收尾",
+};
+
+export const CUE_CONDITION_LABELS: Record<CueConditionKind, string> = {
+  on_ready: "就绪即按",
+  after_final_strike: "打完重击后按",
+  at_inflict_stacks: "等附着叠满后按",
+  at_break_stacks: "等破防叠满后按",
+  inside_field: "等水阵/领域生效",
+  immediate: "不等待直接按",
+};
+
+export const RESISTANCE_GRADES: readonly {
+  grade: string;
+  label: string;
+  value: number;
+  multiplierLabel: string;
+}[] = [
+  { grade: "弱点", label: "弱点 (-20)", value: -20, multiplierLabel: "120%" },
+  { grade: "D", label: "D级 (0)", value: 0, multiplierLabel: "100%" },
+  { grade: "C", label: "C级 (20)", value: 20, multiplierLabel: "80%" },
+  { grade: "B", label: "B级 (35)", value: 35, multiplierLabel: "65%" },
+  { grade: "A", label: "A级 (50)", value: 50, multiplierLabel: "50%" },
+  { grade: "S", label: "S级 (70)", value: 70, multiplierLabel: "30%" },
+];
+
+export function resistanceToGrade(res: number): string {
+  if (res < 0) return "弱点";
+  if (res <= 5) return "D";
+  if (res <= 25) return "C";
+  if (res <= 42) return "B";
+  if (res <= 58) return "A";
+  return "S";
+}
+
+/**
+ * Formats internal 0..300 SP points into Endfield HUD SP bars (`1 格 = 100 技力`, max `3 格`).
+ */
+export function formatSpBars(spPoints: number, withUnit = true): string {
+  const bars = Math.max(0, spPoints) / 100;
+  let numStr: string;
+  if (Math.abs(bars - Math.round(bars)) < 0.04) {
+    numStr = String(Math.round(bars));
+  } else if (Math.abs(bars * 4 - Math.round(bars * 4)) < 0.04 && bars < 1) {
+    numStr = bars.toFixed(2).replace(/0$/, "");
+  } else {
+    numStr = bars.toFixed(1).replace(/\.0$/, "");
+  }
+  return withUnit ? `${numStr}格` : numStr;
+}
 
 export const COMBAT_TRACK_LABELS = {
   timedOutput: "限时输出",
@@ -241,7 +321,7 @@ export const BUFF_STAT_LABELS: Record<BuffStatKind, string> = {
   field: "场地领域激活",
 };
 
-export const COMBAT_ERROR_LABELS: Record<CombatErrorCode, string> = {
+const COMBAT_ERROR_LABELS: Record<CombatErrorCode, string> = {
   invalid_input: "排轴输入参数无效",
   empty_squad: "请至少编入 1 名有效干员",
   unknown_operator: "未找到指定干员数据",
@@ -342,32 +422,6 @@ export const COMBO_TRIGGER_SHORT_LABELS: Record<ComboTriggerKind, string> = {
   reactive_enemy_attack: "等主控受击",
   reactive_ally_low_hp: "等主控受击降至60%以下",
 };
-
-export const REACTIVE_COMBO_TRIGGERS: ReadonlySet<ComboTriggerKind> = new Set([
-  "reactive_enemy_charge",
-  "reactive_ally_hit",
-  "reactive_enemy_attack",
-  "reactive_ally_low_hp",
-]);
-
-export const FINAL_STRIKE_COMBO_TRIGGERS: ReadonlySet<ComboTriggerKind> = new Set([
-  "final_strike",
-  "final_strike_clean_target",
-  "final_strike_frozen_target",
-  "final_strike_pulse_inflict",
-  "final_strike_pulse_inflict_or_conduct",
-  "final_strike_phys_vuln_or_fracture",
-  "final_strike_deplete_crystal",
-  "final_strike_thunder_body",
-]);
-
-export function isReactiveComboTrigger(trigger: ComboTriggerKind): boolean {
-  return REACTIVE_COMBO_TRIGGERS.has(trigger);
-}
-
-export function isFinalStrikeComboTrigger(trigger: ComboTriggerKind): boolean {
-  return FINAL_STRIKE_COMBO_TRIGGERS.has(trigger);
-}
 
 export const DUMMY_TRIGGER_LABELS: Record<DummyTriggerKind, string> = {
   enemy_charge: "敌人开始蓄力或主控低血受击",

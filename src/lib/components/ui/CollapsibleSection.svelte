@@ -8,14 +8,12 @@
     title,
     summary = "",
     class: className = "",
-    headerExtra,
     children,
   }: {
     open?: boolean;
     title: string;
     summary?: string;
     class?: string;
-    headerExtra?: Snippet;
     children: Snippet;
   } = $props();
 </script>
@@ -31,11 +29,6 @@
         <span class="ef-col-summary ef-trunc">{summary}</span>
       {/if}
     </Collapsible.Trigger>
-    {#if headerExtra}
-      <div class="ef-col-extra">
-        {@render headerExtra()}
-      </div>
-    {/if}
   </div>
   <Collapsible.Content class="ef-col-content">
     {@render children()}
@@ -85,12 +78,6 @@
     font-size: 0.6875rem;
     font-weight: 500;
     color: var(--ink-muted);
-  }
-  .ef-col-extra {
-    display: flex;
-    align-items: center;
-    gap: 0.35rem;
-    flex-shrink: 0;
   }
   :global(.ef-col-content) {
     padding: 0 0.65rem 0.65rem;
