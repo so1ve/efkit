@@ -16,7 +16,7 @@ from typing import Any
 ROOT = pathlib.Path(__file__).resolve().parent.parent
 SCRIPTS_DIR = ROOT / "scripts"
 DATA_DIR = ROOT / "src" / "lib" / "data"
-SOLVER_DATA_DIR = ROOT / "crates" / "solver" / "data"
+SOLVER_DATA_DIR = ROOT / "crates" / "combat-solver" / "data"
 DIJIANG_DATA_DIR = ROOT / "crates" / "dijiang-solver" / "data"
 ASSETS_IMAGES_DIR = ROOT / "src" / "lib" / "assets" / "images"
 

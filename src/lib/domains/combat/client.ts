@@ -1,4 +1,4 @@
-import { compute_combat_panels_json } from "#lib/wasm/combat/endfield_solver.js";
+import { compute_combat_panels_json } from "#lib/wasm/combat/endfield_combat_solver.js";
 import type { ComputePanelsResponse, SlotLoadoutInput } from "./types";
 import { combatWasm } from "./wasm";
 

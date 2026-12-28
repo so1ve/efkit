@@ -1,0 +1,39 @@
+[package]
+name = "endfield_combat_solver"
+version = "0.1.0"
+edition = "2024"
+
+[lib]
+crate-type = ["cdylib", "rlib"]
+
+[dependencies]
+arrayvec = { workspace = true }
+bitflags = { workspace = true }
+endfield_operators = { workspace = true }
+rayon = { workspace = true }
+rustc-hash = { workspace = true }
+serde = { workspace = true }
+serde_json = { workspace = true }
+smallvec = { workspace = true }
+ts-rs = { workspace = true, optional = true }
+wasm-bindgen = { workspace = true }
+
+[target.'cfg(target_arch = "wasm32")'.dependencies]
+wasm-bindgen-rayon = { workspace = true }
+
+[features]
+ts-export = ["dep:ts-rs", "endfield_operators/ts-export"]
+bench-support = []
+
+[dev-dependencies]
+divan = "0.1.21"
+insta = { version = "1.49", features = ["yaml"] }
+proptest = "1.12.0"
+
+[[bench]]
+name = "solver_bench"
+harness = false
+required-features = ["bench-support"]
+
+[lints]
+workspace = true

@@ -12,7 +12,7 @@ Pipeline (--target all):
   4. Emit domain JSON artifacts:
        - src/lib/data/planner-catalog.json      (via sync-planner-data.py)
        - src/lib/data/essence-catalog.json      (via sync-essence-data.py)
-       - crates/solver/data/combat-solver.json  (via sync-combat-data.py)
+       - crates/combat-solver/data/combat-solver.json  (via sync-combat-data.py)
        - src/lib/data/combat-ui.json            (via sync-combat-data.py)
        - src/lib/data/atlas-details.json        (via sync-combat-data.py)
   5. Validate cross-file schema consistency (36 operators, 87 weapons, 0 missing refs, 0 U+00B7)

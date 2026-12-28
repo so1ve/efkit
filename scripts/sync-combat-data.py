@@ -2,7 +2,7 @@
 """
 Sync official Arknights: Endfield (TableCfg) combat & atlas data into three
 non-overlapping consumer artifacts:
-  1. crates/solver/data/combat-solver.json  (pure numeric/rule tables embedded in Rust)
+  1. crates/combat-solver/data/combat-solver.json  (pure numeric/rule tables embedded in Rust)
   2. src/lib/data/combat-ui.json            (lightweight /combat UI metadata)
   3. src/lib/data/atlas-details.json        (lightweight /operators/[[slug]] Atlas metadata)
 """
@@ -374,7 +374,7 @@ def compute_milestone_stats(
     level: int,
     elite: int,
 ) -> dict[str, int]:
-    """Match Rust crates/solver/src/combat/build/panel/stats.rs SlotPreGearBase::from_slot."""
+    """Match Rust crates/combat-solver/src/build/panel/stats.rs SlotPreGearBase::from_slot."""
     idx = max(0, min(89, level - 1))
     main_bonus = sum(attr_bonuses[: max(0, min(4, elite))])
     attrs = {

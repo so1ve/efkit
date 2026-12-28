@@ -40,7 +40,7 @@ just build-wasm
 just dev
 ```
 
-若未使用 Nix / devenv，请准备 Node.js 26+、`just`、`rust-toolchain.toml` 中固定版本的 Rust nightly（含 `wasm32-unknown-unknown` 目标与 `rust-src` 组件，用于 `-Z build-std=panic_abort,std` 与 `wasm-bindgen-rayon` 多线程 WASM 编译）、可选 `binaryen`（`wasm-opt`）以及与 `crates/solver/Cargo.toml` 一致的 `wasm-bindgen` CLI（当前为 `0.2.130`）。
+若未使用 Nix / devenv，请准备 Node.js 26+、`just`、`rust-toolchain.toml` 中固定版本的 Rust nightly（含 `wasm32-unknown-unknown` 目标与 `rust-src` 组件，用于 `-Z build-std=panic_abort,std` 与 `wasm-bindgen-rayon` 多线程 WASM 编译）、可选 `binaryen`（`wasm-opt`）以及与 根 `Cargo.toml` 一致的 `wasm-bindgen` CLI（当前为 `0.2.130`）。
 
 > 战斗求解器在浏览器中通过 COOP/COEP（`Cross-Origin-Opener-Policy: same-origin` 与 `Cross-Origin-Embedder-Policy: require-corp`）启用 `SharedArrayBuffer` 与 `wasm-bindgen-rayon` 线程池加速。`localhost` / `127.0.0.1` 与 HTTPS 部署环境会自动满足 `crossOriginIsolated`；若通过局域网手机真机调试，请使用 HTTPS、`adb reverse` 端口转发或 Cloudflare Preview URL，否则明文 HTTP 局域网地址无法启用 `SharedArrayBuffer`。
 

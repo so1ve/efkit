@@ -30,7 +30,7 @@ jobs:
         run: cargo fmt --all --check
 
       - name: Run Clippy
-        run: cargo clippy --workspace --all-targets --features endfield_solver/ts-export,endfield_dijiang_solver/ts-export -- -D warnings
+        run: cargo clippy --workspace --all-targets --features endfield_combat_solver/ts-export,endfield_dijiang_solver/ts-export -- -D warnings
 
       - name: Check TypeScript bindings drift
         run: cargo xtask ts-bindings --check

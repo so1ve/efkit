@@ -2,17 +2,17 @@
 /**
  * Static consistency & canonical naming verifier for efkit:
  *   1. Asserts generated files (operators.gen.ts, crates/operators/src/id_gen.rs,
- *      crates/solver/src/combat/operators/registry_gen.rs) match --check.
+ *      crates/combat-solver/src/operators/registry_gen.rs) match --check.
  *   2. Asserts all 36 playable operators and 87 weapons match across operator-identity,
  *      weapons-meta, ship-data, dijiang-solver, planner-catalog, essence-catalog,
  *      combat-solver, combat-ui, atlas-details, portrait PNGs, and Rust <slug>.rs modules.
- *   3. Asserts crates/solver/src/combat/operators/*.rs match exact 36 canonical slugs.
+ *   3. Asserts crates/combat-solver/src/operators/*.rs match exact 36 canonical slugs.
  *   4. Asserts zero hardcoded Chinese operator name literals in Rust/TS production code
  *      (outside generated registries and test modules).
  *   5. Asserts zero Chinese text heuristic matching (.includes/.contains) in Dijiang domain/tests.
  *   6. Asserts zero middle-dot characters (U+00B7) across src/, crates/, and scripts/.
  *   7. Asserts zero Chinese (CJK U+4E00..U+9FFF) string literals in Rust production code
- *      across crates/operators, crates/dijiang-solver, and crates/solver.
+ *      across crates/operators, crates/dijiang-solver, and crates/combat-solver.
  *   8. Keeps operator and gear implementations out of the engine and shared combat layers.
  *   9. Asserts every Rust combat action, buff, hit, badge, field, and stance-block key exists
  *      in src/lib/i18n/combat-{action,buff,hit}-keys.ts.
@@ -49,7 +49,7 @@ const dijiangSolver = JSON.parse(
 );
 const planner = JSON.parse(fs.readFileSync(path.join(ROOT, "src/lib/data/planner-catalog.json"), "utf8"));
 const essence = JSON.parse(fs.readFileSync(path.join(ROOT, "src/lib/data/essence-catalog.json"), "utf8"));
-const combatSolver = JSON.parse(fs.readFileSync(path.join(ROOT, "crates/solver/data/combat-solver.json"), "utf8"));
+const combatSolver = JSON.parse(fs.readFileSync(path.join(ROOT, "crates/combat-solver/data/combat-solver.json"), "utf8"));
 const combatUi = JSON.parse(fs.readFileSync(path.join(ROOT, "src/lib/data/combat-ui.json"), "utf8"));
 const atlasDetails = JSON.parse(fs.readFileSync(path.join(ROOT, "src/lib/data/atlas-details.json"), "utf8"));
 
@@ -135,7 +135,7 @@ for (const wid of essenceWpnIds) {
 }
 
 // 3. Check operators/*.rs match exact 36 slugs
-const opsDir = path.join(ROOT, "crates/solver/src/combat/operators");
+const opsDir = path.join(ROOT, "crates/combat-solver/src/operators");
 const expectedRsFiles = new Set([
   "mod.rs",
   "types.rs",
@@ -149,12 +149,12 @@ const expectedRsFiles = new Set([
 for (const entry of fs.readdirSync(opsDir)) {
   if (!entry.endsWith(".rs")) continue;
   if (!expectedRsFiles.has(entry)) {
-    fail(`Unexpected Rust operator file crates/solver/src/combat/operators/${entry}`);
+    fail(`Unexpected Rust operator file crates/combat-solver/src/operators/${entry}`);
   }
 }
 for (const expected of expectedRsFiles) {
   if (!fs.existsSync(path.join(opsDir, expected))) {
-    fail(`Missing expected Rust operator file crates/solver/src/combat/operators/${expected}`);
+    fail(`Missing expected Rust operator file crates/combat-solver/src/operators/${expected}`);
   }
 }
 
@@ -217,7 +217,7 @@ const allCheckedFiles = [
 
 const legacyWireLiteral = /["'\x60](?:ultimate_p2|after_p2_open)["'\x60]/;
 const compatibilityFiles = new Set([
-  "crates/solver/src/combat/api/request.rs",
+  "crates/combat-solver/src/api/request.rs",
   "src/lib/domains/combat/state.ts",
   "src/lib/domains/combat/rotation-io/parser.ts",
   "src/lib/domains/combat/rotation-io/keywords.ts",
@@ -410,7 +410,7 @@ function resolveArgStringLiterals(argExpr, rawNoComments, callIndex) {
 }
 
 function checkCombatI18nKeys(rel, rawProd, report) {
-  if (!rel.includes("/combat/") || rel.endsWith("registry_gen.rs")) return;
+  if (!rel.startsWith("crates/combat-solver/src/") || rel.endsWith("registry_gen.rs")) return;
   const cleaned = rawProd.replace(/\/\/[^\n]*/g, (m) => " ".repeat(m.length));
 
   // 1. Buff keys: BuffRequest::*(key, ...) + weapon_kits local helpers + buff_key fields
@@ -644,7 +644,7 @@ function checkActionContracts(file, code, report) {
 const rustProdDirs = [
   path.join(ROOT, "crates/operators/src"),
   path.join(ROOT, "crates/dijiang-solver/src"),
-  path.join(ROOT, "crates/solver/src"),
+  path.join(ROOT, "crates/combat-solver/src"),
 ];
 const combatRoot = path.dirname(opsDir);
 
@@ -664,11 +664,11 @@ for (const dir of rustProdDirs) {
           "forbidden Chinese string literal in Rust production code " + JSON.stringify(literal.slice(0, 40)),
         );
       }
-      if (rel.includes("/combat/") && !rel.endsWith("registry_gen.rs") && zhNames.has(literal)) {
+      if (rel.startsWith("crates/combat-solver/src/") && !rel.endsWith("registry_gen.rs") && zhNames.has(literal)) {
         report(index, "hardcoded Chinese operator name " + JSON.stringify(literal));
       }
     }
-    if (rel.startsWith("crates/solver/src/combat/")) {
+    if (rel.startsWith("crates/combat-solver/src/")) {
       const combatPath = path.relative(combatRoot, file).replace(/\\/g, "/");
       checkCombatLayers(combatPath, code, literals, report);
       checkActionContracts(combatPath, code, report);
@@ -686,5 +686,5 @@ if (errors.length > 0) {
 }
 
 console.log(
-  `Operator consistency check PASSED: 36 operators, 35 dijiang ops, 87 weapons (${essenceWpnIds.size} essence), 36 canonical <slug>.rs kits, 0 U+00B7, 0 Rust prod CJK strings across operators/dijiang-solver/solver. Check #8 core architecture isolation, Check #9 combat i18n coverage, and Checks #10a/#10b/#10c PASSED.`,
+  `Operator consistency check PASSED: 36 operators, 35 dijiang ops, 87 weapons (${essenceWpnIds.size} essence), 36 canonical <slug>.rs kits, 0 U+00B7, 0 Rust prod CJK strings across operators/dijiang-solver/combat-solver. Check #8 core architecture isolation, Check #9 combat i18n coverage, and Checks #10a/#10b/#10c PASSED.`,
 );

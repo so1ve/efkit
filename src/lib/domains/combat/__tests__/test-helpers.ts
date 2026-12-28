@@ -16,7 +16,7 @@ import {
   compute_combat_tables_json,
   replay_combat_json,
   solve_combat_json,
-} from "#lib/wasm/combat/endfield_solver.js";
+} from "#lib/wasm/combat/endfield_combat_solver.js";
 import { combatWasm } from "#lib/domains/combat/wasm";
 
 function assertTestWasmReady(): void {

@@ -5,7 +5,7 @@ import {
   mark_thread_pool_ready,
   replay_combat_json,
   solve_combat_json,
-} from "#lib/wasm/combat/endfield_solver.js";
+} from "#lib/wasm/combat/endfield_combat_solver.js";
 import { exposeWorkerRpc } from "#lib/utils/worker-rpc";
 import { combatWasm } from "./wasm";
 import type {

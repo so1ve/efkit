@@ -30,7 +30,7 @@ beforeAll(async () => {
   ]);
   combatWasm.initSync(
     readFileSync(
-      path.resolve(process.cwd(), "src/lib/wasm/combat/endfield_solver_bg.wasm"),
+      path.resolve(process.cwd(), "src/lib/wasm/combat/endfield_combat_solver_bg.wasm"),
     ),
   );
   dijiangWasm.initSync(

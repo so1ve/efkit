@@ -12,10 +12,10 @@ Rust 工作区拆分为 4 个职责清晰、依赖单向的 crate：
 |---|---|---|---|
 | `endfield_operators` | `crates/operators` | Rust 叶子库 | 由 `scripts/codegen-operators.mjs` 生成 canonical `OperatorId`（支持 `serde` 与可选 `ts-rs` 导出），零业务依赖 |
 | `endfield_dijiang_solver` | `crates/dijiang-solver` | 单线程 WASM (`src/lib/wasm/dijiang/`) | 帝江号排班与心情仿真求解器，不依赖 `rayon` / `wasm-bindgen-rayon` / `combat-solver.json`，无需 `SharedArrayBuffer` |
-| `endfield_solver` | `crates/solver` | 多线程 WASM (`src/lib/wasm/combat/`) | 战斗面板、仿真引擎、配装/配药与排轴求解器（支持 `rayon` + `wasm-bindgen-rayon` 线程池） |
+| `endfield_combat_solver` | `crates/combat-solver` | 多线程 WASM (`src/lib/wasm/combat/`) | 战斗面板、仿真引擎、配装/配药与排轴求解器（支持 `rayon` + `wasm-bindgen-rayon` 线程池） |
 | `xtask` | `crates/xtask` | 本地开发工具 | `cargo xtask ts-bindings [--check]` 与 `cargo xtask build-wasm` |
 
-战斗求解器（`crates/solver/src/combat/`）内部保持严格的单向依赖层级（由 `scripts/check-operators.mjs` 静态守卫）：
+战斗求解器（`crates/combat-solver/src/`）内部保持严格的单向依赖层级（由 `scripts/check-operators.mjs` 静态守卫）：
 
 ```mermaid
 flowchart TD
@@ -102,7 +102,7 @@ flowchart TD
 - 测试与基准（仅 `dev-dependencies`，零 WASM 体积）：`insta`（49 预设 / 147 档位确定性快照）、`proptest`（核心数学不变量）、`divan`（12 原型配队耗时与 `AllocProfiler` 堆分配基准，需 `--features bench-support`）。
 
 ### 4.2 自动化门禁
-1. **属性不变量（`crates/solver/src/combat/mod.rs` 与 `crates/solver/tests/combat_invariants/property_scaffolding.rs`）**：
+1. **属性不变量（`crates/combat-solver/src/lib.rs` 与 `crates/combat-solver/tests/combat_invariants/property_scaffolding.rs`）**：
    - `NoopSink` 与 `EventLogSink` 比特级等价；
    - `PrefixTape` 后缀增量续跑与从 `t = 0` 全量执行比特级等价；
    - 配装范围、自动消耗品与档位目标严格单调。
@@ -111,5 +111,5 @@ flowchart TD
    - `engine/`、`plan/`、`build/` 零干员/具体装备特判；
    - 全部 Rust 动作/增益/命中/徽章/场域/姿态阻塞键均在 `src/lib/i18n/combat-{action,buff,hit}-keys.ts` 中具备翻译；
    - `SimMove` 字段与零字符串约束、静态 `FormId < 16`、旧 wire 别名隔离在导入边界。
-3. **基准测试（`crates/solver/benches/solver_bench.rs`）**：
-   - 使用 `cargo bench -p endfield_solver --features bench-support` 验证 12 支原型配队求解耗时与 `SimStepper::clone` / `clone_from` 分配数。
+3. **基准测试（`crates/combat-solver/benches/solver_bench.rs`）**：
+   - 使用 `cargo bench -p endfield_combat_solver --features bench-support` 验证 12 支原型配队求解耗时与 `SimStepper::clone` / `clone_from` 分配数。

@@ -44,7 +44,7 @@ struct WasmBuildSpec {
 
 const WASM_TARGETS: &[WasmBuildSpec] = &[
     WasmBuildSpec {
-        package: "endfield_solver",
+        package: "endfield_combat_solver",
         subdir: "combat",
         target_subdir: "target/wasm-combat",
         rustflags: MT_WASM_RUSTFLAGS,

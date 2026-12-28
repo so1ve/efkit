@@ -6,7 +6,7 @@ publish = false
 
 [dependencies]
 endfield_dijiang_solver = { workspace = true, features = ["ts-export"] }
-endfield_solver = { workspace = true, features = ["ts-export"] }
+endfield_combat_solver = { workspace = true, features = ["ts-export"] }
 ts-rs = { workspace = true }
 
 [lints]

@@ -47,7 +47,7 @@ fmt:
 # Run Rust formatting and Clippy lint checks
 lint-rust:
     cargo fmt --all --check
-    cargo clippy --workspace --all-targets --features endfield_solver/ts-export,endfield_dijiang_solver/ts-export -- -D warnings
+    cargo clippy --workspace --all-targets --features endfield_combat_solver/ts-export,endfield_dijiang_solver/ts-export -- -D warnings
 
 # Run TypeScript unit tests
 test-ts:

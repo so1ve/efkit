@@ -2,13 +2,13 @@
 members = [
     "crates/operators",
     "crates/dijiang-solver",
-    "crates/solver",
+    "crates/combat-solver",
     "crates/xtask",
 ]
 default-members = [
     "crates/operators",
     "crates/dijiang-solver",
-    "crates/solver",
+    "crates/combat-solver",
 ]
 resolver = "3"
 
@@ -17,7 +17,7 @@ arrayvec = "0.7.9"
 bitflags = "2.13.2"
 endfield_dijiang_solver = { path = "crates/dijiang-solver" }
 endfield_operators = { path = "crates/operators" }
-endfield_solver = { path = "crates/solver" }
+endfield_combat_solver = { path = "crates/combat-solver" }
 rayon = "1.10"
 rustc-hash = "2.1"
 serde = { version = "1.0", features = ["derive"] }
