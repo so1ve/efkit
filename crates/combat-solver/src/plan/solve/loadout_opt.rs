@@ -1129,12 +1129,12 @@ impl<'a> LoadoutState<'a> {
 pub(super) fn screen_loadout(
     req: &LoadoutOptRequest<'_>,
     sims_counter: &mut u32,
-) -> LoadoutOptOutcome {
+) -> (LoadoutOptOutcome, bool) {
     let PreparedLoadout {
         mut state,
         init_sq,
         init_sim,
-        ..
+        borrowed_charge_weapon,
     } = match LoadoutState::prepare(
         req,
         ScoringPolicy {
@@ -1144,7 +1144,7 @@ pub(super) fn screen_loadout(
         SeedMode::Cold,
         sims_counter,
     ) {
-        PrepareResult::EarlyDone(out) => return out,
+        PrepareResult::EarlyDone(out) => return (out, false),
         PrepareResult::Ready(prep) => *prep,
     };
 
@@ -1159,19 +1159,19 @@ pub(super) fn screen_loadout(
         if !optimized {
             state.optimize_consumables(ConsumableBudget::Compact);
         }
-        return state.finalize_and_validate(false);
+        return (state.finalize_and_validate(false), false);
     }
 
     state.run_coordinate_ascent_passes(1, 1);
     state.finish_consumables_and_rebalance(optimized, ConsumableBudget::Compact, false);
-    state.finalize_and_validate(false)
+    (state.finalize_and_validate(false), borrowed_charge_weapon)
 }
 
 pub(super) fn optimize_full_loadout(
     req: &LoadoutOptRequest<'_>,
     warm_start: bool,
     sims_counter: &mut u32,
-) -> LoadoutOptOutcome {
+) -> (LoadoutOptOutcome, bool) {
     let seed_mode = if warm_start {
         SeedMode::WarmReuse
     } else {
@@ -1196,7 +1196,7 @@ pub(super) fn optimize_full_loadout(
         seed_mode,
         sims_counter,
     ) {
-        PrepareResult::EarlyDone(out) => return out,
+        PrepareResult::EarlyDone(out) => return (out, false),
         PrepareResult::Ready(prep) => *prep,
     };
 
@@ -1205,7 +1205,7 @@ pub(super) fn optimize_full_loadout(
         if !optimized {
             state.optimize_consumables(budget);
         }
-        return state.finalize_and_validate(true);
+        return (state.finalize_and_validate(true), false);
     }
 
     let defer_ascent = req.auto_consumables && !optimized && !warm_start;
@@ -1222,7 +1222,7 @@ pub(super) fn optimize_full_loadout(
     }
 
     state.finish_consumables_and_rebalance(optimized, budget, true);
-    state.finalize_and_validate(true)
+    (state.finalize_and_validate(true), borrowed_charge_weapon)
 }
 
 pub(super) fn polish_equips(

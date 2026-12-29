@@ -67,30 +67,87 @@ struct BeamCandidates {
     branches: FxHashMap<(usize, u8), BeamBranch>,
 }
 
+#[derive(Clone)]
 struct BeamBranch {
     shared: Vec<SynthesizedProgram>,
     easy: Vec<SynthesizedProgram>,
 }
 
+#[derive(Clone)]
 struct FastScreenEntry {
     program: Vec<ProgramInstruction>,
     score: f64,
+    tier: TierKey,
     clean: bool,
     repeatable: bool,
     countered: bool,
+    used_alt_weapon: bool,
     charge_repeat_count: u8,
     has_tail_variation: bool,
 }
 
 type FastScreenCache = FxHashMap<ProgSigKey, FastScreenEntry>;
+
+#[derive(Default)]
+struct ReusableSearch {
+    fast_screen: FxHashMap<(ProgSigKey, TierKey), FastScreenEntry>,
+    deep_finalists: FxHashMap<(ProgSigKey, TierKey), WinningNative>,
+}
+
 struct TierSearch<'a> {
     beams: &'a BeamCandidates,
     sims_evaluated: u32,
     fast_screen_cache: FastScreenCache,
+    reuse: Option<&'a ReusableSearch>,
+}
+
+struct TierSolveResult {
+    winners: Vec<WinningNative>,
+    pre_weapon_winners: Option<Vec<WinningNative>>,
+    fast_screen_cache: FastScreenCache,
+    deep_finalists: Vec<(TierKey, ProgSigKey, WinningNative)>,
+    used_alt_weapon_before_polish: bool,
+}
+
+fn same_beam_hypothesis(a: &SolveContext<'_>, ai: usize, b: &SolveContext<'_>, bi: usize) -> bool {
+    let (ha, hb) = (&a.hypotheses[ai], &b.hypotheses[bi]);
+    let env_eq = |x: [crate::build::domain::SlotChargeEnvelope; 4],
+                  y: [crate::build::domain::SlotChargeEnvelope; 4]| {
+        x.iter().zip(y).all(|(p, q)| {
+            (p.free_0chg_eff - q.free_0chg_eff).abs() < 1e-12
+                && (p.max_eff - q.max_eff).abs() < 1e-12
+                && (p.max_3pc_eff - q.max_3pc_eff).abs() < 1e-12
+        })
+    };
+    ha.stances == hb.stances
+        && ha.roles == hb.roles
+        && ha.seed_inputs.iter().zip(&hb.seed_inputs).all(|(sa, sb)| {
+            sa.weapon_id == sb.weapon_id
+                && sa.equip_ids == sb.equip_ids
+                && sa.tactical_item_id == sb.tactical_item_id
+                && sa.prebattle_potion_id == sb.prebattle_potion_id
+        })
+        && a.prepared_hyps[ai].tactical_seed.is_some()
+            == b.prepared_hyps[bi].tactical_seed.is_some()
+        && env_eq(
+            eval::beam_envelopes(a, ai, TierKey::Limit),
+            eval::beam_envelopes(b, bi, TierKey::Limit),
+        )
+        && env_eq(
+            eval::beam_envelopes(a, ai, TierKey::Easy),
+            eval::beam_envelopes(b, bi, TierKey::Easy),
+        )
 }
 
 impl BeamCandidates {
     fn search(ctx: &SolveContext<'_>) -> Self {
+        Self::search_reusing(ctx, None)
+    }
+
+    fn search_reusing(
+        ctx: &SolveContext<'_>,
+        reuse: Option<(&SolveContext<'_>, &BeamCandidates)>,
+    ) -> Self {
         let mut jobs = Vec::new();
         let mut seen = FxHashSet::default();
         for (idx, hyp) in ctx.hypotheses.iter().enumerate() {
@@ -158,7 +215,21 @@ impl BeamCandidates {
                     .map(|(_, (i, ctrl, ..))| (i, ctrl)),
             );
         }
-        let results = par_map(&jobs, |&(hyp_idx, ctrl_slot)| {
+        let mut branches = FxHashMap::default();
+        let mut to_run = Vec::new();
+        for &(hyp_idx, ctrl_slot) in &jobs {
+            if let Some((prev_ctx, prev_beams)) = reuse
+                && let Some(branch) = prev_beams.branches.iter().find_map(|(&(pi, pc), br)| {
+                    (pc == ctrl_slot && same_beam_hypothesis(prev_ctx, pi, ctx, hyp_idx))
+                        .then_some(br)
+                })
+            {
+                branches.insert((hyp_idx, ctrl_slot), branch.clone());
+            } else {
+                to_run.push((hyp_idx, ctrl_slot));
+            }
+        }
+        let results = par_map(&to_run, |&(hyp_idx, ctrl_slot)| {
             let shared = eval_beam_spec(ctx, hyp_idx, ctrl_slot, TierKey::Limit);
             let easy = if ctx.req.scenario == ScenarioMode::Sustained {
                 eval_beam_spec(ctx, hyp_idx, ctrl_slot, TierKey::Easy)
@@ -167,9 +238,8 @@ impl BeamCandidates {
             };
             BeamBranch { shared, easy }
         });
-        Self {
-            branches: jobs.into_iter().zip(results).collect(),
-        }
+        branches.extend(to_run.into_iter().zip(results));
+        Self { branches }
     }
 
     fn candidates_for(
@@ -304,7 +374,20 @@ impl TierSearch<'_> {
                 jobs.truncate(12);
             }
         }
-        let outcomes = par_map(&jobs, |job| eval_fast_screen(ctx, job));
+        let mut to_eval = Vec::new();
+        for job in jobs {
+            if let Some(cached) = self
+                .reuse
+                .and_then(|reuse| reuse.fast_screen.get(&(job.skey.clone(), job.tier)))
+            {
+                self.fast_screen_cache
+                    .entry(job.skey)
+                    .or_insert_with(|| cached.clone());
+            } else {
+                to_eval.push(job);
+            }
+        }
+        let outcomes = par_map(&to_eval, |job| eval_fast_screen(ctx, job));
         for out in outcomes {
             self.sims_evaluated += out.sims;
             self.fast_screen_cache
@@ -312,9 +395,11 @@ impl TierSearch<'_> {
                 .or_insert(FastScreenEntry {
                     program: out.program,
                     score: out.score,
+                    tier: out.tier,
                     clean: out.clean,
                     repeatable: out.repeatable,
                     countered: out.countered,
+                    used_alt_weapon: out.used_alt_weapon,
                     charge_repeat_count: out.charge_repeat_count,
                     has_tail_variation: out.has_tail_variation,
                 });
@@ -641,11 +726,13 @@ pub(crate) fn solve_combat(req: &CombatSolveRequest) -> CombatSolveResponse {
     let mut sims_evaluated = 0;
     let pinned_solution = solve_pinned_program(&ctx, &mut sims_evaluated);
     let beams = BeamCandidates::search(&ctx);
-    let winners = solve_tiers(&ctx, &beams, &mut sims_evaluated);
+    let primary = solve_tiers(&ctx, &beams, None, &mut sims_evaluated);
+    let winners = primary.winners;
     let mut tiers_out = par_map(&winners, |spec| build_final_tier_report(&ctx, spec));
 
-    // Extra weapon roles compete for a bounded number of finalists. Keep the
-    // incumbent weapon search in contention even when its route was pruned.
+    // Extra weapon roles or borrowed charge weapons can displace an incumbent
+    // finalist. When that happens, re-evaluate the KeepWeapons space while
+    // reusing matching beams and non-borrowed screen/finalist results.
     if req.gear_scope == GearScope::WeaponsAndEquips
         && req
             .squad
@@ -655,19 +742,73 @@ pub(crate) fn solve_combat(req: &CombatSolveRequest) -> CombatSolveResponse {
         let mut fixed = req.clone();
         fixed.gear_scope = GearScope::KeepWeapons;
         if let Ok(incumbent) = SolveContext::build(&fixed) {
-            let fixed_beams = BeamCandidates::search(&incumbent);
-            let fixed_winners = solve_tiers(&incumbent, &fixed_beams, &mut sims_evaluated);
-            if tiers_out.is_empty() {
-                tiers_out = par_map(&fixed_winners, |w| build_final_tier_report(&incumbent, w));
+            let identical_hyps = ctx.hypotheses.len() == incumbent.hypotheses.len()
+                && (0..ctx.hypotheses.len()).all(|i| same_beam_hypothesis(&ctx, i, &incumbent, i));
+            let skip_incumbent = identical_hyps
+                && !primary.used_alt_weapon_before_polish
+                && winners.len() == ALL_TIERS.len()
+                && winners.iter().all(is_valid_clean);
+            if skip_incumbent {
+                // Reconcile the exact pre-weapon snapshot so a post-polish weapon
+                // upgrade on one tier cannot skip a higher-DPS tier adoption that
+                // KeepWeapons would take.
+                if let Some(mut pre_winners) = primary.pre_weapon_winners {
+                    reconcile_tiers(&incumbent, &mut pre_winners, &mut sims_evaluated);
+                    for (i, win) in pre_winners.iter().enumerate() {
+                        if is_valid_clean(win)
+                            && req.scenario.report_primary_metric(&win.report)
+                                > req.scenario.report_primary_metric(&tiers_out[i])
+                        {
+                            tiers_out[i] = build_final_tier_report(&incumbent, win);
+                        }
+                    }
+                }
             } else {
-                for (i, win) in fixed_winners.iter().enumerate() {
-                    if win.valid
-                        && is_clean_report(&win.report)
-                        && (!winners[i].valid
-                            || req.scenario.report_primary_metric(&win.report)
-                                > req.scenario.report_primary_metric(&tiers_out[i]))
-                    {
-                        tiers_out[i] = build_final_tier_report(&incumbent, win);
+                let fixed_beams = BeamCandidates::search_reusing(&incumbent, Some((&ctx, &beams)));
+                let mut reuse = ReusableSearch::default();
+                let mut matched_hyps: Vec<Vec<usize>> = Vec::with_capacity(ctx.hypotheses.len());
+                for src_hyp in 0..ctx.hypotheses.len() {
+                    matched_hyps.push(
+                        (0..incumbent.hypotheses.len())
+                            .filter(|&inc_hyp| {
+                                same_beam_hypothesis(&ctx, src_hyp, &incumbent, inc_hyp)
+                            })
+                            .collect(),
+                    );
+                }
+                for (skey, entry) in &primary.fast_screen_cache {
+                    if entry.used_alt_weapon {
+                        continue;
+                    }
+                    for &inc_hyp in &matched_hyps[skey.hyp_idx as usize] {
+                        let mapped = ProgSigKey::new(inc_hyp, skey.ctrl_slot, skey.program.clone());
+                        reuse
+                            .fast_screen
+                            .insert((mapped, entry.tier), entry.clone());
+                    }
+                }
+                for (tier, skey, winner) in &primary.deep_finalists {
+                    for &inc_hyp in &matched_hyps[skey.hyp_idx as usize] {
+                        let mapped = ProgSigKey::new(inc_hyp, skey.ctrl_slot, skey.program.clone());
+                        let mut remapped = winner.clone();
+                        remapped.hyp_idx = inc_hyp;
+                        reuse.deep_finalists.insert((mapped, *tier), remapped);
+                    }
+                }
+                let fixed_winners =
+                    solve_tiers(&incumbent, &fixed_beams, Some(&reuse), &mut sims_evaluated)
+                        .winners;
+                if tiers_out.is_empty() {
+                    tiers_out = par_map(&fixed_winners, |w| build_final_tier_report(&incumbent, w));
+                } else {
+                    for (i, win) in fixed_winners.iter().enumerate() {
+                        if is_valid_clean(win)
+                            && (!winners[i].valid
+                                || req.scenario.report_primary_metric(&win.report)
+                                    > req.scenario.report_primary_metric(&tiers_out[i]))
+                        {
+                            tiers_out[i] = build_final_tier_report(&incumbent, win);
+                        }
                     }
                 }
             }
@@ -696,12 +837,14 @@ pub(crate) fn solve_combat(req: &CombatSolveRequest) -> CombatSolveResponse {
 fn solve_tiers(
     ctx: &SolveContext<'_>,
     beams: &BeamCandidates,
+    reuse: Option<&ReusableSearch>,
     sims: &mut u32,
-) -> Vec<WinningNative> {
+) -> TierSolveResult {
     let mut search = TierSearch {
         beams,
         sims_evaluated: 0,
         fast_screen_cache: FxHashMap::default(),
+        reuse,
     };
     search.ensure_fast_screen_for_tier(ctx, TierKey::Standard, false);
     if ctx.req.scenario == ScenarioMode::Sustained {
@@ -714,10 +857,24 @@ fn solve_tiers(
         search.ensure_fast_screen_for_tier(ctx, TierKey::Standard, true);
     }
     *sims += search.sims_evaluated;
+    let mut used_alt_weapon_before_polish =
+        search.fast_screen_cache.values().any(|e| e.used_alt_weapon);
+    let record_finalists = ctx.req.gear_scope == GearScope::WeaponsAndEquips;
     let native = par_map(&ALL_TIERS, |&tier| {
         let finalists = search.finalists(ctx, tier);
         let results = par_map(&finalists, |route| {
-            eval_deep_finalist(
+            let skey = route.program_key();
+            if let Some(cached) = reuse.and_then(|r| r.deep_finalists.get(&(skey.clone(), tier))) {
+                return (
+                    skey,
+                    eval::DeepFinalistOutcome {
+                        winner: cached.clone(),
+                        used_alt_weapon: false,
+                        sims: 0,
+                    },
+                );
+            }
+            let out = eval_deep_finalist(
                 ctx,
                 &DeepFinalistJob {
                     tier,
@@ -725,24 +882,44 @@ fn solve_tiers(
                     ctrl_slot: route.ctrl_slot,
                     cand_prog: &route.program,
                 },
-            )
+            );
+            (skey, out)
         });
-        let cost: u32 = results.iter().map(|out| out.sims).sum();
-        let best = results
-            .into_iter()
-            .map(|out| out.winner)
-            .max_by(|a, b| eval::rank(a).partial_cmp(&eval::rank(b)).unwrap());
-        (best, cost)
+        let cost: u32 = results.iter().map(|(_, out)| out.sims).sum();
+        let any_alt = results.iter().any(|(_, out)| out.used_alt_weapon);
+        let mut reusable = Vec::new();
+        let mut best: Option<WinningNative> = None;
+        for (skey, out) in results {
+            if record_finalists && !out.used_alt_weapon {
+                reusable.push((tier, skey, out.winner.clone()));
+            }
+            if best
+                .as_ref()
+                .is_none_or(|cur| eval::rank(&out.winner) >= eval::rank(cur))
+            {
+                best = Some(out.winner);
+            }
+        }
+        (best, cost, any_alt, reusable)
     });
     let mut winners = Vec::new();
-    for (win, cost) in native {
+    let mut deep_finalists = Vec::new();
+    for (win, cost, any_alt, reusable) in native {
         *sims += cost;
+        used_alt_weapon_before_polish |= any_alt;
+        deep_finalists.extend(reusable);
         if let Some(win) = win {
             winners.push(win);
         }
     }
     if winners.len() != ALL_TIERS.len() {
-        return Vec::new();
+        return TierSolveResult {
+            winners: Vec::new(),
+            pre_weapon_winners: None,
+            fast_screen_cache: search.fast_screen_cache,
+            deep_finalists,
+            used_alt_weapon_before_polish,
+        };
     }
     let refined = par_map(&winners, |w| {
         let mut winner = w.clone();
@@ -750,15 +927,31 @@ fn solve_tiers(
         if w.report.tier != TierKey::Easy {
             adopt_stronger_same_controller(ctx, &winners, &mut winner, &mut cost);
         }
-        eval::finish_loadout(ctx, &mut winner, &mut cost);
-        (winner, cost)
+        let finish = eval::finish_loadout(ctx, &mut winner, &mut cost);
+        (winner, cost, finish)
     });
-    for (place, (w, cost)) in winners.iter_mut().zip(refined) {
+    let mut pre_weapon_slots: Vec<Option<WinningNative>> = Vec::with_capacity(winners.len());
+    for (place, (w, cost, finish)) in winners.iter_mut().zip(refined) {
         *place = w;
         *sims += cost;
+        used_alt_weapon_before_polish |= finish.used_alt_weapon;
+        pre_weapon_slots.push(finish.pre_weapon);
     }
+    let pre_weapon_winners = pre_weapon_slots.iter().any(Option::is_some).then(|| {
+        winners
+            .iter()
+            .zip(pre_weapon_slots)
+            .map(|(w, pre)| pre.unwrap_or_else(|| w.clone()))
+            .collect()
+    });
     reconcile_tiers(ctx, &mut winners, sims);
-    winners
+    TierSolveResult {
+        winners,
+        pre_weapon_winners,
+        fast_screen_cache: search.fast_screen_cache,
+        deep_finalists,
+        used_alt_weapon_before_polish,
+    }
 }
 
 fn is_valid_clean(w: &WinningNative) -> bool {

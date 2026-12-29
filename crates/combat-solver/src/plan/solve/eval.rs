@@ -40,10 +40,12 @@ pub(super) struct FastScreenJob {
 pub(super) struct FastScreenOutcome {
     pub countered: bool,
     pub skey: ProgSigKey,
+    pub tier: TierKey,
     pub program: Vec<Inst>,
     pub score: f64,
     pub clean: bool,
     pub repeatable: bool,
+    pub used_alt_weapon: bool,
     pub charge_repeat_count: u8,
     pub has_tail_variation: bool,
     pub sims: u32,
@@ -58,6 +60,7 @@ pub(super) struct DeepFinalistJob<'a> {
 
 pub(super) struct DeepFinalistOutcome {
     pub winner: WinningNative,
+    pub used_alt_weapon: bool,
     pub sims: u32,
 }
 
@@ -123,6 +126,23 @@ fn seed_envelopes(ctx: &SolveContext<'_>, hyp_idx: usize) -> [SlotChargeEnvelope
     envelopes
 }
 
+pub(super) fn beam_envelopes(
+    ctx: &SolveContext<'_>,
+    hyp_idx: usize,
+    synth_tier: TierKey,
+) -> [SlotChargeEnvelope; 4] {
+    let prep = &ctx.prepared_hyps[hyp_idx];
+    // Keep team loops comparable across gear scopes. A solo carry has no
+    // allies to fund an Ultimate, so its free beam needs the full weapon range.
+    if ctx.req.gear_scope == GearScope::WeaponsAndEquips
+        && (synth_tier == TierKey::Easy || prep.seed_squad.len() > 1)
+    {
+        seed_envelopes(ctx, hyp_idx)
+    } else {
+        prep.envelopes
+    }
+}
+
 pub(super) fn eval_beam_spec(
     ctx: &SolveContext<'_>,
     hyp_idx: usize,
@@ -130,15 +150,7 @@ pub(super) fn eval_beam_spec(
     synth_tier: TierKey,
 ) -> Vec<SynthesizedProgram> {
     let prep = &ctx.prepared_hyps[hyp_idx];
-    // Keep team loops comparable across gear scopes. A solo carry has no
-    // allies to fund an Ultimate, so its free beam needs the full weapon range.
-    let envelopes = if ctx.req.gear_scope == GearScope::WeaponsAndEquips
-        && (synth_tier == TierKey::Easy || prep.seed_squad.len() > 1)
-    {
-        seed_envelopes(ctx, hyp_idx)
-    } else {
-        prep.envelopes
-    };
+    let envelopes = beam_envelopes(ctx, hyp_idx, synth_tier);
     let input = BeamSearchInput {
         squad: &prep.seed_squad,
         target: &ctx.req.target,
@@ -217,7 +229,7 @@ pub(super) fn eval_fast_screen(ctx: &SolveContext<'_>, job: &FastScreenJob) -> F
     let hyp = &ctx.hypotheses[hyp_idx];
     let cushion = job.tier.charge_cushion();
     let mut sims = 0u32;
-    let (inputs, program, score) = screen_loadout(
+    let ((inputs, program, score), used_alt_weapon) = screen_loadout(
         &LoadoutOptRequest {
             incumbent_loadout: &ctx.req.squad,
             squad_template: &ctx.squad_template,
@@ -251,10 +263,12 @@ pub(super) fn eval_fast_screen(ctx: &SolveContext<'_>, job: &FastScreenJob) -> F
     FastScreenOutcome {
         countered: super::finalize::counters_attack(&rep),
         skey: job.skey.clone(),
+        tier: job.tier,
         program,
         score,
         clean,
         repeatable,
+        used_alt_weapon,
         charge_repeat_count: rep.charge_repeat_count,
         has_tail_variation: rep.has_tail_variation,
         sims: sims + 1,
@@ -456,13 +470,21 @@ fn try_reoptimize_winner<'a>(
     proposal: Option<Vec<Inst>>,
     require_non_decreasing_sustained_dps: bool,
     sims: &mut u32,
+    used_alt_weapon: &mut bool,
 ) -> Option<EquippedFinalist<'a>> {
     let target_prog = proposal.as_deref().unwrap_or(&winner.report.program);
+    let mut borrowed = false;
     let next = eq.apply_loadout_pass(
         target_prog,
-        |req, sims| optimize_full_loadout(req, true, sims),
+        |req, sims| {
+            let (out, b) = optimize_full_loadout(req, true, sims);
+            borrowed |= b;
+            out
+        },
         sims,
-    )?;
+    );
+    *used_alt_weapon |= borrowed;
+    let next = next?;
     let candidate = next.winner(evaluate(
         &next,
         proposal.unwrap_or_else(|| winner.report.program.clone()),
@@ -485,7 +507,7 @@ pub(super) fn eval_deep_finalist(
 ) -> DeepFinalistOutcome {
     let req = ctx.req;
     let mut sims = 0;
-    let (inputs, mut program, _) = optimize_full_loadout(
+    let ((inputs, mut program, _), mut used_alt_weapon) = optimize_full_loadout(
         &LoadoutOptRequest {
             incumbent_loadout: &req.squad,
             squad_template: &ctx.squad_template,
@@ -525,14 +547,35 @@ pub(super) fn eval_deep_finalist(
     if (refit || proposal.is_some())
         && (req.gear_scope != GearScope::LockedOnly || req.auto_consumables)
     {
-        try_reoptimize_winner(&eq, &mut winner, proposal, false, &mut sims);
+        try_reoptimize_winner(
+            &eq,
+            &mut winner,
+            proposal,
+            false,
+            &mut sims,
+            &mut used_alt_weapon,
+        );
     }
-    DeepFinalistOutcome { winner, sims }
+    DeepFinalistOutcome {
+        winner,
+        used_alt_weapon,
+        sims,
+    }
+}
+
+pub(super) struct FinishLoadoutOutcome {
+    pub used_alt_weapon: bool,
+    pub pre_weapon: Option<WinningNative>,
 }
 
 /// Exact piece swaps and weapon rechecks are only needed on the selected rotation.
-pub(super) fn finish_loadout(ctx: &SolveContext<'_>, winner: &mut WinningNative, sims: &mut u32) {
+pub(super) fn finish_loadout(
+    ctx: &SolveContext<'_>,
+    winner: &mut WinningNative,
+    sims: &mut u32,
+) -> FinishLoadoutOutcome {
     let req = ctx.req;
+    let mut used_alt_weapon = false;
 
     let mut eq = EquippedFinalist::new(
         ctx,
@@ -553,46 +596,63 @@ pub(super) fn finish_loadout(ctx: &SolveContext<'_>, winner: &mut WinningNative,
         *winner = rotation;
     }
     if req.gear_scope == GearScope::LockedOnly && !req.auto_consumables {
-        return;
+        return FinishLoadoutOutcome {
+            used_alt_weapon: false,
+            pre_weapon: None,
+        };
     }
     if (changed && refit || proposal.is_some())
-        && let Some(next) = try_reoptimize_winner(&eq, winner, proposal, true, sims)
+        && let Some(next) =
+            try_reoptimize_winner(&eq, winner, proposal, true, sims, &mut used_alt_weapon)
     {
         eq = next;
     }
     if req.gear_scope == GearScope::LockedOnly {
-        return;
+        return FinishLoadoutOutcome {
+            used_alt_weapon,
+            pre_weapon: None,
+        };
     }
-    let polish_passes: &[fn(&LoadoutOptRequest<'_>, &mut u32) -> LoadoutOptOutcome] =
-        if req.gear_scope == GearScope::WeaponsAndEquips {
-            &[
-                polish_equips,
-                |r, s| upgrade_weapons(r, false, s),
-                |r, s| upgrade_weapons(r, true, s),
-            ]
-        } else {
-            &[polish_equips]
+    let apply_pass =
+        |eq: &mut EquippedFinalist<'_>,
+         winner: &mut WinningNative,
+         sims: &mut u32,
+         pass_fn: fn(&LoadoutOptRequest<'_>, &mut u32) -> LoadoutOptOutcome| {
+            let Some(next) = eq.apply_loadout_pass(&winner.report.program, pass_fn, sims) else {
+                return false;
+            };
+            let candidate = next.winner(evaluate(&next, winner.report.program.clone(), sims));
+            // This is the same rotation. Keep its playability and preferences,
+            // then compare the actual damage of the two equipped replays.
+            if candidate.valid
+                && candidate.preferred_count >= winner.preferred_count
+                && candidate
+                    .report
+                    .cues
+                    .iter()
+                    .all(|c| c.coverage_warning.is_none())
+                && req.scenario.report_primary_metric(&candidate.report)
+                    >= req.scenario.report_primary_metric(&winner.report)
+            {
+                *winner = candidate;
+                *eq = next;
+                true
+            } else {
+                false
+            }
         };
-    for &pass_fn in polish_passes {
-        let Some(next) = eq.apply_loadout_pass(&winner.report.program, pass_fn, sims) else {
-            continue;
-        };
-        let candidate = next.winner(evaluate(&next, winner.report.program.clone(), sims));
-        // This is the same rotation. Keep its playability and preferences,
-        // then compare the actual damage of the two equipped replays.
-        if candidate.valid
-            && candidate.preferred_count >= winner.preferred_count
-            && candidate
-                .report
-                .cues
-                .iter()
-                .all(|c| c.coverage_warning.is_none())
-            && req.scenario.report_primary_metric(&candidate.report)
-                >= req.scenario.report_primary_metric(&winner.report)
-        {
-            *winner = candidate;
-            eq = next;
-        }
+    apply_pass(&mut eq, winner, sims, polish_equips);
+    let pre_weapon = if req.gear_scope == GearScope::WeaponsAndEquips {
+        let before_weapons = winner.clone();
+        let upgraded = apply_pass(&mut eq, winner, sims, |r, s| upgrade_weapons(r, false, s))
+            | apply_pass(&mut eq, winner, sims, |r, s| upgrade_weapons(r, true, s));
+        upgraded.then_some(before_weapons)
+    } else {
+        None
+    };
+    FinishLoadoutOutcome {
+        used_alt_weapon,
+        pre_weapon,
     }
 }
 
