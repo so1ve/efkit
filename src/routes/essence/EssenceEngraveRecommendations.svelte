@@ -41,7 +41,6 @@
   const BONUS_COLLAPSE_LIMIT = 6;
 
   let showAllMatchingSpots = $state(false);
-  let showZeroSpots = $state(false);
   let selectedAltByStop = $state<Record<string, string>>({});
   let expandedBonusKeys = $state<Record<string, boolean>>({});
 
@@ -67,11 +66,6 @@
   const matchingSpots = $derived(
     allSpotRecs.filter((r) =>
       mode === "engrave" ? r.bestEngrave.hitOutcomesOutOf24 > 0 : r.rawOutcomesOutOf320 > 0,
-    ),
-  );
-  const nonMatchingSpots = $derived(
-    allSpotRecs.filter((r) =>
-      mode === "engrave" ? r.bestEngrave.hitOutcomesOutOf24 === 0 : r.rawOutcomesOutOf320 === 0,
     ),
   );
 
@@ -677,24 +671,6 @@
       </div>
     {/if}
   {/if}
-
-  {#if activeTargetIds.length > 0 && nonMatchingSpots.length > 0}
-    <div class="er-drawer-wrap">
-      <CollapsibleSection
-        bind:open={showZeroSpots}
-        title="其余 {nonMatchingSpots.length} 处不掉落{focusedWeapon ? `「${focusedWeapon.name}」` : '当前目标'}的淤积点"
-      >
-        <div class="ef-grid-2 er-zero-grid">
-          {#each nonMatchingSpots as r (r.spot.id)}
-            <div class="ef-subcard er-zero-row">
-              <span>{r.spot.shortName}</span>
-              <span>{r.spot.region}</span>
-            </div>
-          {/each}
-        </div>
-      </CollapsibleSection>
-    </div>
-  {/if}
 </div>
 
 <style>
@@ -962,8 +938,6 @@
   .er-all-targets { display: flex; flex-wrap: wrap; align-items: center; gap: 0.3rem; min-width: 0; }
   .er-all-lock { margin-left: 0.15rem; }
   .er-all-pct { font-weight: 600; color: var(--ink-secondary); }
-  .er-zero-grid { gap: 0.35rem; margin-top: 0.5rem; }
-  .er-zero-row { display: flex; justify-content: space-between; padding: 0.45rem 0.7rem; font-size: 0.75rem; color: var(--ink-muted); }
 
   @media (max-width: 639px) {
     .er-all-row { grid-template-columns: 1fr auto; }
