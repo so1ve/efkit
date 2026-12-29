@@ -34,12 +34,23 @@
     syncFacilities = preview.facilityLevels !== null;
   });
 
-  const hasSelectedSection = $derived(
-    (syncOperators && preview.operators.length > 0) ||
-      (syncWeapons && preview.weapons.length > 0) ||
-      (syncInventory && preview.inventoryItemCount > 0) ||
-      (syncFacilities && preview.facilityLevels !== null),
+  const selectedSectionCount = $derived(
+    Number(syncOperators && preview.operators.length > 0) +
+      Number(syncWeapons && preview.weapons.length > 0) +
+      Number(syncInventory && preview.inventoryItemCount > 0) +
+      Number(syncFacilities && preview.facilityLevels !== null),
   );
+
+  const hasSelectedSection = $derived(selectedSectionCount > 0);
+
+  const roleServerLabel = $derived.by(() => {
+    const role = preview.role;
+    if (!role) return "";
+    if (role.channelName && (!role.serverName || role.serverName.toLowerCase() === "china")) {
+      return role.channelName;
+    }
+    return role.serverName || role.channelName || "";
+  });
 
   function submit() {
     if (!hasSelectedSection || busy) return;
@@ -57,18 +68,23 @@
 <div class="sp-wrap">
   {#if preview.role}
     <div class="sp-role-bar">
-      <div class="sp-role-info">
-        <strong class="sp-role-name">{preview.role.nickname}</strong>
-        {#if preview.role.serverName}
-          <span class="ef-badge">{preview.role.serverName}</span>
-        {/if}
-        {#if preview.role.level > 0}
-          <span class="ef-badge tabular-nums">Lv.{preview.role.level}</span>
-        {/if}
-        {#if preview.role.curStamina != null && preview.role.maxStamina != null}
-          <span class="ef-badge tabular-nums">
-            理智 {preview.role.curStamina}/{preview.role.maxStamina}
-          </span>
+      <div class="sp-role-identity">
+        <div class="sp-role-head">
+          <strong class="sp-role-name">{preview.role.nickname}</strong>
+          {#if roleServerLabel}
+            <span class="ef-badge">{roleServerLabel}</span>
+          {/if}
+          {#if preview.role.level > 0}
+            <span class="ef-badge tabular-nums">Lv.{preview.role.level}</span>
+          {/if}
+          {#if preview.role.curStamina != null && preview.role.maxStamina != null}
+            <span class="ef-badge tabular-nums">
+              理智 {preview.role.curStamina}/{preview.role.maxStamina}
+            </span>
+          {/if}
+        </div>
+        {#if preview.role.roleId}
+          <span class="sp-role-uid tabular-nums">UID {preview.role.roleId}</span>
         {/if}
       </div>
       {#if onReset}
@@ -92,13 +108,13 @@
     <div class="ef-banner ef-banner--warn">
       <AlertTriangle size={14} />
       <span>
-        森空岛未公开完整名册（仅返回展示干员），本次仅合并更新已列出的干员，不会清除其他干员持有状态。
+        森空岛仅返回展示干员，本次将只合并更新已列出的干员，不会清除其他干员持有状态。
       </span>
     </div>
   {/if}
 
   <div class="ef-list sp-sections">
-    <div class="sp-row">
+    <div class={["sp-row", preview.operators.length === 0 && "is-empty"]}>
       <div class="sp-row-text">
         <div class="sp-row-head">
           <strong>干员名册</strong>
@@ -106,7 +122,7 @@
         </div>
         <span class="sp-row-meta">
           {preview.operators.length > 0
-            ? "同步等级、精阶、潜能、技能、已装备武器与基建技能节点"
+            ? "等级、精阶、潜能、技能、装备武器与基建技能节点"
             : "本次数据不含干员名册"}
         </span>
       </div>
@@ -124,7 +140,7 @@
           <div class="sp-row-head">
             <span>将未列出的干员标为未持有</span>
           </div>
-          <span class="sp-row-meta">以本次森空岛完整名册为准校准持有列表（管理员始终保留）</span>
+          <span class="sp-row-meta">以完整名册校准持有列表（管理员始终保留）</span>
         </div>
         <Switch
           checked={replaceUnlistedOperators}
@@ -135,7 +151,7 @@
       </div>
     {/if}
 
-    <div class="sp-row">
+    <div class={["sp-row", preview.weapons.length === 0 && "is-empty"]}>
       <div class="sp-row-text">
         <div class="sp-row-head">
           <strong>武器库</strong>
@@ -143,7 +159,7 @@
         </div>
         <span class="sp-row-meta">
           {preview.weapons.length > 0
-            ? "同步突破阶段、等级与潜能，保留本地已记录的基质阶数"
+            ? "突破阶段、等级与潜能，保留本地已记录的基质阶数"
             : "本次数据不含武器进度"}
         </span>
       </div>
@@ -155,7 +171,7 @@
       />
     </div>
 
-    <div class="sp-row">
+    <div class={["sp-row", preview.inventoryItemCount === 0 && "is-empty"]}>
       <div class="sp-row-text">
         <div class="sp-row-head">
           <strong>材料仓库</strong>
@@ -163,8 +179,8 @@
         </div>
         <span class="sp-row-meta">
           {preview.inventoryItemCount > 0
-            ? "更新规划所需养成材料库存（折金票自动按「万」换算）"
-            : "本次数据不含养成材料库存（需计算器接口数据）"}
+            ? "同步养成材料库存（折金票按万、经验书折算为 1 万经验单位）"
+            : "本次数据不含材料库存"}
         </span>
       </div>
       <Switch
@@ -175,7 +191,7 @@
       />
     </div>
 
-    <div class="sp-row">
+    <div class={["sp-row", preview.facilityLevels === null && "is-empty"]}>
       <div class="sp-row-text">
         <div class="sp-row-head">
           <strong>帝江号设施等级</strong>
@@ -216,6 +232,9 @@
   {/if}
 
   <div class="sp-actions">
+    <span class="sp-summary tabular-nums">
+      {hasSelectedSection ? `已选 ${selectedSectionCount} 项分区` : "请至少勾选一项分区"}
+    </span>
     <button
       type="button"
       class="ef-btn ef-btn--primary"
@@ -239,28 +258,43 @@
     flex-wrap: wrap;
     align-items: center;
     justify-content: space-between;
-    gap: 0.5rem;
-    padding: 0.5rem 0.75rem;
-    border-radius: var(--radius-sm);
+    gap: 0.5rem 0.75rem;
+    padding: 0.75rem 0.875rem;
+    border-radius: var(--radius-md);
     border: 1px solid var(--border);
     background: var(--surface-raised);
   }
-  .sp-role-info {
+  .sp-role-identity {
+    display: flex;
+    flex-direction: column;
+    gap: 0.2rem;
+    min-width: 0;
+  }
+  .sp-role-head {
     display: flex;
     flex-wrap: wrap;
     align-items: center;
     gap: 0.375rem;
   }
   .sp-role-name {
-    font-size: 0.875rem;
+    font-size: 0.9375rem;
+    font-weight: 700;
     color: var(--ink);
+  }
+  .sp-role-uid {
+    font-family: var(--font-mono, ui-monospace, monospace);
+    font-size: 0.75rem;
+    color: var(--ink-secondary);
   }
   .sp-row {
     display: flex;
     align-items: center;
     justify-content: space-between;
     gap: 0.75rem;
-    padding: 0.625rem 0.75rem;
+    padding: 0.65rem 0.8rem;
+  }
+  .sp-row.is-empty {
+    opacity: 0.52;
   }
   .sp-row--sub {
     padding-left: 1.5rem;
@@ -293,7 +327,14 @@
   }
   .sp-actions {
     display: flex;
-    justify-content: flex-end;
+    flex-wrap: wrap;
+    align-items: center;
+    justify-content: space-between;
     gap: 0.5rem;
+    padding-top: 0.125rem;
+  }
+  .sp-summary {
+    font-size: 0.75rem;
+    color: var(--ink-muted);
   }
 </style>

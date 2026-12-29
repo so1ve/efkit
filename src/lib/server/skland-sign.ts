@@ -1,6 +1,6 @@
 /**
  * Pure Web-Crypto + zero-dependency MD5 signing primitives for Skland / Skport V2 APIs.
- * Runs identically in browser, Node, and Cloudflare Workers without Node-only crypto APIs.
+ * Runs identically in Node and Cloudflare Workers without Node-only crypto APIs.
  */
 
 const SKLAND_PLATFORM = "3";

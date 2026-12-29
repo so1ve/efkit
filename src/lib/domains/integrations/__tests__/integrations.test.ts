@@ -1,5 +1,5 @@
 import { createHash, createHmac } from "node:crypto";
-import { beforeAll, describe, expect, it } from "vitest";
+import { afterEach, beforeAll, describe, expect, it, vi } from "vitest";
 import {
   buildEfkitArchive,
   inspectExternalImport,
@@ -31,11 +31,8 @@ import {
   fetchEndfieldAccountBundle,
   fetchEndfieldRoles,
   parseSklandCredentialInput,
+  verifySklandCredential,
 } from "#lib/domains/integrations/skland-client";
-import {
-  buildSklandSignedHeaders,
-  md5Hex,
-} from "#lib/domains/integrations/skland-crypto";
 import {
   applySklandPreviewToSnapshot,
   isSklandRawPayload,
@@ -54,9 +51,16 @@ import {
   createSklandQrSession,
   exchangeHgToken,
   extractAccountToken,
+  fetchEndfieldAccountBundleProxy,
+  fetchEndfieldRolesProxy,
   pollSklandQrSession,
+  resetSklandDeviceIdCache,
   SklandProxyError,
 } from "#lib/server/skland-proxy";
+import {
+  buildSklandSignedHeaders,
+  md5Hex,
+} from "#lib/server/skland-sign";
 
 let shipCatalog: CatalogOperator[];
 let essenceCatalog: EssenceCatalog;
@@ -91,7 +95,12 @@ function jsonResponse(body: unknown, status = 200): Response {
   });
 }
 
-describe("skland-crypto", () => {
+afterEach(() => {
+  vi.unstubAllGlobals();
+  resetSklandDeviceIdCache();
+});
+
+describe("skland-sign", () => {
   it("matches RFC 1321 MD5 test vectors", () => {
     expect(md5Hex("")).toBe("d41d8cd98f00b204e9800998ecf8427e");
     expect(md5Hex("a")).toBe("0cc175b9c0f1b6a831c399e269772661");
@@ -107,8 +116,8 @@ describe("skland-crypto", () => {
     const headers = await buildSklandSignedHeaders({
       cred: "test-cred-123",
       token: "secret-signing-token",
-      path: "/api/v1/game/endfield/card/detail",
-      query: "roleId=1001&serverId=1",
+      path: "/web/v1/game/endfield/calculate/user-game-data",
+      dId: "Bsm_device_123",
       now,
     });
 
@@ -116,16 +125,17 @@ describe("skland-crypto", () => {
     const fieldJson = JSON.stringify({
       platform: "3",
       timestamp: ts,
-      dId: "",
+      dId: "Bsm_device_123",
       vName: "1.0.0",
     });
-    const payload = `/api/v1/game/endfield/card/detailroleId=1001&serverId=1${ts}${fieldJson}`;
+    const payload = `/web/v1/game/endfield/calculate/user-game-data${ts}${fieldJson}`;
     const expectedHmac = createHmac("sha256", "secret-signing-token")
       .update(payload)
       .digest("hex");
     const expectedSign = createHash("md5").update(expectedHmac).digest("hex");
 
     expect(headers.cred).toBe("test-cred-123");
+    expect(headers.dId).toBe("Bsm_device_123");
     expect(headers.timestamp).toBe(ts);
     expect(headers.sign).toBe(expectedSign);
   });
@@ -144,12 +154,24 @@ describe("skland-proxy", () => {
     expect(() => extractAccountToken("bad\nline")).toThrow(SklandProxyError);
   });
 
-  it("creates and polls QR login sessions through full cred exchange", async () => {
-    const mockFetch: typeof fetch = async (input) => {
-      const url = String(input);
+  it("creates and polls QR login sessions via skland-kit with cached Shumei dId", async () => {
+    let shumeiCalls = 0;
+    const seenDids: string[] = [];
+    const mockFetch: typeof fetch = async (input, init) => {
+      const url = typeof input === "string" ? input : input instanceof URL ? input.href : input.url;
+      const headers = new Headers(init?.headers);
+      if (url.startsWith("https://fp-it.portal101.cn/deviceprofile/v4")) {
+        shumeiCalls++;
+        return jsonResponse({ code: 1100, detail: { deviceId: "sm_qr_001" } });
+      }
+      if (headers.get("dId")) {
+        seenDids.push(headers.get("dId")!);
+      }
       if (url.endsWith("/general/v1/gen_scan/login")) {
         return jsonResponse({
           status: 0,
+          type: "A",
+          msg: "OK",
           data: { scanId: "scan_12345678", scanUrl: "hypergryph://scan?id=scan_12345678" },
         });
       }
@@ -166,36 +188,30 @@ describe("skland-proxy", () => {
         return jsonResponse({ status: 0, data: { scanCode: "sc_ok_999" } });
       }
       if (url.endsWith("/user/auth/v1/token_by_scan_code")) {
-        return jsonResponse({ status: 0, data: { token: "hg_acct_tok" } });
+        return jsonResponse({ status: 0, type: "A", msg: "OK", data: { token: "hg_acct_tok" } });
       }
       if (url.endsWith("/user/oauth2/v2/grant")) {
-        return jsonResponse({ status: 0, data: { code: "oauth_code_1" } });
+        return jsonResponse({ status: 0, type: "A", msg: "OK", data: { code: "oauth_code_1", uid: "424242" } });
       }
       if (url.endsWith("/web/v1/user/auth/generate_cred_by_code")) {
         return jsonResponse({
           code: 0,
+          message: "OK",
           data: { cred: "cred_final", token: "sign_tok_final", userId: "424242" },
         });
       }
       return jsonResponse({ status: 404 }, 404);
     };
+    vi.stubGlobal("fetch", mockFetch);
 
-    const created = await createSklandQrSession(mockFetch);
+    const created = await createSklandQrSession();
     expect(created.scanId).toBe("scan_12345678");
-    expect(await pollSklandQrSession("scan_waiting1", mockFetch)).toEqual({
-      status: "waiting",
-    });
-    expect(await pollSklandQrSession("scan_scanned1", mockFetch)).toEqual({
-      status: "scanned",
-    });
-    expect(await pollSklandQrSession("scan_expired1", mockFetch)).toEqual({
-      status: "expired",
-    });
-    await expect(pollSklandQrSession("bad id!", mockFetch)).rejects.toThrow(
-      SklandProxyError,
-    );
+    expect(await pollSklandQrSession("scan_waiting1")).toEqual({ status: "waiting" });
+    expect(await pollSklandQrSession("scan_scanned1")).toEqual({ status: "scanned" });
+    expect(await pollSklandQrSession("scan_expired1")).toEqual({ status: "expired" });
+    await expect(pollSklandQrSession("bad id!")).rejects.toThrow(SklandProxyError);
 
-    const ready = await pollSklandQrSession("scan_12345678", mockFetch);
+    const ready = await pollSklandQrSession("scan_12345678");
     expect(ready).toEqual({
       status: "ready",
       region: "cn",
@@ -203,12 +219,15 @@ describe("skland-proxy", () => {
       token: "sign_tok_final",
       userId: "424242",
     });
+    expect(shumeiCalls).toBe(1);
+    expect(seenDids.length).toBeGreaterThanOrEqual(3);
+    expect(seenDids.every((id) => id === "Bsm_qr_001")).toBe(true);
   });
 
   it("exchanges Global Gryphline token and falls back to /api/v1/auth/refresh when token omitted", async () => {
     const seenUrls: string[] = [];
     const mockFetch: typeof fetch = async (input) => {
-      const url = String(input);
+      const url = typeof input === "string" ? input : input instanceof URL ? input.href : input.url;
       seenUrls.push(url);
       if (url === "https://as.gryphline.com/user/oauth2/v2/grant") {
         return jsonResponse({ status: 0, data: { code: "global_code" } });
@@ -224,11 +243,11 @@ describe("skland-proxy", () => {
       }
       return jsonResponse({ code: 404 }, 404);
     };
+    vi.stubGlobal("fetch", mockFetch);
 
     const res = await exchangeHgToken(
       JSON.stringify({ data: { content: "gryph_tok" } }),
       "global",
-      mockFetch,
     );
     expect(res).toEqual({
       region: "global",
@@ -237,6 +256,127 @@ describe("skland-proxy", () => {
       userId: "99001",
     });
     expect(seenUrls).toContain("https://zonai.skport.com/api/v1/auth/refresh");
+  });
+
+  it("fetches roles and card/detail without userId query, sending sk-game-role and Shumei dId", async () => {
+    let seenCardUrl = "";
+    let seenCardRoleHeader = "";
+    let seenCardDid = "";
+    let seenCalcDid = "";
+    const mockFetch: typeof fetch = async (input, init) => {
+      const url = typeof input === "string" ? input : input instanceof URL ? input.href : input.url;
+      const headers = new Headers(init?.headers);
+      if (url.startsWith("https://fp-it.portal101.cn/deviceprofile/v4")) {
+        return jsonResponse({ code: 1100, detail: { deviceId: "sm_role_001" } });
+      }
+      if (url.includes("/api/v1/game/player/binding")) {
+        return jsonResponse({
+          code: 0,
+          message: "OK",
+          data: {
+            list: [
+              {
+                appCode: "arknights",
+                bindingList: [{ uid: "ak1", nickName: "Theodora#4813", roles: [] }],
+              },
+              {
+                appCode: "endfield",
+                bindingList: [
+                  {
+                    uid: "551793698",
+                    channelName: "官服",
+                    roles: [
+                      {
+                        roleId: "1519155162",
+                        serverId: "1",
+                        nickname: "Theodora",
+                        serverName: "China",
+                        level: 60,
+                        isDefault: false,
+                      },
+                    ],
+                  },
+                ],
+              },
+            ],
+          },
+        });
+      }
+      if (url.includes("/api/v1/game/endfield/card/detail")) {
+        seenCardUrl = url;
+        seenCardRoleHeader = headers.get("sk-game-role") ?? "";
+        seenCardDid = headers.get("dId") ?? "";
+        return jsonResponse({
+          code: 0,
+          message: "OK",
+          data: {
+            detail: {
+              base: { roleId: "1519155162", name: "Theodora", serverName: "China", level: 60 },
+              chars: [],
+            },
+          },
+        });
+      }
+      if (url.includes("/web/v1/game/endfield/calculate/material-list")) {
+        seenCalcDid = headers.get("dId") ?? "";
+        return jsonResponse({
+          code: 0,
+          message: "OK",
+          data: { materials: { hex_gold: { id: "hex_gold", name: "折金票" } } },
+        });
+      }
+      if (url.includes("/web/v1/game/endfield/calculate/user-game-data")) {
+        return jsonResponse({
+          code: 0,
+          message: "OK",
+          data: {
+            userGameData: {
+              roleId: "1519155162",
+              serverId: "1",
+              itemCount: { hex_gold: 250000 },
+            },
+          },
+        });
+      }
+      return jsonResponse({ code: 404 }, 404);
+    };
+    vi.stubGlobal("fetch", mockFetch);
+
+    const { roles } = await fetchEndfieldRolesProxy({
+      cred: "c1",
+      token: "t1",
+      region: "cn",
+    });
+    expect(roles).toEqual([
+      {
+        uid: "551793698",
+        roleId: "1519155162",
+        serverId: "1",
+        nickname: "Theodora",
+        serverName: "China",
+        channelName: "官服",
+        level: 60,
+        isDefault: false,
+      },
+    ]);
+
+    const bundle = await fetchEndfieldAccountBundleProxy({
+      cred: "c1",
+      token: "t1",
+      region: "cn",
+      roleId: "1519155162",
+      serverId: "1",
+    });
+    const parsedCardUrl = new URL(seenCardUrl);
+    expect(parsedCardUrl.searchParams.get("roleId")).toBe("1519155162");
+    expect(parsedCardUrl.searchParams.get("serverId")).toBe("1");
+    expect(parsedCardUrl.searchParams.has("userId")).toBe(false);
+    expect(seenCardRoleHeader).toBe("3_1519155162_1");
+    expect(seenCardDid).toBe("Bsm_role_001");
+    expect(seenCalcDid).toBe("Bsm_role_001");
+    expect(bundle.cardDetail).toBeTruthy();
+    expect(bundle.materialList).toBeTruthy();
+    expect(bundle.userGameData).toBeTruthy();
   });
 });
 
@@ -256,76 +396,61 @@ describe("skland-client", () => {
     expect(() => parseSklandCredentialInput("null,undefined")).toThrow();
   });
 
-  it("fetches bound Endfield roles and falls back to /web/v1 card/detail", async () => {
-    let seenRoleHeader = "";
-    const mockFetch: typeof fetch = async (input, init) => {
+  it("routes verify-cred, roles, and bundle calls through /api/skland/* proxy", async () => {
+    const calledPaths: string[] = [];
+    const mockFetch: typeof fetch = async (input) => {
       const url = String(input);
-      const headers = new Headers(init?.headers);
-      if (headers.get("sk-game-role")) {
-        seenRoleHeader = headers.get("sk-game-role")!;
+      calledPaths.push(url);
+      if (url === "/api/skland/verify-cred") {
+        return jsonResponse({ ok: true, data: { region: "cn", cred: "c1", token: "t_refreshed" } });
       }
-      if (url.includes("/api/v1/game/player/binding")) {
+      if (url === "/api/skland/roles") {
         return jsonResponse({
-          code: 0,
+          ok: true,
           data: {
-            list: [
+            roles: [
               {
-                appCode: "arknights",
-                bindingList: [{ uid: "ak1", roles: [{ roleId: "ak1", serverId: "1" }] }],
-              },
-              {
-                appCode: "endfield",
-                bindingList: [
-                  {
-                    uid: "u_777",
-                    roles: [
-                      {
-                        roleId: "500123",
-                        serverId: "1",
-                        nickname: "管理员一号",
-                        serverName: "官方服",
-                        level: 58,
-                        isDefault: true,
-                      },
-                    ],
-                  },
-                ],
+                uid: "551793698",
+                roleId: "1519155162",
+                serverId: "1",
+                nickname: "Theodora",
+                serverName: "China",
+                channelName: "官服",
+                level: 60,
+                isDefault: true,
               },
             ],
           },
         });
       }
-      if (url.includes("/api/v1/user/teenager")) {
-        return jsonResponse({ code: 0, data: { teenager: { userId: "uid_900" } } });
-      }
-      if (url.includes("/api/v1/game/endfield/card/detail")) {
-        return jsonResponse({ code: 500, message: "retry web endpoint" }, 500);
-      }
-      if (url.includes("/web/v1/game/endfield/card/detail")) {
+      if (url === "/api/skland/bundle") {
         return jsonResponse({
-          code: 0,
-          data: { detail: { base: { roleId: "500123", name: "管理员一号" }, chars: [] } },
+          ok: true,
+          data: {
+            cardDetail: { detail: { base: { roleId: "1519155162", name: "Theodora" }, chars: [] } },
+            materialList: { materials: {} },
+            userGameData: { userGameData: { itemCount: {} } },
+          },
         });
       }
-      if (url.includes("/web/v1/game/endfield/calculate/user-game-data")) {
-        return jsonResponse({
-          code: 0,
-          data: { userGameData: { itemCount: { item_gold: 250000 } } },
-        });
-      }
-      return jsonResponse({ code: 0, data: {} });
+      return jsonResponse({ ok: false, message: "not found" }, 404);
     };
 
-    const cred = { region: "cn" as const, cred: "c1", token: "t1" };
-    const { userId, roles } = await fetchEndfieldRoles(cred, mockFetch);
-    expect(userId).toBe("uid_900");
-    expect(roles).toHaveLength(1);
-    expect(roles[0]!.roleId).toBe("500123");
+    const cred = await verifySklandCredential("c1", "cn", mockFetch);
+    expect(cred).toEqual({ region: "cn", cred: "c1", token: "t_refreshed" });
 
-    const bundle = await fetchEndfieldAccountBundle(cred, roles[0]!, userId, mockFetch);
-    expect(seenRoleHeader).toBe("3_500123_1");
-    expect(bundle.cardDetail).toBeTruthy();
-    expect(bundle.userGameData).toBeTruthy();
+    const { roles } = await fetchEndfieldRoles(cred, mockFetch);
+    expect(roles).toHaveLength(1);
+    expect(roles[0]!.roleId).toBe("1519155162");
+
+    const bundle = await fetchEndfieldAccountBundle(cred, roles[0]!, mockFetch);
+    expect(bundle.role.roleId).toBe("1519155162");
+    expect(bundle.materialList).toEqual({ materials: {} });
+    expect(calledPaths).toEqual([
+      "/api/skland/verify-cred",
+      "/api/skland/roles",
+      "/api/skland/bundle",
+    ]);
   });
 });
 
@@ -524,6 +649,112 @@ describe("skland-parser", () => {
 
     // Unlisted operator remains owned because rosterComplete === false
     expect(snapshot.roster[OPERATOR_ID.laevatain].owned).toBe(true);
+  });
+
+  it("maps real 32-char hex material-list & user-game-data counts, aggregates EXP books, and ignores cross-role data", () => {
+    const materialList = {
+      code: 0,
+      data: {
+        materials: {
+          "746e48eab41365dc786c009692d4158c": { id: "746e48eab41365dc786c009692d4158c", name: "折金票" },
+          "11111111111111111111111111111111": { id: "11111111111111111111111111111111", name: "协议圆盘" },
+          "22222222222222222222222222222222": { id: "22222222222222222222222222222222", name: "中黯石" },
+        },
+        charExpMaterials: {
+          exp_s1_lo: { id: "exp_s1_lo", name: "初级作战记录", exp: 200, startLevel: 1, maxLevel: 60 },
+          exp_s1_md: { id: "exp_s1_md", name: "中级作战记录", exp: 1000, startLevel: 1, maxLevel: 60 },
+          exp_s1_hi: { id: "exp_s1_hi", name: "高级作战记录", exp: 10000, startLevel: 1, maxLevel: 60 },
+          exp_s2_lo: { id: "exp_s2_lo", name: "初级认知载体", exp: 1000, startLevel: 60, maxLevel: 90 },
+          exp_s2_hi: { id: "exp_s2_hi", name: "高级认知载体", exp: 10000, startLevel: 60, maxLevel: 90 },
+        },
+        weaponExpMaterials: {
+          wexp_lo: { id: "wexp_lo", name: "武器检查单元", exp: 200 },
+          wexp_md: { id: "wexp_md", name: "武器检查装置", exp: 1000 },
+          wexp_hi: { id: "wexp_hi", name: "武器检查套组", exp: 10000 },
+        },
+      },
+    };
+    const hexUserGameData = {
+      code: 0,
+      data: {
+        userGameData: {
+          roleId: "1519155162",
+          serverId: "1",
+          gameLevel: "60",
+          itemCount: {
+            "746e48eab41365dc786c009692d4158c": 8_914_081,
+            "11111111111111111111111111111111": 88,
+            "22222222222222222222222222222222": 19,
+            exp_s1_lo: 15, // 3,000
+            exp_s1_md: 7, // 7,000
+            exp_s1_hi: 2, // 20,000 => 30,000 => 3 units
+            exp_s2_lo: 15, // 15,000
+            exp_s2_hi: 1, // 10,000 => 25,000 => 2 units
+            wexp_lo: 25, // 5,000
+            wexp_md: 5, // 5,000
+            wexp_hi: 4, // 40,000 => 50,000 => 5 units
+          },
+          userWeapons: {
+            "43cfa19fb2698d35514f5476a2010df3": {
+              weaponId: "43cfa19fb2698d35514f5476a2010df3",
+              level: "90",
+              refineLevel: "0",
+              breakthroughLevel: "4",
+            },
+          },
+          userChars: {
+            "0b199a0eaae5a9b37a5d3c990b6c8bca": {
+              charId: "0b199a0eaae5a9b37a5d3c990b6c8bca",
+              owned: true,
+              level: "90",
+              evolvePhase: 4,
+              potentialLevel: 1,
+              talent: {
+                latestSpaceshipSkillNodes: ["spaceship_skill_chr_0016_laevat_1_2"],
+              },
+            },
+          },
+        },
+      },
+    };
+
+    const preview = parseSklandSyncData({
+      cardDetail: sampleCardDetail,
+      materialList,
+      userGameData: hexUserGameData,
+      expectedRole: {
+        roleId: "1519155162",
+        serverId: "1",
+        channelName: "官服",
+      },
+    });
+    expect(preview.role?.channelName).toBe("官服");
+    expect(preview.unmatchedWeapons).toEqual([]);
+    expect(preview.inventory).toEqual({
+      item_gold: 891.4,
+      item_char_break_stage_1_2: 88,
+      item_plant_spcstone_1_2: 19,
+      item_expcard_stage1_high: 3,
+      item_expcard_stage2_high: 2,
+      item_weapon_expcard_high: 5,
+    });
+
+    // Cross-role userGameData must be ignored
+    const mismatched = parseSklandSyncData({
+      cardDetail: sampleCardDetail,
+      materialList,
+      userGameData: hexUserGameData,
+      expectedRole: { roleId: "9999999999", serverId: "1" },
+    });
+    expect(mismatched.inventoryItemCount).toBe(0);
+
+    // Pasting user-game-data alone still extracts operators from talent nodes + roleId
+    const calcOnly = parseSklandSyncData({
+      cardDetail: hexUserGameData,
+      materialList,
+    });
+    expect(calcOnly.role?.roleId).toBe("1519155162");
+    expect(calcOnly.operators.some((o) => o.id === OPERATOR_ID.laevatain)).toBe(true);
   });
 });
 

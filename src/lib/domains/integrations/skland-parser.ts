@@ -3,14 +3,13 @@
  * Shared identically by live online sync and raw JSON file/text import.
  */
 
-import type { EfkitArchiveSnapshot } from "#lib/domains/archive";
-import { sanitizeInventoryMap } from "#lib/domains/archive";
 import {
   clampGrowAllocation,
   filterLocksByOwnedOperators,
   sanitizeDijiangConfig,
 } from "#lib/domains/dijiang/config";
-import type { FacilityLevels } from "#lib/domains/dijiang/types";
+import type { DijiangConfig, FacilityLevels } from "#lib/domains/dijiang/types";
+import { sanitizeInventoryMap } from "#lib/domains/inventory";
 import {
   ALL_OPERATOR_IDS,
   OPERATOR_ID,
@@ -18,6 +17,8 @@ import {
   resolveOperatorId,
   type OperatorId,
 } from "#lib/domains/operators/operators.gen";
+import { getPlannerCatalog, isPlannerCatalogLoaded } from "#lib/domains/planner/catalog";
+import { CURRENCY_EXP_STAGES, CURRENCY_EXP_UNIT_VALUE } from "#lib/domains/planner/constants";
 import {
   clampPotential,
   clampSkillsForElite,
@@ -64,6 +65,7 @@ export interface SklandRoleSummary {
   roleId: string;
   nickname: string;
   serverName: string;
+  channelName?: string;
   level: number;
   worldLevel: number | null;
   charNum: number | null;
@@ -330,14 +332,170 @@ function mergeParsedWeapon(
   });
 }
 
+const HEX32_RE = /^[0-9a-f]{32}$/i;
+const CHR_NODE_ID_RE = /(?:^|_)(chr_\d{4}_[a-z0-9]+)(?:_|$)/i;
+
+type MaterialCatalogEntry =
+  | { kind: "material"; name: string }
+  | { kind: "char-exp-stage1"; exp: number }
+  | { kind: "char-exp-stage2"; exp: number }
+  | { kind: "weapon-exp"; exp: number };
+
+function buildMaterialCatalog(rawMaterialList: unknown): Map<string, MaterialCatalogEntry> {
+  const map = new Map<string, MaterialCatalogEntry>();
+  const data = unwrapEnvelope(rawMaterialList);
+  if (!data) return map;
+
+  const materials = asObj(data.materials);
+  if (materials) {
+    for (const [id, rawItem] of Object.entries(materials)) {
+      const item = asObj(rawItem);
+      if (!item) continue;
+      const name = readStr(item.name);
+      if (name) map.set(id, { kind: "material", name });
+    }
+  }
+
+  const charExp = asObj(data.charExpMaterials);
+  if (charExp) {
+    for (const [id, rawItem] of Object.entries(charExp)) {
+      const item = asObj(rawItem);
+      if (!item) continue;
+      const exp = readInt(item.exp, 1, 10_000_000);
+      if (exp === null) continue;
+      const name = readStr(item.name);
+      const startLevel = readInt(item.startLevel, 0, 200);
+      const maxLevel = readInt(item.maxLevel, 0, 200);
+      const isStage2 =
+        (startLevel !== null && startLevel >= 60) ||
+        name.includes("认知载体");
+      const isStage1 =
+        !isStage2 &&
+        ((maxLevel !== null && maxLevel <= 60) || name.includes("作战记录"));
+      if (isStage2) {
+        map.set(id, { kind: "char-exp-stage2", exp });
+      } else if (isStage1) {
+        map.set(id, { kind: "char-exp-stage1", exp });
+      }
+    }
+  }
+
+  const weaponExp = asObj(data.weaponExpMaterials);
+  if (weaponExp) {
+    for (const [id, rawItem] of Object.entries(weaponExp)) {
+      const item = asObj(rawItem);
+      if (!item) continue;
+      const exp = readInt(item.exp, 1, 10_000_000);
+      if (exp !== null) {
+        map.set(id, { kind: "weapon-exp", exp });
+      }
+    }
+  }
+
+  return map;
+}
+
+function buildEfkitItemIdByName(): Map<string, string> {
+  const byName = new Map<string, string>();
+  if (!isPlannerCatalogLoaded()) return byName;
+  for (const item of Object.values(getPlannerCatalog().items)) {
+    byName.set(item.name, item.id);
+  }
+  return byName;
+}
+
+function extractOperatorIdFromCalcChar(charObj: Record<string, unknown>): OperatorId | null {
+  const direct = resolveOperatorId(readStr(charObj.charId));
+  if (direct) return direct;
+  const talent = asObj(charObj.talent);
+  if (!talent) return null;
+  const pools = [
+    talent.latestSpaceshipSkillNodes,
+    talent.latestFactorySkillNodes,
+    talent.attrNodes,
+    talent.latestPassiveSkillNodes,
+  ];
+  for (const pool of pools) {
+    if (!Array.isArray(pool)) continue;
+    for (const node of pool) {
+      if (typeof node !== "string") continue;
+      const match = CHR_NODE_ID_RE.exec(node);
+      if (!match?.[1]) continue;
+      const opId = resolveOperatorId(match[1]);
+      if (opId) return opId;
+    }
+  }
+  return null;
+}
+
+function parseCalcUserCharsFallback(
+  game: Record<string, unknown>,
+  operators: SklandParsedOperator[],
+): void {
+  const rawChars = asObj(game.userChars);
+  if (!rawChars) return;
+  const seenOps = new Set<OperatorId>(operators.map((op) => op.id));
+
+  for (const val of Object.values(rawChars)) {
+    const charObj = asObj(val);
+    if (!charObj || charObj.owned === false) continue;
+    const opId = extractOperatorIdFromCalcChar(charObj);
+    if (!opId || seenOps.has(opId)) continue;
+    seenOps.add(opId);
+
+    const rawLevel = readInt(charObj.level, 1, 90) ?? 1;
+    const rawElite = readInt(charObj.evolvePhase, 0, 4);
+    const { level, stage: elite } = clampStageAndLevel(rawLevel, rawElite, rawLevel);
+    const potential = clampPotential(charObj.potentialLevel, 0);
+
+    let latestSpaceshipSkillNodes: string[] | null = null;
+    const talent = asObj(charObj.talent);
+    if (talent && Array.isArray(talent.latestSpaceshipSkillNodes)) {
+      latestSpaceshipSkillNodes = [
+        ...new Set(
+          talent.latestSpaceshipSkillNodes.filter(
+            (n): n is string =>
+              typeof n === "string" && n.startsWith("spaceship_skill_") && n.length <= 128,
+          ),
+        ),
+      ];
+    }
+
+    operators.push({
+      id: opId,
+      name: OPERATOR_META[opId].name,
+      elite,
+      level,
+      potential,
+      skills: null,
+      weaponId: "",
+      equipIds: null,
+      latestSpaceshipSkillNodes,
+    });
+  }
+}
+
 function parseInventoryAndBagWeapons(
   rawUserGameData: unknown,
+  rawMaterialList: unknown,
+  expectedRole: { roleId: string; serverId: string } | undefined,
   weaponMap: Map<string, SklandParsedWeapon>,
   unmatchedWeapons: Set<string>,
-): Record<string, number> {
+): { inventory: Record<string, number>; game: Record<string, unknown> | null } {
   const data = unwrapEnvelope(rawUserGameData);
   const game = asObj(data?.userGameData) ?? data;
-  if (!game) return {};
+  if (!game) return { inventory: {}, game: null };
+
+  if (expectedRole) {
+    const returnedRoleId = readStr(game.roleId);
+    const returnedServerId = readStr(game.serverId);
+    if (
+      (returnedRoleId && returnedRoleId !== expectedRole.roleId) ||
+      (returnedServerId && returnedServerId !== expectedRole.serverId)
+    ) {
+      return { inventory: {}, game: null };
+    }
+  }
 
   const rawWeapons = asObj(game.userWeapons);
   if (rawWeapons) {
@@ -348,9 +506,15 @@ function parseInventoryAndBagWeapons(
       const rawId = [w.weaponId, wData?.id, w.templateId, w.id, key].find(
         (x) => typeof x === "string" && x.startsWith("wpn_"),
       );
-      const weaponId = resolveWeaponIdByIdOrName(rawId, wData?.name ?? w.name);
+      const rawName = wData?.name ?? w.name;
+      const weaponId = resolveWeaponIdByIdOrName(rawId, rawName);
       if (!weaponId) {
-        if (typeof rawId === "string" && rawId) unmatchedWeapons.add(rawId);
+        // Ignore opaque 32-char hex weapon IDs from calculator payloads when unmapped
+        if (typeof rawId === "string" && rawId && !HEX32_RE.test(rawId)) {
+          unmatchedWeapons.add(rawId);
+        } else if (typeof rawName === "string" && rawName.trim()) {
+          unmatchedWeapons.add(rawName.trim());
+        }
         continue;
       }
       const rawLevel = readInt(w.level, 1, 90) ?? 1;
@@ -368,18 +532,72 @@ function parseInventoryAndBagWeapons(
   }
 
   const rawCounts = asObj(game.itemCount);
-  if (!rawCounts) return {};
+  if (!rawCounts) return { inventory: {}, game };
+
+  const materialCatalog = buildMaterialCatalog(rawMaterialList);
+  const efkitItemIdByName = buildEfkitItemIdByName();
   const converted: Record<string, number> = {};
+  let goldRaw = 0;
+  let stage1ExpRaw = 0;
+  let stage2ExpRaw = 0;
+  let weaponExpRaw = 0;
+
   for (const [itemId, val] of Object.entries(rawCounts)) {
     const rawNum = readInt(val, 0, 1_000_000_000);
     if (rawNum === null || rawNum <= 0) continue;
+
+    const meta = materialCatalog.get(itemId);
+    if (meta) {
+      if (meta.kind === "char-exp-stage1") {
+        stage1ExpRaw += rawNum * meta.exp;
+      } else if (meta.kind === "char-exp-stage2") {
+        stage2ExpRaw += rawNum * meta.exp;
+      } else if (meta.kind === "weapon-exp") {
+        weaponExpRaw += rawNum * meta.exp;
+      } else {
+        const efkitId = efkitItemIdByName.get(meta.name);
+        if (efkitId === "item_gold" || meta.name === "折金票") {
+          goldRaw += rawNum;
+        } else if (efkitId) {
+          converted[efkitId] = (converted[efkitId] ?? 0) + rawNum;
+        }
+      }
+      continue;
+    }
+
     if (itemId === "item_gold") {
-      converted.item_gold = Math.round((rawNum / 10_000) * 10) / 10;
-    } else {
-      converted[itemId] = rawNum;
+      goldRaw += rawNum;
+    } else if (!HEX32_RE.test(itemId)) {
+      converted[itemId] = (converted[itemId] ?? 0) + rawNum;
     }
   }
-  return sanitizeInventoryMap(converted);
+
+  if (goldRaw > 0) {
+    converted.item_gold = Math.round((goldRaw / CURRENCY_EXP_UNIT_VALUE) * 10) / 10;
+  }
+  if (stage1ExpRaw > 0) {
+    const units = Math.floor(stage1ExpRaw / CURRENCY_EXP_UNIT_VALUE);
+    if (units > 0) {
+      const id = CURRENCY_EXP_STAGES.combatExp.itemId;
+      converted[id] = (converted[id] ?? 0) + units;
+    }
+  }
+  if (stage2ExpRaw > 0) {
+    const units = Math.floor(stage2ExpRaw / CURRENCY_EXP_UNIT_VALUE);
+    if (units > 0) {
+      const id = CURRENCY_EXP_STAGES.cognitiveExp.itemId;
+      converted[id] = (converted[id] ?? 0) + units;
+    }
+  }
+  if (weaponExpRaw > 0) {
+    const units = Math.floor(weaponExpRaw / CURRENCY_EXP_UNIT_VALUE);
+    if (units > 0) {
+      const id = CURRENCY_EXP_STAGES.weaponExp.itemId;
+      converted[id] = (converted[id] ?? 0) + units;
+    }
+  }
+
+  return { inventory: sanitizeInventoryMap(converted), game };
 }
 
 /**
@@ -387,7 +605,15 @@ function parseInventoryAndBagWeapons(
  */
 export function parseSklandSyncData(input: {
   cardDetail?: unknown;
+  materialList?: unknown;
   userGameData?: unknown;
+  expectedRole?: {
+    roleId: string;
+    serverId: string;
+    nickname?: string;
+    serverName?: string;
+    channelName?: string;
+  };
 }): SklandSyncPreview {
   const operators: SklandParsedOperator[] = [];
   const unmatchedOperators: string[] = [];
@@ -410,10 +636,18 @@ export function parseSklandSyncData(input: {
 
       if (base) {
         const charNum = readInt(base.charNum, 0, 1000);
+        const roleId = readStr(base.roleId) || input.expectedRole?.roleId || "";
         role = {
-          roleId: readStr(base.roleId),
-          nickname: readStr(base.name) || readStr(base.roleId) || "终末地管理员",
-          serverName: readStr(base.serverName),
+          roleId,
+          nickname:
+            readStr(base.name) ||
+            input.expectedRole?.nickname ||
+            roleId ||
+            "终末地管理员",
+          serverName: readStr(base.serverName) || input.expectedRole?.serverName || "",
+          ...(input.expectedRole?.channelName
+            ? { channelName: input.expectedRole.channelName }
+            : {}),
           level: readInt(base.level, 0, 1000) ?? 0,
           worldLevel: readInt(base.worldLevel, 0, 100),
           charNum,
@@ -512,17 +746,46 @@ export function parseSklandSyncData(input: {
 
   let hasUserGameData = false;
   let inventory: Record<string, number> = {};
-  if (input.userGameData !== undefined && input.userGameData !== null) {
-    inventory = parseInventoryAndBagWeapons(input.userGameData, weaponMap, unmatchedWeapons);
-    const data = unwrapEnvelope(input.userGameData);
-    const game = asObj(data?.userGameData) ?? data;
-    hasUserGameData = Boolean(game && (asObj(game.itemCount) || asObj(game.userWeapons)));
-  } else if (!hasCardDetail && input.cardDetail !== undefined && input.cardDetail !== null) {
-    // User pasted a `user-game-data` JSON directly into a single raw input box
-    inventory = parseInventoryAndBagWeapons(input.cardDetail, weaponMap, unmatchedWeapons);
-    const data = unwrapEnvelope(input.cardDetail);
-    const game = asObj(data?.userGameData) ?? data;
-    hasUserGameData = Boolean(game && (asObj(game.itemCount) || asObj(game.userWeapons)));
+  const rawCalcSource =
+    input.userGameData !== undefined && input.userGameData !== null
+      ? input.userGameData
+      : !hasCardDetail && input.cardDetail !== undefined && input.cardDetail !== null
+        ? input.cardDetail
+        : null;
+
+  if (rawCalcSource !== null) {
+    const parsedCalc = parseInventoryAndBagWeapons(
+      rawCalcSource,
+      input.materialList,
+      input.expectedRole,
+      weaponMap,
+      unmatchedWeapons,
+    );
+    inventory = parsedCalc.inventory;
+    const game = parsedCalc.game;
+    hasUserGameData = Boolean(
+      game && (asObj(game.itemCount) || asObj(game.userWeapons) || asObj(game.userChars)),
+    );
+    if (game && !hasCardDetail) {
+      parseCalcUserCharsFallback(game, operators);
+      const calcRoleId = readStr(game.roleId);
+      if (!role && calcRoleId) {
+        role = {
+          roleId: calcRoleId,
+          nickname: input.expectedRole?.nickname || `UID ${calcRoleId}`,
+          serverName: input.expectedRole?.serverName || "",
+          ...(input.expectedRole?.channelName
+            ? { channelName: input.expectedRole.channelName }
+            : {}),
+          level: readInt(game.gameLevel, 0, 1000) ?? 0,
+          worldLevel: null,
+          charNum: null,
+          weaponNum: null,
+          curStamina: null,
+          maxStamina: null,
+        };
+      }
+    }
   }
 
   const weapons = [...weaponMap.values()];
@@ -552,14 +815,24 @@ export function parseSklandSyncData(input: {
   };
 }
 
+export interface SklandSnapshotTarget {
+  roster: ProfileRosterMap;
+  weapons: WeaponProgressMap;
+  inventory: Record<string, number>;
+  dijiang: DijiangConfig;
+}
+
 /**
  * Purely applies selected sections of a `SklandSyncPreview` onto the current EFKit snapshot.
  */
-export function applySklandPreviewToSnapshot(
-  current: EfkitArchiveSnapshot,
+export function applySklandPreviewToSnapshot<T extends SklandSnapshotTarget>(
+  current: T,
   preview: SklandSyncPreview,
   options: SklandApplyOptions,
-): { snapshot: EfkitArchiveSnapshot; summary: string } {
+): {
+  snapshot: Omit<T, keyof SklandSnapshotTarget> & SklandSnapshotTarget;
+  summary: string;
+} {
   const nextRoster: ProfileRosterMap = { ...current.roster };
   const nextWeapons: WeaponProgressMap = { ...current.weapons };
   let nextInventory = current.inventory;

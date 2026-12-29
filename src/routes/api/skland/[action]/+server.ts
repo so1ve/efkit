@@ -3,15 +3,18 @@ import type { RequestHandler } from "./$types";
 import {
   createSklandQrSession,
   exchangeHgToken,
+  fetchEndfieldAccountBundleProxy,
+  fetchEndfieldRolesProxy,
   pollSklandQrSession,
   SklandProxyError,
+  verifySklandCredentialProxy,
   type SklandRegion,
 } from "#lib/server/skland-proxy";
 import { isPlainObject } from "#lib/utils/json";
 
 export const prerender = false;
 
-const MAX_BODY_BYTES = 8 * 1024;
+const MAX_BODY_BYTES = 16 * 1024;
 const NO_STORE_HEADERS = {
   "Cache-Control": "no-store, no-cache, must-revalidate",
   Pragma: "no-cache",
@@ -39,7 +42,11 @@ async function parseJsonBody(request: Request): Promise<Record<string, unknown>>
   }
 }
 
-export const POST: RequestHandler = async ({ params, request, url, fetch }) => {
+function readRegion(value: unknown): SklandRegion {
+  return value === "global" ? "global" : "cn";
+}
+
+export const POST: RequestHandler = async ({ params, request, url }) => {
   const origin = request.headers.get("origin");
   if (origin && origin !== url.origin) {
     return json(
@@ -51,22 +58,53 @@ export const POST: RequestHandler = async ({ params, request, url, fetch }) => {
   try {
     const action = params.action;
     if (action === "qr-create") {
-      const data = await createSklandQrSession(fetch);
+      const data = await createSklandQrSession();
       return json({ ok: true, data }, { headers: NO_STORE_HEADERS });
     }
 
     if (action === "qr-poll") {
       const body = await parseJsonBody(request);
       const scanId = typeof body.scanId === "string" ? body.scanId : "";
-      const data = await pollSklandQrSession(scanId, fetch);
+      const data = await pollSklandQrSession(scanId);
       return json({ ok: true, data }, { headers: NO_STORE_HEADERS });
     }
 
     if (action === "hg-token") {
       const body = await parseJsonBody(request);
       const rawToken = typeof body.token === "string" ? body.token : "";
-      const region: SklandRegion = body.region === "global" ? "global" : "cn";
-      const data = await exchangeHgToken(rawToken, region, fetch);
+      const data = await exchangeHgToken(rawToken, readRegion(body.region));
+      return json({ ok: true, data }, { headers: NO_STORE_HEADERS });
+    }
+
+    if (action === "verify-cred") {
+      const body = await parseJsonBody(request);
+      const data = await verifySklandCredentialProxy({
+        cred: body.cred,
+        token: body.token,
+        region: readRegion(body.region),
+      });
+      return json({ ok: true, data }, { headers: NO_STORE_HEADERS });
+    }
+
+    if (action === "roles") {
+      const body = await parseJsonBody(request);
+      const data = await fetchEndfieldRolesProxy({
+        cred: body.cred,
+        token: body.token,
+        region: readRegion(body.region),
+      });
+      return json({ ok: true, data }, { headers: NO_STORE_HEADERS });
+    }
+
+    if (action === "bundle") {
+      const body = await parseJsonBody(request);
+      const data = await fetchEndfieldAccountBundleProxy({
+        cred: body.cred,
+        token: body.token,
+        region: readRegion(body.region),
+        roleId: body.roleId,
+        serverId: body.serverId,
+      });
       return json({ ok: true, data }, { headers: NO_STORE_HEADERS });
     }
 
@@ -82,7 +120,7 @@ export const POST: RequestHandler = async ({ params, request, url, fetch }) => {
       );
     }
     return json(
-      { ok: false, code: "INTERNAL_ERROR", message: "森空岛认证代理异常，请稍后重试" },
+      { ok: false, code: "INTERNAL_ERROR", message: "森空岛同步代理异常，请稍后重试" },
       { status: 500, headers: NO_STORE_HEADERS },
     );
   }

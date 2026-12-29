@@ -67,7 +67,7 @@
           <span class="ef-badge">efkit-profile.json</span>
         </div>
         <span class="ex-meta">
-          包含干员名册、武器库、材料仓库、养成规划、基质联刷、战斗排轴与帝江号排班全部数据。
+          包含干员名册、武器库、材料仓库、养成规划、基质刷取、战斗排轴与帝江号排班全部数据。
         </span>
       </div>
       <div class="ex-btns">

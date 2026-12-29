@@ -312,7 +312,7 @@
       </div>
 
       <div class="im-actions">
-        <span class="im-hint">将勾选武器标记为「基质已毕业」，自动从基质联刷推荐中排除</span>
+        <span class="im-hint">将勾选武器标记为「基质已毕业」，自动从基质刷取推荐中排除</span>
         <button
           type="button"
           class="ef-btn ef-btn--primary"

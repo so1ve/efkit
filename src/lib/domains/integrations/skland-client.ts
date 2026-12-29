@@ -1,16 +1,14 @@
 /**
- * Client-side Skland / Skport Endfield API client.
- * - Auth flows needing non-CORS Hypergryph/Gryphline hosts (QR scan & HG Token) go through
- *   our stateless `/api/skland/*` Worker proxy.
- * - All game data reads (`auth/refresh`, `player/binding`, `endfield/card/detail`,
- *   `endfield/calculate/*`) call `zonai.skland.com` / `zonai.skport.com` directly from the
- *   browser (both emit `Access-Control-Allow-Origin: *`), so credentials never need to leave
- *   the browser for cred-based sync.
+ * Client-side facade for the stateless `/api/skland/*` Worker proxy.
+ * All upstream calls (Shumei `dId`, Skland V2 signatures, QR/OAuth auth,
+ * binding lookup, card detail, and calculator inventory) run on the server proxy
+ * with zero credential logging or persistence.
  */
 
 import { isPlainObject } from "#lib/utils/json";
-import { buildSklandSignedHeaders } from "./skland-crypto";
 import type {
+  SklandAccountBundlePayload,
+  SklandEndfieldRole,
   SklandExchangeResult,
   SklandQrCreateResult,
   SklandQrPollResult,
@@ -18,6 +16,7 @@ import type {
 } from "#lib/server/skland-proxy";
 
 export type {
+  SklandEndfieldRole,
   SklandExchangeResult,
   SklandQrCreateResult,
   SklandQrPollResult,
@@ -31,22 +30,9 @@ export interface SklandCredential {
   userId?: string;
 }
 
-export interface SklandEndfieldRole {
-  uid: string;
-  roleId: string;
-  serverId: string;
-  nickname: string;
-  serverName: string;
-  level?: number;
-  isDefault: boolean;
-}
-
-export interface SklandAccountBundle {
+export interface SklandAccountBundle extends SklandAccountBundlePayload {
   region: SklandRegion;
   role: SklandEndfieldRole;
-  cardDetail: Record<string, unknown>;
-  materialList: Record<string, unknown> | null;
-  userGameData: Record<string, unknown> | null;
 }
 
 export const SKLAND_CONSOLE_SNIPPET =
@@ -70,13 +56,10 @@ export const HG_LOGIN_URL: Record<SklandRegion, string> = {
 export const SKLAND_APP_OPEN_URL =
   "https://bbs.hycdn.cn/u-link/download.html?schema=skland%3A%2F%2FgameCenter";
 
-const ZONAI_BASE: Record<SklandRegion, string> = {
-  cn: "https://zonai.skland.com",
-  global: "https://zonai.skport.com",
-};
-
-const REQUEST_TIMEOUT_MS = 18_000;
+const REQUEST_TIMEOUT_MS = 22_000;
 const INVALID_CRED_RE = /^(?:null|undefined)$/i;
+
+type ProxyAction = "qr-create" | "qr-poll" | "hg-token" | "verify-cred" | "roles" | "bundle";
 
 export class SklandClientError extends Error {
   constructor(
@@ -149,7 +132,7 @@ export function parseSklandCredentialInput(raw: string): {
 }
 
 async function callProxy<T>(
-  action: "qr-create" | "qr-poll" | "hg-token",
+  action: ProxyAction,
   payload: Record<string, unknown> = {},
   fetchImpl: typeof fetch = fetch,
 ): Promise<T> {
@@ -162,20 +145,20 @@ async function callProxy<T>(
       signal: AbortSignal.timeout(REQUEST_TIMEOUT_MS),
     });
   } catch {
-    throw new SklandClientError("无法连接认证代理，请检查网络连接", "NETWORK_ERROR");
+    throw new SklandClientError("无法连接森空岛同步代理，请检查网络连接", "NETWORK_ERROR");
   }
 
   let body: unknown;
   try {
     body = await res.json();
   } catch {
-    throw new SklandClientError("认证代理返回了非预期响应", res.status);
+    throw new SklandClientError(`森空岛同步代理返回异常（HTTP ${res.status}）`, res.status);
   }
   if (!isPlainObject(body) || body.ok !== true) {
     const msg =
       isPlainObject(body) && typeof body.message === "string"
         ? body.message
-        : "认证代理请求失败";
+        : "森空岛同步请求失败";
     const code =
       isPlainObject(body) && (typeof body.code === "string" || typeof body.code === "number")
         ? body.code
@@ -206,96 +189,6 @@ export function exchangeAccountTokenForCred(
   return callProxy<SklandExchangeResult>("hg-token", { token, region }, fetchImpl);
 }
 
-async function zonaiGet<T = Record<string, unknown>>(
-  cred: string,
-  token: string,
-  region: SklandRegion,
-  path: string,
-  opts?: {
-    query?: string;
-    extraHeaders?: Record<string, string>;
-    fetchImpl?: typeof fetch;
-  },
-): Promise<T> {
-  const fetchImpl = opts?.fetchImpl ?? fetch;
-  const query = opts?.query ?? "";
-  const signed = await buildSklandSignedHeaders({
-    cred,
-    token,
-    path,
-    query,
-  });
-  const url = `${ZONAI_BASE[region]}${path}${query ? `?${query}` : ""}`;
-  let res: Response;
-  try {
-    res = await fetchImpl(url, {
-      method: "GET",
-      headers: {
-        ...signed,
-        ...(opts?.extraHeaders ?? {}),
-      },
-      signal: AbortSignal.timeout(REQUEST_TIMEOUT_MS),
-    });
-  } catch {
-    throw new SklandClientError("连接森空岛接口失败，请稍后重试", "NETWORK_ERROR");
-  }
-
-  let body: unknown;
-  try {
-    body = await res.json();
-  } catch {
-    throw new SklandClientError(`森空岛接口返回异常（HTTP ${res.status}）`, res.status);
-  }
-
-  if (!isPlainObject(body)) {
-    throw new SklandClientError("森空岛返回格式异常", res.status);
-  }
-  const code = typeof body.code === "number" ? body.code : res.status;
-  if (!res.ok || code !== 0) {
-    const msg =
-      typeof body.message === "string" && body.message
-        ? body.message
-        : isCredentialExpiredCode(code)
-          ? "森空岛凭证已失效，请重新获取"
-          : `森空岛请求失败（错误码 ${code}）`;
-    throw new SklandClientError(msg, code);
-  }
-  return (body.data ?? {}) as T;
-}
-
-export async function refreshSklandToken(
-  cred: string,
-  region: SklandRegion = "cn",
-  fetchImpl: typeof fetch = fetch,
-): Promise<string> {
-  const url = `${ZONAI_BASE[region]}/api/v1/auth/refresh`;
-  let res: Response;
-  try {
-    res = await fetchImpl(url, {
-      method: "GET",
-      headers: { cred },
-      signal: AbortSignal.timeout(REQUEST_TIMEOUT_MS),
-    });
-  } catch {
-    throw new SklandClientError("连接森空岛接口失败，请检查网络", "NETWORK_ERROR");
-  }
-  let body: unknown;
-  try {
-    body = await res.json();
-  } catch {
-    throw new SklandClientError("验证 cred 失败", res.status);
-  }
-  if (!isPlainObject(body) || body.code !== 0 || !isPlainObject(body.data) || typeof body.data.token !== "string") {
-    const msg =
-      isPlainObject(body) && typeof body.message === "string" && body.message
-        ? body.message
-        : "cred 无效或已过期，请重新从森空岛网页版复制";
-    const code = isPlainObject(body) && typeof body.code === "number" ? body.code : res.status;
-    throw new SklandClientError(msg, code);
-  }
-  return body.data.token.trim();
-}
-
 /**
  * Resolves a pasted `cred` or `cred,token` string into a verified `{ cred, token, region }`.
  */
@@ -305,154 +198,50 @@ export async function verifySklandCredential(
   fetchImpl: typeof fetch = fetch,
 ): Promise<SklandCredential> {
   const parsed = parseSklandCredentialInput(rawInput);
-  const token = parsed.token ?? (await refreshSklandToken(parsed.cred, region, fetchImpl));
-  return { region, cred: parsed.cred, token };
+  if (parsed.token) {
+    return { region, cred: parsed.cred, token: parsed.token };
+  }
+  return callProxy<SklandCredential>(
+    "verify-cred",
+    { cred: parsed.cred, region },
+    fetchImpl,
+  );
 }
 
-export async function fetchEndfieldRoles(
+export function fetchEndfieldRoles(
   credential: SklandCredential,
   fetchImpl: typeof fetch = fetch,
-): Promise<{ userId: string; roles: SklandEndfieldRole[] }> {
-  const data = await zonaiGet<Record<string, unknown>>(
-    credential.cred,
-    credential.token,
-    credential.region,
-    "/api/v1/game/player/binding",
-    { fetchImpl },
+): Promise<{ roles: SklandEndfieldRole[] }> {
+  return callProxy<{ roles: SklandEndfieldRole[] }>(
+    "roles",
+    {
+      cred: credential.cred,
+      token: credential.token,
+      region: credential.region,
+    },
+    fetchImpl,
   );
-
-  const list = Array.isArray(data.list) ? data.list : [];
-  const roles: SklandEndfieldRole[] = [];
-  const seen = new Set<string>();
-  let fallbackUid = "";
-
-  for (const group of list) {
-    if (!isPlainObject(group) || group.appCode !== "endfield") continue;
-    const bindingList = Array.isArray(group.bindingList) ? group.bindingList : [];
-    for (const item of bindingList) {
-      if (!isPlainObject(item) || item.isDelete === true) continue;
-      const uid = typeof item.uid === "string" ? item.uid.trim() : "";
-      if (uid && !fallbackUid) fallbackUid = uid;
-      const rawRoles = Array.isArray(item.roles)
-        ? item.roles
-        : isPlainObject(item.defaultRole)
-          ? [item.defaultRole]
-          : [];
-      for (const roleVal of rawRoles) {
-        if (!isPlainObject(roleVal) || roleVal.isBanned === true) continue;
-        const roleId = String(roleVal.roleId ?? "").trim();
-        const serverId = String(roleVal.serverId ?? "").trim();
-        if (!roleId || !serverId) continue;
-        const key = `${serverId}:${roleId}`;
-        if (seen.has(key)) continue;
-        seen.add(key);
-        roles.push({
-          uid,
-          roleId,
-          serverId,
-          nickname:
-            (typeof roleVal.nickname === "string" && roleVal.nickname.trim()) ||
-            (typeof item.nickName === "string" && item.nickName.trim()) ||
-            roleId,
-          serverName:
-            (typeof roleVal.serverName === "string" && roleVal.serverName.trim()) ||
-            serverId,
-          level: typeof roleVal.level === "number" ? roleVal.level : undefined,
-          isDefault: roleVal.isDefault === true,
-        });
-      }
-    }
-  }
-
-  let userId = credential.userId ?? "";
-  if (!userId) {
-    try {
-      const teenager = await zonaiGet<Record<string, unknown>>(
-        credential.cred,
-        credential.token,
-        credential.region,
-        "/api/v1/user/teenager",
-        { fetchImpl },
-      );
-      if (isPlainObject(teenager.teenager) && teenager.teenager.userId != null) {
-        userId = String(teenager.teenager.userId).trim();
-      }
-    } catch {
-      // Optional userId fallback
-    }
-  }
-  if (!userId) userId = fallbackUid;
-
-  return { userId, roles };
 }
 
 export async function fetchEndfieldAccountBundle(
   credential: SklandCredential,
   role: SklandEndfieldRole,
-  userId?: string,
   fetchImpl: typeof fetch = fetch,
 ): Promise<SklandAccountBundle> {
-  const gameRoleHeader = { "sk-game-role": `3_${role.roleId}_${role.serverId}` };
-  const params = new URLSearchParams({
-    roleId: role.roleId,
-    serverId: role.serverId,
-  });
-  const effectiveUserId = (userId || credential.userId || role.uid || "").trim();
-  if (effectiveUserId) {
-    params.set("userId", effectiveUserId);
-  }
-  const query = params.toString();
-
-  const readCardDetail = async (): Promise<Record<string, unknown>> => {
-    try {
-      return await zonaiGet<Record<string, unknown>>(
-        credential.cred,
-        credential.token,
-        credential.region,
-        "/api/v1/game/endfield/card/detail",
-        { query, extraHeaders: gameRoleHeader, fetchImpl },
-      );
-    } catch (err) {
-      if (err instanceof SklandClientError && isCredentialExpiredCode(err.code)) {
-        throw err;
-      }
-      return zonaiGet<Record<string, unknown>>(
-        credential.cred,
-        credential.token,
-        credential.region,
-        "/web/v1/game/endfield/card/detail",
-        { query, extraHeaders: gameRoleHeader, fetchImpl },
-      );
-    }
-  };
-
-  const [cardRes, matRes, calcRes] = await Promise.allSettled([
-    readCardDetail(),
-    zonaiGet<Record<string, unknown>>(
-      credential.cred,
-      credential.token,
-      credential.region,
-      "/web/v1/game/endfield/calculate/material-list",
-      { extraHeaders: gameRoleHeader, fetchImpl },
-    ),
-    zonaiGet<Record<string, unknown>>(
-      credential.cred,
-      credential.token,
-      credential.region,
-      "/web/v1/game/endfield/calculate/user-game-data",
-      { extraHeaders: gameRoleHeader, fetchImpl },
-    ),
-  ]);
-
-  if (cardRes.status === "rejected") {
-    throw cardRes.reason;
-  }
-
+  const payload = await callProxy<SklandAccountBundlePayload>(
+    "bundle",
+    {
+      cred: credential.cred,
+      token: credential.token,
+      region: credential.region,
+      roleId: role.roleId,
+      serverId: role.serverId,
+    },
+    fetchImpl,
+  );
   return {
     region: credential.region,
     role,
-    cardDetail: cardRes.value,
-    materialList: matRes.status === "fulfilled" ? matRes.value : null,
-    userGameData: calcRes.status === "fulfilled" ? calcRes.value : null,
+    ...payload,
   };
 }

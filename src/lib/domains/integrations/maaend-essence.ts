@@ -3,11 +3,11 @@
  * Matches flawless gold 3-term essences against EFKit's weapon essence catalog.
  */
 
-import type { EfkitArchiveSnapshot } from "#lib/domains/archive";
 import {
   hasEssenceWeapon,
   sanitizeEssenceState,
   type EssenceCatalog,
+  type EssencePlannerState,
   type EssenceTerm,
   type EssenceWeapon,
 } from "#lib/domains/essence/catalog";
@@ -274,12 +274,21 @@ export function parseMaaEndEssenceInventory(
   };
 }
 
-export function applyMaaEndGraduationToSnapshot(
-  current: EfkitArchiveSnapshot,
+export interface MaaEndGraduationTarget {
+  essence: EssencePlannerState;
+  weapons: WeaponProgressMap;
+}
+
+export function applyMaaEndGraduationToSnapshot<T extends MaaEndGraduationTarget>(
+  current: T,
   weaponIds: readonly string[],
   catalog: EssenceCatalog,
   syncWeaponRanks = true,
-): { snapshot: EfkitArchiveSnapshot; addedCount: number; summary: string } {
+): {
+  snapshot: Omit<T, keyof MaaEndGraduationTarget> & MaaEndGraduationTarget;
+  addedCount: number;
+  summary: string;
+} {
   const validIds = [...new Set(weaponIds)].filter((id) => hasEssenceWeapon(catalog, id));
   const prevGrad = new Set(current.essence.graduatedWeaponIds);
   let addedCount = 0;
