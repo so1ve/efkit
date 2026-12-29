@@ -12,6 +12,9 @@ default-members = [
 ]
 resolver = "3"
 
+[workspace.package]
+license = "Unlicense"
+
 [workspace.dependencies]
 arrayvec = "0.7.9"
 bitflags = "2.13.2"
