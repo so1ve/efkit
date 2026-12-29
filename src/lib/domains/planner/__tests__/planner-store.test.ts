@@ -5,6 +5,7 @@ import type { DijiangSolveOutput } from "#lib/domains/dijiang/types";
 import { OPERATOR_ID } from "#lib/domains/operators/operators.gen";
 import { defaultPlannerState, sanitizeGoal } from "#lib/domains/planner/goal";
 import { createDefaultProfileRoster, sanitizeProfileEntry } from "#lib/domains/roster/profile";
+import { createDefaultWeaponProgressMap } from "#lib/domains/roster/weapons";
 
 vi.mock("$app/env", () => ({ browser: true }));
 vi.mock("svelte-sonner", () => ({
@@ -82,7 +83,10 @@ function makeMockDijiangOutput(verified: boolean): DijiangSolveOutput {
 describe("plannerStore & essenceStore cross-store behaviors", () => {
   beforeEach(() => {
     storageMap.clear();
-    rosterStore.replaceRoster(createDefaultProfileRoster("fresh"));
+    rosterStore.replaceRoster(
+      createDefaultProfileRoster("fresh"),
+      createDefaultWeaponProgressMap("fresh"),
+    );
     inventoryStore.replaceAll({});
     plannerStore.replaceState(defaultPlannerState());
     dijiangStore.result = null;
@@ -100,8 +104,11 @@ describe("plannerStore & essenceStore cross-store behaviors", () => {
       level: 80,
       skills: [9, 9, 9, 9],
       weaponId: "wpn_sword_0021",
-      weaponLevel: 90,
-      weaponBreak: 4,
+    });
+    rosterStore.updateWeaponProgress("wpn_sword_0021", {
+      breakStage: 4,
+      level: 90,
+      ranks: [9, 9, 4],
     });
     inventoryStore.replaceAll({
       item_weapon_expcard_high: 5,
@@ -128,20 +135,23 @@ describe("plannerStore & essenceStore cross-store behaviors", () => {
     flushSync();
 
     expect(rosterStore.roster[OPERATOR_ID.endministrator].weaponId).toBe("wpn_sword_0014");
-    expect(rosterStore.roster[OPERATOR_ID.endministrator].weaponLevel).toBe(20);
-    expect(rosterStore.roster[OPERATOR_ID.endministrator].weaponBreak).toBe(0);
+    expect(rosterStore.weapons["wpn_sword_0014"]?.level).toBe(20);
+    expect(rosterStore.weapons["wpn_sword_0014"]?.breakStage).toBe(0);
+    expect(rosterStore.weapons["wpn_sword_0021"]?.level).toBe(90);
+    expect(rosterStore.weapons["wpn_sword_0021"]?.breakStage).toBe(4);
     expect(inventoryStore.getCount("item_weapon_expcard_high")).toBe(4);
     expect(plannerStore.goals.length).toBe(0);
 
-    // Atomic undo restores planner goal, old Lv.90 B4 weapon, AND 5 weapon books
+    // Atomic undo restores planner goal, old equipped weapon, weapon map entry, AND 5 weapon books
     expect(plannerStore.canUndo).toBe(true);
     plannerStore.undo();
     flushSync();
 
     expect(plannerStore.goals.length).toBe(1);
     expect(rosterStore.roster[OPERATOR_ID.endministrator].weaponId).toBe("wpn_sword_0021");
-    expect(rosterStore.roster[OPERATOR_ID.endministrator].weaponLevel).toBe(90);
-    expect(rosterStore.roster[OPERATOR_ID.endministrator].weaponBreak).toBe(4);
+    expect(rosterStore.weapons["wpn_sword_0021"]?.level).toBe(90);
+    expect(rosterStore.weapons["wpn_sword_0021"]?.breakStage).toBe(4);
+    expect(rosterStore.weapons["wpn_sword_0014"]).toBeUndefined();
     expect(inventoryStore.getCount("item_weapon_expcard_high")).toBe(5);
 
     // Atomic redo re-applies graduation cleanly
@@ -151,7 +161,7 @@ describe("plannerStore & essenceStore cross-store behaviors", () => {
 
     expect(plannerStore.goals.length).toBe(0);
     expect(rosterStore.roster[OPERATOR_ID.endministrator].weaponId).toBe("wpn_sword_0014");
-    expect(rosterStore.roster[OPERATOR_ID.endministrator].weaponLevel).toBe(20);
+    expect(rosterStore.weapons["wpn_sword_0014"]?.level).toBe(20);
     expect(inventoryStore.getCount("item_weapon_expcard_high")).toBe(4);
 
     // 2) Perlica E0 with explicit empty base-skill nodes graduates base_e4 -> writes back 2/2 nodes
@@ -268,19 +278,13 @@ describe("plannerStore & essenceStore cross-store behaviors", () => {
   });
 
   it("persists uiPrefs across exact efkit localStorage keys and formats", () => {
-    uiPrefs.autoOpenLastTool = true;
-    uiPrefs.lastTool = "planner";
     uiPrefs.markTourSeen("planner");
     uiPrefs.markTourSeen("planner");
     flushSync();
 
-    expect(uiPrefs.autoOpenLastTool).toBe(true);
-    expect(uiPrefs.lastTool).toBe("planner");
     expect(uiPrefs.hasSeenTour("planner")).toBe(true);
     expect(uiPrefs.hasSeenTour("essence")).toBe(false);
 
-    expect(JSON.parse(storageMap.get("efkit:auto_open_last_tool")!)).toBe(true);
-    expect(JSON.parse(storageMap.get("efkit:last_tool")!)).toBe("planner");
     expect(JSON.parse(storageMap.get("efkit:seen_tours")!)).toEqual(["planner"]);
 
     expect(inventoryStore.trackedCount).toBe(0);
@@ -290,5 +294,39 @@ describe("plannerStore & essenceStore cross-store behaviors", () => {
     expect(plannerStore.activeGoalCount).toBe(2);
     expect(plannerStore.plannedOperatorIds.size).toBe(2);
     expect(plannerStore.plannedGoalsByOperator.size).toBe(2);
+  });
+
+  it("syncs essenceStore graduation to rosterStore weapon ranks without prematurely flipping initialized, and supports inventoryStore undo/redo", () => {
+    essenceStore.replaceState({
+      selectedWeaponIds: ["wpn_sword_0006"],
+      graduatedWeaponIds: [],
+      mode: "engrave",
+      initialized: false,
+    });
+    rosterStore.updateWeaponProgress("wpn_sword_0006", {
+      breakStage: 4,
+      level: 90,
+      ranks: [4, 4, 3], // 2潜 无基质
+    });
+
+    essenceStore.setMode("raw");
+    expect(essenceStore.state.initialized).toBe(false);
+
+    essenceStore.toggleGraduated("wpn_sword_0006");
+    flushSync();
+    expect(essenceStore.state.initialized).toBe(false);
+    expect(essenceStore.graduatedWeaponIds).toContain("wpn_sword_0006");
+    expect(rosterStore.weapons["wpn_sword_0006"]?.ranks).toEqual([9, 9, 6]);
+
+    inventoryStore.replaceAll({});
+    inventoryStore.setCount("item_gold", 12.36);
+    inventoryStore.setCount("item_expcard_stage1_high", 4.6);
+    expect(inventoryStore.getCount("item_gold")).toBe(12.4);
+    expect(inventoryStore.getCount("item_expcard_stage1_high")).toBe(5);
+    expect(inventoryStore.canUndo).toBe(true);
+    inventoryStore.undo();
+    expect(inventoryStore.getCount("item_expcard_stage1_high")).toBe(0);
+    inventoryStore.redo();
+    expect(inventoryStore.getCount("item_expcard_stage1_high")).toBe(5);
   });
 });

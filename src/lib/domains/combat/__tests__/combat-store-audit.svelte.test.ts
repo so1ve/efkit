@@ -588,4 +588,62 @@ describe("CombatStore audit regression suite", () => {
     const replayReq = workerMocks.replayCombatAsync.mock.calls[0]![0];
     expect(replayReq.benchmarkProgram).toBeUndefined();
   });
+
+  it("syncSlotFromRoster keeps roster mode intact and saveSlotToRoster writes back full build + essence graduation", async () => {
+    const store = await loadStore();
+    const { rosterStore } = await import("#lib/stores/roster.svelte");
+    const { essenceStore } = await import("#lib/stores/essence.svelte");
+
+    const state = stateForPreset("cryst_si_last_rite");
+    const opId = state.squad[0].operatorId;
+    rosterStore.updateEntry(opId, {
+      owned: true,
+      elite: 4,
+      level: 85,
+      potential: 2,
+      skills: [9, 11, 9, 12],
+      weaponId: "wpn_claym_0008",
+      equipForge: 2,
+    });
+    rosterStore.updateWeaponProgress("wpn_claym_0008", {
+      breakStage: 4,
+      level: 85,
+      ranks: [9, 9, 5],
+    });
+
+    store.replaceState({ ...state, progressionSource: "roster" });
+    store.setSlotWeaponOverride(0, "wpn_claym_0004");
+    flushSync();
+
+    // syncSlotFromRoster clears overrides while STAYING in "roster" mode!
+    expect(store.syncSlotFromRoster(0)).toBe(true);
+    flushSync();
+    expect(store.state.progressionSource).toBe("roster");
+    expect(store.state.squad[0].weaponOverride).toBeNull();
+    expect(store.resolvedSquad[0].weaponId).toBe("wpn_claym_0008");
+    expect(store.resolvedSquad[0].potential).toBe(2);
+    expect(store.resolvedSquad[0].weaponRanks).toEqual([9, 9, 5]);
+
+    // Edit slot in custom mode and saveSlotToRoster -> writes back to rosterStore + essenceStore
+    store.updateSlot(
+      0,
+      {
+        potential: 4,
+        equipForge: 3,
+        weaponOverride: "wpn_claym_0008",
+        weaponLevel: 90,
+        weaponRanks: [9, 9, 7], // 3潜 毕业基质
+      },
+      true,
+    );
+    flushSync();
+    expect(store.saveSlotToRoster(0)).toBe(true);
+    flushSync();
+
+    expect(rosterStore.roster[opId].potential).toBe(4);
+    expect(rosterStore.roster[opId].equipForge).toBe(3);
+    expect(rosterStore.weapons["wpn_claym_0008"]?.level).toBe(90);
+    expect(rosterStore.weapons["wpn_claym_0008"]?.ranks).toEqual([9, 9, 7]);
+    expect(essenceStore.graduatedWeaponIds).toContain("wpn_claym_0008");
+  });
 });

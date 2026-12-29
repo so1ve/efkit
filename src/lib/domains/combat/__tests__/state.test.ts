@@ -98,7 +98,7 @@ describe("custom rotation state", () => {
 });
 
 describe("automatic consumable state", () => {
-  it("round-trips per-slot auto flags and migrates legacy global autoConsumables", () => {
+  it("round-trips per-slot auto flags", () => {
     const state = stateForPreset("cryst_si_last_rite");
     expect(buildCombatSolveRequest(state).autoConsumables).toBe(false);
     state.squad[0].tacticalItemAuto = true;
@@ -111,19 +111,6 @@ describe("automatic consumable state", () => {
     expect(req.squad[0]).toMatchObject({ tacticalItemLocked: false, prebattlePotionId: "item_inn_drink_5", prebattlePotionLocked: true });
     expect(req.squad[1]).toMatchObject({ tacticalItemLocked: true, prebattlePotionLocked: false });
     expect(req.squad[2]).toMatchObject({ tacticalItemLocked: true, prebattlePotionLocked: true });
-
-    const legacy = sanitizeCombatState({
-      version: 10,
-      autoConsumables: true,
-      squad: [
-        { operatorId: state.squad[0].operatorId, tacticalItemLocked: true, prebattlePotionId: "item_inn_drink_5", prebattlePotionLocked: true },
-        { operatorId: state.squad[1].operatorId },
-        { operatorId: state.squad[2].operatorId },
-        { operatorId: state.squad[3].operatorId },
-      ],
-    });
-    expect(legacy.squad[0]).toMatchObject({ tacticalItemId: null, tacticalItemAuto: false, prebattlePotionId: "item_inn_drink_5", prebattlePotionAuto: false });
-    expect(legacy.squad[1]).toMatchObject({ tacticalItemId: null, tacticalItemAuto: true, prebattlePotionId: null, prebattlePotionAuto: true });
   });
 
   it.each([
@@ -233,6 +220,65 @@ describe("extra stat clamping and roster weapon adoption", () => {
     });
     expect(materialized[0].weaponOverride).toBe("wpn_claym_0008");
     expect(materialized[1].weaponOverride).toBeNull();
+
+    // Full-field roster sync: owned adopts potential, weaponRanks, equipIds, equipForge;
+    // unowned resets cleanly to benchmark_01 defaults (zero leak from previous benchmark_56/custom state!)
+    const dirtySquad = applyProgressionSourceToSquad(state.squad, "benchmark_56");
+    const equipSet: [string, string, string, string] = [
+      "item_equip_t4_suit_atk02_body_01",
+      "item_equip_t4_suit_atk02_hand_01",
+      "item_equip_t4_suit_atk02_edc_01",
+      "item_equip_t4_suit_atk02_edc_05",
+    ];
+    const richRoster: Partial<Record<typeof siId | typeof lrId, CombatRosterEntry>> = {
+      [siId]: {
+        owned: true,
+        elite: 4,
+        level: 85,
+        potential: 3,
+        skills: [9, 12, 10, 12],
+        weaponId: "wpn_claym_0008",
+        weaponLevel: 85,
+        weaponRanks: [9, 9, 6],
+        equipIds: equipSet,
+        equipForge: 2,
+      },
+      [lrId]: {
+        owned: false,
+        elite: 0,
+        level: 1,
+        potential: 0,
+        skills: [1, 1, 1, 1],
+        weaponId: "",
+        weaponLevel: 1,
+      },
+    };
+    const synced = applyProgressionSourceToSquad(dirtySquad, "roster", richRoster);
+    expect(synced[0]).toMatchObject({
+      elite: 4,
+      level: 85,
+      potential: 3,
+      skillLevels: [9, 12, 10, 12],
+      weaponLevel: 85,
+      weaponRanks: [9, 9, 6],
+      equipForge: 2,
+    });
+    // Unowned slot resets cleanly to 0+1 baseline instead of leaking benchmark_56 P5 / [9,9,9]
+    expect(synced[1]).toMatchObject({
+      elite: 4,
+      level: 90,
+      potential: 0,
+      skillLevels: [12, 12, 12, 12],
+      weaponLevel: 90,
+      weaponRanks: [9, 9, 4],
+      equipForge: 3,
+    });
+    const resolvedRich = resolveSquadLoadout(synced, null, richRoster);
+    expect(resolvedRich[0].equipIds).toEqual(equipSet);
+    const materializedRich = applyProgressionSourceToSquad(dirtySquad, "roster", richRoster, {
+      materializeRosterWeapon: true,
+    });
+    expect(materializedRich[0].equipOverrides).toEqual(equipSet);
   });
 
   it("defaults pickupFootworkMs to 1100, clamps to 0..5000, and excludes default 1100 from active condition count", () => {

@@ -19,6 +19,7 @@ import {
   type PlannerBaseOutput,
 } from "#lib/domains/planner/summary";
 import { createDefaultProfileRoster, sanitizeProfileEntry } from "#lib/domains/roster/profile";
+import type { WeaponProgressMap } from "#lib/domains/roster/weapons";
 
 function makeBaseOutput(overrides?: Partial<PlannerBaseOutput>): PlannerBaseOutput {
   return {
@@ -51,8 +52,6 @@ describe("planner domain calculations (target-only goals + live roster baseline)
       elite: 0,
       level: 1,
       skills: [1, 1, 1, 1],
-      weaponBreak: 0,
-      weaponLevel: 1,
     });
     const mid = sanitizeProfileEntry({
       id: OPERATOR_ID.laevatain,
@@ -60,8 +59,6 @@ describe("planner domain calculations (target-only goals + live roster baseline)
       elite: 3,
       level: 60,
       skills: [6, 9, 6, 9],
-      weaponBreak: 3,
-      weaponLevel: 60,
     });
     const maxed = sanitizeProfileEntry({
       id: OPERATOR_ID.laevatain,
@@ -69,8 +66,6 @@ describe("planner domain calculations (target-only goals + live roster baseline)
       elite: 4,
       level: 90,
       skills: [12, 12, 12, 12],
-      weaponBreak: 4,
-      weaponLevel: 90,
     });
 
     const goal = applyGoalPreset(
@@ -78,9 +73,19 @@ describe("planner domain calculations (target-only goals + live roster baseline)
       "grad_90",
       fresh,
     );
-    const cFresh = computeGoalCost(goal, fresh);
-    const cMid = computeGoalCost(goal, mid);
-    const cMaxed = computeGoalCost(goal, maxed);
+    const wid = goal.weaponId;
+    const wFresh: WeaponProgressMap = {
+      [wid]: { weaponId: wid, breakStage: 0, level: 1, ranks: [4, 4, 1] },
+    };
+    const wMid: WeaponProgressMap = {
+      [wid]: { weaponId: wid, breakStage: 3, level: 60, ranks: [6, 6, 2] },
+    };
+    const wMaxed: WeaponProgressMap = {
+      [wid]: { weaponId: wid, breakStage: 4, level: 90, ranks: [9, 9, 4] },
+    };
+    const cFresh = computeGoalCost(goal, fresh, wFresh);
+    const cMid = computeGoalCost(goal, mid, wMid);
+    const cMaxed = computeGoalCost(goal, maxed, wMaxed);
 
     expect(cFresh.combatExp).toBeGreaterThan(cMid.combatExp);
     expect(cFresh.tcreds).toBeGreaterThan(cMid.tcreds);
@@ -137,8 +142,6 @@ describe("planner domain calculations (target-only goals + live roster baseline)
       elite: 4,
       level: 80,
       skills: [9, 9, 9, 9],
-      weaponBreak: 4,
-      weaponLevel: 80,
     });
 
     const goal = sanitizeGoal({
@@ -185,7 +188,7 @@ describe("planner domain calculations (target-only goals + live roster baseline)
   });
 
   it("P-P0-3: only inherits weapon progress for the same weapon, and diffs/writes back base-skill nodes accurately", () => {
-    // Switching from wpn_sword_0021 Lv.90 B4 -> 白夜新星 (wpn_sword_0014) Lv.20 B0 must start from Lv.1 B0
+    // Independent weapon progress: wpn_sword_0021 is Lv.90 B4, wpn_sword_0014 is untouched -> Lv.1 B0
     const endmin = sanitizeProfileEntry({
       id: OPERATOR_ID.endministrator,
       owned: true,
@@ -193,9 +196,15 @@ describe("planner domain calculations (target-only goals + live roster baseline)
       level: 80,
       skills: [9, 9, 9, 9],
       weaponId: "wpn_sword_0021",
-      weaponLevel: 90,
-      weaponBreak: 4,
     });
+    const weapons: WeaponProgressMap = {
+      wpn_sword_0021: {
+        weaponId: "wpn_sword_0021",
+        breakStage: 4,
+        level: 90,
+        ranks: [9, 9, 4],
+      },
+    };
     const switchGoal = sanitizeGoal({
       operatorId: OPERATOR_ID.endministrator,
       enabled: true,
@@ -210,18 +219,18 @@ describe("planner domain calculations (target-only goals + live roster baseline)
       targetWeaponLevel: 20,
       targetWeaponBreak: 0,
     });
-    const resolvedSwitch = resolveGoalWithRoster(switchGoal, endmin);
+    const resolvedSwitch = resolveGoalWithRoster(switchGoal, endmin, weapons);
     expect(resolvedSwitch.curWeaponLevel).toBe(1);
     expect(resolvedSwitch.curWeaponBreak).toBe(0);
     expect(resolvedSwitch.targetWeaponLevel).toBe(20);
     expect(resolvedSwitch.targetWeaponBreak).toBe(0);
 
-    const switchCost = computeGoalCost(switchGoal, endmin);
+    const switchCost = computeGoalCost(switchGoal, endmin, weapons);
     expect(switchCost.weaponExp).toBe(8_890);
 
-    // Keeping same weapon inherits Lv.90 B4
+    // Keeping same weapon inherits Lv.90 B4 from weapons map
     const sameGoal = sanitizeGoal({ ...switchGoal, weaponId: "wpn_sword_0021" });
-    const resolvedSame = resolveGoalWithRoster(sameGoal, endmin);
+    const resolvedSame = resolveGoalWithRoster(sameGoal, endmin, weapons);
     expect(resolvedSame.curWeaponLevel).toBe(90);
     expect(resolvedSame.curWeaponBreak).toBe(4);
     expect(resolvedSame.targetWeaponLevel).toBe(90);

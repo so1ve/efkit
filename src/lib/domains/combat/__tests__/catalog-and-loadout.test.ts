@@ -7,11 +7,8 @@ import {
 import {
   clearAllSlotOverrides,
   createSlotUserInput,
-  decomposeWeaponRanks,
   lockResolvedIntoUserInput,
   resolveSquadLoadout,
-  weaponRanksForEssencePreset,
-  weaponRanksForPotential,
 } from "#lib/domains/combat/loadout";
 import {
   getCombatPresets,
@@ -26,7 +23,17 @@ import {
   sanitizeCombatState,
 } from "#lib/domains/combat/state";
 import { ALL_OPERATOR_IDS, OPERATOR_ID } from "#lib/domains/operators/operators.gen";
-import { createDefaultProfileRoster } from "#lib/domains/roster/profile";
+import {
+  decomposeWeaponRanks,
+  isWeaponEssenceFlawless,
+  weaponRanksForEssencePreset,
+  weaponRanksForPotential,
+} from "#lib/domains/operators/progression";
+import {
+  createDefaultProfileRoster,
+  projectProfileToCombatRoster,
+} from "#lib/domains/roster/profile";
+import { createDefaultWeaponProgressMap } from "#lib/domains/roster/weapons";
 import {
   COMBO_TRIGGER_LABELS,
   formatCombatError,
@@ -149,7 +156,10 @@ describe("combat catalog, presets, nullable override loadout, structured icons, 
   });
 
   it("enforces one-way Nullable Overrides without mutating user input", () => {
-    const roster = createDefaultProfileRoster("maxed");
+    const roster = projectProfileToCombatRoster(
+      createDefaultProfileRoster("maxed"),
+      createDefaultWeaponProgressMap("maxed"),
+    );
     const st = createDefaultCombatState(roster);
     const slot0 = st.squad[0];
     expect(slot0.weaponOverride).toBeNull();
@@ -222,6 +232,24 @@ describe("combat catalog, presets, nullable override loadout, structured icons, 
     });
     expect(weaponRanksForPotential(3, [6, 6, 2])).toEqual([6, 6, 5]);
     expect(weaponRanksForEssencePreset("none", 2)).toEqual([4, 4, 3]);
+
+    // 2-skill 3-star weapons store passive rank at index 1 (matching Rust stats.rs)
+    expect(decomposeWeaponRanks([9, 4, 1], 2)).toEqual({
+      potential: 0,
+      essencePreset: "flawless",
+      ess3: 3,
+      ranks: [9, 4, 1],
+    });
+    expect(decomposeWeaponRanks([9, 9, 1], 2)).toEqual({
+      potential: 5,
+      essencePreset: "flawless",
+      ess3: 3,
+      ranks: [9, 9, 1],
+    });
+    expect(weaponRanksForPotential(3, [6, 2, 1], 2)).toEqual([6, 5, 1]);
+    expect(weaponRanksForEssencePreset("none", 2, 2)).toEqual([4, 3, 1]);
+    expect(isWeaponEssenceFlawless([9, 4, 1], 2)).toBe(true);
+    expect(isWeaponEssenceFlawless([4, 1, 1], 2)).toBe(false);
   });
 
   it("resolves structured cue skill icons without Chinese heuristics", () => {

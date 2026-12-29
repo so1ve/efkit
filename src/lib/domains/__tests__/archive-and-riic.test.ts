@@ -14,19 +14,37 @@ import {
 import { defaultEssenceState } from "#lib/domains/essence/catalog";
 import { OPERATOR_ID, OPERATOR_META } from "#lib/domains/operators/operators.gen";
 import { createGoalForOperator, defaultPlannerState } from "#lib/domains/planner/goal";
-import { createDefaultProfileRoster } from "#lib/domains/roster/profile";
+import {
+  createDefaultProfileRoster,
+  projectProfileToCombatRoster,
+} from "#lib/domains/roster/profile";
+import { createDefaultWeaponProgressMap } from "#lib/domains/roster/weapons";
 
 describe("archive export/import & RIIC-Web import adapter", () => {
   it("round-trips full efkit-archive v2 losslessly", () => {
     const roster = createDefaultProfileRoster("maxed");
+    const weapons = createDefaultWeaponProgressMap("maxed");
+    weapons["wpn_sword_0006"] = {
+      weaponId: "wpn_sword_0006",
+      breakStage: 4,
+      level: 85,
+      ranks: [9, 9, 6],
+    };
     roster[OPERATOR_ID.laevatain] = {
       ...roster[OPERATOR_ID.laevatain],
       level: 85,
+      potential: 3,
       skills: [10, 12, 11, 12],
     };
-    const goal = createGoalForOperator(OPERATOR_ID.laevatain, "grad_90", roster[OPERATOR_ID.laevatain]);
+    const goal = createGoalForOperator(
+      OPERATOR_ID.laevatain,
+      "grad_90",
+      roster[OPERATOR_ID.laevatain],
+      weapons,
+    );
     const snapshot = {
       roster,
+      weapons,
       inventory: { item_gold: 42.5, item_expcard_stage1_high: 120 },
       dijiang: {
         ...defaultDijiangConfig(),
@@ -48,7 +66,7 @@ describe("archive export/import & RIIC-Web import adapter", () => {
         mode: "raw" as const,
         initialized: true,
       },
-      combat: createDefaultCombatState(roster),
+      combat: createDefaultCombatState(projectProfileToCombatRoster(roster, weapons)),
     };
 
     const exported = buildEfkitArchive(snapshot);
@@ -76,6 +94,88 @@ describe("archive export/import & RIIC-Web import adapter", () => {
     expect(parsed.snapshot.planner.goals[0].operatorId).toBe(OPERATOR_ID.laevatain);
     expect(parsed.snapshot.essence.mode).toBe("raw");
     expect(parsed.snapshot.roster[OPERATOR_ID.laevatain].level).toBe(85);
+    expect(parsed.snapshot.roster[OPERATOR_ID.laevatain].potential).toBe(3);
+    expect(parsed.snapshot.weapons["wpn_sword_0006"]).toEqual({
+      weaponId: "wpn_sword_0006",
+      breakStage: 4,
+      level: 85,
+      ranks: [9, 9, 6],
+    });
+  });
+
+  it("sanitizes imported weapons, prunes unowned & non-ship locks, and rounds non-gold inventory to integers", () => {
+    const baseRoster = createDefaultProfileRoster("fresh");
+    const baseWeapons = createDefaultWeaponProgressMap("fresh");
+    const current = {
+      roster: baseRoster,
+      weapons: baseWeapons,
+      inventory: {},
+      dijiang: defaultDijiangConfig(),
+      planner: defaultPlannerState(),
+      essence: defaultEssenceState(),
+      combat: createDefaultCombatState(),
+    };
+    const incoming = {
+      kind: "efkit-archive",
+      version: 2,
+      roster: {
+        [OPERATOR_ID.laevatain]: {
+          id: OPERATOR_ID.laevatain,
+          owned: true,
+          elite: 4,
+          level: 88,
+          potential: 2,
+          skills: [9, 12, 9, 12],
+          weaponId: "wpn_sword_0006",
+        },
+        [OPERATOR_ID.yvonne]: {
+          id: OPERATOR_ID.yvonne,
+          owned: false,
+        },
+      },
+      weapons: {
+        wpn_sword_0006: {
+          weaponId: "wpn_sword_0006",
+          breakStage: 0,
+          level: 72, // forces breakStage >= 3
+          ranks: [9, 9, 5],
+        },
+      },
+      inventory: {
+        item_gold: 12.34,
+        item_expcard_stage1_high: 9.7,
+      },
+      dijiang: {
+        ...defaultDijiangConfig(),
+        locks: [
+          {
+            room_key: "reception",
+            hour: 12,
+            locked_a: [OPERATOR_ID.laevatain, OPERATOR_ID.yvonne, OPERATOR_ID.endministrator],
+            locked_b: [],
+          },
+        ],
+      },
+    };
+    const parsed = parseImportedArchive(JSON.stringify(incoming), current);
+    expect(parsed.snapshot.weapons["wpn_sword_0006"]).toEqual({
+      weaponId: "wpn_sword_0006",
+      breakStage: 3,
+      level: 72,
+      ranks: [9, 9, 5],
+    });
+    expect(parsed.snapshot.inventory).toEqual({
+      item_gold: 12.3,
+      item_expcard_stage1_high: 10,
+    });
+    expect(parsed.snapshot.dijiang.locks).toEqual([
+      {
+        room_key: "reception",
+        hour: 12,
+        locked_a: [OPERATOR_ID.laevatain],
+        locked_b: [],
+      },
+    ]);
   });
 
   it("imports RIIC-Web v1 workspace JSON via dedicated adapter", () => {
@@ -101,6 +201,7 @@ describe("archive export/import & RIIC-Web import adapter", () => {
 
     expect(() => parseImportedArchive("{not-json", {
       roster: createDefaultProfileRoster("maxed"),
+      weapons: createDefaultWeaponProgressMap("maxed"),
       inventory: {},
       dijiang: defaultDijiangConfig(),
       planner: defaultPlannerState(),
@@ -144,13 +245,15 @@ describe("archive export/import & RIIC-Web import adapter", () => {
 
   it("A-P0-1: rejects unsupported archive versions, malformed non-empty sections, and all-invalid RIIC payloads", () => {
     const roster = createDefaultProfileRoster("maxed");
+    const weapons = createDefaultWeaponProgressMap("maxed");
     const current = {
       roster,
+      weapons,
       inventory: { item_gold: 42.5 },
       dijiang: { ...defaultDijiangConfig(), assist: true },
       planner: defaultPlannerState(),
       essence: defaultEssenceState(["wpn_sword_0006"]),
-      combat: createDefaultCombatState(roster),
+      combat: createDefaultCombatState(projectProfileToCombatRoster(roster, weapons)),
     };
 
     // Unsupported version 99
@@ -237,67 +340,35 @@ describe("archive export/import & RIIC-Web import adapter", () => {
     expect(explicitEmpty.snapshot.dijiang.assist).toBe(true);
   });
 
-  it("P2-8: migrates basic < v10 combat squad/preset fields with clear warning and omits 连携排轴 when unmigratable", () => {
+  it("rejects unsupported archive version and non-v10 combat section", () => {
     const roster = createDefaultProfileRoster("maxed");
-    const baseCombat = createDefaultCombatState(roster);
+    const weapons = createDefaultWeaponProgressMap("maxed");
     const current = {
       roster,
+      weapons,
       inventory: {},
       dijiang: defaultDijiangConfig(),
       planner: defaultPlannerState(),
       essence: defaultEssenceState(["wpn_sword_0006"]),
-      combat: baseCombat,
+      combat: createDefaultCombatState(projectProfileToCombatRoster(roster, weapons)),
     };
 
-    const customSquad = [
-      { ...baseCombat.squad[0], operatorId: OPERATOR_ID.yvonne },
-      { ...baseCombat.squad[1], operatorId: OPERATOR_ID.tangtang },
-      { ...baseCombat.squad[2], operatorId: OPERATOR_ID.xaihi },
-      { ...baseCombat.squad[3], operatorId: OPERATOR_ID.arcane },
-    ];
-    const migrated = parseImportedArchive(
-      JSON.stringify({
-        kind: "efkit-archive",
-        version: 2,
-        combat: {
-          version: 9,
-          presetId: "cryst_yvonne_freeze",
-          scenario: "timed",
-          timedSeconds: 60,
-          squad: customSquad,
-          customProgram: [{ slot: 0, operatorId: OPERATOR_ID.yvonne, action: "battle" }],
-        },
-      }),
-      current,
-    );
-    expect(migrated.snapshot.combat.version).toBe(10);
-    expect(migrated.snapshot.combat.presetId).toBe("cryst_yvonne_freeze");
-    expect(migrated.snapshot.combat.scenario).toBe("timed");
-    expect(migrated.snapshot.combat.timedSeconds).toBe(60);
-    expect(migrated.snapshot.combat.squad.map((s) => s.operatorId)).toEqual([
-      OPERATOR_ID.yvonne,
-      OPERATOR_ID.tangtang,
-      OPERATOR_ID.xaihi,
-      OPERATOR_ID.arcane,
-    ]);
-    expect(migrated.snapshot.combat.customProgram).toBeNull();
-    expect(migrated.importedSections).toContain("连携排轴");
-    expect(migrated.warnings?.length).toBeGreaterThan(0);
-    expect(migrated.summary).toContain("旧版");
+    expect(() =>
+      parseImportedArchive(
+        JSON.stringify({ kind: "efkit-archive", version: 1, inventory: {} }),
+        current,
+      ),
+    ).toThrow(/版本/);
 
-    // Empty/unsupported legacy combat payload omits 连携排轴 from importedSections and warns about reset
-    const unmigratable = parseImportedArchive(
-      JSON.stringify({
-        kind: "efkit-archive",
-        version: 2,
-        inventory: { item_gold: 12.5 },
-        combat: { version: 8 },
-      }),
-      current,
-    );
-    expect(unmigratable.importedSections).toEqual(["材料仓库"]);
-    expect(unmigratable.importedSections).not.toContain("连携排轴");
-    expect(unmigratable.warnings?.length).toBeGreaterThan(0);
-    expect(unmigratable.summary).toContain("重置");
+    expect(() =>
+      parseImportedArchive(
+        JSON.stringify({
+          kind: "efkit-archive",
+          version: 2,
+          combat: { version: 9 },
+        }),
+        current,
+      ),
+    ).toThrow(/版本/);
   });
 });

@@ -6,7 +6,11 @@ import { defaultDijiangConfig } from "#lib/domains/dijiang/config";
 import { defaultEssenceState } from "#lib/domains/essence/catalog";
 import { OPERATOR_ID } from "#lib/domains/operators/operators.gen";
 import { defaultPlannerState } from "#lib/domains/planner/goal";
-import { createDefaultProfileRoster } from "#lib/domains/roster/profile";
+import {
+  createDefaultProfileRoster,
+  projectProfileToCombatRoster,
+} from "#lib/domains/roster/profile";
+import { createDefaultWeaponProgressMap } from "#lib/domains/roster/weapons";
 import { registerTourHooks, startOnboardingTour } from "#lib/tour";
 import { buildTourSteps } from "#lib/tour/steps";
 
@@ -80,23 +84,27 @@ describe("archive persistence rollback, SecurityError fallback, and tour selecto
 
     // Seed initial baseline state across stores
     const baseRoster = createDefaultProfileRoster("maxed");
-    rosterStore.replaceRoster(baseRoster);
+    const baseWeapons = createDefaultWeaponProgressMap("maxed");
+    rosterStore.replaceRoster(baseRoster, baseWeapons);
     inventoryStore.replaceAll({ item_gold: 42.5 });
     plannerStore.replaceState({ ...defaultPlannerState(), dailySanity: 200 });
     dijiangStore.updateConfig({ ...defaultDijiangConfig(), assist: false });
     essenceStore.replaceState(defaultEssenceState(["wpn_sword_0006"]));
-    combatStore.replaceState(createDefaultCombatState(baseRoster));
+    combatStore.replaceState(
+      createDefaultCombatState(projectProfileToCombatRoster(baseRoster, baseWeapons)),
+    );
     flushSync();
 
-    // Prepare incoming archive updating roster, inventory (42.5 -> 50), planner (200 -> 320), dijiang (assist -> true)
     const nextRoster = createDefaultProfileRoster("fresh");
+    const nextWeapons = createDefaultWeaponProgressMap("fresh");
     const incomingArchive = buildEfkitArchive({
       roster: nextRoster,
+      weapons: nextWeapons,
       inventory: { item_gold: 50 },
       dijiang: { ...defaultDijiangConfig(), assist: true },
       planner: { ...defaultPlannerState(), dailySanity: 320 },
       essence: defaultEssenceState(["wpn_lance_0017"]),
-      combat: createDefaultCombatState(nextRoster),
+      combat: createDefaultCombatState(projectProfileToCombatRoster(nextRoster, nextWeapons)),
     });
 
     failInventoryWrite = true;
@@ -265,21 +273,24 @@ describe("archive persistence rollback, SecurityError fallback, and tour selecto
       const { essenceStore } = await import("#lib/stores/essence.svelte");
 
       const baseRoster = createDefaultProfileRoster("maxed");
-      rosterStore.replaceRoster(baseRoster);
+      const baseWeapons = createDefaultWeaponProgressMap("maxed");
+      const baseCombatRoster = projectProfileToCombatRoster(baseRoster, baseWeapons);
+      rosterStore.replaceRoster(baseRoster, baseWeapons);
       inventoryStore.replaceAll({ item_gold: 15 });
       dijiangStore.updateConfig({ ...defaultDijiangConfig(), assist: false });
       plannerStore.replaceState({ ...defaultPlannerState(), dailySanity: 180 });
       essenceStore.replaceState(defaultEssenceState(["wpn_sword_0006"]));
-      combatStore.replaceState(createDefaultCombatState(baseRoster));
+      combatStore.replaceState(createDefaultCombatState(baseCombatRoster));
       flushSync();
 
       const incoming = buildEfkitArchive({
         roster: createDefaultProfileRoster("fresh"),
+        weapons: createDefaultWeaponProgressMap("fresh"),
         inventory: { item_gold: 99 },
         dijiang: { ...defaultDijiangConfig(), assist: true },
         planner: { ...defaultPlannerState(), dailySanity: 300 },
         essence: defaultEssenceState(["wpn_lance_0017"]),
-        combat: { ...createDefaultCombatState(baseRoster), timedSeconds: 90 },
+        combat: { ...createDefaultCombatState(baseCombatRoster), timedSeconds: 90 },
       });
 
       failTargetWrite = true;
@@ -338,13 +349,15 @@ describe("archive persistence rollback, SecurityError fallback, and tour selecto
     expect(dijiangStore.isMemoryFallback).toBe(true);
 
     const baseRoster = createDefaultProfileRoster("maxed");
+    const baseWeapons = createDefaultWeaponProgressMap("maxed");
     const incoming = buildEfkitArchive({
       roster: baseRoster,
+      weapons: baseWeapons,
       inventory: { item_gold: 20 },
       dijiang: { ...defaultDijiangConfig(), assist: true },
       planner: defaultPlannerState(),
       essence: defaultEssenceState(["wpn_sword_0006"]),
-      combat: createDefaultCombatState(baseRoster),
+      combat: createDefaultCombatState(projectProfileToCombatRoster(baseRoster, baseWeapons)),
     });
     const ok = await importArchiveFile(
       new File([JSON.stringify(incoming)], "archive.json", { type: "application/json" }),
