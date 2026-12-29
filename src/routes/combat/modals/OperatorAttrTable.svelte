@@ -85,15 +85,15 @@
 </script>
 
 <div class="oat-kpi3 tabular-nums">
-  <div class="oat-kpi-box">
+  <div class="ef-subcard oat-kpi-box">
     <div class="oat-kpi-top"><span>最大生命值</span><strong class="font-display-num">{panel.hp.toLocaleString()}</strong></div>
     <small>基础 {panel.baseHp.toLocaleString()} + 加成 <em>+{Math.max(0, panel.hp - panel.baseHp).toLocaleString()}</em></small>
   </div>
-  <div class="oat-kpi-box is-accent">
+  <div class="ef-subcard is-cur oat-kpi-box">
     <div class="oat-kpi-top"><span>攻击力</span><strong class="font-display-num">{Math.round(panel.panelAtk).toLocaleString()}</strong></div>
     <small>白值 {panel.baseAtkTotal} / 攻加成 +{(panel.permanentAtkPct * 100).toFixed(1)}% / 能力倍率 +{(panel.abilityAtkScalar * 100).toFixed(1)}%{#if panel.flatAtk > 0} / {CONSUMABLE_LABELS.flatAttack} +{Math.round(panel.flatAtk)}{/if}</small>
   </div>
-  <div class="oat-kpi-box">
+  <div class="ef-subcard oat-kpi-box">
     <div class="oat-kpi-top"><span>防御力</span><strong class="font-display-num">{panel.def.toLocaleString()}</strong></div>
     <small>减伤 {((Math.max(0, panel.def) / (100 + Math.max(0, panel.def))) * 100).toFixed(1)}%</small>
   </div>
@@ -103,9 +103,9 @@
   {#each primaryAttrs as [k, val, base, note] (k)}
     {const isMain = $derived(op.mainAttr === k)}
     {const isSub = $derived(op.subAttr === k)}
-    <div class={["oat-attr-card", isMain && "is-main", isSub && "is-sub"]}>
+    <div class={["ef-subcard oat-attr-card", isMain && "is-cur", isSub && "is-sub"]}>
       <div class="oat-attr-top">
-        <span>{ATTR_KEY_LABELS[k]} {#if isMain}<em class="tag-main">主</em>{:else if isSub}<em class="tag-sub">副</em>{/if}</span>
+        <span>{ATTR_KEY_LABELS[k]} {#if isMain}<em class="ef-badge ef-badge--solid-accent oat-tag">主</em>{:else if isSub}<em class="ef-badge oat-tag">副</em>{/if}</span>
         <strong class="font-display-num">{val}</strong>
       </div>
       <small>基础 {base}{#if val - base > 0} <b>+{val - base}</b>{/if}</small>
@@ -136,24 +136,21 @@
 <style>
   .oat-kpi3 { display: grid; grid-template-columns: 1fr; gap: 0.5rem; }
   @media (min-width: 640px) { .oat-kpi3 { grid-template-columns: repeat(3, minmax(0, 1fr)); } }
-  .oat-kpi-box { border-radius: 6px; border: 1px solid var(--border); background: var(--surface-subtle); padding: 0.5rem 0.75rem; }
-  .oat-kpi-box.is-accent { border-color: color-mix(in srgb, var(--accent) 60%, transparent); background: color-mix(in srgb, var(--accent-bg) 35%, transparent); }
+  .oat-kpi-box { border-radius: var(--radius-md); padding: 0.5rem 0.75rem; }
   .oat-kpi-top { display: flex; align-items: baseline; justify-content: space-between; font-size: 0.75rem; font-weight: 600; }
   .oat-kpi-top strong { font-size: 1.15rem; font-weight: 700; }
   .oat-kpi-box small { display: block; margin-top: 2px; font-size: 0.6875rem; color: var(--ink-muted); }
   .oat-kpi-box em { font-style: normal; font-weight: 600; color: var(--ok); }
 
-  .oat-attr-card { border-radius: 6px; border: 1px solid var(--border); background: var(--surface-subtle); padding: 0.5rem 0.625rem; }
-  .oat-attr-card.is-main { border-color: var(--accent); background: color-mix(in srgb, var(--accent-bg) 30%, transparent); }
+  .oat-attr-card { border-radius: var(--radius-md); padding: 0.5rem 0.625rem; }
   .oat-attr-card.is-sub { border-color: var(--border-strong); }
   .oat-attr-top { display: flex; align-items: center; justify-content: space-between; font-size: 0.75rem; font-weight: 700; }
   .oat-attr-top strong { font-size: 1rem; }
-  .tag-main { font-style: normal; border-radius: 2px; background: var(--accent-bright); color: var(--accent-ink); padding: 1px 4px; font-size: 0.6rem; }
-  .tag-sub { font-style: normal; border-radius: 2px; border: 1px solid var(--border); background: var(--surface); color: var(--ink-secondary); padding: 1px 4px; font-size: 0.6rem; }
+  .oat-tag { font-style: normal; font-size: 0.6rem; padding: 0 4px; }
   .oat-attr-card small { font-size: 0.6875rem; color: var(--ink-muted); }
   .oat-attr-card b { color: var(--ok); }
   .oat-attr-note { margin-top: 0.25rem; padding-top: 0.25rem; border-top: 1px solid var(--border-subtle); font-size: 0.656rem; color: var(--ink-secondary); }
-  .oat-tbl-head { padding: 0.45rem 0.75rem; background: var(--surface-subtle); font-size: 0.75rem; font-weight: 700; }
+  .oat-tbl-head { padding: 0.45rem 0.75rem; font-size: 0.75rem; font-weight: 700; }
   .oat-tbl dl { margin: 0; }
   .oat-tbl-row { display: flex; align-items: center; justify-content: space-between; gap: 0.5rem; padding: 0.4rem 0.75rem; border-bottom: 1px solid var(--border-subtle); font-size: 0.75rem; }
   .oat-tbl-row dt { color: var(--ink-muted); }

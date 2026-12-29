@@ -416,7 +416,7 @@
   }
   .coi-tag {
     font-style: normal;
-    border-radius: 2px;
+    border-radius: var(--radius-xs);
     padding: 0 3px;
     font-size: 8.5px;
     font-weight: 700;
@@ -456,7 +456,7 @@
     background: var(--skill-battle-bg);
     color: var(--ink-secondary);
     cursor: grab;
-    transition: transform 0.1s ease;
+    transition: transform var(--motion-fast) ease;
   }
   .coi-orb.is-ult { border-color: var(--skill-ult-border); background: var(--skill-ult-bg); }
   .coi-orb.is-charge-ult {
@@ -472,6 +472,9 @@
   .coi-orb.is-blocked { border-color: var(--danger); background: var(--skill-blocked-bg); color: var(--skill-blocked-ink); }
   .coi-orb.is-warn { border-color: var(--warn); background: var(--skill-warn-bg); color: var(--skill-warn-ink); }
   .coi-orb.is-sel { box-shadow: 0 0 0 2.5px var(--accent-bright); transform: scale(1.06); }
+  @media (prefers-reduced-motion: reduce) {
+    .coi-orb.is-sel { transform: none; }
+  }
   .coi-orb.is-buff-covered {
     box-shadow:
       0 0 0 2px color-mix(in srgb, var(--accent) 72%, transparent),
@@ -479,14 +482,14 @@
   }
   .coi-orb :global(.coi-sk-img) { width: 1.5rem; height: 1.5rem; object-fit: contain; pointer-events: none; }
   .coi-av { position: absolute; top: -5px; left: -5px; display: inline-flex; border-radius: 999px; box-shadow: 0 0 0 1px var(--avatar-dark-bg); }
-  .coi-flag { position: absolute; top: -4px; right: -4px; display: inline-flex; width: 16px; height: 16px; align-items: center; justify-content: center; border-radius: 999px; color: #fff; }
+  .coi-flag { position: absolute; top: -4px; right: -4px; display: inline-flex; width: 16px; height: 16px; align-items: center; justify-content: center; border-radius: 999px; color: var(--surface); }
   .coi-flag.is-danger { background: var(--danger); }
   .coi-flag.is-warn { background: var(--warn); }
   .coi-link-tag {
     position: absolute;
     bottom: -4px;
     right: -6px;
-    border-radius: 3px;
+    border-radius: var(--radius-xs);
     padding: 0 3px;
     font-size: 8px;
     font-weight: 800;
@@ -524,7 +527,7 @@
   }
   :global(.coi-note--btn) {
     border: 0;
-    border-radius: 3px;
+    border-radius: var(--radius-xs);
     background: transparent;
     padding: 1px 4px;
     font-family: inherit;
@@ -548,12 +551,8 @@
     color: var(--ink);
     text-decoration-color: var(--accent);
   }
-  :global(.coi-note--btn:focus-visible) {
-    outline: 2px solid var(--accent);
-    outline-offset: 1px;
-  }
-  .coi-note.is-danger { width: 100%; border-radius: 2px; background: var(--danger-bg); padding: 1px 3px; font-weight: 700; color: var(--danger); }
-  .coi-note.is-warn { width: 100%; border-radius: 2px; background: var(--warn-bg); padding: 1px 3px; font-weight: 700; color: var(--warn); }
+  .coi-note.is-danger { width: 100%; border-radius: var(--radius-xs); background: var(--danger-bg); padding: 1px 3px; font-weight: 700; color: var(--danger); }
+  .coi-note.is-warn { width: 100%; border-radius: var(--radius-xs); background: var(--warn-bg); padding: 1px 3px; font-weight: 700; color: var(--warn); }
   .coi-note.is-buff-dur { font-weight: 600; color: var(--accent-text); }
 
   /* 158px (9.875rem) wrap-safe composite stance capsule */
@@ -580,7 +579,7 @@
     justify-content: center;
     gap: 3px;
     margin-top: 1.15rem;
-    border-radius: 6px;
+    border-radius: var(--radius-md);
     border: 1px solid color-mix(in srgb, var(--accent) 45%, var(--border-strong));
     background: color-mix(in srgb, var(--accent-bg) 32%, var(--surface-subtle));
     padding: 0.25rem 0.35rem;
@@ -592,8 +591,7 @@
     border-color: var(--accent);
     background: color-mix(in srgb, var(--accent-bg) 52%, var(--surface));
   }
-  :global(.coi-wing.is-sel),
-  :global(.coi-wing:focus-visible) {
+  :global(.coi-wing.is-sel) {
     outline: 2px solid var(--accent-bright);
     outline-offset: 1px;
   }
@@ -604,7 +602,7 @@
   .coi-wing-badge {
     display: inline-flex;
     align-items: center;
-    border-radius: 3px;
+    border-radius: var(--radius-xs);
     background: var(--accent-bright);
     padding: 1px 4px;
     font-size: 9px;

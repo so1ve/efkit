@@ -41,29 +41,29 @@
 
 <div class="sch-row">
   <div class="sch-left">
-    <span class={["sch-slot font-display-num", slotIndex === 0 && "is-first"]}>
+    <span class={["ef-badge font-display-num sch-slot", slotIndex === 0 && "ef-badge--dark"]}>
       0{slotIndex + 1}
     </span>
 
     <div class="sch-move-btns">
-      <button type="button" disabled={slotIndex === 0} aria-label="将 {operatorLabel} 左移站位" onclick={() => onMoveSlot(-1)}>
+      <button type="button" class="ef-btn ef-btn--xs ef-btn--ghost ef-btn--icon" disabled={slotIndex === 0} aria-label="将 {operatorLabel} 左移站位" onclick={() => onMoveSlot(-1)}>
         <ChevronLeft size={12} />
       </button>
-      <button type="button" disabled={slotIndex === 3} aria-label="将 {operatorLabel} 右移站位" onclick={() => onMoveSlot(1)}>
+      <button type="button" class="ef-btn ef-btn--xs ef-btn--ghost ef-btn--icon" disabled={slotIndex === 3} aria-label="将 {operatorLabel} 右移站位" onclick={() => onMoveSlot(1)}>
         <ChevronRight size={12} />
       </button>
     </div>
 
     {#if slotIndex === 0 && slot0CdReduceSec > 0}
-      <span class="sch-cd-tag tabular-nums" title="队内首号位冷却缩减加成">
+      <span class="ef-badge sch-cd-tag tabular-nums" title="队内首号位冷却缩减加成">
         CD -{Number(slot0CdReduceSec.toFixed(1))}s
       </span>
     {/if}
     {#if roleReport?.badge}
-      <span class="ef-trunc sch-role-badge">{ROLE_BADGE_LABELS[roleReport.badge]}</span>
+      <span class="ef-badge ef-badge--auto ef-trunc sch-badge">{ROLE_BADGE_LABELS[roleReport.badge]}</span>
     {/if}
     {#if showUnownedBadge}
-      <span class="sch-unowned-badge" title="干员名册中未标记为已持有，当前按 0+1 基准计算">
+      <span class="ef-badge sch-unowned" title="干员名册中未标记为已持有，当前按 0+1 基准计算">
         未持有
       </span>
     {/if}
@@ -72,7 +72,7 @@
   <div class="sch-right">
     <a
       href={operatorAtlasHref(operatorId)}
-      class="sch-icon-btn"
+      class="ef-btn ef-btn--xs ef-btn--ghost ef-btn--icon"
       title="查看 {operatorLabel} 技能与天赋详情"
       aria-label="查看 {operatorLabel} 技能与天赋详情"
     >
@@ -81,7 +81,10 @@
 
     <button
       type="button"
-      class={["sch-mc-pill", isMainControl && (isMainPinned ? "is-pinned" : "is-auto")]}
+      class={[
+        "sch-mc-pill",
+        isMainControl && (isMainPinned ? "ef-state--locked is-pinned" : "ef-state--auto is-auto"),
+      ]}
       aria-pressed={isMainPinned}
       title={isMainPinned ? "已锁定驻场主控，点击解锁恢复自动选择" : isMainControl ? "自动选为主控，点击锁定为驻场主控" : "点击锁定为驻场主控"}
       onclick={onTogglePinMainControl}
@@ -91,7 +94,7 @@
     </button>
 
     {#if onCollapseMobile}
-      <button type="button" class="sch-mob-col" aria-label="收起干员配装卡片" onclick={onCollapseMobile}>
+      <button type="button" class="ef-btn ef-btn--xs sch-mob-col" aria-label="收起干员配装卡片" onclick={onCollapseMobile}>
         <ChevronUp size={12} />收起
       </button>
     {/if}
@@ -99,56 +102,31 @@
 </div>
 
 <style>
-  .sch-row { display: flex; height: 1.4rem; align-items: center; justify-content: space-between; gap: 0.35rem; }
-  .sch-left, .sch-right { display: flex; align-items: center; gap: 0.25rem; min-width: 0; }
-  .sch-slot {
-    display: inline-flex; height: 1.25rem; flex-shrink: 0; align-items: center;
-    border-radius: 3px; background: var(--surface-subtle); padding: 0 0.35rem;
-    font-size: 0.6875rem; font-weight: 700; color: var(--ink-secondary); user-select: none;
-  }
-  .sch-slot.is-first { background: var(--ink); color: var(--surface); }
-  .sch-move-btns { display: inline-flex; opacity: 0.72; }
-  .sch-move-btns button {
-    display: inline-flex; width: 1.2rem; height: 1.2rem; align-items: center; justify-content: center;
-    border: 0; border-radius: 3px; background: transparent; color: var(--ink-muted); padding: 0;
-  }
-  .sch-move-btns button:hover:not(:disabled) { background: var(--surface-subtle); color: var(--ink); }
-  .sch-move-btns button:disabled { opacity: 0.25; }
+  .sch-row { display: flex; min-height: 1.5rem; align-items: center; justify-content: space-between; gap: 0.35rem; }
+  .sch-left, .sch-right { display: flex; align-items: center; gap: 0.2rem; min-width: 0; }
+  .sch-slot { user-select: none; font-size: 0.6875rem; font-weight: 700; }
+  .sch-move-btns { display: inline-flex; opacity: 0.78; }
   .sch-cd-tag {
-    display: inline-flex; height: 1.2rem; flex-shrink: 0; align-items: center; border-radius: 3px;
-    background: color-mix(in srgb, var(--cat-op) 14%, transparent); padding: 0 0.35rem;
-    font-size: 0.625rem; font-weight: 600; color: var(--ink);
+    flex-shrink: 0;
+    border-color: color-mix(in srgb, var(--cat-op) 35%, transparent);
+    background: color-mix(in srgb, var(--cat-op) 14%, transparent);
+    color: var(--ink);
   }
-  .sch-role-badge {
-    display: inline-flex; height: 1.2rem; align-items: center; border-radius: 3px;
-    background: var(--auto-bg); padding: 0 0.35rem; font-size: 0.625rem; font-weight: 600; color: var(--auto);
-  }
-  .sch-unowned-badge {
-    display: inline-flex; height: 1.2rem; flex-shrink: 0; align-items: center; border-radius: 3px;
-    border: 1px solid var(--border); background: var(--surface-subtle);
-    padding: 0 0.3rem; font-size: 0.625rem; font-weight: 500; color: var(--ink-muted);
-  }
-  .sch-icon-btn {
-    display: inline-flex; width: 1.25rem; height: 1.25rem; align-items: center; justify-content: center;
-    border: 0; border-radius: 3px; background: transparent; color: var(--ink-muted);
-  }
-  .sch-icon-btn:hover { background: var(--surface-subtle); color: var(--ink); }
+  .sch-badge { display: inline-block; max-width: 100%; }
+  .sch-unowned { color: var(--ink-muted); font-weight: 500; }
   .sch-mc-pill {
-    display: inline-flex; height: 1.25rem; flex-shrink: 0; align-items: center; gap: 2px;
-    border: 1px solid transparent; border-radius: 3px; background: transparent; padding: 0 0.35rem;
+    display: inline-flex; height: 1.5rem; flex-shrink: 0; align-items: center; gap: 2px;
+    border-width: 1px; border-radius: var(--radius-xs); padding: 0 0.35rem;
     font-size: 0.656rem; font-weight: 500; color: var(--ink-muted); white-space: nowrap;
   }
-  .sch-mc-pill:hover { background: var(--surface-subtle); color: var(--ink); }
-  .sch-mc-pill.is-pinned {
-    border-color: var(--accent); background: var(--accent-bg); font-weight: 700; color: var(--ink);
+  .sch-mc-pill:not(.ef-state--locked):not(.ef-state--auto) {
+    border-style: solid; border-color: transparent; background: transparent;
   }
-  .sch-mc-pill.is-auto {
-    border: 1px dashed var(--auto-border); background: var(--auto-bg); font-weight: 700; color: var(--auto);
+  .sch-mc-pill:not(.ef-state--locked):not(.ef-state--auto):hover {
+    background: var(--surface-subtle); color: var(--ink);
   }
-  .sch-mob-col {
-    display: inline-flex; height: 1.45rem; align-items: center; gap: 2px; border-radius: 3px;
-    border: 1px solid var(--border); background: var(--surface-subtle); padding: 0 0.35rem;
-    font-size: 0.656rem; color: var(--ink-secondary);
-  }
+  .sch-mc-pill.is-pinned { font-weight: 700; color: var(--ink); }
+  .sch-mc-pill.is-auto { font-weight: 700; color: var(--auto); }
+  .sch-mob-col { background: var(--surface-subtle); }
   @media (min-width: 640px) { .sch-mob-col { display: none; } }
 </style>

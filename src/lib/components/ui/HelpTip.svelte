@@ -19,7 +19,7 @@
 <RichTooltip
   {side}
   delayDuration={180}
-  disableCloseOnTriggerClick={false}
+  disableCloseOnTriggerClick={true}
   ariaLabel={ariaLabel ?? title}
   triggerClass="help-tip-btn"
 >
@@ -35,11 +35,16 @@
     display: inline-flex;
     align-items: center;
     justify-content: center;
+    width: 1.5rem;
+    height: 1.5rem;
+    margin: -0.35rem;
     padding: 0;
     border: 0;
+    border-radius: 999px;
     background: transparent;
     color: var(--ink-muted);
     vertical-align: middle;
+    transition: color var(--motion-fast) ease;
   }
   :global(.help-tip-btn:hover) {
     color: var(--ink);
@@ -54,5 +59,11 @@
     font-size: 0.72rem;
     line-height: 1.55;
     color: var(--ink-secondary);
+  }
+  .help-tip-text :global(p) {
+    margin: 0;
+  }
+  .help-tip-text :global(p + p) {
+    margin-top: 0.35rem;
   }
 </style>

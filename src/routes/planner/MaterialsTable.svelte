@@ -1,9 +1,11 @@
 <script lang="ts">
+  import { CheckCircle2 } from "@lucide/svelte";
   import { toast } from "svelte-sonner";
   import EnemyAvatar from "#lib/components/game/EnemyAvatar.svelte";
   import { matchBossIdsInText } from "#lib/components/game/enemy-avatar";
   import ItemIconBox from "#lib/components/game/ItemIconBox.svelte";
   import InventoryQuickFillButton from "#lib/components/game/InventoryQuickFillButton.svelte";
+  import UnitNumberInput from "#lib/components/ui/UnitNumberInput.svelte";
   import type { MaterialRequirementRow } from "#lib/domains/planner/summary";
   import { inventoryStore } from "#lib/stores/inventory.svelte";
   import { usePlannerUi } from "./context";
@@ -103,10 +105,10 @@
     <span>只看未齐</span>
   </label>
   <div class="mt-bar-acts">
-    <a href="/inventory?vision=1" class="mt-link">截图录入</a>
-    <a href="/inventory" class="mt-link">材料仓库</a>
+    <a href="/inventory?vision=1" class="ef-btn ef-btn--xs ef-btn--ghost">截图录入</a>
+    <a href="/inventory" class="ef-btn ef-btn--xs ef-btn--ghost">材料仓库</a>
     {#if inventoryStore.trackedCount > 0}
-      <button type="button" class="mt-clear" onclick={clearInventory}>清空库存</button>
+      <button type="button" class="ef-btn ef-btn--xs ef-btn--danger" onclick={clearInventory}>清空库存</button>
     {/if}
   </div>
 </div>
@@ -114,7 +116,10 @@
 {#if allRows.length === 0}
   <div class="ef-empty mt-empty">当前队列暂无材料需求。</div>
 {:else if groups.length === 0 && onlyMissing && missingCount === 0}
-  <div class="mt-all-ok">所有目标所需材料均已齐备！</div>
+  <div class="ef-banner ef-banner--ok ef-banner--center mt-all-ok" role="status">
+    <CheckCircle2 size={14} />
+    <span>所有目标所需材料均已齐备</span>
+  </div>
 {:else}
   {#each groups as group (group.title)}
     <div>
@@ -150,19 +155,18 @@
               {/if}
             </div>
             <div class="mt-ctrl">
-              <input
-                type="number"
+              <UnitNumberInput
                 min={0}
                 step={row.item.id === "item_gold" ? 0.1 : 1}
-                aria-label="已有 {row.item.name} ({row.unit})"
-                value={row.owned > 0 ? row.owned : ""}
+                integer={row.item.id !== "item_gold"}
+                emptyWhenZero
                 placeholder="0"
-                class="ef-input mt-num tabular-nums"
-                oninput={(e) =>
-                  inventoryStore.setCount(
-                    row.item.id,
-                    Math.max(0, Number(e.currentTarget.value) || 0),
-                  )}
+                commitMode="immediate"
+                surface="subtle"
+                value={row.owned}
+                ariaLabel="已有 {row.item.name} ({row.unit})"
+                class="mt-num"
+                onchange={(val) => inventoryStore.setCount(row.item.id, val)}
               />
               <InventoryQuickFillButton
                 filled={done}
@@ -180,15 +184,11 @@
 {/if}
 
 <style>
-  .mt-bar { display: flex; align-items: center; justify-content: space-between; gap: 0.5rem; padding: 0.45rem 0.875rem; border-bottom: 1px solid var(--border-subtle); }
+  .mt-bar { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 0.45rem; padding: 0.45rem 0.875rem; border-bottom: 1px solid var(--border-subtle); }
   .mt-check { display: inline-flex; align-items: center; gap: 0.3rem; font-size: 0.6875rem; color: var(--ink-secondary); cursor: pointer; }
-  .mt-bar-acts { display: inline-flex; align-items: center; gap: 0.625rem; }
-  .mt-link { color: var(--ink-secondary); font-size: 0.6875rem; font-weight: 500; }
-  .mt-link:hover { color: var(--ink); text-decoration: underline; }
-  .mt-clear { border: 0; padding: 0; background: transparent; color: var(--ink-muted); font-size: 0.6875rem; }
-  .mt-clear:hover { color: var(--danger); text-decoration: underline; }
+  .mt-bar-acts { display: inline-flex; flex-wrap: wrap; align-items: center; gap: 0.25rem; }
   .mt-empty { margin: 0.875rem; }
-  .mt-all-ok { padding: 1.5rem; text-align: center; font-size: 0.75rem; font-weight: 600; color: var(--ok); }
+  .mt-all-ok { margin: 0.875rem; justify-content: center; }
   .mt-group-head { display: flex; justify-content: space-between; padding: 0.375rem 0.875rem; background: color-mix(in srgb, var(--surface-subtle) 75%, transparent); font-size: 0.6875rem; font-weight: 600; color: var(--ink-muted); }
   .mt-list { display: flex; flex-direction: column; }
   .mt-row { display: flex; align-items: center; gap: 0.625rem; padding: 0.5rem 0.875rem; border-top: 1px solid var(--border-subtle); }
@@ -201,5 +201,6 @@
   .mt-sub { display: flex; align-items: center; gap: 0.25rem; font-size: 0.6875rem; color: var(--ink-muted); }
   .mt-sub.is-warn { color: var(--warn); font-weight: 500; }
   .mt-ctrl { display: flex; align-items: center; gap: 0.25rem; flex-shrink: 0; }
-  .mt-num { width: 4rem; text-align: right; font-weight: 600; background: var(--surface-subtle); }
+  :global(.mt-num) { width: 4rem; }
+  :global(.mt-num .uni-input) { flex: 1; width: 100%; }
 </style>

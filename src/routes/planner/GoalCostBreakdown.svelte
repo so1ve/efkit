@@ -103,7 +103,7 @@
   .gcb-items { display: flex; flex-wrap: wrap; gap: 0.35rem; }
   .gcb-chip {
     display: inline-flex; align-items: center; gap: 0.25rem; height: 1.5rem; padding: 0 0.4rem;
-    border-radius: 4px; border: 1px solid var(--border-subtle); background: var(--surface-subtle);
+    border-radius: var(--radius-sm); border: 1px solid var(--border-subtle); background: var(--surface-subtle);
     font-size: 0.6875rem; color: var(--ink-secondary);
   }
   :global(.gcb-ic) { width: 1rem; height: 1rem; object-fit: contain; }

@@ -63,7 +63,7 @@
 </script>
 
 <div class="gte-wrap">
-  <div class="gte-stage-row">
+  <div class="ef-panel--subtle gte-stage-row">
     <span class="gte-label">干员目标</span>
     <StageLevelControl
       stageLabels={ELITE_LABELS}
@@ -147,8 +147,7 @@
   .gte-wrap { display: flex; flex-direction: column; gap: 0.6rem; }
   .gte-stage-row {
     display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between;
-    gap: 0.45rem; padding: 0.45rem 0.6rem; border-radius: 6px;
-    border: 1px solid var(--border); background: var(--surface-subtle);
+    gap: 0.45rem; padding: 0.45rem 0.6rem; border-color: var(--border);
   }
   .gte-label { font-size: 0.75rem; font-weight: 700; color: var(--ink); }
   .gte-sec { display: flex; flex-direction: column; gap: 0.45rem; }

@@ -8,6 +8,7 @@
   import EnemyAvatar from "#lib/components/game/EnemyAvatar.svelte";
   import ItemIconBox from "#lib/components/game/ItemIconBox.svelte";
   import OperatorAvatar from "#lib/components/game/OperatorAvatar.svelte";
+  import UnitNumberInput from "#lib/components/ui/UnitNumberInput.svelte";
   import { matchBossIdsInText } from "#lib/components/game/enemy-avatar";
 
   let {
@@ -36,7 +37,9 @@
 </script>
 
 <section class="ef-panel ef-panel--clip">
-  <header class="ef-panel-head inv-group-head">{title}</header>
+  <header class="ef-panel-head">
+    <h2>{title}</h2>
+  </header>
   <div class="inv-grid">
     {#each items as item (item.id)}
       {const owned = $derived(inventoryStore.items[item.id] ?? 0)}
@@ -76,7 +79,7 @@
                 {#each consumers.slice(0, 3) as c (c.operatorId)}
                   <a
                     href={operatorAtlasHref(c.operatorId)}
-                    class="inv-consumer-chip tabular-nums"
+                    class="ef-chip-link inv-consumer-chip tabular-nums"
                     title="{c.name} 需 {c.count}{unit}（点击查看干员能力）"
                   >
                     <OperatorAvatar name={c.operatorId} size="xs" />
@@ -98,26 +101,39 @@
             class="ef-btn ef-btn--sm ef-btn--icon"
             aria-label="减少 {item.name}"
             disabled={owned <= 0}
-            onclick={() => inventoryStore.setCount(item.id, Math.max(0, owned - 1))}
+            onclick={() =>
+              inventoryStore.setCount(
+                item.id,
+                Math.max(0, Math.round((owned - 1) * 10) / 10),
+              )}
           >
             <Minus size={12} />
           </button>
-          <input
-            type="number"
+          <UnitNumberInput
+            value={owned}
             min={0}
             step={item.id === "item_gold" ? 0.1 : 1}
-            aria-label="库存 {item.name} ({unit})"
-            value={owned > 0 ? owned : ""}
+            integer={item.id !== "item_gold"}
+            suffix={unit}
             placeholder="0"
-            class="ef-input inv-num tabular-nums"
-            oninput={(e) => inventoryStore.setCount(item.id, Number(e.currentTarget.value) || 0)}
+            emptyWhenZero
+            surface="subtle"
+            commitMode="immediate"
+            ariaLabel="库存 {item.name} ({unit})"
+            class="inv-num-box"
+            inputClass="inv-num-in"
+            onchange={(v) => inventoryStore.setCount(item.id, v)}
           />
           <button
             type="button"
             class="ef-btn ef-btn--sm tabular-nums"
             aria-label="增加 10 {item.name}"
             title="+10 {unit}"
-            onclick={() => inventoryStore.setCount(item.id, owned + 10)}
+            onclick={() =>
+              inventoryStore.setCount(
+                item.id,
+                Math.round((owned + 10) * 10) / 10,
+              )}
           >
             <Plus size={11} />10
           </button>
@@ -136,8 +152,12 @@
 </section>
 
 <style>
-  .inv-group-head { padding: 0.5rem 1rem; font-size: 0.75rem; font-weight: 600; color: var(--ink-secondary); }
-  .inv-grid { display: grid; grid-template-columns: 1fr; }
+  .inv-grid {
+    display: grid;
+    grid-template-columns: 1fr;
+    margin-right: -1px;
+    margin-bottom: -1px;
+  }
   @media (min-width: 640px) { .inv-grid { grid-template-columns: repeat(2, minmax(0, 1fr)); } }
   @media (min-width: 1024px) { .inv-grid { grid-template-columns: repeat(3, minmax(0, 1fr)); } }
   .inv-cell {
@@ -154,15 +174,11 @@
   .inv-item-sub strong { color: var(--ink); }
   .is-ok { color: var(--ok); }
   .inv-consumers { display: flex; flex-wrap: wrap; align-items: center; gap: 0.25rem; padding-top: 2px; }
-  .inv-consumer-chip {
-    display: inline-flex; align-items: center; gap: 0.25rem;
-    padding: 1px 4px; border: 0; border-radius: 3px;
-    background: var(--surface-subtle); color: var(--ink-secondary); font-size: 0.625rem;
-  }
-  .inv-consumer-chip:hover { color: var(--ink); text-decoration: underline; }
+  .inv-consumer-chip { font-size: 0.625rem; padding: 1px 4px 1px 2px; }
   .inv-consumer-name { max-width: 3.5rem; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
   .inv-consumer-cnt { color: var(--ink-muted); }
   .inv-more { font-size: 0.625rem; color: var(--ink-muted); }
   .inv-cell-ctrl { display: flex; align-items: center; gap: 0.25rem; flex-shrink: 0; }
-  .inv-num { width: 4rem; text-align: right; font-weight: 600; background: var(--surface-subtle); }
+  :global(.inv-num-box) { width: 4.75rem; }
+  :global(.inv-num-in) { width: 2.85rem; }
 </style>

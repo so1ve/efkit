@@ -126,5 +126,5 @@
   .cml-head { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 0.5rem; margin-bottom: 0.5rem; font-size: 0.72rem; }
   .cml-head-l { display: flex; flex-wrap: wrap; align-items: center; gap: 0.45rem; }
   .cml-muted { color: var(--ink-muted); }
-  .cml-insp { display: inline-flex; align-items: center; gap: 0.3rem; border-radius: 4px; border: 1px solid var(--border); background: var(--surface); padding: 1px 6px; font-size: 0.656rem; }
+  .cml-insp { display: inline-flex; align-items: center; gap: 0.3rem; border-radius: var(--radius-sm); border: 1px solid var(--border); background: var(--surface); padding: 1px 6px; font-size: 0.656rem; }
 </style>

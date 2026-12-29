@@ -18,7 +18,20 @@
   <dl class="cpb-strip" aria-label={COMBAT_TRACK_LABELS.playbookAriaLabel}>
     {#each rules as item (item.key)}
       <div class="cpb-item">
-        <dt class={["cpb-tag", `is-${item.key}`, item.comboOrder?.hasConflict && "is-warn"]}>{item.label}</dt>
+        <dt
+          class={[
+            "ef-badge cpb-tag",
+            item.comboOrder?.hasConflict
+              ? "ef-badge--warn"
+              : item.key === "sp"
+                ? "ef-badge--auto"
+                : item.key === "combo"
+                  ? "ef-badge--ok"
+                  : item.key === "burst"
+                    ? "ef-badge--accent"
+                    : "",
+          ]}
+        >{item.label}</dt>
         <dd class="cpb-txt">
           {#if item.comboOrder}
             {#if item.comboOrder.hasConflict}
@@ -53,7 +66,7 @@
       padding: 0.6rem 1rem;
     }
   }
-  @media (min-width: 860px) {
+  @media (min-width: 768px) {
     .cpb-strip {
       grid-template-columns: repeat(2, minmax(0, 1fr));
     }
@@ -68,35 +81,7 @@
   }
   .cpb-tag {
     flex-shrink: 0;
-    border-radius: 3px;
-    border: 1px solid var(--border);
-    background: var(--surface);
-    padding: 0 5px;
-    font-size: 0.656rem;
     font-weight: 700;
-    line-height: 1.5;
-    color: var(--ink-secondary);
-    white-space: nowrap;
-  }
-  .cpb-tag.is-sp {
-    border-color: var(--auto-border);
-    background: var(--auto-bg);
-    color: var(--auto);
-  }
-  .cpb-tag.is-combo {
-    border-color: color-mix(in srgb, var(--ok) 45%, transparent);
-    background: color-mix(in srgb, var(--ok) 12%, var(--surface));
-    color: var(--ok);
-  }
-  .cpb-tag.is-warn {
-    border-color: color-mix(in srgb, var(--warn) 55%, transparent);
-    background: color-mix(in srgb, var(--warn) 14%, var(--surface));
-    color: var(--warn);
-  }
-  .cpb-tag.is-burst {
-    border-color: color-mix(in srgb, var(--accent) 65%, transparent);
-    background: var(--accent-bg);
-    color: var(--ink);
   }
   .cpb-txt {
     margin: 0;

@@ -37,7 +37,7 @@
       {/each}
     </div>
   {:else}
-    <p>{t.noBaseSkills}</p>
+    <p class="empty">{t.noBaseSkills}</p>
   {/if}
 </section>
 
@@ -55,6 +55,7 @@
   h3 { margin: 0; font-size: 0.75rem; }
   .ef-sec-meta { font-weight: 400; }
   p { margin: 0.25rem 0 0; white-space: pre-line; font-size: 0.75rem; line-height: 1.55; color: var(--ink-secondary); }
+  .empty { color: var(--ink-muted); }
   @media (max-width: 767px) {
     .base-skill:nth-child(odd) { padding-right: 0; }
     .base-skill + .base-skill { border: 0; border-top: 1px solid var(--border); margin-top: 0.625rem; padding: 0.625rem 0 0; }

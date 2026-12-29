@@ -28,6 +28,8 @@
     forge,
     mainLabel,
     subLabel,
+    surface,
+    borderless,
     onSelectSuit,
     onOpenPieceGrid,
   }: {
@@ -40,9 +42,14 @@
     forge: number;
     mainLabel: string;
     subLabel: string;
+    surface?: "raised" | "subtle";
+    borderless?: boolean;
     onSelectSuit: (suitId: string | null) => void;
     onOpenPieceGrid?: () => void;
   } = $props();
+
+  const effectiveSurface = $derived(surface ?? "subtle");
+  const isBorderless = $derived(borderless ?? surface === undefined);
 
   let open = $state(false);
   let query = $state("");
@@ -108,7 +115,11 @@
         {...props}
         type="button"
         aria-label="{operatorLabel} 装备套装"
-        class="slp-trigger"
+        class={[
+          "slp-trigger",
+          !isBorderless && `slp-trigger--${effectiveSurface}`,
+          isBorderless && "is-borderless",
+        ]}
       >
         <span class="slp-inner">
           <EquipMiniStrip
@@ -134,7 +145,7 @@
         <div class={["slp-row slp-row--auto", !hasAnyOverride && "is-auto-on"]}>
           <span class="slp-auto-lbl"><Sparkles size={13} />自动推荐 3 件套与散件</span>
           {#if !hasAnyOverride}
-            <span class="slp-auto-tag">自动</span>
+            <span class="ef-badge ef-badge--auto">自动</span>
           {/if}
         </div>
       {:else}
@@ -147,9 +158,9 @@
             <div class="slp-row-top">
               <strong>{entry.suit.name} 3件套</strong>
               {#if isSuitLocked}
-                <span class="slp-badge-lock"><Lock size={10} />已锁套装</span>
+                <span class="ef-badge ef-badge--solid-accent"><Lock size={10} />已锁套装</span>
               {:else if isCurrent}
-                <span class="slp-badge-cur">当前</span>
+                <span class="ef-badge ef-badge--dark">当前</span>
               {/if}
             </div>
             <p>{entry.suit.desc}</p>
@@ -181,9 +192,14 @@
   .slp-trigger {
     display: flex; height: 100%; min-height: 1.75rem; width: 100%;
     align-items: center; justify-content: space-between; gap: 0.25rem;
-    border: 0; background: transparent; padding: 0 0.375rem; text-align: left;
+    border-radius: var(--radius-sm); border: 1px solid var(--border);
+    background: var(--surface-raised); padding: 0 0.5rem; text-align: left;
     font-size: 0.75rem; color: var(--ink);
+    transition: border-color 0.14s ease, background-color 0.14s ease;
   }
+  .slp-trigger--subtle { background: var(--surface-subtle); }
+  .slp-trigger:hover:not(.is-borderless) { border-color: var(--border-strong); }
+  .slp-trigger.is-borderless { border: 0; background: transparent; padding: 0 0.375rem; }
   .slp-inner { display: flex; min-width: 0; align-items: center; gap: 0.375rem; }
   .slp-name { font-weight: 600; }
   .slp-chev { display: inline-flex; flex-shrink: 0; color: var(--ink-muted); transition: transform 0.14s ease; }
@@ -191,7 +207,7 @@
   :global(.slp-popover) { --sp-width: 21rem; --sp-max-height: 24rem; }
   .slp-row {
     display: flex; width: 100%; align-items: flex-start; gap: 0.5rem;
-    border-radius: 4px; border: 1px solid transparent; padding: 0.45rem 0.5rem;
+    border-radius: var(--radius-sm); border: 1px solid transparent; padding: 0.45rem 0.5rem;
     text-align: left; color: var(--ink); cursor: pointer;
   }
   .slp-row:hover { background: var(--surface-subtle); }
@@ -199,10 +215,9 @@
   .slp-row--auto { align-items: center; justify-content: space-between; cursor: pointer; font-size: 0.75rem; }
   .slp-row--auto.is-auto-on { border-color: var(--auto-border); background: var(--auto-bg); font-weight: 700; }
   .slp-auto-lbl { display: inline-flex; align-items: center; gap: 0.375rem; color: var(--auto); }
-  .slp-auto-tag { border-radius: 3px; background: var(--auto); padding: 1px 4px; font-size: 0.6rem; font-weight: 700; color: #fff; }
   :global(.slp-icon) {
     width: 1.85rem; height: 1.85rem; flex-shrink: 0; margin-top: 2px;
-    border-radius: 3px; border: 1px solid var(--border); background: var(--surface-subtle);
+    border-radius: var(--radius-xs); border: 1px solid var(--border); background: var(--surface-subtle);
     object-fit: contain; padding: 2px;
   }
   .slp-meta { min-width: 0; flex: 1; }
@@ -211,10 +226,5 @@
     margin: 2px 0 0; font-size: 0.656rem; line-height: 1.35; color: var(--ink-muted);
     display: -webkit-box; -webkit-line-clamp: 2; line-clamp: 2; -webkit-box-orient: vertical; overflow: hidden;
   }
-  .slp-badge-lock {
-    display: inline-flex; align-items: center; gap: 2px; border-radius: 3px;
-    background: var(--accent-bright); padding: 1px 4px; font-size: 0.6rem; font-weight: 700; color: var(--accent-ink);
-  }
-  .slp-badge-cur { border-radius: 3px; background: var(--ink); padding: 1px 4px; font-size: 0.6rem; font-weight: 700; color: var(--surface); }
   .slp-grid-btn { width: 100%; justify-content: center; }
 </style>

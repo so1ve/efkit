@@ -3,11 +3,11 @@
 </script>
 
 <script lang="ts">
-  import { BookOpen, X } from "@lucide/svelte";
+  import { BookOpen } from "@lucide/svelte";
   import OperatorAvatar from "#lib/components/game/OperatorAvatar.svelte";
   import EnhancedImg from "#lib/components/ui/EnhancedImg.svelte";
   import ResponsiveModal from "#lib/components/ui/ResponsiveModal.svelte";
-  import SegmentedControl from "#lib/components/ui/SegmentedControl.svelte";
+  import SegmentedControl, { type SegmentedOption } from "#lib/components/ui/SegmentedControl.svelte";
   import TabsBar, { type TabItem } from "#lib/components/ui/TabsBar.svelte";
   import {
     ELEMENT_COLORS,
@@ -33,11 +33,11 @@
   import { combatStore } from "#lib/stores/combat.svelte";
   import { getItemPicture } from "#lib/utils/assets/items";
   import { ELITE_LABELS, rarityColorVar, WEAPON_TYPE_LABEL } from "#lib/utils/format";
+  import { ZH_ELITE_LABELS } from "../context";
   import GearContribBreakdown from "./GearContribBreakdown.svelte";
   import OperatorAttrTable from "./OperatorAttrTable.svelte";
 
-  const ZH_ELITE = ["精零", "精一", "精二", "精三", "精四"] as const;
-  const VIEW_TABS: readonly TabItem<StatsInspectorTab>[] = [
+  const VIEW_OPTIONS: readonly SegmentedOption<StatsInspectorTab>[] = [
     { value: "attributes", label: "干员属性面板" },
     { value: "equipment", label: "装备属性加成" },
   ];
@@ -85,8 +85,8 @@
 
 {#if op}
   <ResponsiveModal bind:open title="{op.name} 属性与装备加成详情" maxWidth="56rem" bodyClass="csi-body" {onClose}>
-    {#snippet header()}
-      <div class="csi-head">
+    {#snippet toolbar()}
+      <div class="csi-toolbar">
         <TabsBar
           value={String(activeSlotIndex)}
           items={operatorTabs}
@@ -94,22 +94,12 @@
           variant="pill"
           onchange={(v) => onSelectSlot(Number(v))}
         />
-        <div class="csi-head-r">
-          <TabsBar
-            bind:value={tab}
-            items={VIEW_TABS}
-            ariaLabel="面板视图切换"
-            variant="segment"
-          />
-          <button
-            type="button"
-            class="ef-btn ef-btn--sm ef-btn--icon"
-            aria-label="关闭属性与装备详情"
-            onclick={onClose}
-          >
-            <X size={15} />
-          </button>
-        </div>
+        <SegmentedControl
+          value={tab}
+          options={VIEW_OPTIONS}
+          ariaLabel="面板视图切换"
+          onchange={(v) => (tab = v)}
+        />
       </div>
     {/snippet}
 
@@ -120,7 +110,7 @@
           <div class="csi-id-line">
             <h2>{op.name}</h2>
             <span style:color={rarityColorVar(op.rarity)}>{op.rarity}★</span>
-            <span class="csi-elem" style:color={ELEMENT_COLORS[op.element]}>{ELEM_LABELS[op.element]}</span>
+            <span class="ef-badge" style:color={ELEMENT_COLORS[op.element]}>{ELEM_LABELS[op.element]}</span>
             <small>
               {PROFESSION_LABELS[op.profession] ? `${PROFESSION_LABELS[op.profession]} / ` : ""}
               {WEAPON_TYPE_LABEL[op.weaponType] ?? "武器"}
@@ -128,7 +118,7 @@
             {#if panel?.stanceBadge}<span class="ef-badge">{ROLE_BADGE_LABELS[panel.stanceBadge]}</span>{/if}
           </div>
           <div class="csi-id-sub tabular-nums">
-            <span>{ZH_ELITE[resolved.elite] ?? ELITE_LABELS[resolved.elite]} Lv.{resolved.level}</span>
+            <span>{ZH_ELITE_LABELS[resolved.elite] ?? ELITE_LABELS[resolved.elite]} Lv.{resolved.level}</span>
             <span>/ 干员 {resolved.potential}潜</span>
             {#if weapon}
               <span>/ {weapon.name} Lv.{resolved.weaponLevel} {formatWeaponPotentialLabel(weaponPotInfo.potential)}</span>
@@ -195,8 +185,7 @@
 
 <style>
   :global(.csi-body) { display: flex; flex-direction: column; gap: 0.75rem; }
-  .csi-head { display: flex; flex-wrap: wrap; width: 100%; align-items: center; justify-content: space-between; gap: 0.5rem; }
-  .csi-head-r { display: flex; align-items: center; gap: 0.45rem; }
+  .csi-toolbar { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 0.5rem; }
   .csi-id-strip {
     display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 0.5rem;
     padding-bottom: 0.625rem; border-bottom: 1px solid var(--border-subtle);
@@ -205,7 +194,6 @@
   .csi-id-meta { min-width: 0; }
   .csi-id-line { display: flex; flex-wrap: wrap; align-items: center; gap: 0.375rem; }
   .csi-id-line h2 { margin: 0; font-size: 0.9rem; font-weight: 700; }
-  .csi-elem { border-radius: 3px; background: var(--surface-subtle); padding: 1px 5px; font-size: 0.6875rem; font-weight: 600; }
   .csi-id-line small { font-size: 0.72rem; color: var(--ink-secondary); }
   .csi-id-sub { display: flex; flex-wrap: wrap; align-items: center; gap: 0.35rem; margin-top: 2px; font-size: 0.6875rem; color: var(--ink-muted); }
   .csi-consumables { display: flex; flex-wrap: wrap; gap: 0.25rem; margin-top: 0.3rem; }

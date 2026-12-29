@@ -65,7 +65,7 @@
         onclick={() => (activeSlot = isSelected ? null : idx)}
       >
         <div class="sms-top">
-          <span class={["sms-num font-display-num", idx === 0 && "is-first"]}>0{idx + 1}</span>
+          <span class={["ef-badge font-display-num sms-num", idx === 0 && "ef-badge--dark"]}>0{idx + 1}</span>
           <span class="sms-dots">
             {#if hasManualLock}<Lock size={10} class="sms-ico-warn" />{/if}
             {#if chargeRep && chargeRep.status !== "no_target"}
@@ -119,9 +119,9 @@
               { kind: "potion" as const, item: equipped.prebattlePotion, isAuto: equipped.prebattlePotionAuto },
             ] as entry (entry.kind)}
               {#if entry.item}
-                <EnhancedImg picture={getItemPicture(entry.item.icon)} alt={entry.item.name} class={entry.isAuto ? "sms-consumable-img is-auto" : "sms-consumable-img"} />
+                <EnhancedImg picture={getItemPicture(entry.item.icon)} alt={entry.item.name} class={entry.isAuto ? "sms-consumable-img ef-state--auto" : "sms-consumable-img"} />
               {:else if entry.isAuto}
-                <span class="sms-consumable-auto" aria-hidden="true"><Sparkles size={9} /></span>
+                <span class="sms-consumable-auto ef-state--auto" aria-hidden="true"><Sparkles size={9} /></span>
               {/if}
             {/each}
           </span>
@@ -154,7 +154,7 @@
   .sms-tiles { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 0.375rem; }
   .sms-tile {
     position: relative; display: flex; min-width: 0; flex-direction: column; align-items: center;
-    border-radius: 6px; border: 1px solid var(--border); background: var(--surface);
+    border-radius: var(--radius-md); border: 1px solid var(--border); background: var(--surface);
     padding: 0.375rem; text-align: center; color: var(--ink);
   }
   .sms-tile.is-main { border-color: var(--accent); }
@@ -167,20 +167,19 @@
     margin-bottom: 0.25rem; display: flex; width: 100%; align-items: center;
     justify-content: space-between; gap: 0.125rem; font-size: 9.5px; line-height: 1;
   }
-  .sms-num { border-radius: 3px; background: var(--surface-subtle); padding: 2px 4px; font-weight: 700; color: var(--ink-secondary); }
-  .sms-num.is-first { background: var(--ink); color: var(--surface); }
+  .sms-num { padding: 1px 4px; font-size: 9.5px; font-weight: 700; line-height: 1.1; }
   .sms-dots { display: inline-flex; align-items: center; gap: 2px; }
   .sms-cdot { width: 6px; height: 6px; border-radius: 999px; background: var(--ok); }
   .sms-cdot.st-deficit { background: var(--danger); }
   .sms-cdot.st-tight { background: var(--warn); }
   .sms-ava {
     position: relative; height: 2.75rem; width: 2.75rem; flex-shrink: 0; overflow: hidden;
-    border-radius: 4px; border: 1px solid var(--border); background: var(--surface-subtle);
+    border-radius: var(--radius-sm); border: 1px solid var(--border); background: var(--surface-subtle);
   }
   :global(.sms-ava-img) { height: 100%; width: 100%; object-fit: cover; object-position: top; display: block; }
   .sms-el { position: absolute; top: 2px; right: 2px; height: 6px; width: 6px; border-radius: 999px; box-shadow: 0 0 0 1px var(--surface); }
   .sms-main {
-    position: absolute; top: 0; left: 0; border-bottom-right-radius: 3px;
+    position: absolute; top: 0; left: 0; border-bottom-right-radius: var(--radius-xs);
     background: var(--accent-bright); padding: 0 4px; font-size: 8.5px; line-height: 12px; font-weight: 800; color: var(--accent-ink);
   }
   .sms-badge {
@@ -188,8 +187,8 @@
     align-items: center; justify-content: center; overflow: hidden;
     border-top: 1px solid var(--border); background: color-mix(in srgb, var(--surface) 95%, transparent);
   }
-  .sms-badge.is-left { left: 0; border-right: 1px solid var(--border); border-top-right-radius: 3px; }
-  .sms-badge.is-right { right: 0; border-left: 1px solid var(--border); border-top-left-radius: 3px; }
+  .sms-badge.is-left { left: 0; border-right: 1px solid var(--border); border-top-right-radius: var(--radius-xs); }
+  .sms-badge.is-right { right: 0; border-left: 1px solid var(--border); border-top-left-radius: var(--radius-xs); }
   :global(.sms-badge-img) { height: 100%; width: 100%; object-fit: contain; padding: 0.5px; display: block; }
   .sms-rarity { position: absolute; inset: auto 0 0 0; height: 2px; }
   .sms-name {
@@ -205,17 +204,19 @@
     margin-top: 3px; display: flex; justify-content: center; gap: 3px;
   }
   .sms-consumables :global(.sms-consumable-img) {
-    display: block; width: 14px; height: 14px; border-radius: 3px;
-    border: 1px solid var(--accent); background: var(--surface); object-fit: contain;
+    display: block; width: 14px; height: 14px; border-width: 1px; border-radius: var(--radius-xs);
+    object-fit: contain;
   }
-  .sms-consumables :global(.sms-consumable-img.is-auto) { border: 1px dashed var(--auto-border); background: var(--auto-bg); }
+  .sms-consumables :global(.sms-consumable-img:not(.ef-state--auto)) {
+    border-style: solid; border-color: var(--accent); background: var(--surface);
+  }
   .sms-consumable-auto {
-    display: inline-grid; width: 14px; height: 14px; place-items: center; border-radius: 3px;
-    border: 1px dashed var(--auto-border); background: var(--auto-bg); color: var(--auto);
+    display: inline-grid; width: 14px; height: 14px; place-items: center; border-radius: var(--radius-xs);
+    border-width: 1px; color: var(--auto);
   }
   .sms-role { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
   .sms-deficit { font-weight: 700; color: var(--danger); }
   :global(.sms-ico-warn) { color: var(--warn); }
-  :global(.sms-chev) { flex-shrink: 0; color: var(--ink-muted); transition: transform 0.15s ease; }
-  :global(.sms-chev-up) { flex-shrink: 0; color: var(--ink); transform: rotate(180deg); transition: transform 0.15s ease; }
+  :global(.sms-chev) { flex-shrink: 0; color: var(--ink-muted); transition: transform var(--motion-fast) ease; }
+  :global(.sms-chev-up) { flex-shrink: 0; color: var(--ink); transform: rotate(180deg); transition: transform var(--motion-fast) ease; }
 </style>

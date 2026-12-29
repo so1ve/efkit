@@ -6,7 +6,6 @@
   import { getAllAtlasOperatorIds } from "#lib/domains/atlas";
   import { OPERATOR_META, type OperatorId } from "#lib/domains/operators/operators.gen";
   import { operatorAtlasHref, operatorBuildHref } from "#lib/routes";
-  import { rosterStore } from "#lib/stores/roster.svelte";
 
   let {
     operatorId,
@@ -36,7 +35,7 @@
   <div class="odn-switcher">
     <a
       href={targetHref(prevId)}
-      class="ef-btn ef-btn--sm odn-step"
+      class="ef-btn ef-btn--sm ef-btn--icon"
       aria-label="上一位干员：{OPERATOR_META[prevId].name}"
       title="上一位：{OPERATOR_META[prevId].name}"
     >
@@ -47,6 +46,7 @@
       selectedId={operatorId}
       title="切换干员 ({allIds.length})"
       align="end"
+      showRosterStatus
       onSelect={(pickedId) => {
         if (pickedId !== operatorId) void goto(targetHref(pickedId));
       }}
@@ -64,17 +64,11 @@
           <ChevronDown size={13} />
         </button>
       {/snippet}
-
-      {#snippet trailing({ op })}
-        {#if !rosterStore.roster[op.id]?.owned}
-          <span class="ef-badge">未持有</span>
-        {/if}
-      {/snippet}
     </OperatorPicker>
 
     <a
       href={targetHref(nextId)}
-      class="ef-btn ef-btn--sm odn-step"
+      class="ef-btn ef-btn--sm ef-btn--icon"
       aria-label="下一位干员：{OPERATOR_META[nextId].name}"
       title="下一位：{OPERATOR_META[nextId].name}"
     >
@@ -95,9 +89,6 @@
     align-items: center;
     gap: 0.3rem;
   }
-  .odn-step {
-    padding: 0 0.45rem;
-  }
   .odn-pick-btn {
     display: inline-flex;
     align-items: center;
@@ -111,8 +102,7 @@
     font-size: 0.6875rem;
     color: var(--ink-muted);
   }
-  @media (max-width: 359px) {
+  @media (max-width: 639px) {
     .odn-pick-btn { padding-inline: 0.375rem; gap: 0.25rem; }
-    .odn-step { padding-inline: 0.375rem; }
   }
 </style>

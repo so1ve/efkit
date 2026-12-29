@@ -53,7 +53,7 @@
 
 <section
   data-testid="planner-goal-card-{goal.operatorId}"
-  class={["ef-panel goal-card", !goal.enabled && "is-disabled"]}
+  class={["ef-panel ef-panel--clip goal-card", !goal.enabled && "is-disabled"]}
   {@attach efDropZone({
     accept: (p): p is PlannerGoalDragPayload =>
       isDragPayloadChannel<PlannerGoalDragPayload>(p, "planner-goal") &&
@@ -92,13 +92,13 @@
 </section>
 
 <style>
-  .goal-card { position: relative; transition: opacity 0.14s ease; }
+  .goal-card { position: relative; transition: opacity var(--motion-fast) ease; }
   .goal-card.is-disabled { opacity: 0.55; }
   .drop-bar {
-    position: absolute; inset-inline: 0; height: 4px; border-radius: 999px;
+    position: absolute; inset-inline: 0; height: 3px;
     background: var(--accent-bright); pointer-events: none; z-index: 5;
   }
-  .drop-bar--top { top: -5px; }
-  .drop-bar--bot { bottom: -5px; }
+  .drop-bar--top { top: 0; }
+  .drop-bar--bot { bottom: 0; }
   .goal-body { padding: 0.625rem 0.875rem; display: flex; flex-direction: column; gap: 0.5rem; }
 </style>

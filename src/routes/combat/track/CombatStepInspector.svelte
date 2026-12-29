@@ -1,7 +1,9 @@
 <script lang="ts">
+  import ResponsiveModal from "#lib/components/ui/ResponsiveModal.svelte";
   import { getAtlasCatalog, isAtlasCatalogLoaded } from "#lib/domains/atlas";
   import type { ProgramInstruction } from "#lib/domains/combat/api.gen";
   import { combatStore } from "#lib/stores/combat.svelte";
+  import { viewport } from "#lib/stores/viewport.svelte";
   import { useCombatUi } from "../context";
   import StepInspectorDetails from "./StepInspectorDetails.svelte";
   import StepInspectorHeader from "./StepInspectorHeader.svelte";
@@ -33,13 +35,9 @@
 </script>
 
 {#if cue && solution}
-  <section
-    aria-label="操作步骤详情"
-    class="csi-root"
-    style:--csi-accent={accentColor}
-  >
+  {#snippet inspectorContent(inSheet: boolean)}
     {#key cue.programIndex}
-      <StepInspectorHeader {cue} {instruction} {totalCues} {isEditLocked} />
+      <StepInspectorHeader {cue} {instruction} {totalCues} {isEditLocked} {inSheet} />
       <StepInspectorKpis {cue} squad={combatStore.resolvedSquad} />
       <StepInspectorDetails
         {cue}
@@ -49,7 +47,29 @@
         {atlasCatalog}
       />
     {/key}
-  </section>
+  {/snippet}
+
+  {#if viewport.isMobile}
+    <ResponsiveModal
+      open={true}
+      variant="sheet"
+      title="操作步骤详情"
+      bodyClass="csi-sheet-body"
+      onClose={() => (ui.selectedStepIndex = null)}
+    >
+      <div class="csi-sheet-inner" style:--csi-accent={accentColor}>
+        {@render inspectorContent(true)}
+      </div>
+    </ResponsiveModal>
+  {:else}
+    <section
+      aria-label="操作步骤详情"
+      class="ef-panel csi-root"
+      style:--csi-accent={accentColor}
+    >
+      {@render inspectorContent(false)}
+    </section>
+  {/if}
 {/if}
 
 <style>
@@ -57,25 +77,13 @@
     display: flex;
     flex-direction: column;
     gap: 0.75rem;
-    border-radius: 8px;
-    border: 1px solid color-mix(in srgb, var(--csi-accent, var(--accent)) 45%, var(--border));
+    border-color: color-mix(in srgb, var(--csi-accent, var(--accent)) 45%, var(--border));
     border-left: 3px solid var(--csi-accent, var(--accent));
-    background: var(--surface);
     padding: 0.75rem 0.9rem;
   }
-  @media (max-width: 767px) {
-    .csi-root {
-      position: fixed;
-      inset-inline: 0.5rem;
-      bottom: calc(3.6rem + env(safe-area-inset-bottom) + 0.35rem);
-      z-index: calc(var(--z-header) - 2);
-      max-height: 52dvh;
-      overflow-y: auto;
-      border-radius: 10px;
-      border-color: var(--accent);
-      box-shadow: var(--shadow-popover);
-      padding: 0.65rem 0.75rem;
-      gap: 0.6rem;
-    }
+  .csi-sheet-inner {
+    display: flex;
+    flex-direction: column;
+    gap: 0.65rem;
   }
 </style>

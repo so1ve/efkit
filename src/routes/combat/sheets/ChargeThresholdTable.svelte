@@ -34,7 +34,7 @@
 {/snippet}
 
 <section class="ef-card ef-card--compact">
-  <div class="ctt-head">
+  <div class="ef-sec-head ctt-head">
     <h3 class="ef-sec-title">全队充能阈值与回能拆解</h3>
   </div>
 
@@ -48,7 +48,7 @@
             <div class="ctt-op-id">
               <OperatorAvatar name={slot.operatorId} size="xs" />
               <strong>{OPERATOR_META[slot.operatorId].name}</strong>
-              <span class="ctt-role">{rl?.badge ? ROLE_BADGE_LABELS[rl.badge] : RESOLVED_ROLE_LABELS[rl?.resolved ?? "sub_core"]}</span>
+              <span class="ef-badge">{rl?.badge ? ROLE_BADGE_LABELS[rl.badge] : RESOLVED_ROLE_LABELS[rl?.resolved ?? "sub_core"]}</span>
             </div>
             <div class="ctt-mstat">
               {#if ch.status === "no_target" || ch.status === "hot_start_full"}
@@ -102,12 +102,23 @@
           {const ch = $derived(solution.chargeBySlot.find((c) => c.slot === idx))}
           {const rl = $derived(solution.resolvedRoles.find((r) => r.slot === idx))}
           {#if ch}
-            <tr class={["ctt-row", idx === activeSlotIdx && "is-cur"]} onclick={() => onSelectSlot(idx)}>
+            <tr
+              class={["ctt-row", idx === activeSlotIdx && "is-cur"]}
+              tabindex="0"
+              aria-selected={idx === activeSlotIdx}
+              onclick={() => onSelectSlot(idx)}
+              onkeydown={(e) => {
+                if (e.key === "Enter" || e.key === " ") {
+                  e.preventDefault();
+                  onSelectSlot(idx);
+                }
+              }}
+            >
               <td>
                 <div class="ctt-op-id">
                   <OperatorAvatar name={slot.operatorId} size="xs" />
                   <strong>{OPERATOR_META[slot.operatorId].name}</strong>
-                  <span class="ctt-role">{rl?.badge ? ROLE_BADGE_LABELS[rl.badge] : RESOLVED_ROLE_LABELS[rl?.resolved ?? "sub_core"]}</span>
+                  <span class="ef-badge">{rl?.badge ? ROLE_BADGE_LABELS[rl.badge] : RESOLVED_ROLE_LABELS[rl?.resolved ?? "sub_core"]}</span>
                 </div>
               </td>
               <td class="is-num ctt-semi">
@@ -157,17 +168,16 @@
 </section>
 
 <style>
-  .ctt-head { margin-bottom: 0.625rem; display: flex; align-items: center; justify-content: space-between; gap: 0.5rem; }
+  .ctt-head { margin-bottom: 0.625rem; }
   .ctt-mcard { display: flex; width: 100%; flex-direction: column; gap: 0.375rem; padding: 0.5rem; text-align: left; color: var(--ink); }
   .ctt-mtop { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 0.5rem; }
   .ctt-op-id { display: flex; min-width: 0; align-items: center; gap: 0.375rem; }
   .ctt-op-id strong { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-  .ctt-role { flex-shrink: 0; border-radius: 4px; background: var(--surface-subtle); padding: 0.0625rem 0.375rem; font-size: 0.625rem; color: var(--ink-muted); }
   .ctt-mstat { display: inline-flex; flex-wrap: wrap; align-items: center; gap: 0.375rem; text-align: right; }
   .ctt-mreq { font-size: 0.6875rem; color: var(--ink-secondary); }
   .ctt-mreq strong { color: var(--ink); font-size: 0.75rem; }
   .ctt-muted { font-size: 0.6875rem; color: var(--ink-muted); }
-  .ctt-mgrid { display: grid; grid-template-columns: repeat(auto-fit, minmax(3rem, 1fr)); gap: 0.25rem; border-radius: 4px; background: color-mix(in srgb, var(--surface) 80%, transparent); padding: 0.25rem 0.5rem; font-size: 0.656rem; color: var(--ink-secondary); }
+  .ctt-mgrid { display: grid; grid-template-columns: repeat(auto-fit, minmax(3rem, 1fr)); gap: 0.25rem; border-top: 1px solid var(--border-subtle); padding-top: 0.35rem; font-size: 0.656rem; color: var(--ink-secondary); }
   .ctt-mgrid strong { display: block; color: var(--ink); }
   .ctt-item-energy { width: fit-content; align-self: center; white-space: nowrap; }
   .ctt-mgrid .ctt-item-energy { grid-column: span 2; }

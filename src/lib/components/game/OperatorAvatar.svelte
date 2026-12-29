@@ -70,10 +70,10 @@
     font-weight: 700;
     color: var(--ink-muted);
   }
-  .op-avatar--xs { width: 1rem; height: 1rem; border-radius: 3px; }
-  .op-avatar--sm { width: 1.5rem; height: 1.5rem; border-radius: 4px; }
-  .op-avatar--md { width: 2rem; height: 2rem; border-radius: 4px; }
-  .op-avatar--lg { width: 2.75rem; height: 2.75rem; border-radius: 6px; }
-  .op-avatar--xl { width: 4rem; height: 4rem; border-radius: 8px; }
+  .op-avatar--xs { width: 1rem; height: 1rem; border-radius: var(--radius-xs); }
+  .op-avatar--sm { width: 1.5rem; height: 1.5rem; border-radius: var(--radius-sm); }
+  .op-avatar--md { width: 2rem; height: 2rem; border-radius: var(--radius-sm); }
+  .op-avatar--lg { width: 2.75rem; height: 2.75rem; border-radius: var(--radius-md); }
+  .op-avatar--xl { width: 4rem; height: 4rem; border-radius: var(--radius-lg); }
   .op-avatar-wrap.is-circle { border-radius: 9999px; }
 </style>

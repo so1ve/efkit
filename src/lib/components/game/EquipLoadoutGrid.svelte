@@ -14,7 +14,7 @@
   import { ATTR_KEY_LABELS } from "#lib/i18n/combat-core";
   import EquipPieceSlotButton from "./EquipPieceSlotButton.svelte";
   import EquipThumb from "./EquipThumb.svelte";
-  import { detectActiveSuitId, getEquipStatChips } from "./equip-helpers";
+  import { detectActiveSuitId, equipStatChipClass, getEquipStatChips } from "./equip-helpers";
 
   const SLOT_METAS: readonly { equipSlotIndex: 0 | 1 | 2 | 3; part: 0 | 1 | 2; label: string }[] = [
     { equipSlotIndex: 0, part: 0, label: "护甲" },
@@ -175,20 +175,14 @@
         <div class="elg-cand-meta">
           <div class="elg-cand-name">
             <span class="ef-trunc">{cand.eq.name}</span>
-            {#if active}<span class="elg-cur-tag">已穿</span>{/if}
+            {#if active}<span class="ef-badge ef-badge--dark">已穿</span>{/if}
           </div>
           {#if cand.suitName}<span class="elg-cand-suit">{cand.suitName} 套装部件</span>{/if}
         </div>
       </div>
       <div class="elg-cand-chips">
         {#each cand.chips as chip, cIdx (`${cand.eq.id}-${cIdx}`)}
-          <span
-            class={[
-              "elg-chip font-display-num tabular-nums",
-              chip.tone === "charge" && "is-charge",
-              chip.tone === "special" && "is-special",
-            ]}
-          >
+          <span class={equipStatChipClass(chip.tone)}>
             {chip.label}{chip.value}
           </span>
         {/each}
@@ -218,7 +212,7 @@
   :global(.elg-popover) { --sp-width: 26rem; --sp-max-height: 460px; }
   .elg-cand {
     display: flex; flex-direction: column; align-items: flex-start; gap: 0.35rem;
-    width: 100%; border-radius: 4px; border: 1px solid var(--border-subtle);
+    width: 100%; border-radius: var(--radius-sm); border: 1px solid var(--border-subtle);
     background: var(--surface); padding: 0.45rem 0.5rem; text-align: left;
   }
   .elg-cand:hover { border-color: var(--border-strong); }
@@ -227,15 +221,8 @@
   .elg-cand-left { display: flex; min-width: 0; align-items: center; gap: 0.5rem; }
   .elg-cand-meta { min-width: 0; }
   .elg-cand-name { display: flex; align-items: center; gap: 0.25rem; font-size: 0.75rem; font-weight: 700; color: var(--ink); }
-  .elg-cur-tag { flex-shrink: 0; border-radius: 2px; background: var(--ink); padding: 1px 4px; font-size: 0.5625rem; color: var(--surface); }
   .elg-cand-suit { font-size: 0.625rem; color: var(--ink-muted); }
   .elg-cand-chips { display: flex; flex-wrap: wrap; align-items: center; gap: 0.25rem; padding-left: 2.5rem; }
   @media (min-width: 640px) { .elg-cand-chips { flex-shrink: 0; justify-content: flex-end; padding-left: 0; } }
-  .elg-chip {
-    display: inline-flex; align-items: center; border-radius: 2px; border: 1px solid var(--border-subtle);
-    background: var(--surface-subtle); padding: 1px 4px; font-size: 0.625rem; line-height: 1.15; color: var(--ink-secondary);
-  }
-  .elg-chip.is-special { border-color: color-mix(in srgb, var(--accent) 55%, transparent); background: var(--accent-bg); font-weight: 600; color: var(--ink); }
-  .elg-chip.is-charge { border-color: color-mix(in srgb, var(--auto) 40%, transparent); background: var(--auto-bg); font-weight: 600; color: var(--ink); }
   .elg-unlock-btn { width: 100%; justify-content: center; }
 </style>

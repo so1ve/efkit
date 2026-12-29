@@ -65,19 +65,42 @@
     </div>
     <div class="sb-head-right">
       <div class="sb-hour-ctrl tabular-nums">
-        <button type="button" class="sb-step" disabled={card.hour <= 1} aria-label="减少 A 班时长" onclick={() => ui.changeHour(card.roomKey, card.hour - 1)}>
+        <button
+          type="button"
+          class="ef-btn ef-btn--xs ef-btn--icon ef-btn--ghost"
+          disabled={card.hour <= 1}
+          aria-label="减少 A 班时长"
+          onclick={() => ui.changeHour(card.roomKey, card.hour - 1)}
+        >
           <Minus size={11} />
         </button>
-        <span>{card.hour}h / {24 - card.hour}h</span>
-        <button type="button" class="sb-step" disabled={card.hour >= 23} aria-label="增加 A 班时长" onclick={() => ui.changeHour(card.roomKey, card.hour + 1)}>
+        <span class="sb-hour-val">{card.hour}h / {24 - card.hour}h</span>
+        <button
+          type="button"
+          class="ef-btn ef-btn--xs ef-btn--icon ef-btn--ghost"
+          disabled={card.hour >= 23}
+          aria-label="增加 A 班时长"
+          onclick={() => ui.changeHour(card.roomKey, card.hour + 1)}
+        >
           <Plus size={11} />
         </button>
-        <button type="button" class={["sb-step", hourLocked && "is-locked"]} aria-label="锁定换班时长" onclick={() => ui.toggleHourLock(card.roomKey, card.hour)}>
+        <button
+          type="button"
+          class={["ef-btn ef-btn--xs ef-btn--icon", hourLocked ? "ef-btn--accent" : "ef-btn--ghost"]}
+          aria-pressed={hourLocked}
+          aria-label={hourLocked ? "取消锁定换班时长" : "锁定换班时长"}
+          onclick={() => ui.toggleHourLock(card.roomKey, card.hour)}
+        >
           {#if hourLocked}<Lock size={11} />{:else}<Unlock size={11} />{/if}
         </button>
       </div>
-      <button type="button" class="ef-btn ef-btn--xs ef-btn--ghost" title="查看心情曲线" aria-label="查看 {card.label} 心情曲线" onclick={() => ui.inspectRoomCurve(card.roomKey)}>
-        <Activity size={13} />
+      <button
+        type="button"
+        class="ef-btn ef-btn--xs ef-btn--ghost"
+        aria-label="查看 {card.label} 心情曲线"
+        onclick={() => ui.inspectRoomCurve(card.roomKey)}
+      >
+        <Activity size={12} /><span>曲线</span>
       </button>
     </div>
   </header>
@@ -86,7 +109,7 @@
     {#each [["A", card.a, lockedA, changedA], ["B", card.b, lockedB, changedB]] as const as [shift, members, lockedSet, changedSet] (shift)}
       <div class="sb-shift">
         <div class="sb-shift-lbl">
-          <i style:background={shift === "A" ? "var(--shift-a)" : "var(--shift-b)"}></i>
+          <span class="sb-shift-dot" style:background={shift === "A" ? "var(--shift-a)" : "var(--shift-b)"}></span>
           <span>{shift} 班（{shift === "A" ? card.hour : 24 - card.hour}h）</span>
         </div>
         <div class="sb-members">
@@ -111,20 +134,14 @@
   .sb-head-left, .sb-head-right { display: flex; flex-wrap: wrap; align-items: center; gap: 0.4rem; }
   .sb-dot { width: 8px; height: 8px; border-radius: 999px; flex-shrink: 0; }
   .sb-hour-ctrl {
-    display: inline-flex; align-items: center; gap: 2px; height: 1.5rem; padding: 0 2px;
-    border-radius: 4px; border: 1px solid var(--border); background: var(--surface);
+    display: inline-flex; align-items: center; gap: 2px; padding: 1px;
+    border-radius: var(--radius-sm); border: 1px solid var(--border); background: var(--surface);
     font-size: 0.6875rem; font-weight: 600;
   }
-  .sb-step {
-    display: inline-flex; align-items: center; justify-content: center;
-    width: 1.25rem; height: 1.25rem; border: 0; border-radius: 3px;
-    background: transparent; color: var(--ink-muted);
-  }
-  .sb-step:hover:not(:disabled) { background: var(--surface-subtle); color: var(--ink); }
-  .sb-step.is-locked { color: var(--accent); }
+  .sb-hour-val { padding: 0 0.25rem; }
   .sb-shifts { padding: 0.75rem 0.875rem; }
   .sb-shift { display: flex; flex-direction: column; gap: 0.375rem; }
   .sb-shift-lbl { display: inline-flex; align-items: center; gap: 0.35rem; font-size: 0.6875rem; font-weight: 600; color: var(--ink-muted); }
-  .sb-shift-lbl i { width: 7px; height: 7px; border-radius: 999px; display: inline-block; }
+  .sb-shift-dot { width: 7px; height: 7px; border-radius: 999px; display: inline-block; flex-shrink: 0; }
   .sb-members { display: flex; flex-direction: column; gap: 0.35rem; }
 </style>

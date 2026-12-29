@@ -141,7 +141,7 @@
         <button
           type="button"
           aria-pressed={ownedOnly}
-          class={["ef-op-owned-chip", ownedOnly && "is-active"]}
+          class={["ef-btn ef-btn--sm tabular-nums", ownedOnly && "ef-btn--accent"]}
           onclick={() => (ownedOnly = !ownedOnly)}
         >
           仅已持有 ({rosterStore.ownedCount}/{rosterStore.totalCount})
@@ -196,35 +196,12 @@
     align-items: center;
     gap: 0.35rem;
   }
-  .ef-op-owned-chip {
-    display: inline-flex;
-    align-items: center;
-    height: 1.45rem;
-    padding: 0 0.5rem;
-    border-radius: var(--radius-sm);
-    border: 1px solid var(--border);
-    background: var(--surface);
-    color: var(--ink-secondary);
-    font-size: 0.6875rem;
-    font-weight: 600;
-    font-variant-numeric: tabular-nums;
-    transition: border-color 0.14s ease, background-color 0.14s ease, color 0.14s ease;
-  }
-  .ef-op-owned-chip:hover {
-    border-color: var(--border-strong);
-    color: var(--ink);
-  }
-  .ef-op-owned-chip.is-active {
-    border-color: var(--ink);
-    background: var(--ink);
-    color: var(--surface);
-  }
   .ef-op-row {
     display: flex;
     align-items: center;
     gap: 0.45rem;
     width: 100%;
-    border-radius: 4px;
+    border-radius: var(--radius-sm);
     padding: 0.35rem 0.45rem;
     font-size: 0.75rem;
     color: var(--ink);
@@ -245,7 +222,7 @@
   }
   .ef-op-status {
     flex-shrink: 0;
-    border-radius: 3px;
+    border-radius: var(--radius-xs);
     border: 1px solid var(--border-subtle);
     background: var(--surface-subtle);
     padding: 1px 4px;

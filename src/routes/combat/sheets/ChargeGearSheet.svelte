@@ -168,7 +168,7 @@
   .cgs-mstrip { margin-top: 0.25rem; display: flex; flex-wrap: wrap; align-items: center; gap: 0.375rem; }
   .cgs-mnames { margin-top: 0.125rem; font-size: 0.6875rem; color: var(--ink-muted); }
   .cgs-using { flex-shrink: 0; font-size: 0.6875rem; font-weight: 600; color: var(--ink-muted); }
-  .cgs-mstats { margin-top: 0.5rem; display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 0.375rem; border-radius: 4px; background: color-mix(in srgb, var(--surface) 80%, transparent); padding: 0.375rem 0.5rem; font-size: 0.6875rem; }
+  .cgs-mstats { margin-top: 0.5rem; display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 0.375rem; border-top: 1px solid var(--border-subtle); padding-top: 0.375rem; font-size: 0.6875rem; }
   .cgs-mlbl { font-size: 0.625rem; color: var(--ink-muted); }
   .cgs-mval .cgs-warn { display: block; font-family: var(--font-sans); }
   .cgs-mval { font-weight: 700; color: var(--ink); }

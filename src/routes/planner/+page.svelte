@@ -27,13 +27,26 @@
   onMount(() => {
     plannerStore.hydrateMissingWeaponIds();
     essenceStore.reconcileWithCatalog();
-    if (plannerStore.state.includeBaseOutput && !dijiangStore.verifiedDailyOutput) {
-      void dijiangStore.ensureInitialSolve();
-    }
   });
 
   const ps = $derived(plannerStore.state);
   const summary = $derived(plannerStore.computeSummary());
+  const needsDijiangOutput = $derived(
+    ps.includeBaseOutput ||
+      Boolean(summary && summary.materials.growCabin.some((r) => r.net > 0)),
+  );
+
+  $effect(() => {
+    if (
+      needsDijiangOutput &&
+      !dijiangStore.verifiedDailyOutput &&
+      dijiangStore.result === null &&
+      !dijiangStore.busy &&
+      !dijiangStore.lastError
+    ) {
+      void dijiangStore.ensureInitialSolve();
+    }
+  });
   const essenceCatalog = $derived(getEssenceCatalog());
   const essenceGradSet = $derived(new Set(essenceStore.graduatedWeaponIds));
   const essenceSelectedSet = $derived(new Set(essenceStore.selectedWeaponIds));
@@ -119,6 +132,7 @@
 
 {#if summary}
   <div class="pl-page">
+    <h1 class="ef-page-title">养成规划</h1>
     <PlannerSummaryStrip />
 
     <div class="pl-cols">
@@ -131,7 +145,7 @@
 
         {#if ps.goals.length === 0}
           <div class="ef-empty">
-            队列为空。点击「添加干员」「导入排轴编队」或「按配队导入」规划等级、精阶、技能等级与配套武器。
+            养成队列为空，点击上方添加干员或导入编队。
           </div>
         {:else}
           <div class="pl-goals">

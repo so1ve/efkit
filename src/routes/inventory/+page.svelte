@@ -105,7 +105,7 @@
 <div class="inv-page">
   <section class="ef-panel inv-toolbar">
     <div class="inv-toolbar-left">
-      <h1 class="inv-title">材料仓库</h1>
+      <h1 class="ef-page-title">材料仓库</h1>
       <span class="ef-badge tabular-nums">已录入 {filledKinds} / {allItems.length} 种</span>
       <div data-tour="inventory-mode">
         <SegmentedControl
@@ -143,7 +143,7 @@
         class="inv-search"
       />
       {#if filledKinds > 0}
-        <button type="button" class="ef-btn ef-btn--sm" onclick={handleClearInventory}>
+        <button type="button" class="ef-btn ef-btn--sm ef-btn--danger" onclick={handleClearInventory}>
           <Trash2 size={12} />
           <span>清空仓库</span>
         </button>
@@ -189,9 +189,10 @@
     display: flex; flex-wrap: wrap; align-items: center; gap: 0.5rem;
   }
   .inv-toolbar-right { width: 100%; }
-  @media (min-width: 640px) { .inv-toolbar-right { width: auto; } }
-  .inv-title { margin: 0; font-size: 0.875rem; font-weight: 700; color: var(--ink); }
-  :global(.inv-search) { flex: 1; min-width: 140px; }
-  @media (min-width: 640px) { :global(.inv-search) { width: 15rem; flex: none; } }
+  :global(.inv-search) { flex: 1 1 100%; }
+  @media (min-width: 640px) {
+    .inv-toolbar-right { width: auto; }
+    :global(.inv-search) { width: 15rem; flex: none; }
+  }
   .inv-groups { display: flex; flex-direction: column; gap: 1rem; }
 </style>

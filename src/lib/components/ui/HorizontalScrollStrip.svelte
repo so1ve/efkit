@@ -41,20 +41,26 @@
     "wheel",
     (e: WheelEvent) => {
       if (!scrollEl || scrollEl.scrollWidth <= scrollEl.clientWidth + 2) return;
-      if (Math.abs(e.deltaY) > Math.abs(e.deltaX)) {
-        e.preventDefault();
-        scrollEl.scrollLeft += e.deltaY;
-        scrollLeft = scrollEl.scrollLeft;
-      }
+      if (Math.abs(e.deltaY) <= Math.abs(e.deltaX)) return;
+      const maxScroll = scrollEl.scrollWidth - scrollEl.clientWidth;
+      const atStart = scrollEl.scrollLeft <= 1 && e.deltaY < 0;
+      const atEnd = scrollEl.scrollLeft >= maxScroll - 1 && e.deltaY > 0;
+      if (atStart || atEnd) return;
+      e.preventDefault();
+      scrollEl.scrollLeft += e.deltaY;
+      scrollLeft = scrollEl.scrollLeft;
     },
     { passive: false },
   );
 
   function scrollByDir(dir: -1 | 1) {
     if (!scrollEl) return;
+    const reducedMotion =
+      typeof window !== "undefined" &&
+      window.matchMedia("(prefers-reduced-motion: reduce)").matches;
     scrollEl.scrollBy({
       left: dir * Math.max(150, scrollEl.clientWidth * 0.65),
-      behavior: "smooth",
+      behavior: reducedMotion ? "auto" : "smooth",
     });
   }
 

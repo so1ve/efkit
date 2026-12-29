@@ -36,7 +36,8 @@
 </script>
 
 {#if solution}
-  <section class={["rtp-root", combatStore.isSolving && !combatStore.isCustom && "is-stale"]}>
+  {const isStale = $derived(combatStore.isSolving && !combatStore.isCustom)}
+  <section class={["rtp-root", isStale && "ef-stale"]} aria-busy={isStale}>
     <TabsBar
       bind:value={ui.referenceTab}
       items={tabItems}
@@ -63,8 +64,7 @@
 {/if}
 
 <style>
-  .rtp-root { display: flex; flex-direction: column; gap: 0.75rem; transition: opacity 0.15s ease; }
-  .rtp-root.is-stale { opacity: 0.55; }
+  .rtp-root { display: flex; flex-direction: column; gap: 0.75rem; }
   .rtp-panel { min-width: 0; }
   .rtp-anl-grid { gap: 1rem; }
 </style>

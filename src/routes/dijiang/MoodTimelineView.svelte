@@ -24,7 +24,14 @@
     onSelectRoomKey: (key: RoomKey) => void;
   } = $props();
 
-  const LINE_COLORS = ["#0284c7", "#0d9488", "#4f46e5", "#d97706", "#dc2626", "#9333ea"];
+  const LINE_COLORS = [
+    "var(--chart-1)",
+    "var(--chart-2)",
+    "var(--chart-3)",
+    "var(--chart-4)",
+    "var(--chart-5)",
+    "var(--chart-6)",
+  ] as const;
   let hoverHour = $state<number | null>(null);
 
   const roomTabs = $derived([
@@ -59,11 +66,21 @@
       .join(" ");
   }
 
-  function onMouseMove(e: MouseEvent & { currentTarget: SVGSVGElement }) {
+  function updateHoverFromPointer(e: PointerEvent & { currentTarget: SVGSVGElement }) {
     const rect = e.currentTarget.getBoundingClientRect();
+    if (rect.width <= 0) return;
     const relX = ((e.clientX - rect.left) / rect.width) * width;
     const hr = ((relX - padL) / innerW) * 24;
     hoverHour = hr >= 0 && hr <= 24 ? Math.round(hr * 4) / 4 : null;
+  }
+
+  function handlePointerMove(e: PointerEvent & { currentTarget: SVGSVGElement }) {
+    if (e.pointerType !== "mouse" && e.buttons === 0 && e.pressure === 0) return;
+    updateHoverFromPointer(e);
+  }
+
+  function handlePointerLeave(e: PointerEvent) {
+    if (e.pointerType === "mouse") hoverHour = null;
   }
 </script>
 
@@ -72,16 +89,18 @@
     <div class="ef-panel-head">
       <h3>24 小时全舱班次总览</h3>
       <div class="mt-legend">
-        <span><i style:background="var(--shift-a)"></i>A 班</span>
-        <span><i style:background="var(--shift-b)"></i>B 班</span>
+        <span><span class="mt-legend-dot" style:background="var(--shift-a)"></span>A 班</span>
+        <span><span class="mt-legend-dot" style:background="var(--shift-b)"></span>B 班</span>
       </div>
     </div>
     <div class="mt-gantt">
       {#each roomTabs as item (item.key)}
         {const aPct = $derived((item.hour / 24) * 100)}
+        {const isSelected = $derived(item.key === active.key)}
         <button
           type="button"
-          class={["mt-gantt-row", item.key === active.key && "is-sel"]}
+          aria-pressed={isSelected}
+          class={["mt-gantt-row", isSelected && "is-sel"]}
           onclick={() => onSelectRoomKey(item.key)}
         >
           <span class="mt-room-lbl">{item.label}</span>
@@ -116,35 +135,45 @@
       />
     </div>
     <div class="mt-chart-box">
-      <svg viewBox="0 0 {width} {height}" class="mt-svg" role="img" aria-label="{active.label} 24小时心情曲线" onmousemove={onMouseMove} onmouseleave={() => (hoverHour = null)}>
-        {#each [0, 0.25, 0.5, 0.75, 1] as y (y)}
-          <line x1={padL} y1={yOf(y)} x2={width - padR} y2={yOf(y)} stroke="var(--border-subtle)" stroke-dasharray={y === 0 || y === 1 ? undefined : "3 3"} />
-          <text x={padL - 8} y={yOf(y) + 4} text-anchor="end" font-size="10" fill="var(--ink-muted)">{Math.round(y * 100)}%</text>
-        {/each}
-        {#each [0, 4, 8, 12, 16, 20, 24] as hr (hr)}
-          <line x1={xOf(hr)} y1={padT} x2={xOf(hr)} y2={height - padB} stroke="var(--border-subtle)" />
-          <text x={xOf(hr)} y={height - 10} text-anchor="middle" font-size="10" fill="var(--ink-muted)">{hr}h</text>
-        {/each}
-        <line x1={xOf(active.hour)} y1={padT} x2={xOf(active.hour)} y2={height - padB} stroke="var(--accent)" stroke-dasharray="4 3" stroke-width="1.5" />
-        {#each active.curves as curve, idx (`${curve.operator_id}-${curve.shift}`)}
-          <path d={buildPath(curve)} fill="none" stroke={LINE_COLORS[idx % LINE_COLORS.length]} stroke-width="2" />
-        {/each}
-        {#if hoverHour !== null}
-          <line x1={xOf(hoverHour)} y1={padT} x2={xOf(hoverHour)} y2={height - padB} stroke="var(--ink-muted)" stroke-width="1" />
-          {#each active.curves as curve, idx (`${curve.operator_id}-${curve.shift}`)}
-            {const pt = $derived(sampleMoodCurveAt(curve, hoverHour))}
-            <circle cx={xOf(hoverHour)} cy={yOf(pt.mood)} r="3.5" fill={LINE_COLORS[idx % LINE_COLORS.length]}>
-              <title>{OPERATOR_META[curve.operator_id].name} {hoverHour.toFixed(2)}h {Math.round(pt.mood * 100)}% {formatMoodState(pt.state)}</title>
-            </circle>
+      <div class="mt-svg-scroll">
+        <svg
+          viewBox="0 0 {width} {height}"
+          class="mt-svg"
+          role="img"
+          aria-label="{active.label} 24小时心情曲线"
+          onpointerdown={updateHoverFromPointer}
+          onpointermove={handlePointerMove}
+          onpointerleave={handlePointerLeave}
+        >
+          {#each [0, 0.25, 0.5, 0.75, 1] as y (y)}
+            <line x1={padL} y1={yOf(y)} x2={width - padR} y2={yOf(y)} stroke="var(--border-subtle)" stroke-dasharray={y === 0 || y === 1 ? undefined : "3 3"} />
+            <text x={padL - 8} y={yOf(y) + 4} text-anchor="end" font-size="11" fill="var(--ink-muted)">{Math.round(y * 100)}%</text>
           {/each}
-        {/if}
-      </svg>
+          {#each [0, 4, 8, 12, 16, 20, 24] as hr (hr)}
+            <line x1={xOf(hr)} y1={padT} x2={xOf(hr)} y2={height - padB} stroke="var(--border-subtle)" />
+            <text x={xOf(hr)} y={height - 10} text-anchor="middle" font-size="11" fill="var(--ink-muted)">{hr}h</text>
+          {/each}
+          <line x1={xOf(active.hour)} y1={padT} x2={xOf(active.hour)} y2={height - padB} stroke="var(--accent)" stroke-dasharray="4 3" stroke-width="1.5" />
+          {#each active.curves as curve, idx (`${curve.operator_id}-${curve.shift}`)}
+            <path d={buildPath(curve)} fill="none" stroke={LINE_COLORS[idx % LINE_COLORS.length]} stroke-width="2" />
+          {/each}
+          {#if hoverHour !== null}
+            <line x1={xOf(hoverHour)} y1={padT} x2={xOf(hoverHour)} y2={height - padB} stroke="var(--ink-muted)" stroke-width="1" />
+            {#each active.curves as curve, idx (`${curve.operator_id}-${curve.shift}`)}
+              {const pt = $derived(sampleMoodCurveAt(curve, hoverHour))}
+              <circle cx={xOf(hoverHour)} cy={yOf(pt.mood)} r="3.5" fill={LINE_COLORS[idx % LINE_COLORS.length]}>
+                <title>{OPERATOR_META[curve.operator_id].name} {hoverHour.toFixed(2)}h {Math.round(pt.mood * 100)}% {formatMoodState(pt.state)}</title>
+              </circle>
+            {/each}
+          {/if}
+        </svg>
+      </div>
 
       <div class="mt-curve-legend">
         {#each active.curves as curve, idx (`${curve.operator_id}-${curve.shift}`)}
           {const pt = $derived(hoverHour !== null ? sampleMoodCurveAt(curve, hoverHour) : null)}
           <div
-            class="mt-curve-chip tabular-nums"
+            class="ef-badge mt-curve-chip tabular-nums"
             title={pt ? `${OPERATOR_META[curve.operator_id].name} ${formatMoodState(pt.state)}` : curve.burned_out ? formatMoodState("burnout") : undefined}
           >
             <span class="mt-line-dot" style:background={LINE_COLORS[idx % LINE_COLORS.length]}></span>
@@ -168,17 +197,18 @@
   .mt-wrap { display: flex; flex-direction: column; gap: 1rem; }
   .mt-legend { display: flex; gap: 0.75rem; font-size: 0.75rem; color: var(--ink-muted); }
   .mt-legend span { display: inline-flex; align-items: center; gap: 0.35rem; }
-  .mt-legend i { width: 8px; height: 8px; border-radius: 999px; display: inline-block; }
+  .mt-legend-dot { width: 8px; height: 8px; border-radius: 999px; display: inline-block; flex-shrink: 0; }
   .mt-gantt { padding: 0.875rem; display: flex; flex-direction: column; gap: 0.45rem; }
   .mt-gantt-row {
     display: flex; align-items: center; gap: 0.75rem; width: 100%;
-    padding: 0.35rem 0.625rem; border-radius: 6px; border: 1px solid transparent;
+    padding: 0.35rem 0.625rem; border-radius: var(--radius-md); border: 1px solid transparent;
     background: transparent; text-align: left;
+    transition: background-color var(--motion-fast) ease, border-color var(--motion-fast) ease;
   }
   .mt-gantt-row:hover { background: var(--surface-subtle); }
   .mt-gantt-row.is-sel { border-color: var(--accent); background: var(--accent-bg); }
   .mt-room-lbl { width: 4.5rem; flex-shrink: 0; font-size: 0.75rem; font-weight: 500; }
-  .mt-track { display: flex; flex: 1; height: 1.75rem; border-radius: 4px; border: 1px solid var(--border); overflow: hidden; background: var(--surface-subtle); }
+  .mt-track { display: flex; flex: 1; height: 1.75rem; border-radius: var(--radius-sm); border: 1px solid var(--border); overflow: hidden; background: var(--surface-subtle); }
   .mt-seg { display: flex; align-items: center; justify-content: center; gap: 0.25rem; padding: 0 0.25rem; font-size: 0.6875rem; font-weight: 500; overflow: hidden; }
   .mt-seg--a { background: color-mix(in srgb, var(--shift-a) 22%, transparent); border-right: 1px solid var(--shift-a); }
   .mt-seg--b { background: color-mix(in srgb, var(--shift-b) 22%, transparent); }
@@ -186,9 +216,10 @@
   @media (min-width: 640px) { .mt-avatars { display: inline-flex; } }
   .mt-hour-lbl { width: 3.2rem; text-align: right; flex-shrink: 0; font-size: 0.72rem; color: var(--ink-muted); }
   .mt-chart-box { padding: 1rem; display: flex; flex-direction: column; gap: 0.75rem; }
-  .mt-svg { width: 100%; height: auto; display: block; }
+  .mt-svg-scroll { width: 100%; overflow-x: auto; -webkit-overflow-scrolling: touch; }
+  .mt-svg { width: 100%; min-width: 520px; height: auto; display: block; touch-action: pan-x pan-y; }
   .mt-curve-legend { display: flex; flex-wrap: wrap; gap: 0.375rem; }
-  .mt-curve-chip { display: inline-flex; align-items: center; gap: 0.3rem; padding: 0.2rem 0.5rem; border-radius: 4px; background: var(--surface-subtle); font-size: 0.7rem; }
-  .mt-line-dot { width: 8px; height: 3px; border-radius: 2px; }
+  .mt-curve-chip { padding: 0.2rem 0.5rem; font-size: 0.7rem; font-weight: 500; color: var(--ink); }
+  .mt-line-dot { width: 8px; height: 3px; border-radius: var(--radius-xs); flex-shrink: 0; }
   .mt-muted { color: var(--ink-muted); }
 </style>

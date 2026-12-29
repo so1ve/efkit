@@ -1,9 +1,11 @@
 <script lang="ts">
-  import { LoaderCircle, Lock, RotateCcw, Target } from "@lucide/svelte";
+  import { Lock, RotateCcw, Target } from "@lucide/svelte";
   import type { CluePolicy, ClueSnipeMode, DijiangSolveOutput } from "#lib/domains/dijiang/types";
   import type { OperatorId } from "#lib/domains/operators/operators.gen";
   import { formatDijiangRoom } from "#lib/i18n/dijiang";
+  import FilterChipBar, { type FilterChipOption } from "#lib/components/ui/FilterChipBar.svelte";
   import HelpTip from "#lib/components/ui/HelpTip.svelte";
+  import HorizontalScrollStrip from "#lib/components/ui/HorizontalScrollStrip.svelte";
   import SegmentedControl from "#lib/components/ui/SegmentedControl.svelte";
 
   const SNIPE_MODE_OPTIONS: readonly { value: ClueSnipeMode; label: string }[] = [
@@ -12,12 +14,16 @@
     { value: "strong", label: "强捞" },
   ];
 
+  const CLUE_CHIP_OPTIONS: readonly FilterChipOption<string>[] = [
+    { key: "daily", label: "日常均衡" },
+    ...[1, 2, 3, 4, 5, 6, 7].map((num) => ({ key: String(num), label: `缺${num}` })),
+  ];
+
   let {
     policy,
     keepOtherRooms,
     baseline,
     current,
-    solving,
     onToggleSnipeClue,
     onClearSnipe,
     onChangeSnipeMode,
@@ -27,7 +33,6 @@
     keepOtherRooms: boolean;
     baseline: DijiangSolveOutput | null;
     current: DijiangSolveOutput | null;
-    solving: boolean;
     onToggleSnipeClue: (clueNum: number) => void;
     onClearSnipe: () => void;
     onChangeSnipeMode: (mode: ClueSnipeMode) => void;
@@ -59,6 +64,31 @@
 
   const snipe = $derived(policy.snipe_clues);
   const active = $derived(snipe.length > 0);
+  const snipeKeys = $derived(snipe.map(String));
+  const chipValues = $derived(active ? snipeKeys : ["daily"]);
+
+  function handleChipValuesChange(next: string[]) {
+    if (active && next.includes("daily")) {
+      onClearSnipe();
+      return;
+    }
+    const prevSet = new Set(snipeKeys);
+    const nextNums = next.filter((k) => k !== "daily");
+    const nextSet = new Set(nextNums);
+    for (const k of nextNums) {
+      if (!prevSet.has(k)) {
+        onToggleSnipeClue(Number(k));
+        return;
+      }
+    }
+    for (const k of snipeKeys) {
+      if (!nextSet.has(k)) {
+        onToggleSnipeClue(Number(k));
+        return;
+      }
+    }
+  }
+
   const baseTargetClues = $derived.by(() => {
     if (!active || !baseline?.clue_distribution) return 0;
     return snipe.reduce((s, c) => s + (baseline.clue_distribution!.per_clue[c - 1] ?? 0), 0);
@@ -79,7 +109,7 @@
   const diff = $derived(active ? countChanges(baseline, current) : { changedRooms: 0, changedSlots: 0 });
 </script>
 
-<section data-tour="quick-tweak" aria-label="临时缺口线索调班" class={["ef-panel qt-bar", active && "is-active"]}>
+<section data-tour="quick-tweak" aria-label="临时缺口线索调班" class={["ef-panel ef-panel--clip qt-bar", active && "is-active"]}>
   <div class="qt-row">
     <div class="qt-label">
       <Target size={14} color="var(--cat-clue)" />
@@ -90,21 +120,20 @@
       </HelpTip>
     </div>
 
-    <div class="qt-pills no-scrollbar">
-      <button type="button" class={["qt-pill", !active && "is-dark"]} onclick={onClearSnipe}>日常均衡</button>
-      {#each [1, 2, 3, 4, 5, 6, 7] as num (num)}
-        {const picked = $derived(snipe.includes(num))}
-        <button type="button" aria-pressed={picked} class={["qt-pill tabular-nums", picked && "is-accent"]} onclick={() => onToggleSnipeClue(num)}>
-          缺{num}
-        </button>
-      {/each}
-    </div>
+    <HorizontalScrollStrip class="qt-strip" ariaLabel="临时缺口线索选项">
+      <FilterChipBar
+        multiple
+        tone={active ? "accent" : "dark"}
+        values={chipValues}
+        options={CLUE_CHIP_OPTIONS}
+        ariaLabel="临时缺口线索选择"
+        class="qt-fcb"
+        onChangeValues={handleChipValuesChange}
+      />
+    </HorizontalScrollStrip>
 
     {#if active}
       <div class="qt-extra">
-        {#if solving}
-          <span class="qt-busy"><span class="ef-spin"><LoaderCircle size={12} /></span>计算中</span>
-        {/if}
         <SegmentedControl
           value={policy.snipe_mode}
           options={SNIPE_MODE_OPTIONS}
@@ -148,17 +177,9 @@
   .qt-bar.is-active { border-color: var(--accent); box-shadow: inset 3px 0 0 var(--accent-bright); }
   .qt-row { display: flex; flex-wrap: wrap; align-items: center; gap: 0.5rem; padding: 0.625rem 0.9rem; }
   .qt-label { display: inline-flex; align-items: center; gap: 0.35rem; font-size: 0.75rem; font-weight: 600; flex-shrink: 0; }
-  .qt-pills { display: flex; align-items: center; gap: 0.3rem; overflow-x: auto; max-width: 100%; }
-  .qt-pill {
-    height: 1.75rem; min-width: 2rem; padding: 0 0.55rem; flex-shrink: 0;
-    border-radius: 4px; border: 0; background: var(--surface-subtle);
-    color: var(--ink-secondary); font-size: 0.75rem; font-weight: 600;
-  }
-  .qt-pill:hover { color: var(--ink); }
-  .qt-pill.is-dark { background: var(--ink); color: var(--surface); }
-  .qt-pill.is-accent { background: var(--accent-bright); color: var(--accent-ink); }
+  :global(.qt-strip) { flex: 0 1 auto; max-width: 100%; }
+  :global(.qt-fcb) { max-width: none; overflow: visible; padding-bottom: 0; }
   .qt-extra { display: flex; flex-wrap: wrap; align-items: center; gap: 0.375rem; margin-left: auto; }
-  .qt-busy { display: inline-flex; align-items: center; gap: 0.25rem; font-size: 0.6875rem; color: var(--ink-muted); }
   .qt-delta {
     display: flex; flex-wrap: wrap; gap: 0.25rem 1.25rem;
     padding: 0.5rem 0.9rem; border-top: 1px solid var(--border-subtle);

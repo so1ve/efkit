@@ -1,4 +1,5 @@
 <script lang="ts">
+  import HorizontalScrollStrip from "#lib/components/ui/HorizontalScrollStrip.svelte";
   import SegmentedControl from "#lib/components/ui/SegmentedControl.svelte";
   import { clamp } from "#lib/utils/math";
   import type { WeaponTableRowReport } from "#lib/domains/combat/api.gen";
@@ -13,7 +14,6 @@
   } from "#lib/domains/operators/progression";
   import { weaponSkillCountFor } from "#lib/domains/roster/weapons";
   import { combatStore } from "#lib/stores/combat.svelte";
-  import SheetControlsBar from "./SheetControlsBar.svelte";
   import type { MetricBasis } from "./TheorycraftToolbar.svelte";
   import WeaponSheetCard from "./WeaponSheetCard.svelte";
   import WeaponSheetRow from "./WeaponSheetRow.svelte";
@@ -105,31 +105,35 @@
 </script>
 
 <div class="wss-root">
-  <SheetControlsBar label="对比潜能" ariaLabel="武器拉表统一对比潜能">
-    <div class="wss-controls">
-      <SegmentedControl
-        value={hasRowOverrides ? null : globalPotMode}
-        options={GLOBAL_WPN_POT_OPTIONS}
-        ariaLabel="武器拉表统一对比潜能"
-        onchange={(next) => {
-          globalPotMode = next;
-          perWeaponPot = {};
-        }}
-      />
-      {#if hasRowOverrides}
-        <button type="button" class="ef-btn ef-btn--xs" onclick={() => (perWeaponPot = {})}>恢复统一潜能</button>
-      {/if}
+  <div class="ef-panel--subtle wss-bar">
+    <div class="wss-bar-main">
+      <span class="wss-bar-label">对比潜能</span>
+      <div class="wss-bar-strip">
+        <HorizontalScrollStrip fadeFrom="subtle" ariaLabel="武器拉表统一对比潜能">
+          <div class="wss-controls">
+            <SegmentedControl
+              value={hasRowOverrides ? null : globalPotMode}
+              options={GLOBAL_WPN_POT_OPTIONS}
+              ariaLabel="武器拉表统一对比潜能"
+              onchange={(next) => {
+                globalPotMode = next;
+                perWeaponPot = {};
+              }}
+            />
+            {#if hasRowOverrides}
+              <button type="button" class="ef-btn ef-btn--xs" onclick={() => (perWeaponPot = {})}>恢复统一潜能</button>
+            {/if}
+          </div>
+        </HorizontalScrollStrip>
+      </div>
     </div>
-
-    {#snippet trailing()}
-      <span>
-        100% 基准:
-        <strong class="wss-base-strong">
-          {curWeaponMeta ? curWeaponMeta.name : "当前武器"} ({formatWeaponPotentialLabel(curEquippedPot)})
-        </strong>
-      </span>
-    {/snippet}
-  </SheetControlsBar>
+    <span class="wss-bar-trailing">
+      100% 基准:
+      <strong class="wss-base-strong">
+        {curWeaponMeta ? curWeaponMeta.name : "当前武器"} ({formatWeaponPotentialLabel(curEquippedPot)})
+      </strong>
+    </span>
+  </div>
 
   <div class="ef-resp-cards tabular-nums">
     {#each resolvedRows as { row, pot, isRowOverridden, activeTier, maxTier } (`m-wpn-${row.weaponId}`)}
@@ -188,6 +192,14 @@
 
 <style>
   .wss-root { margin-top: 0.75rem; display: flex; flex-direction: column; gap: 0.625rem; }
+  .wss-bar {
+    display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between;
+    gap: 0.5rem; border-radius: var(--radius-sm); padding: 0.375rem 0.625rem; font-size: 0.75rem;
+  }
+  .wss-bar-main { display: flex; min-width: 0; max-width: 100%; flex: 1; align-items: center; gap: 0.375rem; }
+  .wss-bar-label { flex-shrink: 0; font-weight: 600; color: var(--ink-secondary); white-space: nowrap; }
+  .wss-bar-strip { min-width: 0; flex: 1; }
+  .wss-bar-trailing { flex-shrink: 0; font-size: 0.6875rem; color: var(--ink-muted); }
   .wss-controls { display: inline-flex; align-items: center; gap: 0.375rem; }
   .wss-base-strong { font-weight: 600; color: var(--ink-secondary); }
   .wss-table { min-width: 720px; }

@@ -86,7 +86,7 @@
       />
     {/each}
     {#if items.length > 1}
-      <button type="button" class="clear-all" onclick={clearAll}>
+      <button type="button" class="ef-btn ef-btn--xs ef-btn--ghost" onclick={clearAll}>
         <RotateCcw size={11} />
         <span>{labels.clearAll}</span>
       </button>
@@ -100,11 +100,4 @@
     padding: 0.45rem 1rem; border-bottom: 1px solid var(--border-subtle);
     background: color-mix(in srgb, var(--surface-subtle) 50%, var(--surface));
   }
-  .clear-all {
-    display: inline-flex; height: 1.625rem; align-items: center; gap: 0.25rem;
-    border: 0; border-radius: 5px; background: transparent; padding: 0 0.45rem;
-    color: var(--ink-secondary); font-size: 0.7rem; font-weight: 600; white-space: nowrap;
-    cursor: pointer;
-  }
-  .clear-all:hover { background: var(--surface-subtle); color: var(--ink); }
 </style>

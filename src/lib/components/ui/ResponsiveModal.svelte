@@ -12,6 +12,8 @@
     scrollable = true,
     onClose,
     header,
+    titleExtra,
+    headerActions,
     toolbar,
     footer,
     maxWidth = "36rem",
@@ -24,6 +26,8 @@
     scrollable?: boolean;
     onClose?: () => void;
     header?: Snippet;
+    titleExtra?: Snippet;
+    headerActions?: Snippet;
     toolbar?: Snippet;
     footer?: Snippet;
     maxWidth?: string;
@@ -55,10 +59,20 @@
         {#if header}
           {@render header()}
         {:else}
-          <Dialog.Title class="ef-overlay-title">{title}</Dialog.Title>
-          <Dialog.Close class="ef-btn ef-btn--sm ef-btn--icon" aria-label="关闭弹窗">
-            <X size={14} />
-          </Dialog.Close>
+          <div class="ef-overlay-header-main">
+            <Dialog.Title class="ef-overlay-title">{title}</Dialog.Title>
+            {#if titleExtra}
+              {@render titleExtra()}
+            {/if}
+          </div>
+          <div class="ef-overlay-header-actions">
+            {#if headerActions}
+              {@render headerActions()}
+            {/if}
+            <Dialog.Close class="ef-btn ef-btn--sm ef-btn--icon" aria-label="关闭弹窗">
+              <X size={14} />
+            </Dialog.Close>
+          </div>
         {/if}
       </header>
       {#if toolbar}

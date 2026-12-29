@@ -54,7 +54,7 @@
       <button type="button" class={["rsl-mcard", isSel && "is-sel"]} onclick={() => onSelectStep(c.programIndex)}>
         <div class="rsl-mtop">
           <div class="rsl-mid">
-            <span class="rsl-no font-display-num">{c.pressNumber != null ? `#${c.pressNumber}` : "等"}</span>
+            <span class="ef-badge ef-badge--dark font-display-num">{c.pressNumber != null ? `#${c.pressNumber}` : "等"}</span>
             <span class="rsl-t font-display-num">{(c.pressElapsedMs / 1000).toFixed(2)}s</span>
             <OperatorAvatar name={c.operatorId} size="xs" />
             <span class="ef-trunc rsl-act">{resolveOperatorName(c.operatorId)} {actLabel}</span>
@@ -107,7 +107,18 @@
           {const hintText = $derived(formatLedgerNote(c))}
           {const topTag = $derived(formatOrbTopTag(c))}
           {const waitPill = $derived(shouldShowCueWaitPill(c) && c.waitBefore ? formatCueWaitPill(c.waitBefore, { squadOperatorIds, targetCue: c }) : null)}
-          <tr class={["rsl-tr", isSel && "is-cur"]} onclick={() => onSelectStep(c.programIndex)}>
+          <tr
+            class={["rsl-tr", isSel && "is-cur"]}
+            tabindex="0"
+            aria-selected={isSel}
+            onclick={() => onSelectStep(c.programIndex)}
+            onkeydown={(e) => {
+              if (e.key === "Enter" || e.key === " ") {
+                e.preventDefault();
+                onSelectStep(c.programIndex);
+              }
+            }}
+          >
             <td class="rsl-no-td font-display-num">{c.pressNumber != null ? `#${c.pressNumber}` : "等"}</td>
             <td class="rsl-muted">{SECTION_KIND_LABELS[c.section]}</td>
             <td class="rsl-strong font-display-num">{(c.pressElapsedMs / 1000).toFixed(2)}s</td>
@@ -127,7 +138,7 @@
               {:else if c.coverageWarning}
                 <strong class="is-warn">{formatCoverageWarning(c.coverageWarning, c.operatorId)}</strong>
               {:else}
-                {#if waitPill}<span class="rsl-wait-chip font-display-num">{waitPill.top} {waitPill.bottom}</span> {/if}{hintText || EMPTY_CELL}
+                {#if waitPill}<span class="ef-badge font-display-num">{waitPill.top} {waitPill.bottom}</span> {/if}{hintText || EMPTY_CELL}
               {/if}
             </td>
             <td class="is-num rsl-sec">{formatSpBars(c.spBefore)} → {formatSpBars(c.spAfter)}</td>
@@ -147,7 +158,6 @@
   .rsl-mcard.is-sel { background: color-mix(in srgb, var(--accent-bg) 45%, transparent); }
   .rsl-mtop, .rsl-msub { display: flex; align-items: center; justify-content: space-between; gap: 0.5rem; }
   .rsl-mid { display: flex; min-width: 0; align-items: center; gap: 0.35rem; }
-  .rsl-no { border-radius: 3px; background: var(--ink); padding: 1px 4px; font-size: 0.625rem; font-weight: 700; color: var(--surface); }
   .rsl-t { font-size: 0.6875rem; font-weight: 700; color: var(--ink-secondary); }
   .rsl-act { font-weight: 700; color: var(--ink); }
   .rsl-dmg { display: flex; flex-shrink: 0; align-items: baseline; gap: 0.3rem; }
@@ -164,16 +174,6 @@
   .rsl-muted { color: var(--ink-muted); }
   .rsl-op-cell { display: inline-flex; align-items: center; gap: 0.35rem; }
   .rsl-note-td { max-width: 17rem; overflow: hidden; text-overflow: ellipsis; color: var(--ink-secondary); }
-  .rsl-wait-chip {
-    display: inline-block;
-    border-radius: 3px;
-    border: 1px solid var(--border);
-    background: var(--surface-subtle);
-    padding: 0 4px;
-    font-size: 0.625rem;
-    font-weight: 700;
-    color: var(--ink-secondary);
-  }
   .is-danger { color: var(--danger); }
   .is-warn { color: var(--warn); }
 </style>

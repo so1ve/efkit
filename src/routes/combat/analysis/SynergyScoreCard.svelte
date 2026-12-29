@@ -48,8 +48,8 @@
             {dim.score}<span class="ssc-dim-max">/{dim.max}</span>
           </span>
         </div>
-        <div class="ssc-track">
-          <div class="ssc-fill" style:width="{Math.max(4, pct)}%" style:background={DIM_COLORS[dim.key] ?? "var(--ink)"}></div>
+        <div class="ef-meter ef-meter--md">
+          <div class="ef-meter-fill" style:width="{Math.max(4, pct)}%" style:background={DIM_COLORS[dim.key] ?? "var(--ink)"}></div>
         </div>
       </div>
     {/each}
@@ -69,7 +69,7 @@
       <div class="ssc-pen-list">
         {#each synergy.penalties as pen, idx (`${pen.label}-${idx}`)}
           <div class="ssc-pen-item">
-            <span class="ssc-pen-tag">
+            <span class="ef-badge ef-badge--danger">
               {pen.label} <b class="font-display-num">×{pen.factor.toFixed(2)}</b>
             </span>
             <span class="ssc-pen-detail">{pen.detail}</span>
@@ -121,14 +121,11 @@
   .ssc-dim-note { font-size: 0.6875rem; color: var(--ink-muted); }
   .ssc-dim-val { font-weight: 700; color: var(--ink); white-space: nowrap; }
   .ssc-dim-max { font-weight: 400; color: var(--ink-muted); }
-  .ssc-track { height: 0.375rem; width: 100%; overflow: hidden; border-radius: 999px; background: var(--surface-subtle); }
-  .ssc-fill { height: 100%; border-radius: 999px; transition: width 0.2s ease; }
   .ssc-pen-box { margin-top: 0.75rem; flex-direction: column; gap: 0.375rem; padding: 0.5rem 0.625rem; font-size: 0.6875rem; color: var(--ink); }
   .ssc-pen-head { display: flex; align-items: center; justify-content: space-between; gap: 0.5rem; }
   .ssc-pen-eq { display: inline-flex; flex-wrap: wrap; align-items: center; gap: 0.3rem; font-weight: 600; }
   .ssc-pen-list { display: flex; flex-direction: column; gap: 0.25rem; border-top: 1px solid color-mix(in srgb, var(--danger) 25%, transparent); padding-top: 0.35rem; }
   .ssc-pen-item { display: flex; flex-wrap: wrap; align-items: center; gap: 0.375rem; }
-  .ssc-pen-tag { display: inline-flex; align-items: center; gap: 0.25rem; border-radius: 3px; background: var(--surface); border: 1px solid color-mix(in srgb, var(--danger) 35%, transparent); padding: 0 0.35rem; font-weight: 700; color: var(--danger); }
   .ssc-pen-detail { color: var(--ink-secondary); }
   .ssc-diags { margin-top: 0.875rem; display: flex; flex-direction: column; gap: 0.375rem; border-top: 1px solid var(--border-subtle); padding-top: 0.75rem; }
   .ssc-diag { padding: 0.375rem 0.625rem; }

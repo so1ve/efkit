@@ -1,3 +1,4 @@
+import type { SegmentedOption } from "#lib/components/ui/SegmentedControl.svelte";
 import type { GoalPresetId } from "#lib/domains/planner/constants";
 import { applyGoalPreset, sanitizeGoal, type UpgradeGoal } from "#lib/domains/planner/goal";
 import type { OperatorProfileEntry } from "#lib/domains/roster/profile";
@@ -15,6 +16,14 @@ export const GOAL_PRESETS: readonly GoalPresetMeta[] = [
   { id: "grad_90", label: "90 满配", hint: "精四 Lv.90 / 四技能全专三 / 武器 Lv.90" },
   { id: "base_e4", label: "基建精四", hint: "精四 Lv.80 + 基建技能节点（不升战技与武器）" },
 ];
+
+export const GOAL_PRESET_OPTIONS: readonly SegmentedOption<GoalPresetId>[] = GOAL_PRESETS.map(
+  (p) => ({
+    value: p.id,
+    label: p.label,
+    title: p.hint,
+  }),
+);
 
 export function detectMatchingPreset(
   goal: UpgradeGoal,

@@ -35,7 +35,7 @@
 <div class="ot-wrap">
   <div class="ot-row">
     <div class="ot-left">
-      <h1 class="ot-title">干员</h1>
+      <h1 class="ef-page-title">干员</h1>
       <span class="ef-badge tabular-nums">已持有 {ownedCount} / {totalCount}</span>
       <span class="ef-badge tabular-nums">精四 {e4Count}</span>
     </div>
@@ -44,7 +44,7 @@
       <button
         type="button"
         data-tour="roster-vision"
-        class="ef-btn ef-btn--sm"
+        class="ef-btn ef-btn--dark ef-btn--sm"
         onclick={onOpenVision}
       >
         <Camera size={14} />
@@ -53,7 +53,7 @@
       <button
         type="button"
         aria-pressed={batchMode}
-        class={["ef-btn ef-btn--sm", batchMode ? "ef-btn--primary" : "ef-btn--dark"]}
+        class={["ef-btn ef-btn--sm", batchMode && "ef-btn--primary"]}
         onclick={() => (batchMode = !batchMode)}
       >
         {#if batchMode}
@@ -68,14 +68,14 @@
   </div>
 
   {#if batchMode}
-    <div class="ot-batch-strip">
+    <div class="ef-banner ef-banner--accent ef-banner--center ot-batch-strip">
       <span class="ot-batch-hint">快捷预设</span>
       <div class="ot-batch-btns">
         <button type="button" class="ef-btn ef-btn--xs" onclick={handleMaxedAll}>
           <Sparkles size={12} color="var(--accent)" />
           <span>全员满级满专三</span>
         </button>
-        <button type="button" class="ef-btn ef-btn--xs" onclick={handleFreshStart}>
+        <button type="button" class="ef-btn ef-btn--xs ef-btn--danger" onclick={handleFreshStart}>
           <RotateCcw size={12} />
           <span>重置初始状态</span>
         </button>
@@ -88,12 +88,6 @@
   .ot-wrap { display: flex; flex-direction: column; gap: 0.625rem; }
   .ot-row { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 0.625rem; }
   .ot-left, .ot-actions, .ot-batch-btns { display: flex; flex-wrap: wrap; align-items: center; gap: 0.45rem; }
-  .ot-title { margin: 0; font-size: 1rem; font-weight: 800; color: var(--ink); letter-spacing: -0.01em; }
-  .ot-batch-strip {
-    display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 0.5rem;
-    padding: 0.5rem 0.625rem; border-radius: var(--radius-sm);
-    border: 1px solid color-mix(in srgb, var(--accent) 45%, var(--border));
-    background: color-mix(in srgb, var(--accent-bg) 45%, var(--surface-subtle));
-  }
+  .ot-batch-strip { flex-wrap: wrap; justify-content: space-between; }
   .ot-batch-hint { font-size: 0.72rem; color: var(--ink-secondary); }
 </style>

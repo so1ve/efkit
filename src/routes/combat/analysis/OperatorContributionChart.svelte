@@ -39,9 +39,9 @@
           </div>
         </div>
 
-        <div class="occ-bar-track">
+        <div class="ef-meter occ-bar-track">
           <div
-            class="occ-bar-fill"
+            class="ef-meter-fill"
             style:width="{clamp(opRow.sharePct, 2, 100)}%"
             style:background={ELEMENT_COLORS[opRow.element]}
           ></div>
@@ -74,7 +74,6 @@
   .occ-op-dmg-box { display: flex; flex-shrink: 0; align-items: baseline; gap: 0.375rem; }
   .occ-op-dmg { font-size: 0.875rem; font-weight: 700; color: var(--ink); }
   .occ-op-share { font-size: 0.75rem; font-weight: 600; color: var(--ink-secondary); }
-  .occ-bar-track { height: 0.5rem; width: 100%; overflow: hidden; border-radius: 999px; background: var(--surface); }
-  .occ-bar-fill { height: 100%; border-radius: 999px; }
+  .occ-bar-track { height: 0.5rem; background: var(--surface); }
   .occ-op-sub { display: flex; flex-wrap: wrap; gap: 0.75rem; font-size: 0.625rem; color: var(--ink-muted); }
 </style>

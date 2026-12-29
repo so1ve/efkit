@@ -55,7 +55,7 @@
     align-items: center;
     justify-content: center;
     overflow: hidden;
-    border-radius: 4px;
+    border-radius: var(--radius-sm);
     border: 1px solid var(--border);
     border-bottom-color: color-mix(in srgb, var(--equip-gold-edge) 75%, transparent);
     background: var(--surface-subtle);
@@ -72,13 +72,13 @@
   .eqt-box--xs {
     width: 18px;
     height: 18px;
-    border-radius: 3px;
+    border-radius: var(--radius-xs);
     padding: 0;
   }
   .eqt-box--sm {
     width: 1.5rem;
     height: 1.5rem;
-    border-radius: 3px;
+    border-radius: var(--radius-xs);
     padding: 1px;
   }
   .eqt-box--md {

@@ -94,7 +94,7 @@
     width: 100%;
     height: 2.125rem;
     padding: 0 0.625rem 0 2rem;
-    border-radius: 4px;
+    border-radius: var(--radius-sm);
     border: 1px solid var(--border);
     color: var(--ink);
     font-size: 1rem;

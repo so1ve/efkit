@@ -80,7 +80,7 @@
     height: 100%;
     align-items: center;
     gap: 0.25rem;
-    border-radius: 4px;
+    border-radius: var(--radius-sm);
     border: 1px solid var(--border);
     background: var(--surface-subtle);
     padding: 0 0.375rem;
@@ -92,7 +92,7 @@
   .wpc-trigger:hover { border-color: var(--border-strong); }
   .wpc-trigger.is-set { border-color: var(--border-strong); background: var(--surface); }
   .wpc-trigger.is-open { border-color: var(--ink); background: var(--surface); box-shadow: var(--shadow-xs); }
-  .wpc-chev { display: inline-flex; color: var(--ink-muted); transition: transform 0.14s ease; }
+  .wpc-chev { display: inline-flex; color: var(--ink-muted); transition: transform var(--motion-fast) ease; }
   .wpc-chev.is-open { transform: rotate(180deg); }
   :global(.wpc-panel) { width: 18rem; padding: 0.625rem; }
 </style>

@@ -1,11 +1,13 @@
 <script lang="ts">
-  import { clamp } from "#lib/utils/math";
+  import SegmentedControl from "#lib/components/ui/SegmentedControl.svelte";
   import {
     ELITE_MAX_LEVEL,
     ELITE_MIN_LEVEL,
     LEVEL_MILESTONES,
     minBreakForLevel,
   } from "#lib/domains/operators/progression";
+  import { viewport } from "#lib/stores/viewport.svelte";
+  import { clamp } from "#lib/utils/math";
   import LevelInput from "./LevelInput.svelte";
 
   let {
@@ -18,6 +20,8 @@
     tone = "current",
     showMilestones = true,
     inline = false,
+    fullWidth = false,
+    warning = false,
     ariaLabelPrefix,
     onchange,
   }: {
@@ -30,9 +34,35 @@
     tone?: "current" | "target";
     showMilestones?: boolean;
     inline?: boolean;
+    fullWidth?: boolean | "mobile";
+    warning?: boolean;
     ariaLabelPrefix: string;
     onchange: (nextStage: number, nextLevel: number) => void;
   } = $props();
+
+  const segTone = $derived<"default" | "accent">(
+    tone === "target" ? "accent" : "default",
+  );
+  const isFullWidth = $derived(
+    fullWidth === true || (fullWidth === "mobile" && viewport.isMobile),
+  );
+  const stageOptions = $derived(
+    stageLabels.map((label, s) => ({
+      value: s,
+      label,
+      disabled: s < minStage,
+    })),
+  );
+  const milestoneOptions = $derived(
+    LEVEL_MILESTONES.map((lv) => ({
+      value: lv,
+      label: String(lv),
+      disabled: lv < minLevel,
+    })),
+  );
+  const activeMilestone = $derived<number | null>(
+    (LEVEL_MILESTONES as readonly number[]).includes(level) ? level : null,
+  );
 
   function selectStage(s: number) {
     const nextLv =
@@ -53,24 +83,24 @@
 </script>
 
 {#if !showMilestones}
-  <div class={inline ? "sl-inline" : "sl-row"}>
-    <div class="sl-group">
-      {#each stageLabels as label, s (label)}
-        <button
-          type="button"
-          class={["sl-pill", inline && "is-inline", stage === s && "is-active", stage === s && tone === "target" && "is-target"]}
-          disabled={s < minStage}
-          onclick={() => selectStage(s)}
-        >
-          {label}
-        </button>
-      {/each}
+  <div class={[inline ? "sl-inline" : "sl-row", isFullWidth && "is-full"]}>
+    <div class={["sl-seg", isFullWidth && "is-full"]}>
+      <SegmentedControl
+        value={stage}
+        options={stageOptions}
+        size="sm"
+        tone={segTone}
+        fullWidth={isFullWidth}
+        ariaLabel="{ariaLabelPrefix}阶段"
+        onchange={selectStage}
+      />
     </div>
     <LevelInput
       value={level}
       min={minLevel}
       max={90}
       compact={inline}
+      {warning}
       surface="subtle"
       ariaLabel="{ariaLabelPrefix}等级"
       onchange={selectLevel}
@@ -80,40 +110,33 @@
   <div class="sl-card">
     <div class="sl-row">
       <span class="sl-title">{title}</span>
-      <div class="sl-group sl-group--surface">
-        {#each stageLabels as label, s (label)}
-          <button
-            type="button"
-            class={["sl-pill", stage === s && "is-active", stage === s && tone === "target" && "is-target"]}
-            disabled={s < minStage}
-            onclick={() => selectStage(s)}
-          >
-            {label}
-          </button>
-        {/each}
-      </div>
+      <SegmentedControl
+        value={stage}
+        options={stageOptions}
+        size="sm"
+        tone={segTone}
+        ariaLabel="{ariaLabelPrefix}阶段"
+        onchange={selectStage}
+      />
     </div>
     <div class="sl-row sl-row--wrap">
       <LevelInput
         value={level}
         min={minLevel}
         max={90}
+        {warning}
         surface="raised"
         ariaLabel="{ariaLabelPrefix}等级"
         onchange={selectLevel}
       />
-      <div class="sl-group sl-group--surface no-scrollbar">
-        {#each LEVEL_MILESTONES as lv (lv)}
-          <button
-            type="button"
-            class={["sl-pill sl-pill--num", level === lv && "is-active", level === lv && tone === "target" && "is-target"]}
-            disabled={lv < minLevel}
-            onclick={() => selectLevel(lv)}
-          >
-            {lv}
-          </button>
-        {/each}
-      </div>
+      <SegmentedControl
+        value={activeMilestone}
+        options={milestoneOptions}
+        size="sm"
+        tone={segTone}
+        ariaLabel="{ariaLabelPrefix}常用等级"
+        onchange={selectLevel}
+      />
     </div>
   </div>
 {/if}
@@ -124,7 +147,7 @@
     flex-direction: column;
     gap: 0.5rem;
     padding: 0.625rem;
-    border-radius: 4px;
+    border-radius: var(--radius-sm);
     border: 1px solid var(--border-subtle);
     background: color-mix(in srgb, var(--surface-subtle) 55%, transparent);
   }
@@ -132,6 +155,19 @@
     display: inline-flex;
     align-items: center;
     gap: 0.375rem;
+    min-width: 0;
+  }
+  .sl-inline.is-full {
+    display: flex;
+    flex: 1 1 100%;
+    width: 100%;
+  }
+  .sl-seg {
+    display: inline-flex;
+    min-width: 0;
+  }
+  .sl-seg.is-full {
+    flex: 1;
   }
   .sl-row {
     display: flex;
@@ -146,53 +182,5 @@
   .sl-title {
     font-weight: 600;
     color: var(--ink-secondary);
-  }
-  .sl-group {
-    display: inline-flex;
-    align-items: center;
-    height: 1.75rem;
-    max-width: 100%;
-    overflow-x: auto;
-    padding: 2px;
-    border-radius: 4px;
-    border: 1px solid var(--border);
-    background: var(--surface-subtle);
-  }
-  .sl-group--surface {
-    background: var(--surface);
-  }
-  .sl-pill {
-    height: 100%;
-    padding: 0 0.45rem;
-    border: 0;
-    border-radius: 3px;
-    background: transparent;
-    color: var(--ink-muted);
-    font-size: 0.6875rem;
-    font-weight: 600;
-    font-variant-numeric: tabular-nums;
-    white-space: nowrap;
-  }
-  .sl-pill.is-inline {
-    padding: 0 0.375rem;
-  }
-  .sl-pill--num {
-    min-width: 1.6rem;
-    padding: 0 0.25rem;
-  }
-  .sl-pill:hover:not(:disabled) {
-    color: var(--ink);
-  }
-  .sl-pill.is-active {
-    background: var(--ink);
-    color: var(--surface);
-  }
-  .sl-pill.is-target {
-    background: var(--accent-bright);
-    color: var(--accent-ink);
-  }
-  .sl-pill:disabled {
-    opacity: 0.25;
-    cursor: not-allowed;
   }
 </style>

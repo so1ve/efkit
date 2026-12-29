@@ -13,9 +13,9 @@
     X,
   } from "@lucide/svelte";
   import OperatorAvatar from "#lib/components/game/OperatorAvatar.svelte";
-  import EnhancedImg from "#lib/components/ui/EnhancedImg.svelte";
   import SelectMenu, { type SelectOption } from "#lib/components/ui/SelectMenu.svelte";
   import UnitNumberInput from "#lib/components/ui/UnitNumberInput.svelte";
+  import SkillIconRing from "../SkillIconRing.svelte";
   import type {
     CueConditionKind,
     CueInstructionReport,
@@ -49,11 +49,13 @@
     instruction,
     totalCues,
     isEditLocked,
+    inSheet = false,
   }: {
     cue: CueInstructionReport;
     instruction?: ProgramInstruction;
     totalCues: number;
     isEditLocked: boolean;
+    inSheet?: boolean;
   } = $props();
 
   const ui = useCombatUi();
@@ -126,22 +128,24 @@
       </button>
     </div>
 
-    <span class="csi-step-num font-display-num">
+    <span class="ef-badge ef-badge--solid-accent csi-step-num font-display-num">
       {cue.pressNumber != null ? `#${cue.pressNumber}` : ACTION_KIND_SHORT_LABELS[cue.action]}
     </span>
 
     {#if cue.action !== "hold"}
       <button type="button" class="csi-op-btn" onclick={() => ui.openInspector(cue.slot)}>
         <OperatorAvatar name={cue.operatorId} size="sm" />
-        <span class="csi-sk-ring">
-          {#if cue.action === "switch_controller"}
+        {#if cue.action === "switch_controller"}
+          <SkillIconRing accentColor="var(--csi-accent, var(--accent))">
             <ArrowLeftRight size={12} />
-          {:else if cue.action === "pickup"}
+          </SkillIconRing>
+        {:else if cue.action === "pickup"}
+          <SkillIconRing accentColor="var(--csi-accent, var(--accent))">
             <Package size={12} />
-          {:else}
-            <EnhancedImg picture={skillPicture} alt="" class="csi-sk-ic" />
-          {/if}
-        </span>
+          </SkillIconRing>
+        {:else}
+          <SkillIconRing accentColor="var(--csi-accent, var(--accent))" picture={skillPicture} />
+        {/if}
         <span class="csi-title">{cueOperatorLabel} {cueActionLabels.actionLabel}</span>
       </button>
     {:else}
@@ -149,17 +153,17 @@
     {/if}
 
     <div class="csi-head-tags">
-      <span class="csi-pill">{SECTION_KIND_LABELS[cue.section]}</span>
+      <span class="ef-badge">{SECTION_KIND_LABELS[cue.section]}</span>
       {#if topModeTag}
-        <span class={["csi-pill", topModeTag.tone === "charge" ? "is-auto" : "is-accent"]}>
+        <span class={["ef-badge", topModeTag.tone === "charge" ? "ef-badge--auto" : "ef-badge--accent"]}>
           {topModeTag.tone === "off" ? "脱手并发" : topModeTag.text}
         </span>
       {/if}
       {#if !cue.blockedReason && cue.grantsLink}
-        <span class="csi-pill is-ok">赋连击</span>
+        <span class="ef-badge ef-badge--ok">赋连击</span>
       {/if}
       {#if !cue.blockedReason && cue.consumedLinkStacks > 0}
-        <span class="csi-pill is-accent">吃连击×{cue.consumedLinkStacks}</span>
+        <span class="ef-badge ef-badge--accent">吃连击×{cue.consumedLinkStacks}</span>
       {/if}
     </div>
   </div>
@@ -250,7 +254,7 @@
           {/if}
         {/if}
       </div>
-      <span class="csi-head-sep" aria-hidden="true"></span>
+      <span class="ef-vdiv" aria-hidden="true"></span>
     {/if}
 
     <div class="csi-actions">
@@ -320,26 +324,28 @@
       >
         <Trash2 size={13} />
       </button>
-      <button
-        type="button"
-        class="ef-btn ef-btn--sm ef-btn--icon"
-        aria-label="关闭检视栏"
-        onclick={() => (ui.selectedStepIndex = null)}
-      >
-        <X size={13} />
-      </button>
+      {#if !inSheet}
+        <button
+          type="button"
+          class="ef-btn ef-btn--sm ef-btn--icon"
+          aria-label="关闭检视栏"
+          onclick={() => (ui.selectedStepIndex = null)}
+        >
+          <X size={13} />
+        </button>
+      {/if}
     </div>
   </div>
 </header>
 
 {#if cue.blockedReason}
-  <div class="csi-alert is-danger">
+  <div role="alert" class="ef-banner ef-banner--danger ef-banner--center csi-alert">
     <AlertCircle size={14} />
     <span>无法施放：{formatMoveBlockReason(cue.blockedReason)}</span>
   </div>
 {/if}
 {#if cue.coverageWarning}
-  <div class="csi-alert is-warn">
+  <div role="status" class="ef-banner ef-banner--warn ef-banner--center csi-alert">
     <AlertTriangle size={14} />
     <span>
       {cue.coverageWarning.kind === "tight_slack" ? "余量偏紧：" : "增益中断："}
@@ -368,7 +374,7 @@
   }
   .csi-nav-pair {
     display: inline-flex;
-    border-radius: 5px;
+    border-radius: var(--radius-sm);
     border: 1px solid var(--border);
     background: var(--surface-subtle);
     overflow: hidden;
@@ -393,18 +399,13 @@
   }
   .csi-nav-pair button:disabled {
     opacity: 0.35;
-    cursor: default;
+    cursor: not-allowed;
   }
   .csi-step-num {
-    display: inline-flex;
-    align-items: center;
     height: 1.5rem;
-    border-radius: 4px;
-    background: var(--accent);
     padding: 0 0.45rem;
     font-size: 0.85rem;
     font-weight: 800;
-    color: var(--accent-ink);
     letter-spacing: 0.01em;
   }
   .csi-op-btn {
@@ -412,33 +413,15 @@
     align-items: center;
     gap: 0.4rem;
     border: 0;
-    border-radius: 5px;
+    border-radius: var(--radius-sm);
     background: transparent;
     padding: 2px 5px 2px 2px;
     color: var(--ink);
     cursor: pointer;
-    transition: background-color 0.14s ease;
+    transition: background-color var(--motion-fast) ease;
   }
   .csi-op-btn:hover {
     background: var(--surface-subtle);
-  }
-  .csi-sk-ring {
-    display: inline-flex;
-    width: 1.45rem;
-    height: 1.45rem;
-    flex-shrink: 0;
-    align-items: center;
-    justify-content: center;
-    border-radius: 999px;
-    border: 1.5px solid var(--csi-accent, var(--accent));
-    background: var(--skill-attack-bg);
-    color: var(--csi-accent, var(--accent));
-    padding: 2px;
-  }
-  .csi-sk-ring :global(.csi-sk-ic) {
-    width: 100%;
-    height: 100%;
-    object-fit: contain;
   }
   .csi-title {
     font-size: 0.95rem;
@@ -451,32 +434,6 @@
     flex-wrap: wrap;
     align-items: center;
     gap: 0.3rem;
-  }
-  .csi-pill {
-    display: inline-flex;
-    align-items: center;
-    border-radius: 4px;
-    border: 1px solid var(--border);
-    background: var(--surface-subtle);
-    padding: 1px 6px;
-    font-size: 0.6875rem;
-    font-weight: 600;
-    color: var(--ink-secondary);
-  }
-  .csi-pill.is-accent {
-    border-color: color-mix(in srgb, var(--accent) 45%, transparent);
-    background: var(--accent-bg);
-    color: var(--accent-text);
-  }
-  .csi-pill.is-auto {
-    border-color: var(--auto-border);
-    background: var(--auto-bg);
-    color: var(--auto);
-  }
-  .csi-pill.is-ok {
-    border-color: color-mix(in srgb, var(--ok) 45%, transparent);
-    background: var(--ok-bg);
-    color: var(--ok);
   }
   .csi-timing-ctl {
     display: inline-flex;
@@ -493,11 +450,6 @@
     font-weight: 600;
     color: var(--ink-muted);
   }
-  .csi-head-sep {
-    width: 1px;
-    height: 1.2rem;
-    background: var(--border);
-  }
   .csi-actions {
     display: inline-flex;
     align-items: center;
@@ -512,22 +464,6 @@
     font-weight: 700;
   }
   .csi-alert {
-    display: flex;
-    align-items: center;
-    gap: 0.45rem;
-    border-radius: 5px;
-    padding: 0.45rem 0.65rem;
-    font-size: 0.78rem;
     font-weight: 600;
-  }
-  .csi-alert.is-danger {
-    border: 1px solid color-mix(in srgb, var(--danger) 45%, transparent);
-    background: var(--danger-bg);
-    color: var(--danger);
-  }
-  .csi-alert.is-warn {
-    border: 1px solid color-mix(in srgb, var(--warn) 45%, transparent);
-    background: var(--warn-bg);
-    color: var(--warn);
   }
 </style>

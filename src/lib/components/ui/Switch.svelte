@@ -35,8 +35,8 @@
     border: 0;
     border-radius: 999px;
     padding: 0;
-    background: color-mix(in srgb, var(--border-strong) 65%, transparent);
-    transition: background-color 0.15s ease;
+    background: var(--border-strong);
+    transition: background-color var(--motion-fast) ease;
   }
   :global(.ef-switch[data-state="checked"]) {
     background: var(--accent-bright);
@@ -50,12 +50,21 @@
     width: 0.875rem;
     height: 0.875rem;
     border-radius: 999px;
-    background: var(--surface);
-    box-shadow: 0 1px 2px rgba(0, 0, 0, 0.2);
+    background: #ffffff;
+    box-shadow: 0 1px 2px rgba(0, 0, 0, 0.28);
     transform: translateX(3px);
-    transition: transform 0.15s ease;
+    transition:
+      transform var(--motion-fast) var(--motion-ease),
+      background-color var(--motion-fast) ease;
   }
   :global(.ef-switch-thumb[data-state="checked"]) {
+    background: var(--accent-ink);
     transform: translateX(19px);
+  }
+  @media (prefers-reduced-motion: reduce) {
+    :global(.ef-switch),
+    :global(.ef-switch-thumb) {
+      transition: none;
+    }
   }
 </style>

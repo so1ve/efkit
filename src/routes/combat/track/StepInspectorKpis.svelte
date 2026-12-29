@@ -63,7 +63,7 @@
     <div class="csi-kpi-line">
       <strong class="csi-kpi-val font-display-num">{(cue.pressCombatMs / 1000).toFixed(2)}s</strong>
       {#if cue.cinematicMs > 0}
-        <span class="csi-mini-tag is-warn">时停 +{(cue.cinematicMs / 1000).toFixed(2)}s</span>
+        <span class="ef-badge ef-badge--warn">时停 +{(cue.cinematicMs / 1000).toFixed(2)}s</span>
       {/if}
     </div>
     <span class="csi-kpi-sub">
@@ -75,7 +75,7 @@
     <div class="csi-kpi-head">
       <span class="csi-kpi-lbl">队伍技力</span>
       {#if spDeltaText}
-        <span class={["csi-mini-tag", spDeltaTone === "gain" && "is-ok", spDeltaTone === "spend" && "is-muted"]}>
+        <span class={["ef-badge", spDeltaTone === "gain" && "ef-badge--ok", spDeltaTone === "spend" && "csi-spend"]}>
           {spDeltaText}
         </span>
       {/if}
@@ -124,7 +124,7 @@
     grid-template-columns: repeat(2, minmax(0, 1fr));
     gap: 0.5rem;
   }
-  @media (min-width: 960px) {
+  @media (min-width: 1024px) {
     .csi-kpis {
       grid-template-columns: minmax(0, 1.25fr) minmax(0, 1fr) minmax(0, 0.95fr) minmax(0, 1.45fr);
     }
@@ -134,7 +134,7 @@
     flex-direction: column;
     justify-content: space-between;
     gap: 0.25rem;
-    border-radius: 6px;
+    border-radius: var(--radius-md);
     border: 1px solid var(--border-subtle);
     background: var(--surface-raised);
     padding: 0.5rem 0.65rem;
@@ -200,7 +200,7 @@
     font-size: 0.656rem;
     color: var(--ink-muted);
     background: var(--surface-subtle);
-    border-radius: 3px;
+    border-radius: var(--radius-xs);
     padding: 1px 5px;
   }
   .csi-split-chip b {
@@ -210,23 +210,7 @@
   .csi-split-chip.is-react b {
     color: var(--warn);
   }
-  .csi-mini-tag {
-    border-radius: 3px;
-    padding: 1px 5px;
-    font-size: 0.625rem;
-    font-weight: 700;
-    background: var(--surface-subtle);
-    color: var(--ink-secondary);
-  }
-  .csi-mini-tag.is-warn {
-    background: var(--warn-bg);
-    color: var(--warn);
-  }
-  .csi-mini-tag.is-ok {
-    background: var(--ok-bg);
-    color: var(--ok);
-  }
-  .csi-mini-tag.is-muted {
+  .csi-spend {
     color: var(--ink-muted);
   }
   .csi-sp-gauge {
@@ -262,7 +246,7 @@
     display: flex;
     flex-direction: column;
     gap: 3px;
-    border-radius: 4px;
+    border-radius: var(--radius-sm);
     background: var(--surface-subtle);
     padding: 3px 5px 4px;
     min-width: 0;

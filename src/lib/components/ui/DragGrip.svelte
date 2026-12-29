@@ -16,7 +16,7 @@
     align-items: center;
     justify-content: center;
     color: var(--ink-muted);
-    transition: color 0.14s ease;
+    transition: color var(--motion-fast) ease;
   }
   .drag-grip:hover {
     color: var(--ink);

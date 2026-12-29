@@ -20,7 +20,7 @@ import {
   getWeaponMeta,
   type WeaponMeta,
 } from "#lib/domains/weapons/catalog";
-import { PROFESSION_LABELS } from "#lib/i18n/combat-core";
+import { formatCombatError, PROFESSION_LABELS } from "#lib/i18n/combat-core";
 import { createLazyCatalog, loadJsonModule } from "#lib/utils/json";
 import { clampInt } from "#lib/utils/math";
 import { registerWasmHotReload } from "#lib/wasm-hmr";
@@ -270,7 +270,9 @@ export async function computeAtlasBaseStatsAsync(
 
   const panel = resp.panels[0];
   if (!resp.ok || !panel) {
-    return op.milestones.lv90E4;
+    throw new Error(
+      formatCombatError(resp.error, `无法计算 ${op.name} E${el} Lv.${lv} 基础属性`),
+    );
   }
 
   const stats: AtlasBaseStats = {

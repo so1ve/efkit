@@ -49,3 +49,9 @@ export function getEquipStatChips(
   }
   return chips;
 }
+
+export function equipStatChipClass(tone: EquipStatChip["tone"]): string {
+  if (tone === "charge") return "ef-badge ef-badge--auto font-display-num tabular-nums";
+  if (tone === "special") return "ef-badge ef-badge--accent font-display-num tabular-nums";
+  return "ef-badge font-display-num tabular-nums";
+}

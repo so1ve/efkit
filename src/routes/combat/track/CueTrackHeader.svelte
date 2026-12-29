@@ -10,8 +10,7 @@
   } from "@lucide/svelte";
   import OperatorAvatar from "#lib/components/game/OperatorAvatar.svelte";
   import ResponsivePopover from "#lib/components/ui/ResponsivePopover.svelte";
-  import SegmentedControl from "#lib/components/ui/SegmentedControl.svelte";
-  import TabsBar, { type TabItem } from "#lib/components/ui/TabsBar.svelte";
+  import SegmentedControl, { type SegmentedOption } from "#lib/components/ui/SegmentedControl.svelte";
   import type { DerivedMovePolicyMode, TierKey } from "#lib/domains/combat/api.gen";
   import { hasLockableAutoGear } from "#lib/domains/combat/locks";
   import {
@@ -24,8 +23,6 @@
   import { formatWan } from "#lib/utils/format";
   import { useCombatUi } from "../context";
   import OverrideStatusBar from "../toolbar/OverrideStatusBar.svelte";
-
-  type TierTabValue = TierKey | "custom";
 
   const POLICY_OPTIONS: readonly { value: DerivedMovePolicyMode; label: string }[] = [
     { value: "auto", label: DERIVED_POLICY_MODE_LABELS.auto },
@@ -52,7 +49,7 @@
     Boolean(solution) && hasLockableAutoGear(combatStore.state, combatStore.resolvedSquad),
   );
 
-  const tierTabItems = $derived.by((): TabItem<TierTabValue>[] =>
+  const tierOptions = $derived.by((): SegmentedOption<TierKey>[] =>
     (["easy", "standard", "limit"] as const).map((tierKey) => {
       const tierSol = tiers.find((t) => t.tier === tierKey);
       const avail = combatStore.tierAvailability[tierKey];
@@ -70,8 +67,7 @@
     }),
   );
 
-  function handleSelectTier(next: TierTabValue) {
-    if (next === "custom") return;
+  function handleSelectTier(next: TierKey) {
     ui.selectedStepIndex = null;
     combatStore.setActiveTier(next);
   }
@@ -83,7 +79,10 @@
       <div class="cth-tel-main">
         <div class="cth-tel-top">
           <span>{isFixedWindow ? "窗口总伤" : "实机秒伤"}</span>
-          <span class={["cth-solving", isBusy && "is-vis"]}><i></i>重算中</span>
+          <span
+            class={["ef-busy-pill cth-solving", isBusy && "is-busy"]}
+            aria-hidden={!isBusy}
+          ><i class="ef-busy-dot"></i>重算中</span>
         </div>
         <div class="cth-tel-val tabular-nums">
           {#if solution}
@@ -95,12 +94,12 @@
               <span class="cth-total">总伤 {formatWan(solution.totalDamage)} ({(solution.elapsedMs / 1000).toFixed(1)}s)</span>
             {/if}
           {:else}
-            <span class="cth-skel-lg"></span>
+            <span class="ef-skel cth-skel-lg"></span>
           {/if}
         </div>
       </div>
 
-      <span class="cth-vdiv" aria-hidden="true"></span>
+      <span class="ef-vdiv cth-vdiv" aria-hidden="true"></span>
 
       <div class="cth-tel-sub tabular-nums">
         <div>
@@ -108,7 +107,7 @@
           {#if solution}
             <strong class="font-display-num is-ok">{formatWan(solution.combatDps)}/s <em>({(solution.combatMs / 1000).toFixed(1)}s)</em></strong>
           {:else}
-            <span class="cth-skel-sm"></span>
+            <span class="ef-skel cth-skel-sm"></span>
           {/if}
         </div>
         <div>
@@ -116,7 +115,7 @@
           {#if solution}
             <strong class="font-display-num">{solution.hpCutPct.toFixed(1)}%</strong>
           {:else}
-            <span class="cth-skel-sm"></span>
+            <span class="ef-skel cth-skel-sm"></span>
           {/if}
         </div>
         {#if synergy}
@@ -129,10 +128,9 @@
     </div>
 
     <div class="cth-hero-r">
-      <TabsBar
-        value={combatStore.isCustom ? "custom" : combatStore.state.activeTier}
-        items={tierTabItems}
-        variant="segment"
+      <SegmentedControl
+        value={combatStore.isCustom ? null : combatStore.state.activeTier}
+        options={tierOptions}
         size="sm"
         class="cth-tier-tabs"
         ariaLabel="排轴难度档位"
@@ -163,10 +161,10 @@
 
   <div class="cth-util-r">
     {#if !combatStore.isEmptyDraft}
-      <button type="button" aria-pressed={ui.showMultiLane} class={["cth-tool-btn", ui.showMultiLane && "is-on"]} onclick={() => (ui.showMultiLane = !ui.showMultiLane)}>
+      <button type="button" aria-pressed={ui.showMultiLane} class={["ef-btn ef-btn--sm", ui.showMultiLane ? "ef-btn--dark" : "ef-btn--ghost cth-tool-btn"]} onclick={() => (ui.showMultiLane = !ui.showMultiLane)}>
         <GanttChartSquare size={14} /><span>多轨时间轴</span>
       </button>
-      <button type="button" aria-pressed={ui.showPalette} class={["cth-tool-btn", ui.showPalette && "is-on"]} onclick={() => (ui.showPalette = !ui.showPalette)}>
+      <button type="button" aria-pressed={ui.showPalette} class={["ef-btn ef-btn--sm", ui.showPalette ? "ef-btn--dark" : "ef-btn--ghost cth-tool-btn"]} onclick={() => (ui.showPalette = !ui.showPalette)}>
         <Plus size={14} /><span>手动编轴</span>
       </button>
     {/if}
@@ -193,7 +191,7 @@
           <button
             {...props}
             type="button"
-            class={["cth-tool-btn", (policyOpen || activePolicyCount > 0) && "is-accent"]}
+            class={["ef-btn ef-btn--sm", policyOpen || activePolicyCount > 0 ? "ef-btn--accent" : "ef-btn--ghost cth-tool-btn"]}
           >
             <Sliders size={12} /><span>高级约束{activePolicyCount > 0 ? ` (${activePolicyCount})` : ""}</span><ChevronDown size={12} class={policyOpen ? "cth-chev is-open" : "cth-chev"} />
           </button>
@@ -219,7 +217,7 @@
         </div>
       </ResponsivePopover>
     {/if}
-    <button type="button" class="cth-tool-btn" onclick={() => ui.openImportModal()}>
+    <button type="button" class="ef-btn ef-btn--sm ef-btn--ghost cth-tool-btn" onclick={() => ui.openImportModal()}>
       <ClipboardPaste size={14} /><span>轴文本导入</span>
     </button>
     {#if !combatStore.isCustom && hasUnlockedGearDiff}
@@ -236,14 +234,12 @@
   .cth-tel { display: flex; min-width: 0; flex-wrap: wrap; align-items: flex-end; gap: 0.5rem 1rem; }
   .cth-tel-main { display: flex; flex-direction: column; }
   .cth-tel-top { display: flex; align-items: center; gap: 0.5rem; font-size: 0.6875rem; font-weight: 600; color: var(--ink-muted); }
-  .cth-solving { display: inline-flex; align-items: center; gap: 4px; border-radius: 3px; background: var(--auto-bg); padding: 1px 6px; font-size: 0.625rem; color: var(--auto); opacity: 0; }
-  .cth-solving.is-vis { opacity: 1; }
-  .cth-solving i { width: 6px; height: 6px; border-radius: 999px; background: var(--auto); }
+  .cth-solving { font-size: 0.625rem; }
   .cth-tel-val { display: flex; align-items: baseline; gap: 0.5rem; margin-top: 2px; }
   .cth-tel-val strong { font-size: 1.9rem; line-height: 1; font-weight: 700; color: var(--ink); }
   .cth-tel-val small { margin-left: 2px; font-size: 1rem; font-weight: 600; color: var(--ink-secondary); }
   .cth-total { font-size: 0.75rem; color: var(--ink-secondary); }
-  .cth-vdiv { display: none; width: 1px; height: 2rem; background: var(--border); }
+  .cth-vdiv { display: none; height: 2rem; }
   @media (min-width: 640px) { .cth-vdiv { display: block; } }
   .cth-tel-sub { display: flex; flex-wrap: wrap; align-items: center; gap: 0.25rem 0.875rem; padding-bottom: 2px; font-size: 0.75rem; }
   .cth-tel-sub > div { display: flex; flex-direction: column; }
@@ -255,24 +251,21 @@
   .cth-tel-sub .is-ok { color: var(--ok); }
   .cth-tel-sub .is-warn { color: var(--warn); }
   .cth-tel-sub .is-danger { color: var(--danger); }
-  .cth-skel-lg { display: inline-block; width: 7rem; height: 1.9rem; border-radius: 4px; background: color-mix(in srgb, var(--border) 70%, transparent); }
-  .cth-skel-sm { display: inline-block; width: 4.5rem; height: 1rem; border-radius: 3px; background: color-mix(in srgb, var(--border) 60%, transparent); margin-top: 2px; }
+  .cth-skel-lg { width: 7rem; height: 1.9rem; border-radius: var(--radius-sm); }
+  .cth-skel-sm { width: 4.5rem; height: 1rem; margin-top: 2px; }
   .cth-hero-r { display: flex; flex-direction: column; gap: 0.5rem; }
   @media (min-width: 640px) { .cth-hero-r { flex-direction: row; align-items: center; } }
   @media (max-width: 639px) {
-    .cth-hero-r :global(.cth-tier-tabs .ef-tabs-list) { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); width: 100%; overflow: visible; }
-    .cth-hero-r :global(.cth-tier-tabs .ef-tabs-trigger) { flex-direction: column; justify-content: center; height: auto; padding: 0.3rem 0.25rem; gap: 1px; line-height: 1.15; }
-    .cth-hero-r :global(.cth-tier-tabs .ef-tabs-badge) { font-size: 0.625rem; }
+    .cth-hero-r :global(.cth-tier-tabs.seg-root) { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); width: 100%; height: auto; overflow: visible; }
+    .cth-hero-r :global(.cth-tier-tabs .seg-item) { flex-direction: column; justify-content: center; height: auto; padding: 0.3rem 0.25rem; gap: 1px; line-height: 1.15; }
+    .cth-hero-r :global(.cth-tier-tabs .seg-badge) { font-size: 0.625rem; }
   }
   .cth-util { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 0.5rem; border-bottom: 1px solid var(--border-subtle); padding: 0.5rem 1rem; font-size: 0.75rem; }
   .cth-util-l, .cth-util-r { display: flex; flex-wrap: wrap; align-items: center; gap: 0.35rem; }
   .cth-meta-txt { font-size: 0.72rem; color: var(--ink-secondary); }
-  .cth-tool-btn { display: inline-flex; height: 1.75rem; align-items: center; gap: 0.25rem; border: 0; border-radius: 4px; background: transparent; padding: 0 0.5rem; font-size: 0.72rem; font-weight: 500; color: var(--ink-secondary); white-space: nowrap; }
-  .cth-tool-btn:hover { background: var(--surface-subtle); color: var(--ink); }
-  .cth-tool-btn.is-on { background: var(--ink); color: var(--surface); font-weight: 600; }
-  .cth-tool-btn.is-accent { background: var(--accent-bg); color: var(--ink); font-weight: 600; }
-  .cth-tool-btn :global(.cth-chev) { transition: transform 0.15s ease; }
-  .cth-tool-btn :global(.cth-chev.is-open) { transform: rotate(180deg); }
+  .cth-tool-btn { color: var(--ink-secondary); }
+  .cth-util-r :global(.cth-chev) { transition: transform var(--motion-fast) ease; }
+  .cth-util-r :global(.cth-chev.is-open) { transform: rotate(180deg); }
   :global(.cth-policy-panel) { width: min(26rem, calc(100vw - 1rem)); max-height: min(28rem, calc(100dvh - 6rem)); }
   .cth-pol-list { display: flex; flex-direction: column; }
   .cth-pol-item { display: flex; flex-direction: column; gap: 0.35rem; padding: 0.45rem 0.25rem; font-size: 0.72rem; }

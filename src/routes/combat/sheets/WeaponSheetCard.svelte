@@ -55,12 +55,12 @@
           <strong>{weaponName}</strong>
           <span class="wsc-rarity" style:color={rarityColorVar(row.rarity)}>{row.rarity}★</span>
           {#if row.isSignature}
-            <span class="ef-badge ef-badge--solid-accent">首推</span>
+            <span class="ef-badge ef-badge--accent">首推</span>
           {:else if row.isRecommended}
             <span class="ef-badge">推荐</span>
           {/if}
           {#if row.isCurrentWeapon}
-            <span class="ef-badge ef-badge--dark">当前</span>
+            <span class="ef-badge ef-badge--solid-accent">当前</span>
           {/if}
         </div>
         {#if skillSummary}
@@ -108,7 +108,7 @@
 <style>
   .wsc-top { display: flex; align-items: flex-start; justify-content: space-between; gap: 0.5rem; flex-wrap: wrap; }
   .wsc-id { display: flex; min-width: 0; align-items: center; gap: 0.5rem; flex: 1; }
-  .wsc-id :global(.wsc-icon) { height: 2rem; width: 2rem; flex-shrink: 0; border-radius: 3px; background: var(--surface-subtle); object-fit: contain; pointer-events: none; }
+  .wsc-id :global(.wsc-icon) { height: 2rem; width: 2rem; flex-shrink: 0; border-radius: var(--radius-xs); background: var(--surface-subtle); object-fit: contain; pointer-events: none; }
   .wsc-meta { min-width: 0; }
   .wsc-name-row { display: flex; flex-wrap: wrap; align-items: center; gap: 0.25rem; color: var(--ink); }
   .wsc-rarity { font-size: 0.6875rem; font-weight: 600; }

@@ -71,16 +71,17 @@
       ariaLabel="按基建舱室筛选"
       value={roomFilter}
       options={ROOM_OPTIONS}
+      class="rf-room-sel"
       onchange={(v) => (roomFilter = v)}
     />
   </div>
 
   <div class="rf-chips">
-    <FilterChipBar bind:value={ownedFilter} options={OWNED_OPTIONS} ariaLabel="按持有状态筛选" />
-    <span class="rf-sep" aria-hidden="true"></span>
-    <FilterChipBar bind:value={rarityFilter} options={RARITY_OPTIONS} ariaLabel="按星级筛选" />
-    <span class="rf-sep" aria-hidden="true"></span>
-    <FilterChipBar bind:value={elementFilter} options={ELEMENT_OPTIONS} ariaLabel="按属性筛选" />
+    <FilterChipBar bind:value={ownedFilter} options={OWNED_OPTIONS} wrap ariaLabel="按持有状态筛选" />
+    <span class="ef-vdiv rf-sep" aria-hidden="true"></span>
+    <FilterChipBar bind:value={rarityFilter} options={RARITY_OPTIONS} wrap ariaLabel="按星级筛选" />
+    <span class="ef-vdiv rf-sep" aria-hidden="true"></span>
+    <FilterChipBar bind:value={elementFilter} options={ELEMENT_OPTIONS} wrap ariaLabel="按属性筛选" />
   </div>
 </div>
 
@@ -88,7 +89,8 @@
   .rf-wrap { display: flex; flex-direction: column; gap: 0.5rem; }
   .rf-top { display: flex; flex-wrap: wrap; align-items: center; gap: 0.5rem; }
   :global(.rf-search) { flex: 1; min-width: 13rem; }
+  @media (max-width: 639px) { :global(.rf-room-sel) { height: 2.25rem; } }
   .rf-chips { display: flex; flex-wrap: wrap; align-items: center; gap: 0.375rem 0.5rem; }
-  .rf-sep { width: 1px; height: 1rem; background: var(--border); flex-shrink: 0; display: none; }
+  .rf-sep { display: none; }
   @media (min-width: 640px) { .rf-sep { display: inline-block; } }
 </style>

@@ -63,7 +63,7 @@
   });
 </script>
 
-<div class="cc-card">
+<div class="ef-panel--subtle cc-card">
   <div class="cc-head">
     <span class="cc-title">
       <Calculator size={14} class="cc-ico-accent" />
@@ -111,7 +111,7 @@
         <div class="cc-stepper">
           <button
             type="button"
-            class="cc-step-btn"
+            class="ef-btn ef-btn--xs ef-btn--icon"
             aria-label="减少净耗格数"
             onclick={() =>
               (input = {
@@ -135,7 +135,7 @@
           />
           <button
             type="button"
-            class="cc-step-btn"
+            class="ef-btn ef-btn--xs ef-btn--icon"
             aria-label="增加净耗格数"
             onclick={() =>
               (input = {
@@ -203,21 +203,20 @@
 </div>
 
 <style>
-  .cc-card { border-radius: 4px; border: 1px solid var(--border); background: color-mix(in srgb, var(--surface-subtle) 55%, transparent); padding: 0.75rem; }
+  .cc-card { padding: 0.75rem; }
   @media (min-width: 1024px) { .cc-card { grid-column: span 4 / span 4; } }
   .cc-head { margin-bottom: 0.5rem; display: flex; align-items: center; justify-content: space-between; gap: 0.5rem; }
   .cc-title { display: inline-flex; align-items: center; gap: 0.375rem; font-size: 0.75rem; font-weight: 700; color: var(--ink); }
   .cc-body { display: flex; flex-direction: column; gap: 0.5rem; font-size: 0.75rem; }
   .cc-row2 { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 8rem), 1fr)); gap: 0.5rem; }
-  .cc-field { display: flex; flex-wrap: wrap; min-height: 2rem; align-items: center; justify-content: space-between; gap: 0.375rem; border-radius: 4px; border: 1px solid var(--border); background: var(--surface); padding: 0 0.5rem; }
+  .cc-field { display: flex; flex-wrap: wrap; min-height: 2rem; align-items: center; justify-content: space-between; gap: 0.375rem; border-radius: var(--radius-sm); border: 1px solid var(--border); background: var(--surface); padding: 0 0.5rem; }
   .cc-lbl { font-size: 0.6875rem; color: var(--ink-muted); white-space: nowrap; }
   :global(.cc-u-field) { width: 100%; }
   :global(.cc-u-num) { width: 3.5rem; font-weight: 700; }
   :global(.cc-u-sm) { width: 3rem; font-weight: 700; }
   :global(.cc-u-center) { width: 2.75rem; text-align: center; font-weight: 700; }
   .cc-stepper { display: inline-flex; align-items: center; gap: 0.25rem; }
-  .cc-step-btn { display: inline-flex; height: 1.25rem; width: 1.25rem; align-items: center; justify-content: center; border-radius: 4px; border: 1px solid var(--border); background: var(--surface-subtle); color: var(--ink); padding: 0; }
-  .cc-result { border-radius: 4px; border: 1px solid color-mix(in srgb, var(--accent) 55%, transparent); background: var(--surface); padding: 0.625rem; }
+  .cc-result { border-radius: var(--radius-sm); border: 1px solid color-mix(in srgb, var(--accent) 55%, transparent); background: var(--surface); padding: 0.625rem; }
   .cc-result-top, .cc-result-sub { flex-wrap: wrap; }
   .cc-result-top { display: flex; align-items: baseline; justify-content: space-between; gap: 0.5rem; }
   .cc-result-val { font-size: 1.125rem; font-weight: 700; color: var(--ink); }

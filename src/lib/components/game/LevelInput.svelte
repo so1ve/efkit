@@ -8,6 +8,8 @@
     ariaLabel,
     surface = "raised",
     compact = false,
+    warning = false,
+    class: className = "",
     onchange,
   }: {
     value: number;
@@ -16,6 +18,8 @@
     ariaLabel: string;
     surface?: "raised" | "subtle";
     compact?: boolean;
+    warning?: boolean;
+    class?: string;
     onchange: (nextLevel: number) => void;
   } = $props();
 </script>
@@ -29,7 +33,9 @@
   {surface}
   {ariaLabel}
   commitMode="immediate"
-  class={compact ? "lv-box is-compact" : "lv-box"}
+  class={["lv-box", compact && "is-compact", warning && "is-warn", className]
+    .filter(Boolean)
+    .join(" ")}
   inputClass="lv-in"
   {onchange}
 />
@@ -42,6 +48,10 @@
   :global(.lv-box.is-compact) {
     width: 3.65rem;
     padding: 0 0.375rem;
+  }
+  :global(.lv-box.is-warn) {
+    border-color: var(--warn);
+    background: var(--warn-bg);
   }
   :global(.lv-in) {
     width: 1.75rem;

@@ -67,7 +67,7 @@
     onDrop: (p) => ui.swapOperator(roomKey, shift, operatorId, p.operatorId),
   })}
 >
-  {#if changed}<span class="sb-chip-flag">换入</span>{/if}
+  {#if changed}<span class="ef-badge ef-badge--solid-accent sb-chip-flag">换入</span>{/if}
   <span
     class="sb-grip-wrap"
     {@attach efDraggable({
@@ -133,7 +133,7 @@
 
   <button
     type="button"
-    class={["sb-lock-btn", locked && "is-locked"]}
+    class={["ef-btn ef-btn--xs ef-btn--icon sb-lock-btn", locked ? "ef-btn--accent" : "ef-btn--ghost"]}
     aria-pressed={locked}
     aria-label={locked ? "取消锁定" : "锁定干员"}
     onclick={() => ui.toggleOperatorLock(roomKey, shift, operatorId)}
@@ -145,30 +145,30 @@
 <style>
   .sb-slot {
     position: relative; display: flex; align-items: center; gap: 0.25rem;
-    height: 3.35rem; padding: 0 2.1rem 0 0.3rem; border-radius: 6px;
+    height: 3.35rem; padding: 0 2.15rem 0 0.3rem; border-radius: var(--radius-md);
     border: 1px solid transparent; background: color-mix(in srgb, var(--surface-subtle) 80%, transparent);
+    transition: border-color var(--motion-fast) ease, background-color var(--motion-fast) ease;
   }
   .sb-slot:hover { border-color: var(--border); background: var(--surface-subtle); }
   .sb-slot.is-locked { border-color: color-mix(in srgb, var(--accent) 70%, transparent); background: color-mix(in srgb, var(--accent-bg) 50%, transparent); }
   .sb-slot.is-changed { border-color: var(--accent); background: var(--accent-bg); }
   .sb-chip-flag {
-    position: absolute; top: -7px; right: 6px; padding: 0 4px; border-radius: 3px;
-    background: var(--accent-bright); color: var(--accent-ink); font-size: 10px; line-height: 15px; font-weight: 700;
+    position: absolute; top: -7px; right: 6px; padding: 0 4px;
+    font-size: 0.625rem; line-height: 15px;
   }
   .sb-grip-wrap { display: inline-flex; flex-shrink: 0; }
   .sb-pick-btn { display: flex; align-items: center; gap: 0.45rem; flex: 1; min-width: 0; border: 0; padding: 0; background: transparent; text-align: left; }
-  .sb-av { position: relative; border-radius: 4px; overflow: hidden; flex-shrink: 0; }
+  .sb-av { position: relative; border-radius: var(--radius-sm); overflow: hidden; flex-shrink: 0; }
   .sb-av-r { position: absolute; inset-inline: 0; bottom: 0; height: 2.5px; }
   .sb-op-meta { flex: 1; min-width: 0; }
   .sb-op-name { font-size: 0.8rem; font-weight: 600; color: var(--ink); line-height: 1.2; }
   .sb-op-tag { font-size: 0.65rem; color: var(--ink-muted); margin-top: 2px; }
   .sb-lock-btn {
-    position: absolute; right: 0.35rem; top: 50%; transform: translateY(-50%);
-    display: inline-flex; align-items: center; justify-content: center;
-    width: 1.45rem; height: 1.45rem; border: 0; border-radius: 4px;
-    background: color-mix(in srgb, var(--surface) 88%, transparent); color: var(--ink-muted);
+    position: absolute; right: 0.3rem; top: 50%; transform: translateY(-50%);
   }
-  .sb-lock-btn.is-locked { color: var(--accent); }
+  .sb-lock-btn:not(.ef-btn--accent):not(:hover) {
+    background: color-mix(in srgb, var(--surface) 88%, transparent);
+  }
   :global(.sb-pop) { --sp-width: 264px; --sp-max-height: 360px; }
   .sb-inspect-btn { width: 100%; justify-content: center; }
   .sb-cand { display: inline-flex; align-items: center; gap: 0.5rem; min-width: 0; }

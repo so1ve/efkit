@@ -41,7 +41,7 @@
     type="button"
     aria-haspopup="dialog"
     aria-expanded={browserOpen}
-    class={["fpb-lib-btn", browserOpen && "is-open"]}
+    class={["ef-btn fpb-lib-btn", browserOpen && "ef-btn--dark is-open"]}
     onclick={() => ui.openPresetBrowser(triggerEl)}
   >
     <LayoutGrid size={14} />
@@ -56,7 +56,7 @@
     {/if}
   </button>
 
-  <span class="fpb-sep" aria-hidden="true"></span>
+  <span class="ef-vdiv fpb-sep" aria-hidden="true"></span>
 
   <HorizontalScrollStrip class="fpb-strip" ariaLabel="快捷配队预设">
     <div class="fpb-list">
@@ -101,28 +101,25 @@
 <style>
   .fpb-root { display: flex; min-width: 0; flex: 1; align-items: center; gap: 0.375rem; }
   .fpb-lib-btn {
-    display: inline-flex; height: 2rem; flex-shrink: 0; align-items: center; gap: 0.375rem;
-    border-radius: 4px; border: 1px solid var(--border-strong); background: var(--surface);
-    padding: 0 0.625rem; font-size: 0.75rem; font-weight: 700; color: var(--ink);
-    white-space: nowrap; transition: border-color 0.14s ease, background-color 0.14s ease;
+    flex-shrink: 0; border-radius: var(--radius-sm); font-weight: 700;
   }
-  .fpb-lib-btn:hover { border-color: var(--ink); }
-  .fpb-lib-btn.is-open { border-color: var(--ink); background: var(--ink); color: var(--surface); }
+  .fpb-lib-btn:not(.ef-btn--dark) { border-color: var(--border-strong); color: var(--ink); }
+  .fpb-lib-btn:not(.ef-btn--dark):hover { border-color: var(--ink); }
   .fpb-count {
-    border-radius: 3px; background: var(--surface-subtle); padding: 0.125rem 0.25rem;
+    border-radius: var(--radius-xs); background: var(--surface-subtle); padding: 0.125rem 0.25rem;
     font-size: 0.656rem; line-height: 1; color: var(--ink-secondary); font-variant-numeric: tabular-nums;
   }
   .fpb-count.is-open { background: color-mix(in srgb, var(--surface) 22%, transparent); color: var(--surface); }
-  .fpb-sep { display: none; height: 1rem; width: 1px; flex-shrink: 0; background: var(--border); }
+  .fpb-sep { display: none; }
   @media (min-width: 640px) { .fpb-sep { display: inline-block; } }
   :global(.fpb-strip) { min-width: 0; flex: 1; }
   .fpb-list { display: flex; flex-wrap: nowrap; align-items: center; gap: 0.375rem; padding: 2px 0; }
   .fpb-chip {
     display: inline-flex; height: 2rem; flex-shrink: 0; align-items: center; gap: 0.375rem;
-    border-radius: 4px; border: 1px solid var(--border);
+    border-radius: var(--radius-sm); border: 1px solid var(--border);
     background: color-mix(in srgb, var(--surface) 92%, transparent);
     padding: 0 0.375rem; font-size: 0.75rem; font-weight: 500; color: var(--ink);
-    white-space: nowrap; transition: border-color 0.14s ease, background-color 0.14s ease;
+    white-space: nowrap; transition: border-color var(--motion-fast) ease, background-color var(--motion-fast) ease;
   }
   .fpb-chip:hover { border-color: var(--border-strong); background: var(--surface); }
   .fpb-chip.is-active {
@@ -132,9 +129,9 @@
   .fpb-portraits { display: flex; flex-shrink: 0; align-items: center; gap: 2px; }
   .fpb-mini {
     position: relative; width: 1.25rem; height: 1.25rem; flex-shrink: 0; overflow: hidden;
-    border-radius: 3px; border: 1px solid var(--border); background: var(--surface);
+    border-radius: var(--radius-xs); border: 1px solid var(--border); background: var(--surface);
   }
-  .fpb-mini.is-active { border-color: rgba(255, 255, 255, 0.25); }
+  .fpb-mini.is-active { border-color: color-mix(in srgb, var(--surface) 25%, transparent); }
   :global(.fpb-mini-img) { width: 100%; height: 100%; object-fit: cover; object-position: top; display: block; }
   .fpb-rarity-bar { position: absolute; inset-inline: 0; bottom: 0; height: 1.5px; }
   .fpb-chip-lbl { display: inline-flex; align-items: center; gap: 0.25rem; padding-right: 0.125rem; }

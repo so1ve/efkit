@@ -1,5 +1,5 @@
 <script lang="ts">
-  import { ChevronDown } from "@lucide/svelte";
+  import CollapsibleSection from "#lib/components/ui/CollapsibleSection.svelte";
   import UnitNumberInput from "#lib/components/ui/UnitNumberInput.svelte";
   import { hasExtraStats } from "#lib/domains/combat/loadout";
   import { EXTRA_STAT_BOUNDS } from "#lib/domains/combat/state";
@@ -39,24 +39,13 @@
   }
 </script>
 
-<div class="ese-root">
-  <div class="ese-head">
-    <button
-      type="button"
-      class="ese-toggle"
-      aria-expanded={expanded}
-      onclick={() => (expanded = !expanded)}
-    >
-      <span class={["ese-chev", expanded && "is-open"]}><ChevronDown size={12} /></span>
-      <span>{CONSUMABLE_LABELS.manualStats}</span>
-      {#if hasExtras}<span class="ef-badge ef-badge--accent">已填入</span>{/if}
-    </button>
-    {#if hasExtras}
-      <button type="button" class="ef-btn ef-btn--xs" onclick={clearAll}>清零</button>
-    {/if}
-  </div>
-
-  {#if expanded}
+<CollapsibleSection
+  bind:open={expanded}
+  title={CONSUMABLE_LABELS.manualStats}
+  summary={hasExtras ? "已填入" : ""}
+  class="ese-root"
+>
+  <div class="ese-body">
     <div class="ese-grid">
       {#each EXTRA_FIELDS as [field, label] (field)}
         {const bounds = $derived(EXTRA_STAT_BOUNDS[field])}
@@ -75,21 +64,20 @@
         />
       {/each}
     </div>
-  {/if}
-</div>
+    {#if hasExtras}
+      <div class="ese-foot">
+        <button type="button" class="ef-btn ef-btn--xs" onclick={clearAll}>清零</button>
+      </div>
+    {/if}
+  </div>
+</CollapsibleSection>
 
 <style>
-  .ese-root { display: flex; flex-direction: column; gap: 0.375rem; padding-top: 0.25rem; }
-  .ese-head { display: flex; align-items: center; justify-content: space-between; gap: 0.375rem; }
-  .ese-toggle {
-    display: inline-flex; align-items: center; gap: 0.25rem; border: 0; background: transparent;
-    padding: 0; font-size: 0.6875rem; font-weight: 600; color: var(--ink-secondary);
-  }
-  .ese-toggle:hover { color: var(--ink); }
-  .ese-chev { display: inline-flex; transform: rotate(-90deg); transition: transform 0.14s ease; }
-  .ese-chev.is-open { transform: rotate(0deg); }
+  :global(.ese-root) { margin-top: 0.25rem; }
+  .ese-body { display: flex; flex-direction: column; gap: 0.5rem; padding-top: 0.55rem; }
   .ese-grid { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 0.375rem; }
   @media (min-width: 640px) { .ese-grid { grid-template-columns: repeat(3, minmax(0, 1fr)); } }
+  .ese-foot { display: flex; justify-content: flex-end; }
   :global(.ese-in) { width: 100%; height: 1.85rem; }
   :global(.ese-num) { width: 3rem; font-size: 0.72rem; }
 </style>

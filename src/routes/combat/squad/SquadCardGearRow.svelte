@@ -86,11 +86,11 @@
   <div
     class={[
       "scg-gear-box",
-      locks.weaponLocked ? "is-locked" : locks.isWeaponAutoScope ? "is-auto" : "is-fixed",
+      locks.weaponLocked ? "ef-state--locked" : locks.isWeaponAutoScope ? "ef-state--auto" : "is-fixed",
     ]}
   >
     {#if isWeaponPending}
-      <div class="scg-skel-box" data-testid="squad-weapon-skeleton-{slotIndex}"><span></span></div>
+      <div class="scg-skel-box" data-testid="squad-weapon-skeleton-{slotIndex}"><span class="ef-skel scg-skel"></span></div>
     {:else}
       <WeaponPicker
         operatorId={resolved.operatorId}
@@ -138,11 +138,11 @@
   <div
     class={[
       "scg-gear-box",
-      hasEquipLock ? "is-locked" : locks.isEquipAutoScope ? "is-auto" : "is-fixed",
+      hasEquipLock ? "ef-state--locked" : locks.isEquipAutoScope ? "ef-state--auto" : "is-fixed",
     ]}
   >
     {#if isEquipPending}
-      <div class="scg-skel-box" data-testid="squad-suit-skeleton-{slotIndex}"><span></span></div>
+      <div class="scg-skel-box" data-testid="squad-suit-skeleton-{slotIndex}"><span class="ef-skel scg-skel"></span></div>
     {:else}
       <SuitLoadoutPicker
         operatorId={resolved.operatorId}
@@ -184,7 +184,7 @@
 
   <button
     type="button"
-    class={["scg-tune-btn", isFineTuning && "is-open", hasFineTuneInputs && "has-inputs"]}
+    class={["ef-btn ef-btn--sm scg-tune-btn", isFineTuning && "ef-btn--dark", hasFineTuneInputs && "has-inputs"]}
     aria-expanded={isFineTuning}
     onclick={onOpenFineTune}
   >
@@ -197,12 +197,11 @@
   .scg-row { display: flex; height: 1.85rem; align-items: center; gap: 0.3rem; }
   .scg-gear-box {
     display: flex; height: 100%; min-width: 0; flex: 1; align-items: center;
-    border-radius: 4px; border: 1px solid var(--border); background: var(--surface-subtle);
+    border-width: 1px; border-radius: var(--radius-sm);
   }
-  .scg-gear-box.is-auto { border-style: dashed; border-color: var(--auto-border); background: var(--auto-bg); }
-  .scg-gear-box.is-locked { border-color: var(--accent); background: var(--accent-bg); }
+  .scg-gear-box.is-fixed { border-style: solid; border-color: var(--border); background: var(--surface-subtle); }
   .scg-skel-box { display: flex; min-width: 0; flex: 1; align-items: center; padding: 0 0.375rem; }
-  .scg-skel-box span { width: 6rem; height: 0.85rem; border-radius: 3px; background: color-mix(in srgb, var(--border) 75%, transparent); }
+  .scg-skel { width: 6rem; height: 0.85rem; }
   .scg-lock-toggle {
     display: inline-flex; height: 100%; flex-shrink: 0; align-items: center; justify-content: center; gap: 2px;
     border: 0; border-left: 1px solid color-mix(in srgb, var(--auto-border) 70%, transparent);
@@ -213,12 +212,11 @@
   .scg-lock-toggle:disabled { opacity: 0.4; cursor: not-allowed; }
   .scg-lock-toggle.is-locked { border-left-color: color-mix(in srgb, var(--accent) 55%, transparent); color: var(--ink); }
   .scg-tune-btn {
-    position: relative; display: inline-flex; height: 100%; flex-shrink: 0; align-items: center; gap: 0.25rem;
-    border-radius: 4px; border: 1px solid var(--border); background: var(--surface-subtle);
-    padding: 0 0.45rem; font-size: 0.7rem; font-weight: 600; color: var(--ink-secondary); white-space: nowrap;
+    position: relative; height: 100%; flex-shrink: 0;
+    padding: 0 0.45rem; font-size: 0.7rem; font-weight: 600;
   }
-  .scg-tune-btn:hover { border-color: var(--border-strong); color: var(--ink); }
-  .scg-tune-btn.is-open { border-color: var(--ink); background: var(--ink); color: var(--surface); }
+  .scg-tune-btn:not(.ef-btn--dark) { background: var(--surface-subtle); }
+  .scg-tune-btn:not(.ef-btn--dark):hover { background: var(--surface-raised); }
   .scg-tune-btn.has-inputs::after {
     content: ""; position: absolute; top: 2px; right: 2px; width: 5px; height: 5px;
     border-radius: 50%; background: var(--accent-bright); box-shadow: 0 0 0 1px var(--border-strong);

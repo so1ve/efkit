@@ -149,7 +149,7 @@
       </span>
       <strong>{row.title}</strong>
       {#if row.isCollapsedLoop && row.repeatCount}
-        <span class="crr-rep-badge font-display-num">×{row.repeatCount}</span>
+        <span class="ef-badge ef-badge--auto font-display-num">×{row.repeatCount}</span>
       {/if}
     </div>
 
@@ -172,7 +172,7 @@
       {#if row.canToggleLoop && onToggleLoop && row.repeatCount}
         <button
           type="button"
-          class="crr-loop-btn"
+          class="ef-btn ef-btn--xs crr-loop-btn"
           aria-expanded={!row.isCollapsedLoop}
           onclick={() => onToggleLoop(row.sectionKey)}
         >
@@ -315,22 +315,12 @@
     height: 1.25rem;
     align-items: center;
     justify-content: center;
-    border-radius: 4px;
+    border-radius: var(--radius-sm);
     background: var(--ink);
     color: var(--surface);
   }
   .crr-ic.is-charge { background: var(--auto-bg); color: var(--auto); }
   .crr-ic.is-burst { background: var(--accent-bright); color: var(--accent-ink); }
-  .crr-rep-badge {
-    border-radius: 4px;
-    border: 1px solid var(--auto-border);
-    background: var(--auto-bg);
-    padding: 0 5px;
-    font-size: 0.6875rem;
-    font-weight: 800;
-    line-height: 1.35;
-    color: var(--auto);
-  }
   .crr-meta {
     display: flex;
     flex-wrap: wrap;
@@ -349,29 +339,8 @@
   }
   .crr-meta b { font-weight: 600; color: var(--ink-secondary); }
   .crr-cb-note { font-size: 0.625rem; color: var(--accent-text); }
-  .crr-loop-btn {
-    display: inline-flex;
-    align-items: center;
-    gap: 2px;
-    border-radius: 4px;
-    border: 1px solid var(--border);
-    background: var(--surface);
-    padding: 1px 6px;
-    font-family: inherit;
-    font-size: 0.64rem;
-    font-weight: 600;
-    line-height: 1.4;
-    color: var(--ink-secondary);
-    white-space: nowrap;
-    cursor: pointer;
-  }
   .crr-loop-btn:hover {
     border-color: var(--auto);
-    color: var(--ink);
-  }
-  .crr-loop-btn:focus-visible {
-    outline: 2px solid var(--accent);
-    outline-offset: 1px;
   }
   .crr-flow {
     display: flex;
@@ -389,7 +358,7 @@
     align-items: flex-start;
     column-gap: 0.15rem;
     row-gap: 0.45rem;
-    border-radius: 7px;
+    border-radius: var(--radius-md);
     border: 1px solid color-mix(in srgb, var(--border-strong) 75%, transparent);
     background: color-mix(in srgb, var(--surface) 78%, var(--surface-subtle));
     padding: 3px 5px 2px;
@@ -468,7 +437,7 @@
     align-items: flex-start;
     gap: 3px;
     margin-top: 1.15rem;
-    border-radius: 6px;
+    border-radius: var(--radius-md);
     border: 1px dashed color-mix(in srgb, var(--accent) 65%, var(--border-strong));
     background: color-mix(in srgb, var(--accent-bg) 24%, var(--surface));
     padding: 5px 7px;
@@ -484,10 +453,6 @@
   :global(.crr-tail-card:focus-visible) {
     border-color: var(--accent);
   }
-  :global(.crr-tail-card:focus-visible) {
-    outline: 2px solid var(--accent);
-    outline-offset: 1px;
-  }
   .crr-tail-top {
     display: flex;
     width: 100%;
@@ -496,7 +461,7 @@
     gap: 0.35rem;
   }
   .crr-tail-badge {
-    border-radius: 3px;
+    border-radius: var(--radius-xs);
     background: var(--accent-bg);
     padding: 1px 4px;
     font-size: 9.5px;

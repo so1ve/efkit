@@ -156,7 +156,7 @@
   .spb-dot { width: 6px; height: 6px; border-radius: 999px; flex-shrink: 0; }
   .spb-card {
     display: flex; flex-direction: column; gap: 0.45rem; padding: 0.625rem;
-    border-radius: 6px; border: 1px solid var(--border); background: var(--surface-raised);
+    border-radius: var(--radius-md); border: 1px solid var(--border); background: var(--surface-raised);
     text-align: left; transition: border-color 0.14s ease, background-color 0.14s ease;
   }
   .spb-card:hover { border-color: var(--border-strong); background: var(--surface); }

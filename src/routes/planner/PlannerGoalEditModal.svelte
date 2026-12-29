@@ -1,5 +1,5 @@
 <script lang="ts">
-  import { CheckCheck, ExternalLink, X } from "@lucide/svelte";
+  import { CheckCheck, ExternalLink } from "@lucide/svelte";
   import OperatorAvatar from "#lib/components/game/OperatorAvatar.svelte";
   import ResponsiveModal from "#lib/components/ui/ResponsiveModal.svelte";
   import SegmentedControl from "#lib/components/ui/SegmentedControl.svelte";
@@ -15,13 +15,7 @@
   import GoalCostBreakdown from "./GoalCostBreakdown.svelte";
   import GoalTargetEditor from "./GoalTargetEditor.svelte";
   import GoalWeaponSection from "./GoalWeaponSection.svelte";
-  import { detectMatchingPreset, GOAL_PRESETS } from "./planner-presets";
-
-  const GOAL_PRESET_OPTIONS = GOAL_PRESETS.map((p) => ({
-    value: p.id,
-    label: p.label,
-    title: p.hint,
-  }));
+  import { detectMatchingPreset, GOAL_PRESET_OPTIONS } from "./planner-presets";
 
   let {
     operatorId,
@@ -62,32 +56,19 @@
 
 {#if goal && resolved && cost}
   <ResponsiveModal open={true} title="{opName} 目标细调" maxWidth="38rem" {onClose}>
-    {#snippet header()}
-      <div class="pgm-head">
-        <div class="pgm-head-id">
-          <OperatorAvatar name={goal.operatorId} size="xs" />
-          <span class="ef-trunc">{opName}</span>
-          {#if op}
-            <span class="pgm-rarity tabular-nums" style:color={rarityColorVar(op.rarity)}>
-              {op.rarity}★
-            </span>
-          {/if}
-          <span class="pgm-tag">目标细调</span>
-        </div>
-        <div class="pgm-acts">
-          <a href={operatorBuildHref(goal.operatorId)} class="ef-btn ef-btn--xs">
-            <ExternalLink size={11} /><span>改名册练度</span>
-          </a>
-          <button
-            type="button"
-            class="ef-btn ef-btn--sm ef-btn--icon"
-            aria-label="关闭目标细调"
-            onclick={onClose}
-          >
-            <X size={14} />
-          </button>
-        </div>
-      </div>
+    {#snippet titleExtra()}
+      <OperatorAvatar name={goal.operatorId} size="xs" />
+      {#if op}
+        <span class="pgm-rarity tabular-nums" style:color={rarityColorVar(op.rarity)}>
+          {op.rarity}★
+        </span>
+      {/if}
+    {/snippet}
+
+    {#snippet headerActions()}
+      <a href={operatorBuildHref(goal.operatorId)} class="ef-btn ef-btn--xs">
+        <ExternalLink size={11} /><span>改名册练度</span>
+      </a>
     {/snippet}
 
     <div class="pgm-body">
@@ -102,16 +83,14 @@
             <span>按 0 起步计算</span>
           {/if}
         </span>
-        <div class="pgm-presets">
-          <SegmentedControl
-            value={activePreset ?? ""}
-            options={GOAL_PRESET_OPTIONS}
-            ariaLabel="{opName} 目标预设"
-            onchange={(presetId) => {
-              if (presetId) plannerStore.applyPresetToGoal(goal.operatorId, presetId);
-            }}
-          />
-        </div>
+        <SegmentedControl
+          size="xs"
+          tone="accent"
+          value={activePreset}
+          options={GOAL_PRESET_OPTIONS}
+          ariaLabel="{opName} 目标预设"
+          onchange={(presetId) => plannerStore.applyPresetToGoal(goal.operatorId, presetId)}
+        />
       </div>
 
       <GoalTargetEditor {goal} {resolved} />
@@ -143,10 +122,7 @@
 {/if}
 
 <style>
-  .pgm-head { display: flex; width: 100%; align-items: center; justify-content: space-between; gap: 0.5rem; }
-  .pgm-head-id { display: flex; min-width: 0; align-items: center; gap: 0.375rem; font-size: 0.85rem; font-weight: 700; color: var(--ink); }
-  .pgm-rarity { font-size: 0.6875rem; font-weight: 700; }
-  .pgm-tag { font-size: 0.75rem; font-weight: 500; color: var(--ink-muted); }
+  .pgm-rarity { font-size: 0.6875rem; font-weight: 700; flex-shrink: 0; }
   .pgm-acts { display: flex; flex-wrap: wrap; align-items: center; gap: 0.35rem; flex-shrink: 0; }
   .pgm-body { display: flex; flex-direction: column; gap: 0.65rem; }
   .pgm-top-bar {
@@ -157,8 +133,6 @@
     display: inline-flex; flex-wrap: wrap; align-items: center; gap: 0.3rem;
     font-size: 0.6875rem; color: var(--ink-muted);
   }
-  .pgm-presets :global(.seg-item) { padding: 0 0.42rem; font-size: 0.6875rem; font-weight: 600; }
-  .pgm-presets :global(.seg-item[data-state="checked"]) { background: var(--accent-bright); color: var(--accent-ink); }
   .pgm-foot { display: flex; width: 100%; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 0.5rem; }
   .pgm-sanity { font-size: 0.75rem; color: var(--ink-muted); }
   .pgm-sanity strong { font-size: 1rem; color: var(--ink); }

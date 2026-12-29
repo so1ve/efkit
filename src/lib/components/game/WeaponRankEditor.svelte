@@ -1,6 +1,7 @@
 <script lang="ts">
   import { Minus, Plus } from "@lucide/svelte";
   import EnhancedImg from "#lib/components/ui/EnhancedImg.svelte";
+  import SegmentedControl from "#lib/components/ui/SegmentedControl.svelte";
   import {
     getCombatCatalog,
     isCombatCatalogLoaded,
@@ -10,18 +11,28 @@
     formatPotentialLabel,
     weaponRanksForEssencePreset,
     weaponRanksForPotential,
+    type WeaponEssencePreset,
   } from "#lib/domains/operators/progression";
   import { weaponSkillCountFor } from "#lib/domains/roster/weapons";
   import { getWeaponPicture } from "#lib/utils/assets/weapons";
   import { rarityColorVar } from "#lib/utils/format";
   import { clampInt } from "#lib/utils/math";
 
-  const WEAPON_POTENTIAL_STEPS = [0, 1, 2, 3, 4, 5] as const;
-  const ESSENCE_PRESETS = [
-    { key: "flawless", label: "毕业基质", hint: "+5/+5/+3" },
-    { key: "transitional", label: "过渡", hint: "+2/+2/+1" },
-    { key: "none", label: "无基质", hint: "白板" },
-  ] as const;
+  type ConcreteEssencePreset = Exclude<WeaponEssencePreset, "custom">;
+
+  const WEAPON_POTENTIAL_OPTIONS = ([0, 1, 2, 3, 4, 5] as const).map((pot) => ({
+    value: pot,
+    label: formatPotentialLabel(pot),
+  }));
+  const ESSENCE_PRESET_OPTIONS: readonly {
+    value: ConcreteEssencePreset;
+    label: string;
+    title: string;
+  }[] = [
+    { value: "flawless", label: "毕业基质", title: "毕业基质 (+5/+5/+3)" },
+    { value: "transitional", label: "过渡", title: "过渡 (+2/+2/+1)" },
+    { value: "none", label: "无基质", title: "无基质 (白板)" },
+  ];
   const TERM_KIND_LABELS = ["基础", "附加", "技能"] as const;
 
   let {
@@ -44,6 +55,9 @@
     skillEntries.length > 0 ? skillEntries.length : weaponSkillCountFor(weaponId),
   );
   const info = $derived(decomposeWeaponRanks(weaponRanks, skillCount));
+  const activeEssencePreset = $derived<ConcreteEssencePreset | null>(
+    info.essencePreset === "custom" ? null : info.essencePreset,
+  );
 
   function setTermLv(idx: number, nextLv: number) {
     const next: [number, number, number] = [...info.ranks];
@@ -76,37 +90,30 @@
     <div class="wre-row-lbl">
       <span>武器潜能</span>
     </div>
-    <div class="wre-pot-grid">
-      {#each WEAPON_POTENTIAL_STEPS as pot (pot)}
-        <button
-          type="button"
-          class={["wre-pot-btn tabular-nums", info.potential === pot && "is-active"]}
-          onclick={() => onChangeRanks(weaponRanksForPotential(pot, info.ranks, skillCount))}
-        >
-          {formatPotentialLabel(pot)}
-        </button>
-      {/each}
-    </div>
+    <SegmentedControl
+      value={info.potential}
+      options={WEAPON_POTENTIAL_OPTIONS}
+      size="xs"
+      fullWidth
+      ariaLabel="武器潜能"
+      onchange={(pot) =>
+        onChangeRanks(weaponRanksForPotential(pot, info.ranks, skillCount))}
+    />
   </div>
 
   <div class="wre-sec wre-sec--sep">
     <div class="wre-row-lbl">
       <span>基质与词条</span>
-      <div class="wre-presets">
-        {#each ESSENCE_PRESETS as preset (preset.key)}
-          <button
-            type="button"
-            title="{preset.label} ({preset.hint})"
-            class={["wre-preset-btn", info.essencePreset === preset.key && "is-active"]}
-            onclick={() =>
-              onChangeRanks(
-                weaponRanksForEssencePreset(preset.key, info.potential, skillCount),
-              )}
-          >
-            {preset.label}
-          </button>
-        {/each}
-      </div>
+      <SegmentedControl
+        value={activeEssencePreset}
+        options={ESSENCE_PRESET_OPTIONS}
+        size="xs"
+        ariaLabel="基质预设"
+        onchange={(preset) =>
+          onChangeRanks(
+            weaponRanksForEssencePreset(preset, info.potential, skillCount),
+          )}
+      />
     </div>
 
     <div class="wre-terms">
@@ -126,6 +133,7 @@
             <div class="wre-stepper tabular-nums">
               <button
                 type="button"
+                class="ef-btn ef-btn--xs ef-btn--icon"
                 disabled={curLv <= 1}
                 aria-label="{skLabel} 降一级"
                 onclick={() => setTermLv(idx, curLv - 1)}
@@ -135,6 +143,7 @@
               <span>Lv.{curLv}</span>
               <button
                 type="button"
+                class="ef-btn ef-btn--xs ef-btn--icon"
                 disabled={curLv >= 9}
                 aria-label="{skLabel} 升一级"
                 onclick={() => setTermLv(idx, curLv + 1)}
@@ -157,7 +166,7 @@
   }
   .wre-head-id { display: flex; min-width: 0; align-items: center; gap: 0.375rem; }
   :global(.wre-icon) {
-    width: 1.25rem; height: 1.25rem; flex-shrink: 0; border-radius: 2px;
+    width: 1.25rem; height: 1.25rem; flex-shrink: 0; border-radius: var(--radius-xs);
     background: var(--surface-subtle); object-fit: contain;
   }
   .wre-name { font-size: 0.75rem; font-weight: 700; color: var(--ink); }
@@ -165,42 +174,21 @@
   .wre-sec { display: flex; flex-direction: column; gap: 0.375rem; }
   .wre-sec--sep { margin-top: 0.5rem; padding-top: 0.5rem; border-top: 1px solid var(--border-subtle); }
   .wre-row-lbl {
-    display: flex; align-items: center; justify-content: space-between; gap: 0.375rem;
+    display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 0.375rem;
     font-size: 0.6875rem; font-weight: 600; color: var(--ink-secondary);
   }
-  .wre-pot-grid { display: grid; grid-template-columns: repeat(6, 1fr); gap: 0.25rem; }
-  .wre-pot-btn {
-    height: 1.85rem; border-radius: 4px; border: 1px solid var(--border);
-    background: var(--surface-subtle); font-size: 0.72rem; font-weight: 500; color: var(--ink-secondary);
-  }
-  .wre-pot-btn:hover { border-color: var(--border-strong); color: var(--ink); }
-  .wre-pot-btn.is-active { border-color: var(--ink); background: var(--ink); font-weight: 700; color: var(--surface); }
-  @media (min-width: 640px) { .wre-pot-btn { height: 1.625rem; font-size: 0.6875rem; } }
-  .wre-presets { display: inline-flex; gap: 0.25rem; }
-  .wre-preset-btn {
-    height: 1.65rem; border-radius: 4px; border: 1px solid var(--border-subtle);
-    background: var(--surface-subtle); padding: 0 0.45rem; font-size: 0.6875rem; font-weight: 500; color: var(--ink-muted);
-  }
-  .wre-preset-btn.is-active { border-color: var(--ink); font-weight: 700; color: var(--ink); }
-  @media (min-width: 640px) { .wre-preset-btn { height: 1.375rem; padding: 0 0.375rem; font-size: 0.656rem; } }
   .wre-terms { display: flex; flex-direction: column; gap: 0.25rem; }
   .wre-term-row {
     display: flex; align-items: center; justify-content: space-between; gap: 0.375rem;
-    min-height: 1.9rem; border-radius: 4px; border: 1px solid var(--border-subtle);
+    min-height: 1.9rem; border-radius: var(--radius-sm); border: 1px solid var(--border-subtle);
     background: color-mix(in srgb, var(--surface-subtle) 50%, transparent);
-    padding: 0 0.45rem; font-size: 0.72rem;
+    padding: 0.15rem 0.45rem; font-size: 0.72rem;
   }
   .wre-term-name { display: flex; min-width: 0; align-items: center; gap: 0.25rem; font-weight: 500; color: var(--ink); }
   .wre-term-tag {
-    flex-shrink: 0; border-radius: 2px; background: var(--surface);
+    flex-shrink: 0; border-radius: var(--radius-xs); background: var(--surface);
     padding: 1px 4px; font-size: 0.6rem; font-weight: 500; color: var(--ink-muted);
   }
   .wre-stepper { display: inline-flex; flex-shrink: 0; align-items: center; gap: 0.2rem; }
-  .wre-stepper button {
-    display: inline-flex; width: 1.55rem; height: 1.55rem; align-items: center; justify-content: center;
-    border-radius: 4px; border: 1px solid var(--border); background: var(--surface); color: var(--ink-secondary);
-  }
-  .wre-stepper button:disabled { opacity: 0.3; }
   .wre-stepper span { width: 2rem; text-align: center; font-weight: 700; color: var(--ink); }
-  @media (min-width: 640px) { .wre-stepper button { width: 1.25rem; height: 1.25rem; } }
 </style>

@@ -54,7 +54,7 @@
 <div
   data-testid="combat-squad-card-{slotIndex}"
   class={[
-    "csc-card",
+    "ef-panel csc-card",
     isFineTuning && "is-tuning",
     isMainControl && !isFineTuning && "is-main",
   ]}
@@ -123,7 +123,7 @@
         {#if entry.item || entry.isAuto}
           <button
             type="button"
-            class={["csc-consumable", entry.isAuto && "is-auto"]}
+            class={["csc-consumable", entry.isAuto ? "ef-state--auto is-auto" : "ef-state--locked"]}
             title={entry.item
               ? `${entry.item.name} / ${entry.isAuto ? CONSUMABLE_LABELS.autoRecommended : CONSUMABLE_LABELS.locked}`
               : `${CONSUMABLE_EDITOR_LABELS[entry.kind].label} / ${CONSUMABLE_EDITOR_LABELS[entry.kind].autoEmpty}`}
@@ -157,8 +157,7 @@
 <style>
   .csc-card {
     position: relative; display: flex; flex-direction: column; gap: 0.375rem;
-    border-radius: 6px; border: 1px solid var(--border); background: var(--surface);
-    padding: 0.5rem 0.625rem; transition: border-color 0.14s ease, box-shadow 0.14s ease;
+    padding: 0.5rem 0.625rem; transition: border-color var(--motion-fast) ease, box-shadow var(--motion-fast) ease;
   }
   .csc-card.is-main { border-top: 2px solid var(--accent); }
   .csc-card.is-tuning { border-color: var(--ink); }
@@ -166,10 +165,10 @@
   .csc-consumables { display: flex; flex-wrap: wrap; gap: 0.25rem; }
   .csc-consumable {
     display: inline-flex; align-items: center; gap: 0.2rem; min-height: 1.375rem;
-    border: 1px solid var(--accent); border-radius: 4px; background: var(--accent-bg);
+    border-width: 1px; border-radius: var(--radius-sm);
     padding: 0 0.25rem; color: var(--ink); font-size: 0.625rem; font-weight: 600; text-align: left;
   }
-  .csc-consumable.is-auto { border: 1px dashed var(--auto-border); background: var(--auto-bg); color: var(--auto); }
+  .csc-consumable.is-auto { color: var(--auto); }
   .csc-consumable:hover { background: var(--surface-subtle); }
   .csc-consumable :global(.csc-consumable-img) { display: block; width: 14px; height: 14px; object-fit: contain; }
   :global(.csc-pot-sel) { height: 2rem; flex-shrink: 0; }

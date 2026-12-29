@@ -1,9 +1,10 @@
 <script lang="ts">
-  import { clamp } from "#lib/utils/math";
   import EnemyAvatar from "#lib/components/game/EnemyAvatar.svelte";
   import LevelInput from "#lib/components/game/LevelInput.svelte";
   import { resolveEnemyAvatar } from "#lib/components/game/enemy-avatar";
+  import FilterChipBar, { type FilterChipOption } from "#lib/components/ui/FilterChipBar.svelte";
   import SelectMenu from "#lib/components/ui/SelectMenu.svelte";
+  import UnitNumberInput from "#lib/components/ui/UnitNumberInput.svelte";
   import type { TierSolutionReport } from "#lib/domains/combat/api.gen";
   import {
     ELEMENT_COLORS,
@@ -22,6 +23,10 @@
   import { formatWan } from "#lib/utils/format";
 
   const ELEMENTS: readonly CombatElement[] = ["Physical", "Fire", "Pulse", "Cryst", "Natural"];
+  const GRADE_CHIPS: readonly FilterChipOption<string>[] = RESISTANCE_GRADES.map((g) => ({
+    key: String(g.value),
+    label: g.label,
+  }));
 
   let { solution }: { solution: TierSolutionReport } = $props();
 
@@ -39,6 +44,9 @@
     enemies.find((e) => e.id === target.enemyId) ?? enemies[0] ?? null,
   );
   const enemyMaxHp = $derived(solution.enemyHp > 0 ? solution.enemyHp : 1_500_000);
+  const uniformGradeKey = $derived(
+    RESISTANCE_GRADES.find((g) => ELEMENTS.every((el) => target.res[el] === g.value))?.value.toString() ?? "",
+  );
 
   function applyUniformGrade(resVal: number) {
     combatStore.patchTarget({
@@ -57,7 +65,7 @@
     </div>
     <div class="rcc-meta tabular-nums">
       {#if (target.targetCount ?? 1) > 1}
-        <span class="rcc-tc-pill">{target.targetCount}目标（仅计主目标）</span>
+        <span class="ef-badge ef-badge--accent">{target.targetCount}目标（仅计主目标）</span>
       {/if}
       <span>生命 {formatWan(enemyMaxHp)}</span>
       <span>防御 {target.def}</span>
@@ -101,39 +109,46 @@
 
   <div class="rcc-grades">
     <span class="rcc-grades-lbl">抗性档位：</span>
-    {#each RESISTANCE_GRADES as g (g.grade)}
-      {const isUniform = $derived(ELEMENTS.every((el) => target.res[el] === g.value))}
-      <button type="button" class={["rcc-grade-btn", isUniform && "is-active"]} onclick={() => applyUniformGrade(g.value)}>
-        {g.label}
-      </button>
-    {/each}
+    <FilterChipBar
+      value={uniformGradeKey}
+      options={GRADE_CHIPS}
+      tone="accent"
+      wrap
+      ariaLabel="抗性档位快捷切换"
+      onchange={(key) => {
+        const next = Number(key);
+        if (Number.isFinite(next)) applyUniformGrade(next);
+      }}
+    />
   </div>
 
   <div class="rcc-res-grid tabular-nums">
     {#each ELEMENTS as el (el)}
       {const val = $derived(target.res[el])}
       {const grade = $derived(resistanceToGrade(val))}
-      <label class="rcc-res-cell">
+      <div class="rcc-res-cell">
         <div class="rcc-res-top">
           <span class="rcc-res-el" style:color={ELEMENT_COLORS[el]}>{ELEM_LABELS[el]}</span>
           <span class="rcc-res-grade">{grade}</span>
         </div>
-        <input
-          type="number"
+        <UnitNumberInput
+          value={val}
           min={-80}
           max={90}
           step={5}
-          value={val}
-          aria-label="{ELEM_LABELS[el]}抗性"
-          class="rcc-res-input font-display-num"
-          oninput={(e) => {
-            const raw = Number(e.currentTarget.value);
+          integer
+          surface="raised"
+          displayNum
+          commitMode="immediate"
+          ariaLabel="{ELEM_LABELS[el]}抗性"
+          class="rcc-res-box"
+          inputClass="rcc-res-input"
+          onchange={(next) =>
             combatStore.patchTarget({
-              res: { ...target.res, [el]: clamp(Number.isFinite(raw) ? raw : 0, -80, 90) },
-            });
-          }}
+              res: { ...target.res, [el]: next },
+            })}
         />
-      </label>
+      </div>
     {/each}
   </div>
 
@@ -156,23 +171,20 @@
   .rcc-head-left { display: flex; align-items: center; gap: 0.5rem; }
   .rcc-meta { display: flex; flex-wrap: wrap; column-gap: 0.625rem; row-gap: 0.125rem; font-size: 0.75rem; color: var(--ink-muted); }
   .rcc-meta span { white-space: nowrap; }
-  .rcc-tc-pill { border-radius: 3px; border: 1px solid color-mix(in srgb, var(--accent) 50%, var(--border)); background: var(--accent-bg); padding: 0 0.375rem; font-size: 0.6875rem; font-weight: 600; color: var(--ink); }
   .rcc-controls { margin-top: 0.625rem; display: flex; flex-wrap: wrap; align-items: center; gap: 0.375rem; }
   .rcc-enemy-select { min-width: 180px; flex: 1; }
   :global(.rcc-sel-full) { width: 100%; }
   .rcc-grades { margin-top: 0.5rem; display: flex; flex-wrap: wrap; align-items: center; gap: 0.25rem; }
   .rcc-grades-lbl { margin-right: 0.25rem; font-size: 0.6875rem; color: var(--ink-muted); }
-  .rcc-grade-btn { border-radius: 4px; border: 1px solid var(--border); background: var(--surface-subtle); padding: 0.125rem 0.375rem; font-size: 0.6875rem; font-weight: 600; color: var(--ink-secondary); }
-  .rcc-grade-btn:hover { color: var(--ink); }
-  .rcc-grade-btn.is-active { border-color: var(--accent); background: var(--accent-bg); color: var(--ink); }
   .rcc-res-grid { margin-top: 0.625rem; display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 0.375rem; font-size: 0.75rem; }
   @media (min-width: 640px) { .rcc-res-grid { grid-template-columns: repeat(5, minmax(0, 1fr)); } }
-  .rcc-res-cell { display: flex; flex-direction: column; gap: 0.25rem; border-radius: 4px; border: 1px solid var(--border-subtle); background: color-mix(in srgb, var(--surface-subtle) 65%, transparent); padding: 0.375rem; }
+  .rcc-res-cell { display: flex; flex-direction: column; gap: 0.25rem; border-radius: var(--radius-sm); border: 1px solid var(--border-subtle); background: color-mix(in srgb, var(--surface-subtle) 65%, transparent); padding: 0.375rem; }
   .rcc-res-top { display: flex; align-items: center; justify-content: space-between; font-size: 0.656rem; }
   .rcc-res-el { font-weight: 700; }
   .rcc-res-grade { color: var(--ink-muted); }
-  .rcc-res-input { height: 1.75rem; width: 100%; border-radius: 4px; border: 1px solid var(--border); background: var(--surface); padding: 0 0.375rem; text-align: right; font-size: 0.75rem; font-weight: 700; color: var(--ink); }
-  @media (min-width: 640px) { .rcc-res-input { height: 1.5rem; padding: 0 0.25rem; } }
+  :global(.rcc-res-box) { width: 100%; height: 1.75rem; padding: 0 0.375rem; }
+  @media (min-width: 640px) { :global(.rcc-res-box) { height: 1.5rem; padding: 0 0.25rem; } }
+  :global(.rcc-res-input) { width: 100%; font-weight: 700; }
   .rcc-curve { margin-top: 0.75rem; border-top: 1px solid var(--border-subtle); padding-top: 0.625rem; }
   .rcc-curve-title { margin-bottom: 0.375rem; font-size: 0.75rem; font-weight: 700; color: var(--ink); }
   .rcc-curve-grid { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 0.375rem; font-size: 0.6875rem; }

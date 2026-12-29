@@ -65,7 +65,7 @@
   .ef-col-chev {
     display: inline-flex;
     color: var(--ink-muted);
-    transition: transform 0.15s ease;
+    transition: transform var(--motion-fast) ease;
     flex-shrink: 0;
   }
   .ef-col-chev.is-open {

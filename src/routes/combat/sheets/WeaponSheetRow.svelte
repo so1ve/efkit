@@ -48,7 +48,7 @@
   const maxPct = $derived(metricBasis === "personal" ? (maxTier?.relPersonalPct ?? pct) : (maxTier?.relTeamPct ?? pct));
 </script>
 
-<tr class={["wsr-tr", row.isCurrentWeapon && "is-cur"]}>
+<tr class={row.isCurrentWeapon ? "is-cur" : ""}>
   <td>
     <div class="wsr-cell">
       {#if wPic}
@@ -59,12 +59,12 @@
           <strong>{weaponName}</strong>
           <span class="wsr-rarity" style:color={rarityColorVar(row.rarity)}>{row.rarity}★</span>
           {#if row.isSignature}
-            <span class="wsr-badge is-sig">首推</span>
+            <span class="ef-badge ef-badge--accent">首推</span>
           {:else if row.isRecommended}
-            <span class="wsr-badge">推荐</span>
+            <span class="ef-badge">推荐</span>
           {/if}
           {#if row.isCurrentWeapon}
-            <span class="wsr-badge is-ink">当前武器</span>
+            <span class="ef-badge ef-badge--solid-accent">当前</span>
           {/if}
         </div>
         {#if skillSummary}
@@ -95,7 +95,7 @@
       {maxBar}
       ceilingPct={maxPct}
       tone={row.isCurrentWeapon ? "accent" : "default"}
-      title="0潜 {minPct.toFixed(1)}% -> 满潜 {maxPct.toFixed(1)}%"
+      title="0潜 {minPct.toFixed(1)}% → 满潜 {maxPct.toFixed(1)}%"
     />
   </td>
   <td class="is-num nowrap">
@@ -104,30 +104,22 @@
     {:else}
       <button
         type="button"
-        class="wsr-apply"
-        title="将该武器 ({formatWeaponPotentialLabel(pot)}) 应用到上方干员卡片"
+        class="ef-btn ef-btn--xs"
+        title="将该武器 ({formatWeaponPotentialLabel(pot)}) 换上到上方干员卡片"
         onclick={onApply}
       >
-        应用
+        换上
       </button>
     {/if}
   </td>
 </tr>
 
 <style>
-  .wsr-tr { border-bottom: 1px solid var(--border-subtle); }
-  .wsr-tr:last-child { border-bottom: 0; }
-  .wsr-tr:hover { background: color-mix(in srgb, var(--surface-subtle) 50%, transparent); }
-  .wsr-tr.is-cur { background: color-mix(in srgb, var(--accent-bg) 40%, transparent); }
-  .wsr-tr td { padding: 0.5rem; }
   .wsr-cell { display: flex; align-items: center; gap: 0.5rem; }
-  .wsr-cell :global(.wsr-icon) { height: 1.75rem; width: 1.75rem; flex-shrink: 0; border-radius: 3px; background: var(--surface-subtle); object-fit: contain; pointer-events: none; }
+  .wsr-cell :global(.wsr-icon) { height: 1.75rem; width: 1.75rem; flex-shrink: 0; border-radius: var(--radius-xs); background: var(--surface-subtle); object-fit: contain; pointer-events: none; }
   .wsr-meta { min-width: 0; }
   .wsr-name-row { display: flex; flex-wrap: wrap; align-items: center; gap: 0.25rem; color: var(--ink); }
   .wsr-rarity { font-size: 0.6875rem; font-weight: 600; }
-  .wsr-badge { border-radius: 3px; border: 1px solid var(--border); background: var(--surface-subtle); padding: 0.0625rem 0.25rem; font-size: 0.625rem; color: var(--ink-secondary); }
-  .wsr-badge.is-sig { border-color: transparent; background: var(--accent-bright); font-weight: 700; color: var(--accent-ink); }
-  .wsr-badge.is-ink { border-color: transparent; background: var(--ink); font-weight: 700; color: var(--surface); }
   .wsr-sum { margin-top: 0.125rem; font-size: 0.656rem; color: var(--ink-muted); }
   .wsr-sec { color: var(--ink-secondary); }
   .wsr-chg { font-size: 0.625rem; color: var(--ink-muted); }
@@ -135,8 +127,6 @@
   .wsr-semi { font-weight: 600; color: var(--ink); }
   .wsr-bold { font-weight: 700; color: var(--ink); }
   .wsr-using { font-size: 0.6875rem; font-weight: 500; color: var(--ink-muted); }
-  .wsr-apply { border: 0; background: transparent; padding: 0; font-size: 0.6875rem; font-weight: 500; color: var(--ink-secondary); text-underline-offset: 2px; }
-  .wsr-apply:hover { color: var(--ink); text-decoration: underline; }
   .c { text-align: center; }
   .nowrap { white-space: nowrap; }
 </style>

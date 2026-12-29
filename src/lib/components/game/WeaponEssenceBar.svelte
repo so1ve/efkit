@@ -48,12 +48,12 @@
           ({stop.spot.shortName} {stop.plan.primThree.map(shortPrimName).join("/")}+锁{termName(stop.plan.lockTermId)})
         </span>
       {:else}
-        <span class="ef-divider-slash">/</span>
+        <span class="ef-divider-slash web-sep" aria-hidden="true">/</span>
         <span class="web-rec">
           刷 <strong>「{stop.spot.shortName}」</strong> 预刻写
           <strong>{stop.plan.primThree.map(shortPrimName).join("/")}</strong>
           + 锁
-          <span class="web-lock">{termName(stop.plan.lockTermId)}</span>
+          <span class="ef-badge ef-badge--solid-accent">{termName(stop.plan.lockTermId)}</span>
         </span>
         {#if jointCount > 1}
           <span class="ef-badge ef-badge--ok tabular-nums">
@@ -67,7 +67,8 @@
   <div class="web-actions">
     <button
       type="button"
-      class={["ef-btn ef-btn--xs", graduated && "is-grad"]}
+      aria-pressed={graduated}
+      class={["ef-btn ef-btn--xs", graduated && "ef-btn--ok"]}
       title={graduated ? "点击恢复为待刷基质" : "标记该武器已刷出完美三词条基质（全局同步）"}
       onclick={onToggleGraduated}
     >
@@ -76,7 +77,8 @@
     </button>
     <button
       type="button"
-      class={["ef-btn ef-btn--xs", inEssenceList && "is-listed"]}
+      aria-pressed={inEssenceList}
+      class={["ef-btn ef-btn--xs", inEssenceList && "ef-btn--accent"]}
       title={inEssenceList ? "已在「基质联刷」清单中，点击移出" : "并入「基质联刷」清单"}
       onclick={onToggleInEssenceList}
     >
@@ -99,7 +101,7 @@
     justify-content: space-between;
     gap: 0.45rem;
     padding: 0.375rem 0.625rem;
-    border-radius: 4px;
+    border-radius: var(--radius-sm);
     border: 1px solid var(--border-subtle);
     background: color-mix(in srgb, var(--surface-subtle) 65%, transparent);
     font-size: 0.6875rem;
@@ -112,16 +114,7 @@
   .web-muted { color: var(--ink-muted); font-size: 0.65rem; }
   .web-rec { color: var(--ink-secondary); }
   .web-rec strong { color: var(--ink); }
-  .web-lock {
-    display: inline-block; margin-left: 2px; padding: 1px 4px; border-radius: 3px;
-    background: var(--accent-bright); color: var(--accent-ink); font-size: 0.625rem; font-weight: 700;
-  }
+  .web-sep { display: none; }
+  @media (min-width: 640px) { .web-sep { display: inline; } }
   .web-actions { display: flex; flex-shrink: 0; align-items: center; gap: 0.25rem; }
-  .is-grad {
-    border-color: color-mix(in srgb, var(--ok) 45%, transparent);
-    background: var(--ok-bg); color: var(--ok);
-  }
-  .is-listed {
-    border-color: var(--accent); background: var(--accent-bg); color: var(--ink); font-weight: 600;
-  }
 </style>

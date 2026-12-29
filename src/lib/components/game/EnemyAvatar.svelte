@@ -36,8 +36,8 @@
     object-fit: cover;
     display: block;
   }
-  .enemy-avatar--xs { width: 1.125rem; height: 1.125rem; border-radius: 3px; }
-  .enemy-avatar--sm { width: 1.5rem; height: 1.5rem; border-radius: 4px; }
-  .enemy-avatar--md { width: 2rem; height: 2rem; border-radius: 4px; }
-  .enemy-avatar--lg { width: 2.75rem; height: 2.75rem; border-radius: 6px; }
+  .enemy-avatar--xs { width: 1.125rem; height: 1.125rem; border-radius: var(--radius-xs); }
+  .enemy-avatar--sm { width: 1.5rem; height: 1.5rem; border-radius: var(--radius-sm); }
+  .enemy-avatar--md { width: 2rem; height: 2rem; border-radius: var(--radius-sm); }
+  .enemy-avatar--lg { width: 2.75rem; height: 2.75rem; border-radius: var(--radius-md); }
 </style>

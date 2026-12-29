@@ -15,13 +15,7 @@
   import { efDraggable } from "#lib/utils/dnd.svelte";
   import { rarityColorVar } from "#lib/utils/format";
   import { usePlannerUi } from "./context";
-  import { detectMatchingPreset, GOAL_PRESETS } from "./planner-presets";
-
-  const GOAL_PRESET_OPTIONS = GOAL_PRESETS.map((p) => ({
-    value: p.id,
-    label: p.label,
-    title: p.hint,
-  }));
+  import { detectMatchingPreset, GOAL_PRESET_OPTIONS } from "./planner-presets";
 
   let {
     goal,
@@ -48,7 +42,7 @@
   const isEditing = $derived(ui.editingOperatorId === goal.operatorId);
 </script>
 
-<header class="gs-head">
+<header class="ef-panel-head">
   <div class="gs-id">
     <span
       class="gs-drag-wrap"
@@ -114,16 +108,14 @@
   </div>
 
   <div class="gs-actions">
-    <div class="gs-presets">
-      <SegmentedControl
-        value={activePreset ?? ""}
-        options={GOAL_PRESET_OPTIONS}
-        ariaLabel="{opName} 目标预设"
-        onchange={(presetId) => {
-          if (presetId) plannerStore.applyPresetToGoal(goal.operatorId, presetId);
-        }}
-      />
-    </div>
+    <SegmentedControl
+      size="xs"
+      tone="accent"
+      value={activePreset}
+      options={GOAL_PRESET_OPTIONS}
+      ariaLabel="{opName} 目标预设"
+      onchange={(presetId) => plannerStore.applyPresetToGoal(goal.operatorId, presetId)}
+    />
 
     <span class="gs-sanity tabular-nums">
       约 <strong class="font-display-num">{Math.ceil(cost.sanityEquiv)}</strong> 理智
@@ -131,7 +123,7 @@
 
     <button
       type="button"
-      class={["ef-btn ef-btn--sm", isEditing && "ef-btn--dark"]}
+      class={["ef-btn ef-btn--sm", isEditing && "ef-btn--accent"]}
       aria-haspopup="dialog"
       aria-expanded={isEditing}
       onclick={() => ui.openGoalEditor(goal.operatorId)}
@@ -160,12 +152,6 @@
 </header>
 
 <style>
-  .gs-head {
-    display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between;
-    gap: 0.5rem; padding: 0.625rem 0.875rem;
-    border-bottom: 1px solid var(--border-subtle); background: var(--surface-raised);
-    border-radius: 6px 6px 0 0;
-  }
   .gs-id { display: flex; align-items: center; gap: 0.45rem; min-width: 0; }
   .gs-drag-wrap { display: inline-flex; flex-shrink: 0; }
   .gs-avatar-btn { display: inline-flex; border: 0; padding: 0; background: transparent; flex-shrink: 0; }
@@ -177,8 +163,6 @@
   :global(.gs-wpn-ic) { width: 0.875rem; height: 0.875rem; object-fit: contain; }
   .gs-wpn-name { max-width: 5.5rem; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
   .gs-actions { display: flex; flex-wrap: wrap; align-items: center; gap: 0.35rem; }
-  .gs-presets :global(.seg-item) { padding: 0 0.4rem; font-size: 0.6875rem; font-weight: 600; }
-  .gs-presets :global(.seg-item[data-state="checked"]) { background: var(--accent-bright); color: var(--accent-ink); }
   .gs-sanity { font-size: 0.72rem; color: var(--ink-muted); margin-left: 0.15rem; }
   .gs-sanity strong { font-size: 1rem; color: var(--ink); }
 </style>

@@ -115,13 +115,17 @@
   });
 
   function buffAccent(cat: BuffCategory | undefined, elem?: string | null) {
-    if (cat === "pool") return { stroke: "#0284c7", fill: "rgba(2,132,199,0.16)" };
-    if (cat === "vuln" || cat === "shred") return { stroke: "#d97706", fill: "rgba(217,119,6,0.16)" };
+    if (cat === "pool") {
+      return { stroke: "var(--chart-1)", fill: "color-mix(in srgb, var(--chart-1) 18%, transparent)" };
+    }
+    if (cat === "vuln" || cat === "shred") {
+      return { stroke: "var(--warn)", fill: "var(--warn-bg)" };
+    }
     if (elem && elem !== "Physical" && elem in ELEMENT_COLORS) {
       const hex = ELEMENT_COLORS[elem as keyof typeof ELEMENT_COLORS];
       return { stroke: hex, fill: `color-mix(in srgb, ${hex} 18%, transparent)` };
     }
-    return { stroke: "#2f855a", fill: "rgba(47,133,90,0.15)" };
+    return { stroke: "var(--ok)", fill: "var(--ok-bg)" };
   }
 
   function actionColor(action: InstructionActionKind): string {
@@ -324,7 +328,7 @@
 </ScrollArea>
 
 <style>
-  :global(.mlt-scroll) { border-radius: 4px; border: 1px solid var(--border); background: var(--surface); isolation: isolate; }
+  :global(.mlt-scroll) { border-radius: var(--radius-sm); border: 1px solid var(--border); background: var(--surface); isolation: isolate; }
   .mlt-row { display: flex; align-items: stretch; border-bottom: 1px solid var(--border-subtle); }
   .mlt-row--phase { background: color-mix(in srgb, var(--surface-subtle) 50%, transparent); }
   .mlt-row.is-ctrl { background: color-mix(in srgb, var(--accent-bg) 12%, transparent); }
@@ -342,13 +346,13 @@
   .has-items .mlt-heavy, .has-items .mlt-hit { margin-bottom: 1rem; }
   .mlt-track--h6 { height: 1.5rem; }
   .mlt-track--h5 { height: 1.35rem; }
-  .mlt-band { position: absolute; top: 2px; bottom: 2px; display: flex; align-items: center; overflow: hidden; border-radius: 2px; box-shadow: inset 0 0 0 1px var(--border); background: var(--surface); font-size: 0.625rem; font-weight: 600; color: var(--ink-secondary); white-space: nowrap; }
+  .mlt-band { position: absolute; top: 2px; bottom: 2px; display: flex; align-items: center; overflow: hidden; border-radius: var(--radius-xs); box-shadow: inset 0 0 0 1px var(--border); background: var(--surface); font-size: 0.625rem; font-weight: 600; color: var(--ink-secondary); white-space: nowrap; }
   .mlt-band > span { padding-inline: 0.375rem; }
   .mlt-band.is-burst { box-shadow: inset 0 0 0 1px var(--accent); background: var(--accent-bg); font-weight: 700; color: var(--ink); }
   .mlt-tick { position: absolute; bottom: 2px; font-size: 0.625rem; color: var(--ink-muted); transform: translateX(-50%); white-space: nowrap; }
   .mlt-tick.is-start { transform: translateX(0); padding-left: 2px; }
   .mlt-tick.is-end { transform: translateX(-100%); padding-right: 2px; }
-  .mlt-cin { position: absolute; inset-block: 0; border-inline: 1px solid rgba(230,190,32,0.35); background: rgba(230,190,32,0.16); pointer-events: none; }
+  .mlt-cin { position: absolute; inset-block: 0; border-inline: 1px solid color-mix(in srgb, var(--accent) 40%, transparent); background: var(--accent-bg); pointer-events: none; }
   .mlt-ctrl-span {
     position: absolute;
     bottom: 0;
@@ -369,7 +373,7 @@
     display: flex;
     align-items: flex-end;
     overflow: hidden;
-    border-radius: 3px;
+    border-radius: var(--radius-xs);
     border: 1px dashed color-mix(in srgb, var(--accent) 55%, transparent);
     background: color-mix(in srgb, var(--accent-bg) 28%, transparent);
     padding: 0 4px 2px;
@@ -384,7 +388,7 @@
     background: color-mix(in srgb, var(--accent-bg) 42%, transparent);
     color: var(--ink);
   }
-  .mlt-heavy { position: absolute; bottom: 3px; z-index: 2; display: inline-flex; height: 14px; min-width: 13px; align-items: center; justify-content: center; border-radius: 2px; border: 1px solid var(--accent); background: var(--accent-bg); padding: 0 2px; font-size: 8.5px; font-weight: 700; color: var(--ink); }
+  .mlt-heavy { position: absolute; bottom: 3px; z-index: 2; display: inline-flex; height: 14px; min-width: 13px; align-items: center; justify-content: center; border-radius: var(--radius-xs); border: 1px solid var(--accent); background: var(--accent-bg); padding: 0 2px; font-size: 8.5px; font-weight: 700; color: var(--ink); }
   .mlt-heavy.is-enh { border-color: var(--accent-bright); background: var(--accent-bright); color: var(--accent-ink); }
   .mlt-heavy.is-finisher { border-color: var(--warn); background: var(--warn-bg); color: var(--warn); }
   .mlt-heavy.is-aerial { border-color: var(--ok); background: var(--ok-bg); color: var(--ok); }
@@ -395,14 +399,14 @@
     z-index: 2;
     width: 3px;
     height: 9px;
-    border-radius: 1px;
+    border-radius: var(--radius-xs);
     background: var(--accent);
     opacity: 0.85;
   }
-  .mlt-hit { position: absolute; bottom: 2px; z-index: 1; width: 3px; height: 6px; border-radius: 1px; background: var(--ink-muted); opacity: 0.55; pointer-events: none; }
+  .mlt-hit { position: absolute; bottom: 2px; z-index: 1; width: 3px; height: 6px; border-radius: var(--radius-xs); background: var(--ink-muted); opacity: 0.55; pointer-events: none; }
   .mlt-hit.is-react { background: var(--accent); opacity: 0.85; height: 8px; }
   .mlt-act { position: absolute; top: 4px; z-index: 3; display: inline-flex; height: 1.25rem; min-width: 1.25rem; align-items: center; justify-content: center; gap: 3px; border-radius: 999px; border: 1px solid var(--skill-battle-border); background: var(--skill-battle-bg); color: var(--skill-battle-ink); padding: 0 3px; font-size: 0.625rem; font-weight: 700; }
-  .mlt-act.is-bar { border-radius: 4px; justify-content: flex-start; padding: 0 4px; }
+  .mlt-act.is-bar { border-radius: var(--radius-sm); justify-content: flex-start; padding: 0 4px; }
   .mlt-act.is-ult { border-color: var(--skill-ult-border); background: var(--skill-ult-bg); color: var(--skill-ult-ink); }
   .mlt-act.is-combo { border-color: var(--skill-combo-border); background: var(--skill-combo-bg); color: var(--skill-combo-ink); }
   .mlt-act.is-switch { border-color: var(--accent); background: var(--skill-switch-bg); color: var(--accent-bright); }
@@ -410,7 +414,7 @@
   .mlt-act.is-sel { box-shadow: 0 0 0 2px var(--accent-bright); z-index: 5; }
   .mlt-act :global(.mlt-act-ic) { width: 13px; height: 13px; object-fit: contain; flex-shrink: 0; pointer-events: none; }
   .mlt-item-cast {
-    position: absolute; bottom: 7px; height: 4px; border-radius: 2px;
+    position: absolute; bottom: 7px; height: 4px; border-radius: var(--radius-xs);
     background: color-mix(in srgb, var(--accent) 45%, transparent); pointer-events: none;
   }
   .mlt-item-land {
@@ -420,5 +424,5 @@
   .mlt-item-land :global(.mlt-item-img) { display: block; width: 13px; height: 13px; object-fit: contain; }
   .mlt-marker { position: absolute; inset-block: 0; z-index: 7; width: 1.5px; background: var(--accent); pointer-events: none; }
   .mlt-buffs { border-top: 1px solid var(--border); }
-  .mlt-bf-span { position: absolute; top: 2px; bottom: 2px; display: flex; align-items: center; overflow: hidden; border-radius: 2px; border: 1px solid; border-left-width: 2.5px; padding: 0 4px; font-size: 0.59rem; font-weight: 700; color: var(--ink); white-space: nowrap; }
+  .mlt-bf-span { position: absolute; top: 2px; bottom: 2px; display: flex; align-items: center; overflow: hidden; border-radius: var(--radius-xs); border: 1px solid; border-left-width: 2.5px; padding: 0 4px; font-size: 0.59rem; font-weight: 700; color: var(--ink); white-space: nowrap; }
 </style>

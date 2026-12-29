@@ -18,6 +18,7 @@
   import type { Snippet } from "svelte";
   import { Toaster } from "svelte-sonner";
   import { resolveRouteId } from "#lib/routes";
+  import ProgressBar from "#lib/components/ui/ProgressBar.svelte";
   import BrandMark from "./_layout/BrandMark.svelte";
   import DesktopHeader from "./_layout/DesktopHeader.svelte";
   import GlobalShortcuts from "./_layout/GlobalShortcuts.svelte";
@@ -25,7 +26,7 @@
 
   let { children }: { children: Snippet } = $props();
 
-  const activeRoute = $derived(resolveRouteId(page.route.id));
+  const activeRoute = $derived(resolveRouteId(page.route.id || page.url.pathname));
 
   onMount(() => {
     const boot = document.getElementById("ef-boot");
@@ -77,11 +78,7 @@
 
 <ModeWatcher />
 <Toaster richColors position="top-right" />
-{#if navigating.to}
-  <div class="nav-progress" role="progressbar" aria-label="页面加载中">
-    <span class="nav-progress-bar"></span>
-  </div>
-{/if}
+<ProgressBar fixedTop active={Boolean(navigating.to)} label="页面加载中" />
 <GlobalShortcuts {activeRoute} />
 
 <Tooltip.Provider>
@@ -175,33 +172,4 @@
   .footer-brand { display: flex; flex-wrap: wrap; align-items: center; gap: 0.5rem; color: var(--ink); }
   .footer-brand span { font-size: 0.75rem; font-weight: 500; color: var(--ink-secondary); }
   .footer-links { display: flex; flex-wrap: wrap; align-items: center; gap: 0.35rem 1rem; flex-shrink: 0; }
-  .nav-progress {
-    position: fixed;
-    inset: 0 0 auto 0;
-    z-index: 120;
-    height: 2px;
-    pointer-events: none;
-    overflow: hidden;
-    background: color-mix(in srgb, var(--accent) 18%, transparent);
-    opacity: 0;
-    animation: nav-progress-in 0.12s ease 0.1s forwards;
-  }
-  .nav-progress-bar {
-    display: block;
-    width: 38%;
-    height: 100%;
-    background: var(--accent);
-    animation: nav-progress-slide 1s cubic-bezier(0.4, 0, 0.2, 1) infinite;
-  }
-  @keyframes nav-progress-in {
-    to { opacity: 1; }
-  }
-  @keyframes nav-progress-slide {
-    0% { transform: translateX(-110%); }
-    100% { transform: translateX(280%); }
-  }
-  @media (prefers-reduced-motion: reduce) {
-    .nav-progress { opacity: 1; animation: none; }
-    .nav-progress-bar { width: 60%; animation: none; }
-  }
 </style>

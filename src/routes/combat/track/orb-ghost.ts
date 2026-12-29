@@ -24,7 +24,7 @@ export function resolveOrbGhostColors(
     return { bg: "var(--skill-spec-bg)", border: "var(--skill-spec-border)" };
   }
   if (action === "hold") {
-    return { bg: "#7c776d", border: "#57534c", dashed: true };
+    return { bg: "var(--surface-subtle)", border: "var(--border-strong)", dashed: true };
   }
   if (isSpecialAccentForm(formId)) {
     return { bg: "var(--skill-spec-bg)", border: "var(--skill-spec-border)" };

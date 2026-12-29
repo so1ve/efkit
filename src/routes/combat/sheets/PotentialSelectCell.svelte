@@ -44,10 +44,11 @@
         {formatWeaponPotentialLabel(clamped)}
       </button>
     {/snippet}
-    <div class="psc-grid">
+    <div class="psc-grid" role="group" aria-label="{weaponName} 对比潜能选项">
       {#each WEAPON_POTENTIAL_STEPS as pot (pot)}
         <button
           type="button"
+          aria-pressed={clamped === pot}
           class={["psc-opt", clamped === pot && "is-active"]}
           onclick={() => {
             onchange(pot);
@@ -72,19 +73,18 @@
 </div>
 
 <style>
-  .psc-root { display: inline-flex; height: 1.75rem; align-items: center; border-radius: 4px; border: 1px solid var(--border); background: var(--surface); }
+  .psc-root { display: inline-flex; height: 1.75rem; align-items: center; border-radius: var(--radius-sm); border: 1px solid var(--border); background: var(--surface); }
   @media (min-width: 640px) { .psc-root { height: 1.5rem; } }
   .psc-step { display: inline-flex; height: 100%; width: 1.5rem; align-items: center; justify-content: center; border: 0; border-right: 1px solid var(--border-subtle); background: transparent; color: var(--ink-secondary); }
   .psc-step--r { border-right: 0; border-left: 1px solid var(--border-subtle); }
   .psc-step:hover:not(:disabled) { background: var(--surface-subtle); color: var(--ink); }
-  .psc-step:disabled { opacity: 0.3; }
-  @media (min-width: 640px) { .psc-step { width: 1.25rem; } }
+  .psc-step:disabled { opacity: 0.3; cursor: not-allowed; }
   .psc-val { display: inline-flex; height: 100%; min-width: 2.75rem; align-items: center; justify-content: center; border: 0; background: transparent; padding: 0 0.375rem; font-size: 0.6875rem; font-weight: 600; color: var(--ink); }
   .psc-val:hover { background: var(--surface-subtle); }
   .psc-val.is-overridden { background: var(--accent-bg); font-weight: 700; }
   :global(.psc-panel) { padding: 0.25rem; }
   .psc-grid { display: grid; grid-template-columns: repeat(6, 1fr); gap: 0.25rem; }
-  .psc-opt { height: 2rem; border-radius: 4px; border: 1px solid var(--border-subtle); background: transparent; padding: 0 0.4rem; font-size: 0.72rem; font-weight: 500; color: var(--ink-secondary); white-space: nowrap; }
+  .psc-opt { height: 2rem; border-radius: var(--radius-sm); border: 1px solid var(--border-subtle); background: transparent; padding: 0 0.4rem; font-size: 0.72rem; font-weight: 500; color: var(--ink-secondary); white-space: nowrap; }
   .psc-opt:hover { background: var(--surface-subtle); color: var(--ink); }
   .psc-opt.is-active { background: var(--ink); border-color: var(--ink); font-weight: 700; color: var(--surface); }
   @media (min-width: 640px) { .psc-opt { height: 1.5rem; border: 0; font-size: 0.6875rem; } }

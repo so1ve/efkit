@@ -1,7 +1,6 @@
 <script lang="ts">
   import { toast } from "svelte-sonner";
   import OperatorAvatar from "#lib/components/game/OperatorAvatar.svelte";
-  import EnhancedImg from "#lib/components/ui/EnhancedImg.svelte";
   import type {
     OperatorMasteryPriorityReport,
     SkillMasteryEntryReport,
@@ -25,6 +24,7 @@
   import { OPERATOR_META } from "#lib/domains/operators/operators.gen";
   import { combatStore } from "#lib/stores/combat.svelte";
   import { getSkillPicture } from "#lib/utils/assets/skills";
+  import SkillIconRing from "../SkillIconRing.svelte";
   import MasterySkillRow from "./MasterySkillRow.svelte";
 
   let {
@@ -108,11 +108,9 @@
           {/if}
           <span
             title="{slotLabel} ({skName}): 全队 +{entry.teamDpsGainPct.toFixed(1)}% / {formatSkillMasteryNote(entry)}"
-            class={["mps-pill", gIdx === 0 && "is-top"]}
+            class={["ef-badge mps-pill", gIdx === 0 && "ef-badge--accent"]}
           >
-            <span class={["mps-ring", `slot-${entry.skillSlot}`]}>
-              {#if iconPic}<EnhancedImg picture={iconPic} alt="" class="mps-ring-ic" />{/if}
-            </span>
+            <SkillIconRing slot={entry.skillSlot} picture={iconPic} size="xs" />
             <span>{slotLabel}</span>
           </span>
         {/each}
@@ -133,7 +131,7 @@
             <div class="mps-op-id">
               <OperatorAvatar name={slot.operatorId} size="xs" />
               <strong>{OPERATOR_META[slot.operatorId].name}</strong>
-              <span class="mps-role">{rl?.badge ? ROLE_BADGE_LABELS[rl.badge] : RESOLVED_ROLE_LABELS[rl?.resolved ?? "sub_core"]}</span>
+              <span class="ef-badge">{rl?.badge ? ROLE_BADGE_LABELS[rl.badge] : RESOLVED_ROLE_LABELS[rl?.resolved ?? "sub_core"]}</span>
             </div>
             <span class="mps-gain font-display-num">+{rep.fullM3TeamGainPct.toFixed(1)}%</span>
           </div>
@@ -146,7 +144,7 @@
     {/each}
   </div>
 
-  <div class="ef-resp-table mps-desktop mps-box">
+  <div class="ef-resp-table mps-desktop">
     <table class="ef-table mps-table tabular-nums">
       <thead>
         <tr>
@@ -162,12 +160,23 @@
           {const rl = $derived(solution.resolvedRoles.find((r) => r.slot === idx))}
           {#if rep}
             {const skipped = $derived(rep.skills.filter((s) => s.rank === 0))}
-            <tr class={["mps-row", idx === activeSlotIdx && "is-cur"]} onclick={() => onSelectSlot(idx)}>
+            <tr
+              class={["mps-row", idx === activeSlotIdx && "is-cur"]}
+              tabindex="0"
+              aria-selected={idx === activeSlotIdx}
+              onclick={() => onSelectSlot(idx)}
+              onkeydown={(e) => {
+                if (e.key === "Enter" || e.key === " ") {
+                  e.preventDefault();
+                  onSelectSlot(idx);
+                }
+              }}
+            >
               <td class="nowrap">
                 <div class="mps-op-id">
                   <OperatorAvatar name={slot.operatorId} size="xs" />
                   <strong>{OPERATOR_META[slot.operatorId].name}</strong>
-                  <span class="mps-role">{rl?.badge ? ROLE_BADGE_LABELS[rl.badge] : RESOLVED_ROLE_LABELS[rl?.resolved ?? "sub_core"]}</span>
+                  <span class="ef-badge">{rl?.badge ? ROLE_BADGE_LABELS[rl.badge] : RESOLVED_ROLE_LABELS[rl?.resolved ?? "sub_core"]}</span>
                 </div>
               </td>
               <td>{@render priorityChain(rep)}</td>
@@ -226,24 +235,18 @@
 
 <style>
   .mps-root { margin-top: 0.75rem; display: flex; flex-direction: column; gap: 0.75rem; }
-  .mps-box { border-radius: 4px; border: 1px solid var(--border-subtle); }
   .mps-mcard { width: 100%; text-align: left; font-size: 0.75rem; color: var(--ink); }
   .mps-mtop { display: flex; align-items: center; justify-content: space-between; gap: 0.5rem; }
   .mps-op-id { display: flex; align-items: center; gap: 0.5rem; min-width: 0; }
-  .mps-role { border-radius: 4px; background: var(--surface-subtle); padding: 0.0625rem 0.375rem; font-size: 0.625rem; color: var(--ink-muted); }
   .mps-gain { font-size: 0.75rem; font-weight: 700; color: var(--ok); }
   .mps-gain-lg { font-size: 0.875rem; font-weight: 700; color: var(--ok); }
   .mps-chain { margin-top: 0.375rem; display: flex; flex-wrap: wrap; align-items: center; gap: 0.25rem; }
   .mps-desktop .mps-chain { margin-top: 0; }
   .mps-gt { padding: 0 0.125rem; font-size: 0.75rem; font-weight: 700; color: var(--ink-muted); }
   .mps-eq { padding: 0 0.125rem; font-size: 0.75rem; font-weight: 700; color: var(--ink-secondary); }
-  .mps-pill { display: inline-flex; align-items: center; gap: 0.25rem; border-radius: 4px; border: 1px solid var(--border); background: var(--surface); padding: 0.125rem 0.375rem; font-size: 0.75rem; font-weight: 600; color: var(--ink); }
-  .mps-pill.is-top { border-color: var(--accent); background: var(--accent-bg); font-weight: 700; }
-  .mps-ring { display: inline-flex; height: 1.125rem; width: 1.125rem; flex-shrink: 0; align-items: center; justify-content: center; border-radius: 999px; border: 1px solid var(--skill-attack-border); background: var(--skill-attack-bg); }
-  .mps-ring.slot-battle { border-color: var(--skill-battle-border); background: var(--skill-battle-bg); }
-  .mps-ring.slot-combo { border-color: var(--skill-combo-border); background: var(--skill-combo-bg); }
-  .mps-ring.slot-ultimate { border-color: var(--skill-ult-border); background: var(--skill-ult-bg); }
-  .mps-ring :global(.mps-ring-ic) { height: 0.625rem; width: 0.625rem; object-fit: contain; pointer-events: none; }
+  .mps-pill { font-size: 0.72rem; }
+  .mps-pill:not(.ef-badge--accent) { background: var(--surface); color: var(--ink); }
+  .mps-pill.ef-badge--accent { font-weight: 700; }
   .mps-skip { margin-top: 0.25rem; font-size: 0.6875rem; color: var(--ink-muted); }
   .mps-muted { color: var(--ink-muted); }
   .mps-muted-sm { font-size: 0.6875rem; color: var(--ink-muted); }

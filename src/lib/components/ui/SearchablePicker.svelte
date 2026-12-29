@@ -1,5 +1,6 @@
 <script lang="ts" generics="TItem, TFilter extends string = string">
   import { untrack, type Snippet } from "svelte";
+  import { viewport } from "#lib/stores/viewport.svelte";
   import FilterChipBar, { type FilterChipOption } from "./FilterChipBar.svelte";
   import ResponsivePopover from "./ResponsivePopover.svelte";
   import ScrollArea, {
@@ -61,7 +62,9 @@
   const listId = $props.id();
   let contentEl = $state<HTMLDivElement | null>(null);
   let highlightedIndex = $state(-1);
+  let highlightViaKeyboard = $state(false);
 
+  const effectiveCols = $derived(gridColumns === 2 && !viewport.isMobile ? 2 : 1);
   const selectedIndex = $derived(
     selectedKey ? items.findIndex((entry) => getKey(entry) === selectedKey) : -1,
   );
@@ -84,6 +87,7 @@
     const q = query.trim();
     if (!isOpen || count === 0) {
       highlightedIndex = -1;
+      highlightViaKeyboard = false;
       return;
     }
     if (!q && selectedIndex >= 0) {
@@ -108,6 +112,7 @@
     if (items.length === 0) return;
     const clamped = Math.max(0, Math.min(items.length - 1, next));
     highlightedIndex = clamped;
+    highlightViaKeyboard = true;
     queueMicrotask(() => scrollOptionIntoView(clamped, "nearest"));
   }
 
@@ -119,10 +124,18 @@
       return;
     }
     if (items.length === 0) return;
+    const use2DGrid = effectiveCols === 2 && !query;
+    const rowStep = use2DGrid ? 2 : 1;
     if (e.key === "ArrowDown") {
       e.preventDefault();
-      moveHighlight(highlightedIndex < 0 ? 0 : highlightedIndex + 1);
+      moveHighlight(highlightedIndex < 0 ? 0 : highlightedIndex + rowStep);
     } else if (e.key === "ArrowUp") {
+      e.preventDefault();
+      moveHighlight(highlightedIndex <= 0 ? 0 : highlightedIndex - rowStep);
+    } else if (use2DGrid && e.key === "ArrowRight") {
+      e.preventDefault();
+      moveHighlight(highlightedIndex < 0 ? 0 : highlightedIndex + 1);
+    } else if (use2DGrid && e.key === "ArrowLeft") {
       e.preventDefault();
       moveHighlight(highlightedIndex <= 0 ? 0 : highlightedIndex - 1);
     } else if (e.key === "PageDown") {
@@ -153,11 +166,12 @@
   {showDesktopHeader}
   scrollable={false}
   panelClass="sp-popover {panelClass}"
+  bodyClass="sp-body-flush"
   {trigger}
   {footer}
   {onClose}
 >
-  <div class="sp-toolbar">
+  {#snippet toolbar()}
     <SearchInput
       bind:value={query}
       allowClear
@@ -176,7 +190,7 @@
     {#if toolbarExtra}
       {@render toolbarExtra()}
     {/if}
-  </div>
+  {/snippet}
 
   <div
     bind:this={contentEl}
@@ -204,8 +218,12 @@
             aria-selected={active}
             data-picker-selected={active ? "true" : undefined}
             data-highlighted={idx === highlightedIndex ? "" : undefined}
+            data-keyboard-highlighted={highlightViaKeyboard && idx === highlightedIndex ? "" : undefined}
             class="sp-item-reset"
-            onpointerenter={() => (highlightedIndex = idx)}
+            onpointerenter={() => {
+              highlightViaKeyboard = false;
+              highlightedIndex = idx;
+            }}
             onclick={() => onSelect(entry)}
           >
             {@render item({ item: entry, active })}
@@ -226,13 +244,9 @@
     );
     padding: 0;
   }
-  .sp-toolbar {
-    display: flex;
-    flex-direction: column;
-    gap: 0.45rem;
-    padding: 0.45rem;
-    border-bottom: 1px solid var(--border-subtle);
-    flex-shrink: 0;
+  :global(.ef-overlay-body.sp-body-flush) {
+    padding: 0;
+    gap: 0;
   }
   .sp-content {
     display: flex;
@@ -250,6 +264,9 @@
     flex-direction: column;
     gap: 2px;
     padding: 0.4rem;
+  }
+  :global(.ef-sheet-content .sp-list) {
+    padding: 0.55rem 0.75rem max(0.95rem, env(safe-area-inset-bottom));
   }
   :global(.sp-list--grid) {
     display: grid;
@@ -270,10 +287,10 @@
     width: 100%;
     cursor: pointer;
     outline: none;
+    border-radius: var(--radius-sm);
   }
-  .sp-item-reset[data-highlighted] {
+  .sp-item-reset[data-keyboard-highlighted] {
     outline: 1.5px solid var(--accent);
     outline-offset: -1px;
-    border-radius: var(--radius-sm);
   }
 </style>

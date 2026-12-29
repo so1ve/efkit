@@ -124,7 +124,7 @@
   {/if}
 </div>
 
-<div class={["gcb-suit-box", primarySuit.active && "is-active"]}>
+<div class={["ef-subcard gcb-suit-box", primarySuit.active && "is-cur"]}>
   <div class="gcb-suit-head">
     {#if primarySuit.suit}
       <EnhancedImg picture={getEquipPicture(resolveSuitIcon(primarySuit.suit.id))} alt={primarySuit.suit.name} class="gcb-suit-ic" />
@@ -195,7 +195,7 @@
     <div class="gcb-wpn-skills">
       {#each weapon.skills as sk, sIdx (`${sk.id}-${sIdx}`)}
         {const rank = $derived(clampInt(resolved.weaponRanks[sIdx], 1, Math.max(1, sk.ranks.length), 4))}
-        <div class="gcb-wpn-sk">
+        <div class="ef-subcard gcb-wpn-sk">
           <div class="gcb-wpn-sk-top">
             <span><em class="ef-badge">{sIdx + 1 === weapon.skills.length ? "技能属性" : (WPN_TAGS[sIdx] ?? `词条${sIdx + 1}`)}</em> {sk.name}</span>
             <strong class="font-display-num">Lv.{rank}</strong>
@@ -208,16 +208,15 @@
 {/if}
 
 <style>
-  .gcb-tbl-head { padding: 0.45rem 0.75rem; background: var(--surface-subtle); font-size: 0.75rem; font-weight: 700; }
+  .gcb-tbl-head { padding: 0.45rem 0.75rem; font-size: 0.75rem; font-weight: 700; }
   .gcb-tbl-head small { font-weight: 500; color: var(--ink-muted); }
   .gcb-agg-grid { gap: 0; }
   .gcb-tbl-row { display: flex; align-items: center; justify-content: space-between; gap: 0.5rem; padding: 0.4rem 0.75rem; border-bottom: 1px solid var(--border-subtle); font-size: 0.75rem; }
   .gcb-bold { font-weight: 700; color: var(--ink); }
   .gcb-ok { color: var(--ok); }
-  .gcb-suit-box { border-radius: 6px; border: 1px solid var(--border); background: var(--surface-subtle); padding: 0.625rem 0.75rem; }
-  .gcb-suit-box.is-active { border-color: var(--accent); background: color-mix(in srgb, var(--accent-bg) 32%, transparent); }
+  .gcb-suit-box { border-radius: var(--radius-md); padding: 0.625rem 0.75rem; }
   .gcb-suit-head { display: flex; flex-wrap: wrap; align-items: center; gap: 0.45rem; font-size: 0.75rem; }
-  :global(.gcb-suit-ic) { width: 1.75rem; height: 1.75rem; border-radius: 4px; border: 1px solid var(--border); background: var(--surface); object-fit: contain; padding: 2px; }
+  :global(.gcb-suit-ic) { width: 1.75rem; height: 1.75rem; border-radius: var(--radius-sm); border: 1px solid var(--border); background: var(--surface); object-fit: contain; padding: 2px; }
   .gcb-suit-box p { margin: 0.375rem 0 0; font-size: 0.75rem; line-height: 1.5; color: var(--ink-secondary); white-space: pre-line; }
   .gcb-eq-card { padding: 0.625rem; }
   .gcb-eq-top { display: flex; align-items: flex-start; justify-content: space-between; gap: 0.5rem; padding-bottom: 0.5rem; border-bottom: 1px solid var(--border-subtle); }
@@ -225,20 +224,20 @@
   .gcb-eq-meta { display: flex; flex-direction: column; min-width: 0; font-size: 0.75rem; }
   .gcb-eq-meta small { font-size: 0.656rem; color: var(--ink-muted); }
   .gcb-eq-mods { margin: 0.5rem 0 0; display: flex; flex-direction: column; gap: 0.3rem; font-size: 0.75rem; }
-  .gcb-eq-def { display: flex; align-items: center; justify-content: space-between; border-radius: 4px; background: var(--surface-subtle); padding: 0.25rem 0.5rem; }
+  .gcb-eq-def { display: flex; align-items: center; justify-content: space-between; border-radius: var(--radius-sm); background: var(--surface-subtle); padding: 0.25rem 0.5rem; }
   .gcb-eq-def dt { display: inline-flex; align-items: center; gap: 0.25rem; color: var(--ink-secondary); }
   .gcb-eq-def dd, .gcb-eq-mod dd { margin: 0; font-weight: 700; }
   .gcb-eq-mod { display: flex; align-items: center; justify-content: space-between; padding: 0 0.25rem; }
   .gcb-eq-mod dt small { margin-left: 0.25rem; font-size: 0.656rem; color: var(--ink-muted); }
   .gcb-wpn-box { padding: 0.75rem; }
   .gcb-wpn-head { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 0.5rem; padding-bottom: 0.5rem; border-bottom: 1px solid var(--border-subtle); }
-  :global(.gcb-wpn-ic) { width: 2.25rem; height: 2.25rem; border-radius: 4px; border: 1px solid var(--border); background: var(--surface-subtle); object-fit: contain; padding: 2px; }
+  :global(.gcb-wpn-ic) { width: 2.25rem; height: 2.25rem; border-radius: var(--radius-sm); border: 1px solid var(--border); background: var(--surface-subtle); object-fit: contain; padding: 2px; }
   .gcb-wpn-head strong { display: block; font-size: 0.8rem; }
   .gcb-wpn-head small { font-size: 0.6875rem; color: var(--ink-muted); }
-  .gcb-wpn-atk { text-align: right; border-radius: 4px; border: 1px solid var(--border-subtle); background: var(--surface-subtle); padding: 0.25rem 0.625rem; }
+  .gcb-wpn-atk { text-align: right; border-radius: var(--radius-sm); border: 1px solid var(--border-subtle); background: var(--surface-subtle); padding: 0.25rem 0.625rem; }
   .gcb-wpn-atk strong { display: block; font-size: 0.9rem; }
   .gcb-wpn-skills { display: flex; flex-direction: column; gap: 0.45rem; margin-top: 0.5rem; }
-  .gcb-wpn-sk { border-radius: 4px; border: 1px solid var(--border-subtle); background: var(--surface-subtle); padding: 0.45rem 0.625rem; font-size: 0.75rem; }
+  .gcb-wpn-sk { padding: 0.45rem 0.625rem; font-size: 0.75rem; }
   .gcb-wpn-sk-top { display: flex; align-items: center; justify-content: space-between; font-weight: 700; }
   .gcb-wpn-sk p { margin: 0.25rem 0 0; line-height: 1.5; color: var(--ink-secondary); white-space: pre-line; }
 </style>

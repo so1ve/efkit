@@ -82,7 +82,7 @@
 <style>
   .tile-root {
     display: flex; flex-direction: column; align-items: center; gap: 0.2rem;
-    min-width: 0; padding: 0.25rem; border-radius: 4px;
+    min-width: 0; padding: 0.25rem; border-radius: var(--radius-sm);
     border: 1px solid var(--border-subtle);
     background: color-mix(in srgb, var(--surface-subtle) 65%, transparent);
     transition: border-color 0.14s ease, background-color 0.14s ease;
@@ -93,7 +93,7 @@
     background: color-mix(in srgb, var(--accent-bg) 45%, transparent);
   }
   .tile-frame {
-    position: relative; flex-shrink: 0; overflow: hidden; border-radius: 3px;
+    position: relative; flex-shrink: 0; overflow: hidden; border-radius: var(--radius-xs);
     border: 1px solid var(--border); background: var(--surface);
   }
   .tile-frame--sm { width: 2.5rem; height: 2.5rem; }
@@ -109,14 +109,15 @@
   }
   .tile-tag {
     position: absolute; top: 0; left: 0; padding: 0 4px;
-    border-radius: 0 0 3px 0; font-size: 9px; line-height: 13px; font-weight: 800;
+    border-radius: 0 0 var(--radius-xs) 0; font-size: 9px; line-height: 13px; font-weight: 800;
   }
   .tile-tag--main { background: var(--accent-bright); color: var(--accent-ink); }
   .tile-tag--new { background: var(--ink); color: var(--surface); }
   .tile-check {
     position: absolute; bottom: 4px; left: 2px; display: inline-flex;
     align-items: center; justify-content: center; width: 14px; height: 14px;
-    border-radius: 3px; background: var(--ok); color: #fff;
+    border-radius: var(--radius-xs); border: 1px solid var(--ok);
+    background: var(--surface); color: var(--ok);
   }
   .tile-owned {
     position: absolute; bottom: 4px; left: 2px; width: 6px; height: 6px;
@@ -124,7 +125,7 @@
   }
   .tile-wpn {
     position: absolute; right: 0; bottom: 2px; display: inline-flex;
-    align-items: center; justify-content: center; border-radius: 3px 0 0 0;
+    align-items: center; justify-content: center; border-radius: var(--radius-xs) 0 0 0;
     border-top: 1px solid var(--border); border-left: 1px solid var(--border);
     background: color-mix(in srgb, var(--surface) 94%, transparent); overflow: hidden;
   }

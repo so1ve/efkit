@@ -2,6 +2,8 @@ import { Context } from "runed";
 
 export type CombatReferenceTab = "theorycraft" | "synergy" | "analytics" | "audit";
 
+export const ZH_ELITE_LABELS = ["精零", "精一", "精二", "精三", "精四"] as const;
+
 export interface CombatUiContext {
   selectedStepIndex: number | null;
   showMultiLane: boolean;

@@ -77,7 +77,7 @@
   }
 </script>
 
-<div class="csp-root">
+<div class="ef-panel csp-root">
   {#each squad as slot, slotIdx (`palette-${slotIdx}-${slot.operatorId}`)}
     {const opLabel = $derived(OPERATOR_META[slot.operatorId].name)}
     {const palReport = $derived(paletteBySlot.find((p) => p.slot === slotIdx || p.operatorId === slot.operatorId))}
@@ -87,7 +87,7 @@
         <OperatorAvatar name={slot.operatorId} size="xs" />
         <span class="ef-trunc">{opLabel}</span>
       </span>
-      <div class="csp-chips">
+      <div class="csp-chips no-scrollbar">
         {#each moves as m (`${slot.operatorId}-${m.action}-${m.formId ?? "base"}`)}
           {const iconPic = $derived(getSkillPicture(resolveCueSkillIcon(slot.operatorId, m.action, m.formId)))}
           <button
@@ -158,7 +158,7 @@
 </div>
 
 <style>
-  .csp-root { display: flex; flex-direction: column; gap: 0.375rem; border-radius: 6px; border: 1px solid var(--border); background: var(--surface); padding: 0.625rem 0.75rem; }
+  .csp-root { display: flex; flex-direction: column; gap: 0.375rem; padding: 0.625rem 0.75rem; }
   @media (min-width: 640px) {
     .csp-root { flex-direction: row; flex-wrap: wrap; align-items: center; gap: 0.375rem 0.75rem; }
   }

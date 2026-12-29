@@ -113,6 +113,26 @@
   flex-shrink: 0;
 }
 
+.ef-overlay-header--compact {
+  padding: 0.35rem 0.45rem;
+  background: transparent;
+}
+
+.ef-overlay-header-main {
+  display: flex;
+  align-items: center;
+  gap: 0.45rem;
+  min-width: 0;
+  flex: 1;
+}
+
+.ef-overlay-header-actions {
+  display: flex;
+  align-items: center;
+  gap: 0.35rem;
+  flex-shrink: 0;
+}
+
 .ef-overlay-title {
   margin: 0;
   font-size: 0.8125rem;
@@ -122,6 +142,10 @@
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
+}
+
+.ef-overlay-header--compact .ef-overlay-title {
+  font-size: 0.75rem;
 }
 
 .ef-overlay-scroll {
@@ -139,6 +163,10 @@
 
 .ef-overlay-body--os {
   padding: 0.85rem;
+}
+
+.ef-overlay-body--compact {
+  padding: 0.4rem;
 }
 
 .ef-overlay-body--flex {
@@ -166,9 +194,10 @@
   background: transparent;
   color: var(--ink);
   font-size: 0.75rem;
+  font-weight: 500;
   text-align: left;
   cursor: pointer;
-  transition: background-color 0.12s ease;
+  transition: background-color var(--motion-fast) ease;
 }
 
 @media (min-width: 640px) {
@@ -188,17 +217,12 @@
 .ef-menu-item[aria-selected="true"],
 .ef-menu-item.is-selected {
   background: var(--accent-bg);
-  font-weight: 600;
+  color: var(--ink);
 }
 
 .ef-menu-item.is-selected--auto {
   background: var(--auto-bg);
-  font-weight: 700;
-}
-
-.ef-menu-item.is-selected--neutral {
-  background: var(--surface-subtle);
-  font-weight: 600;
+  color: var(--auto);
 }
 
 .ef-menu-item[data-disabled],
@@ -231,6 +255,12 @@
   gap: 0.5rem;
 }
 
+.ef-overlay-toolbar--compact {
+  padding: 0.45rem;
+  gap: 0.45rem;
+  background: transparent;
+}
+
 .ef-overlay-footer {
   padding: 0.55rem 0.75rem;
   border-top: 1px solid var(--border-subtle);
@@ -240,4 +270,9 @@
   align-items: center;
   justify-content: space-between;
   gap: 0.5rem;
+}
+
+.ef-overlay-footer--compact {
+  padding: 0.4rem 0.45rem;
+  background: transparent;
 }

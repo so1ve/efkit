@@ -13,6 +13,7 @@
     SKILL_SLOT_LABELS,
   } from "#lib/i18n/combat-core";
   import { atlasText as t } from "#lib/i18n/operator-atlas";
+  import { viewport } from "#lib/stores/viewport.svelte";
   import { getSkillPicture } from "#lib/utils/assets/skills";
   import { formatSkillLevel } from "#lib/utils/format";
   import OperatorSkillCard from "./OperatorSkillCard.svelte";
@@ -57,8 +58,9 @@
     <h2 class="ef-sec-title">{t.skills}</h2>
     <div class="levels">
       <SegmentedControl
-        value={typeof level === "number" ? level : "roster"}
+        value={typeof level === "number" ? level : null}
         options={levels}
+        fullWidth={viewport.isMobile}
         ariaLabel={t.previewLevel}
         onchange={(value) => (preview = value)}
       />
@@ -134,7 +136,7 @@
     container-type: inline-size;
   }
   header { display: flex; align-items: center; flex-wrap: wrap; gap: 0.5rem; padding: 0.875rem var(--inset); }
-  h2 { font-size: 1rem; margin-right: auto; }
+  h2 { margin-right: auto; }
   .levels { min-width: 0; display: flex; }
   .skills :global(.skill-tabs) {
     display: grid; grid-template-columns: repeat(4, minmax(0, 1fr));
@@ -175,8 +177,6 @@
   @container (max-width: 32rem) {
     .skills :global(.skill-tabs) { grid-template-columns: repeat(2, minmax(0, 1fr)); }
     .levels { order: 1; width: 100%; }
-    .levels :global(.seg-root) { width: 100%; }
-    .levels :global(.seg-item) { flex: 1; padding: 0 0.25rem; }
     header { padding-block: 0.75rem; }
   }
   @media (max-width: 639px) { .skills { --inset: 0.75rem; } }

@@ -68,7 +68,7 @@
             </button>
             <button
               type="button"
-              class="ef-btn ef-btn--sm aud-btn-reset"
+              class="ef-btn ef-btn--sm ef-btn--accent"
               onclick={() => {
                 ui.selectedStepIndex = null;
                 combatStore.exitCustomProgram();
@@ -128,7 +128,7 @@
         <div class="aud-issues">
           {#each [...actionableIssues, ...infoIssues] as iss, iIdx (`iss-${iIdx}`)}
             {const fmt = $derived(formatAuditIssue(iss))}
-            <div class={["ef-banner aud-issue", iss.severity === "error" ? "ef-banner--danger" : iss.severity === "warn" ? "ef-banner--warn" : "aud-issue-info"]}>
+            <div class={["ef-banner aud-issue", iss.severity === "error" ? "ef-banner--danger" : iss.severity === "warn" ? "ef-banner--warn" : "ef-banner--auto"]}>
               <div class="aud-issue-main">
                 {#if iss.severity === "error"}
                   <AlertCircle size={14} class="aud-ico" />
@@ -139,7 +139,7 @@
                 {/if}
                 <div class="aud-issue-body">
                   <div class="aud-issue-title">
-                    {#if iss.pressNumber != null}<span class="aud-press font-display-num">#{iss.pressNumber}</span>{/if}
+                    {#if iss.pressNumber != null}<span class="ef-badge ef-badge--dark font-display-num">#{iss.pressNumber}</span>{/if}
                     {#if iss.operatorId}<OperatorAvatar name={iss.operatorId} size="xs" />{/if}
                     <span>{fmt.title}</span>
                   </div>
@@ -148,7 +148,7 @@
                 </div>
               </div>
               {#if iss.programIndex != null}
-                <button type="button" class="aud-loc-btn" onclick={() => (ui.selectedStepIndex = iss.programIndex ?? null)}>定位步骤</button>
+                <button type="button" class="ef-btn ef-btn--xs" onclick={() => (ui.selectedStepIndex = iss.programIndex ?? null)}>定位步骤</button>
               {/if}
             </div>
           {/each}
@@ -191,7 +191,6 @@
   .aud-head-left { display: flex; flex-wrap: wrap; align-items: center; gap: 0.5rem; font-size: 0.75rem; }
   .aud-title { font-weight: 700; color: var(--ink); }
   .aud-actions { display: flex; align-items: center; gap: 0.375rem; }
-  .aud-btn-reset { border-color: var(--accent); background: var(--accent-bg); font-weight: 700; color: var(--ink); }
   .aud-cmp { display: flex; flex-direction: column; gap: 0.5rem; }
   .aud-kpis { font-size: 0.75rem; }
   .aud-kpi { padding: 0.5rem; }
@@ -202,7 +201,7 @@
   .aud-kpi-val.is-warn { color: var(--warn); }
   .aud-kpi-sub { font-size: 0.625rem; color: var(--ink-muted); }
   .aud-op-chips { display: flex; flex-wrap: wrap; gap: 0.375rem; font-size: 0.6875rem; }
-  .aud-op-chip { display: inline-flex; align-items: center; gap: 0.375rem; border-radius: 4px; border: 1px solid var(--border-subtle); background: color-mix(in srgb, var(--surface-subtle) 50%, transparent); padding: 0.25rem 0.5rem; }
+  .aud-op-chip { display: inline-flex; align-items: center; gap: 0.375rem; border-radius: var(--radius-sm); border: 1px solid var(--border-subtle); background: color-mix(in srgb, var(--surface-subtle) 50%, transparent); padding: 0.25rem 0.5rem; }
   .aud-op-name { font-weight: 600; color: var(--ink); }
   .aud-op-dmg { color: var(--ink-secondary); }
   .aud-op-delta { font-weight: 600; }
@@ -210,13 +209,12 @@
   .aud-op-delta.is-warn { color: var(--warn); }
   .aud-issues { display: flex; flex-direction: column; gap: 0.375rem; }
   .aud-issue { flex-wrap: wrap; justify-content: space-between; padding: 0.5rem; color: var(--ink); }
-  .aud-issue-info { border-color: var(--auto-border); background: var(--auto-bg); }
   .aud-items { display: grid; gap: 0.3rem; }
   .aud-items h3 { margin: 0; font-size: 0.75rem; }
   .aud-items ul { display: flex; flex-wrap: wrap; gap: 0.3rem; margin: 0; padding: 0; list-style: none; }
   .aud-items li {
     display: flex; flex-wrap: wrap; align-items: center; gap: 0.3rem;
-    border: 1px solid var(--border-subtle); border-radius: 4px; background: var(--surface-subtle);
+    border: 1px solid var(--border-subtle); border-radius: var(--radius-sm); background: var(--surface-subtle);
     padding: 0.25rem 0.4rem; font-size: 0.6875rem;
   }
   .aud-item-id { display: flex; align-items: center; gap: 0.25rem; }
@@ -225,11 +223,8 @@
   .aud-issue-main { display: flex; min-width: 0; flex: 1; align-items: flex-start; gap: 0.5rem; }
   .aud-issue-body { display: flex; min-width: 0; flex-direction: column; gap: 0.125rem; }
   .aud-issue-title { display: flex; flex-wrap: wrap; align-items: center; gap: 0.375rem; font-weight: 700; color: var(--ink); }
-  .aud-press { border-radius: 4px; background: var(--ink); padding: 0.0625rem 0.25rem; font-size: 0.625rem; color: var(--surface); }
   .aud-issue-detail { margin: 0; font-size: 0.6875rem; color: var(--ink-secondary); }
   .aud-issue-tip { margin: 0; font-size: 0.6875rem; font-weight: 500; color: var(--ink); }
-  .aud-loc-btn { flex-shrink: 0; border-radius: 4px; border: 1px solid var(--border); background: var(--surface); padding: 0.25rem 0.5rem; font-size: 0.6875rem; font-weight: 600; color: var(--ink); }
-  .aud-loc-btn:hover { border-color: var(--accent); }
   :global(.aud-ico) { flex-shrink: 0; margin-top: 0.125rem; color: var(--ink); }
   :global(.aud-ico-accent) { color: var(--accent-text); }
 </style>

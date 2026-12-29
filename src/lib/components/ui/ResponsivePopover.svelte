@@ -15,6 +15,7 @@
     showDesktopHeader = false,
     panelClass = "",
     panelStyle = "",
+    bodyClass = "",
     trigger,
     anchorEl = null,
     toolbar,
@@ -30,6 +31,7 @@
     showDesktopHeader?: boolean;
     panelClass?: string;
     panelStyle?: string;
+    bodyClass?: string;
     trigger?: Snippet<[{ props: Record<string, unknown> }]>;
     anchorEl?: HTMLElement | null;
     toolbar?: Snippet;
@@ -62,6 +64,7 @@
     variant="sheet"
     {title}
     {scrollable}
+    {bodyClass}
     {onClose}
     {toolbar}
     {footer}
@@ -89,8 +92,8 @@
         style={panelStyle}
       >
         {#if showDesktopHeader}
-          <div class="rp-desktop-head">
-            <span class="rp-desktop-title ef-trunc">{title}</span>
+          <div class="ef-overlay-header ef-overlay-header--compact">
+            <span class="ef-overlay-title">{title}</span>
             <button
               type="button"
               class="ef-btn ef-btn--xs ef-btn--icon"
@@ -102,17 +105,17 @@
           </div>
         {/if}
         {#if toolbar}
-          <div class="rp-desktop-toolbar">
+          <div class="ef-overlay-toolbar ef-overlay-toolbar--compact">
             {@render toolbar()}
           </div>
         {/if}
         {#if hasChrome}
           {#if scrollable}
-            <ScrollArea class="rp-desktop-scroll" contentClass="rp-desktop-body-inner">
+            <ScrollArea class="ef-overlay-scroll" contentClass="ef-overlay-body--compact {bodyClass}">
               {@render children()}
             </ScrollArea>
           {:else}
-            <div class="rp-desktop-body is-flex">
+            <div class="ef-overlay-body ef-overlay-body--compact ef-overlay-body--flex {bodyClass}">
               {@render children()}
             </div>
           {/if}
@@ -120,7 +123,7 @@
           {@render children()}
         {/if}
         {#if footer}
-          <div class="rp-desktop-footer">
+          <div class="ef-overlay-footer ef-overlay-footer--compact">
             {@render footer()}
           </div>
         {/if}
@@ -128,51 +131,3 @@
     </Popover.Portal>
   </Popover.Root>
 {/if}
-
-<style>
-  .rp-desktop-head {
-    display: flex;
-    align-items: center;
-    justify-content: space-between;
-    gap: 0.5rem;
-    padding: 0.35rem 0.45rem;
-    border-bottom: 1px solid var(--border-subtle);
-    flex-shrink: 0;
-  }
-  .rp-desktop-title {
-    font-size: 0.75rem;
-    font-weight: 700;
-    color: var(--ink);
-  }
-  .rp-desktop-toolbar {
-    display: flex;
-    flex-direction: column;
-    gap: 0.45rem;
-    padding: 0.45rem;
-    border-bottom: 1px solid var(--border-subtle);
-    flex-shrink: 0;
-  }
-  :global(.rp-desktop-scroll) { flex: 1; min-height: 0; }
-  :global(.rp-desktop-body-inner) { padding: 0.4rem; }
-  .rp-desktop-body {
-    flex: 1;
-    min-height: 0;
-    overflow-y: auto;
-    overscroll-behavior: contain;
-    padding: 0.4rem;
-  }
-  .rp-desktop-body.is-flex {
-    display: flex;
-    flex-direction: column;
-    overflow: hidden;
-  }
-  .rp-desktop-footer {
-    display: flex;
-    align-items: center;
-    justify-content: space-between;
-    gap: 0.5rem;
-    padding: 0.4rem 0.45rem;
-    border-top: 1px solid var(--border-subtle);
-    flex-shrink: 0;
-  }
-</style>

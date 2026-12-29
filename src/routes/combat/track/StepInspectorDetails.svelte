@@ -1,11 +1,6 @@
 <script lang="ts">
-  import {
-    BookOpen,
-    Calculator,
-    ChevronDown,
-    Link2,
-    Sparkles,
-  } from "@lucide/svelte";
+  import { Link2, Sparkles } from "@lucide/svelte";
+  import CollapsibleSection from "#lib/components/ui/CollapsibleSection.svelte";
   import type { AtlasCatalog } from "#lib/domains/atlas";
   import type {
     CueInstructionReport,
@@ -129,12 +124,26 @@
   const hasBreakdowns = $derived(
     Boolean(cue.primaryBreakdown || cue.reactionBreakdown),
   );
+  const breakdownSummary = $derived.by(() => {
+    const parts: string[] = [];
+    if (cue.primaryBreakdown) {
+      parts.push(
+        `${formatHitKey(cue.primaryBreakdown.hitKey, cue.operatorId)} ${formatWan(cue.primaryBreakdown.expectedDamage)}`,
+      );
+    }
+    if (cue.reactionBreakdown) {
+      parts.push(
+        `${formatHitKey(cue.reactionBreakdown.hitKey, cue.operatorId)} ${formatWan(cue.reactionBreakdown.expectedDamage)}`,
+      );
+    }
+    return parts.join(" / ");
+  });
 </script>
 
 <div class={["csi-body", !hasRightStateColumn && "is-single"]}>
   <div class="csi-col csi-col-ops">
     <div class="csi-note-card">
-      <span class="csi-note-badge">
+      <span class="ef-badge csi-note-badge">
         <Link2 size={11} />
         <span>衔接</span>
       </span>
@@ -143,7 +152,7 @@
 
     {#if showHandsOnGuide}
       <div class="csi-note-card is-guide">
-        <span class="csi-note-badge is-accent">
+        <span class="ef-badge ef-badge--accent csi-note-badge">
           <Sparkles size={11} />
           <span>手操</span>
         </span>
@@ -153,33 +162,15 @@
 
     {#if triggerRuleText}
       <div class="csi-note-card is-trigger">
-        <span class="csi-note-badge is-ok">触发</span>
+        <span class="ef-badge ef-badge--ok csi-note-badge">触发</span>
         <p class="csi-note-txt">{triggerRuleText}</p>
       </div>
     {/if}
 
     {#if skillOverview}
-      <div class="csi-skill-disclosure">
-        <button
-          type="button"
-          class="csi-disc-btn"
-          aria-expanded={skillDescOpen}
-          onclick={() => (skillDescOpen = !skillDescOpen)}
-        >
-          <span class="csi-disc-l">
-            <BookOpen size={13} />
-            <span class="csi-disc-k">技能说明</span>
-            <strong class="csi-disc-name">{skillOverview.name}</strong>
-          </span>
-          <span class="csi-disc-r">
-            <span>{skillDescOpen ? "收起" : "查看"}</span>
-            <ChevronDown size={13} class={skillDescOpen ? "csi-chev is-open" : "csi-chev"} />
-          </span>
-        </button>
-        {#if skillDescOpen}
-          <p class="csi-skill-desc">{skillOverview.description}</p>
-        {/if}
-      </div>
+      <CollapsibleSection bind:open={skillDescOpen} title="技能说明" summary={skillOverview.name}>
+        <p class="csi-skill-desc">{skillOverview.description}</p>
+      </CollapsibleSection>
     {/if}
   </div>
 
@@ -255,9 +246,9 @@
         <div class="csi-group">
           <div class="csi-group-hd">
             <span class="csi-group-lbl">生效增益</span>
-            <span class="csi-count-pill font-display-num">{cue.coveredBuffs.length}</span>
+            <span class="ef-badge font-display-num">{cue.coveredBuffs.length}</span>
             {#if cue.slackMs != null && cue.slackMs > 0}
-              <span class="csi-slack-pill tabular-nums">
+              <span class="ef-badge ef-badge--ok tabular-nums">
                 覆盖余量 {formatSlackDuration(cue.slackMs)}
               </span>
             {/if}
@@ -281,35 +272,7 @@
 
 {#if hasBreakdowns}
   <div class="csi-bd-wrap">
-    <button
-      type="button"
-      class="csi-bd-bar tabular-nums"
-      aria-expanded={breakdownOpen}
-      onclick={() => (breakdownOpen = !breakdownOpen)}
-    >
-      <span class="csi-bd-bar-l">
-        <Calculator size={13} />
-        <span class="csi-bd-lbl">单次命中乘区</span>
-        {#if cue.primaryBreakdown}
-          <span class="csi-bd-peak">
-            {formatHitKey(cue.primaryBreakdown.hitKey, cue.operatorId)}
-            <strong class="font-display-num">{formatWan(cue.primaryBreakdown.expectedDamage)}</strong>
-          </span>
-        {/if}
-        {#if cue.reactionBreakdown}
-          <span class="csi-bd-peak is-react">
-            {formatHitKey(cue.reactionBreakdown.hitKey, cue.operatorId)}
-            <strong class="font-display-num">{formatWan(cue.reactionBreakdown.expectedDamage)}</strong>
-          </span>
-        {/if}
-      </span>
-      <span class="csi-disc-r">
-        <span>{breakdownOpen ? "收起公式" : "展开公式"}</span>
-        <ChevronDown size={13} class={breakdownOpen ? "csi-chev is-open" : "csi-chev"} />
-      </span>
-    </button>
-
-    {#if breakdownOpen}
+    <CollapsibleSection bind:open={breakdownOpen} title="单次命中乘区" summary={breakdownSummary}>
       <div class="csi-bd-list">
         {#if cue.primaryBreakdown}
           <StepDamageBreakdown breakdown={cue.primaryBreakdown} operatorId={cue.operatorId} tag="直伤峰值" />
@@ -318,7 +281,7 @@
           <StepDamageBreakdown breakdown={cue.reactionBreakdown} operatorId={cue.operatorId} tag="反应峰值" />
         {/if}
       </div>
-    {/if}
+    </CollapsibleSection>
   </div>
 {/if}
 
@@ -328,7 +291,7 @@
     grid-template-columns: 1fr;
     gap: 0.75rem;
   }
-  @media (min-width: 900px) {
+  @media (min-width: 1024px) {
     .csi-body:not(.is-single) {
       grid-template-columns: minmax(0, 1fr) minmax(0, 1.3fr);
       align-items: start;
@@ -344,7 +307,7 @@
     display: flex;
     align-items: baseline;
     gap: 0.5rem;
-    border-radius: 6px;
+    border-radius: var(--radius-md);
     border: 1px solid var(--border-subtle);
     background: var(--surface-raised);
     padding: 0.45rem 0.6rem;
@@ -358,27 +321,8 @@
     background: color-mix(in srgb, var(--ok-bg) 45%, var(--surface-raised));
   }
   .csi-note-badge {
-    display: inline-flex;
-    align-items: center;
-    gap: 3px;
     flex-shrink: 0;
-    border-radius: 4px;
-    border: 1px solid var(--border);
-    background: var(--surface-subtle);
-    padding: 1px 6px;
-    font-size: 0.656rem;
     font-weight: 700;
-    color: var(--ink-secondary);
-  }
-  .csi-note-badge.is-accent {
-    border-color: color-mix(in srgb, var(--accent) 50%, transparent);
-    background: var(--accent-bg);
-    color: var(--accent-text);
-  }
-  .csi-note-badge.is-ok {
-    border-color: color-mix(in srgb, var(--ok) 45%, transparent);
-    background: var(--ok-bg);
-    color: var(--ok);
   }
   .csi-note-txt {
     margin: 0;
@@ -386,68 +330,9 @@
     line-height: 1.5;
     color: var(--ink);
   }
-  .csi-skill-disclosure {
-    border-radius: 6px;
-    border: 1px solid var(--border-subtle);
-    background: var(--surface-raised);
-    overflow: hidden;
-  }
-  .csi-disc-btn {
-    display: flex;
-    width: 100%;
-    align-items: center;
-    justify-content: space-between;
-    gap: 0.5rem;
-    border: 0;
-    background: transparent;
-    padding: 0.45rem 0.6rem;
-    color: var(--ink-secondary);
-    cursor: pointer;
-    text-align: left;
-    transition: background-color 0.14s ease;
-  }
-  .csi-disc-btn:hover {
-    background: var(--surface-subtle);
-  }
-  .csi-disc-l {
-    display: flex;
-    align-items: center;
-    gap: 0.4rem;
-    min-width: 0;
-  }
-  .csi-disc-k {
-    flex-shrink: 0;
-    font-size: 0.6875rem;
-    font-weight: 600;
-    color: var(--ink-muted);
-  }
-  .csi-disc-name {
-    font-size: 0.78rem;
-    font-weight: 700;
-    color: var(--ink);
-    white-space: nowrap;
-    overflow: hidden;
-    text-overflow: ellipsis;
-  }
-  .csi-disc-r {
-    display: inline-flex;
-    flex-shrink: 0;
-    align-items: center;
-    gap: 0.2rem;
-    font-size: 0.6875rem;
-    font-weight: 600;
-    color: var(--accent-text);
-  }
-  .csi-disc-r :global(.csi-chev) {
-    transition: transform 0.15s ease;
-  }
-  .csi-disc-r :global(.csi-chev.is-open) {
-    transform: rotate(180deg);
-  }
   .csi-skill-desc {
     margin: 0;
-    border-top: 1px solid var(--border-subtle);
-    padding: 0.5rem 0.65rem;
+    padding-top: 0.5rem;
     font-size: 0.75rem;
     line-height: 1.6;
     color: var(--ink-secondary);
@@ -487,23 +372,6 @@
   .csi-group-lbl.is-warn {
     color: var(--warn);
   }
-  .csi-count-pill {
-    border-radius: 999px;
-    background: var(--surface-subtle);
-    padding: 0 6px;
-    font-size: 0.6875rem;
-    font-weight: 700;
-    color: var(--ink-secondary);
-  }
-  .csi-slack-pill {
-    border-radius: 4px;
-    border: 1px solid color-mix(in srgb, var(--ok) 40%, transparent);
-    background: var(--ok-bg);
-    padding: 1px 6px;
-    font-size: 0.6875rem;
-    font-weight: 700;
-    color: var(--ok);
-  }
   .csi-chips {
     display: flex;
     flex-wrap: wrap;
@@ -516,7 +384,7 @@
     align-items: center;
     gap: 0.3rem;
     max-width: 100%;
-    border-radius: 5px;
+    border-radius: var(--radius-sm);
     border: 1px solid var(--border-subtle);
     background: var(--surface-subtle);
     padding: 3px 8px;
@@ -558,7 +426,7 @@
     color: var(--ink-muted);
   }
   .csi-chip-range {
-    border-radius: 3px;
+    border-radius: var(--radius-xs);
     background: var(--accent);
     padding: 0 5px;
     font-size: 0.6875rem;
@@ -566,62 +434,11 @@
     color: var(--accent-ink);
   }
   .csi-bd-wrap {
-    display: flex;
-    flex-direction: column;
-    gap: 0.45rem;
     border-top: 1px solid var(--border-subtle);
     padding-top: 0.55rem;
   }
-  .csi-bd-bar {
-    display: flex;
-    flex-wrap: wrap;
-    width: 100%;
-    align-items: center;
-    justify-content: space-between;
-    gap: 0.5rem;
-    border-radius: 6px;
-    border: 1px solid var(--border-subtle);
-    background: var(--surface-raised);
-    padding: 0.42rem 0.65rem;
-    color: var(--ink-secondary);
-    cursor: pointer;
-    transition: border-color 0.14s ease, background-color 0.14s ease;
-  }
-  .csi-bd-bar:hover {
-    border-color: var(--border-strong);
-    background: var(--surface-subtle);
-  }
-  .csi-bd-bar-l {
-    display: flex;
-    flex-wrap: wrap;
-    align-items: center;
-    gap: 0.45rem;
-    min-width: 0;
-  }
-  .csi-bd-lbl {
-    font-size: 0.72rem;
-    font-weight: 700;
-    color: var(--ink-secondary);
-  }
-  .csi-bd-peak {
-    display: inline-flex;
-    align-items: baseline;
-    gap: 0.3rem;
-    border-radius: 4px;
-    background: var(--surface-subtle);
-    padding: 1px 6px;
-    font-size: 0.6875rem;
-    color: var(--ink-secondary);
-  }
-  .csi-bd-peak strong {
-    font-size: 0.8rem;
-    font-weight: 800;
-    color: var(--ink);
-  }
-  .csi-bd-peak.is-react strong {
-    color: var(--warn);
-  }
   .csi-bd-list {
+    padding-top: 0.5rem;
     display: grid;
     grid-template-columns: 1fr;
     gap: 0.5rem;

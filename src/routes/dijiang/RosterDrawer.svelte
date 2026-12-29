@@ -115,10 +115,21 @@
       level: nextLv,
     });
   }
+
+  function resetFilters() {
+    query = "";
+    rarityFilter = "all";
+    roomFilter = "all";
+    onlyOwned = false;
+  }
+
+  const hasFilters = $derived(
+    query.trim() !== "" || rarityFilter !== "all" || roomFilter !== "all" || onlyOwned,
+  );
 </script>
 
 <ResponsiveModal bind:open maxWidth="48rem" title="快速管理排班干员（{solverEntries.length} / {shipCatalog.length}）">
-  <div class="rd-body">
+  {#snippet toolbar()}
     <div class="rd-top-actions">
       <button type="button" class="ef-btn ef-btn--primary ef-btn--sm" onclick={selectAllMaxed}>
         <Sparkles size={13} />全员精四满技能
@@ -134,21 +145,35 @@
       </button>
     </div>
 
-    <div class="ef-panel--subtle rd-filters">
-      <SearchInput bind:value={query} size="md" surface="raised" allowClear placeholder="搜索干员名或基建技能效果..." />
-      <div class="rd-chips">
-        <FilterChipBar bind:value={rarityFilter} options={RARITY_CHIPS} ariaLabel="按星级筛选" />
-        <FilterChipBar bind:value={roomFilter} options={ROOM_CHIPS} ariaLabel="按舱室筛选" />
-        <label class="rd-check"><input type="checkbox" bind:checked={onlyOwned} />仅看已选</label>
-      </div>
+    <SearchInput bind:value={query} size="sm" surface="raised" allowClear placeholder="搜索干员名或基建技能效果..." />
+    <div class="rd-chips">
+      <FilterChipBar bind:value={rarityFilter} options={RARITY_CHIPS} ariaLabel="按星级筛选" />
+      <FilterChipBar bind:value={roomFilter} options={ROOM_CHIPS} ariaLabel="按舱室筛选" />
+      <button
+        type="button"
+        aria-pressed={onlyOwned}
+        class={["ef-btn ef-btn--xs rd-owned-btn", onlyOwned && "ef-btn--accent"]}
+        onclick={() => (onlyOwned = !onlyOwned)}
+      >
+        仅看已选
+      </button>
     </div>
+  {/snippet}
 
+  {#if filtered.length === 0}
+    <div class="ef-empty">
+      <span>没有符合条件的干员。</span>
+      {#if hasFilters}
+        <button type="button" class="ef-btn ef-btn--xs" onclick={resetFilters}>重置筛选</button>
+      {/if}
+    </div>
+  {:else}
     <div class="ef-grid-2 rd-grid">
       {#each filtered as op (op.id)}
         {const entry = $derived(ownedMap.get(op.id))}
         {const owned = $derived(Boolean(entry))}
         {const tags = $derived(operatorTagSummary(op))}
-        <article class={["rd-card", !owned && "is-unowned"]}>
+        <article class={["ef-panel rd-card", !owned && "is-unowned"]}>
           <div class="rd-card-head">
             <OperatorAvatar name={op.id} size="lg" />
             <div class="rd-meta">
@@ -161,7 +186,13 @@
                 {#each tags as t (t)}<span class="ef-badge">{t}</span>{/each}
               </div>
             </div>
-            <button type="button" aria-pressed={owned} aria-label={owned ? `取消持有 ${op.name}` : `设为已持有 ${op.name}`} class={["rd-toggle", owned && "is-owned"]} onclick={() => toggleOwned(op)}>
+            <button
+              type="button"
+              aria-pressed={owned}
+              aria-label={owned ? `取消持有 ${op.name}` : `设为已持有 ${op.name}`}
+              class={["ef-btn ef-btn--icon rd-toggle", owned && "ef-btn--dark"]}
+              onclick={() => toggleOwned(op)}
+            >
               {#if owned}<Check size={16} />{:else}<Plus size={16} />{/if}
             </button>
           </div>
@@ -170,14 +201,13 @@
             <div class="rd-detail">
               <div class="rd-elite-row">
                 <span class="rd-muted">精阶</span>
-                <div class="rd-elites">
-                  <SegmentedControl
-                    value={entry.elite}
-                    options={ELITE_OPTIONS}
-                    ariaLabel="{op.name} 精阶"
-                    onchange={(lv) => setElite(op, lv)}
-                  />
-                </div>
+                <SegmentedControl
+                  size="xs"
+                  value={entry.elite}
+                  options={ELITE_OPTIONS}
+                  ariaLabel="{op.name} 精阶"
+                  onchange={(lv) => setElite(op, lv)}
+                />
               </div>
               <ShipSkillNodeGrid
                 shipOp={op}
@@ -190,30 +220,22 @@
         </article>
       {/each}
     </div>
-  </div>
+  {/if}
 </ResponsiveModal>
 
 <style>
-  .rd-body { display: flex; flex-direction: column; gap: 0.75rem; }
   .rd-top-actions { display: flex; flex-wrap: wrap; gap: 0.375rem; }
-  .rd-filters { display: flex; flex-direction: column; gap: 0.5rem; padding: 0.625rem; border-color: var(--border); }
-  .rd-chips { display: flex; flex-wrap: wrap; align-items: center; gap: 0.35rem 0.6rem; font-size: 0.72rem; }
-  .rd-check { margin-left: auto; display: inline-flex; align-items: center; gap: 0.3rem; cursor: pointer; }
+  .rd-chips { display: flex; flex-wrap: wrap; align-items: center; gap: 0.35rem 0.6rem; }
+  .rd-owned-btn { margin-left: auto; }
   .rd-grid { gap: 0.5rem; }
-  .rd-card { padding: 0.75rem; border-radius: 6px; border: 1px solid var(--border-strong); background: var(--surface); }
+  .rd-card { padding: 0.75rem; border-color: var(--border-strong); }
   .rd-card.is-unowned { border-color: var(--border); background: var(--surface-subtle); opacity: 0.75; }
   .rd-card-head { display: flex; align-items: center; gap: 0.625rem; }
   .rd-meta { flex: 1; min-width: 0; }
   .rd-name-line { display: flex; align-items: center; gap: 0.35rem; font-size: 0.8125rem; }
   .rd-muted { font-size: 0.6875rem; color: var(--ink-muted); }
   .rd-tags { display: flex; flex-wrap: wrap; gap: 0.25rem; margin-top: 2px; }
-  .rd-toggle {
-    display: flex; align-items: center; justify-content: center; width: 2rem; height: 2rem; flex-shrink: 0;
-    border-radius: 999px; border: 1px solid var(--border-strong); background: var(--surface); color: var(--ink-muted);
-  }
-  .rd-toggle.is-owned { border-color: var(--ink); background: var(--ink); color: var(--surface); }
+  .rd-toggle { flex-shrink: 0; border-radius: 999px; }
   .rd-detail { margin-top: 0.625rem; padding-top: 0.625rem; border-top: 1px solid var(--border-subtle); display: flex; flex-direction: column; gap: 0.5rem; }
   .rd-elite-row { display: flex; align-items: center; justify-content: space-between; font-size: 0.75rem; }
-  .rd-elites :global(.seg-root) { height: 1.55rem; }
-  .rd-elites :global(.seg-item) { padding: 0 0.375rem; font-size: 0.6875rem; }
 </style>

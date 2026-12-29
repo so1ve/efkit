@@ -1,5 +1,5 @@
 <script lang="ts">
-  import { Check, Plus } from "@lucide/svelte";
+  import { Check, CheckCircle2, Plus } from "@lucide/svelte";
   import EnemyAvatar from "#lib/components/game/EnemyAvatar.svelte";
   import { matchBossIdsInText } from "#lib/components/game/enemy-avatar";
   import EnhancedImg from "#lib/components/ui/EnhancedImg.svelte";
@@ -85,11 +85,14 @@
     </div>
 
     {#if queueEssenceStops.length === 0}
-      <div class="ef-banner ef-banner--ok fr-ok-box">当前养成队列中的所有配套武器均已标为「基质已毕业」。</div>
+      <div class="ef-banner ef-banner--ok ef-banner--center" role="status">
+        <CheckCircle2 size={14} />
+        <span>当前队列中的所有配套武器均已标为基质毕业</span>
+      </div>
     {:else}
       <div class="fr-stops">
         {#each queueEssenceStops as st, sIdx (`${st.spot.id}:${st.plan.lockKind}:${st.plan.lockTermId}:${st.plan.primThree.join(",")}`)}
-          <div class="fr-stop-card">
+          <div class="ef-subcard fr-stop-card">
             <div class="fr-row">
               <div class="fr-dg-title">
                 <span class="ef-badge ef-badge--solid-accent tabular-nums">第 {sIdx + 1} 站</span>
@@ -109,10 +112,10 @@
             </div>
 
             <div class="fr-plan-line">
-              预刻写 <strong>{st.plan.primThree.map(termName).join(" / ")}</strong>
+              <span>预刻写 <strong>{st.plan.primThree.map(termName).join(" / ")}</strong></span>
               <span class="ef-divider-slash">/</span>
-              锁定{st.plan.lockKind === "sec" ? "附加" : "技能"}
-              <span class="fr-lock">{termName(st.plan.lockTermId)}</span>
+              <span>锁定{st.plan.lockKind === "sec" ? "附加" : "技能"}</span>
+              <span class="ef-badge ef-badge--solid-accent">{termName(st.plan.lockTermId)}</span>
             </div>
 
             <div class="fr-chips">
@@ -146,29 +149,28 @@
 <section class="fr-sec">
   <div class="fr-row">
     <strong class="fr-label">帝江号基建协同</strong>
-    <div class="fr-rec-btns">
-      {#if summary.recommendedMfg}
-        <button
-          type="button"
-          class="ef-btn ef-btn--xs"
-          onclick={() => dijiangStore.applyRecommendedMfg(summary.recommendedMfg!)}
-        >
-          调制造舱：{summary.recommendedMfgLabel}
-        </button>
-      {/if}
-      {#if summary.recommendedGrow}
-        <button
-          type="button"
-          class="ef-btn ef-btn--xs fr-accent-btn"
-          onclick={() => dijiangStore.applyRecommendedGrow(summary.recommendedGrow!)}
-        >
-          调培养舱：{summary.recommendedGrowLabel}
-        </button>
-      {/if}
-      {#if !summary.recommendedMfg && !summary.recommendedGrow}
-        <span class="fr-muted">不耗理智 / 随基建并行产出</span>
-      {/if}
-    </div>
+    {#if summary.recommendedMfg || summary.recommendedGrow}
+      <div class="fr-rec-btns">
+        {#if summary.recommendedMfg}
+          <button
+            type="button"
+            class="ef-btn ef-btn--xs"
+            onclick={() => dijiangStore.applyRecommendedMfg(summary.recommendedMfg!)}
+          >
+            按缺口调制造：{summary.recommendedMfgLabel}
+          </button>
+        {/if}
+        {#if summary.recommendedGrow}
+          <button
+            type="button"
+            class="ef-btn ef-btn--xs ef-btn--accent"
+            onclick={() => dijiangStore.applyRecommendedGrow(summary.recommendedGrow!)}
+          >
+            按缺口调培养舱：{summary.recommendedGrowLabel}
+          </button>
+        {/if}
+      </div>
+    {/if}
   </div>
 
   <div class="fr-grow-grid">
@@ -177,7 +179,7 @@
       {const days = $derived(summary.growDaysByKind[g.key])}
       {const status = $derived(summary.growStatusByKind[g.key])}
       {const reqLv = $derived(summary.growRequiredLevelByKind[g.key])}
-      <div class="fr-grow-cell">
+      <div class="ef-subcard fr-grow-cell">
         <div class="fr-row fr-muted">
           <span>{g.label}</span>
           <span>{g.plots} 地块</span>
@@ -186,13 +188,17 @@
           {#if hrs <= 0}
             0 天
           {:else if status === "insufficient_level"}
-            需 Lv.{reqLv} 培养舱
+            需 Lv.{reqLv}
           {:else if status === "unassigned_plots"}
             未排地块
           {:else if status === "zero_output"}
-            排班 0 产出
+            0 产出
           {:else if status === "unsolved" || days === null}
-            {dijiangStore.solving ? "计算中..." : "待计算排班"}
+            {#if dijiangStore.busy}
+              <span class="ef-skel fr-skel"></span>
+            {:else}
+              --
+            {/if}
           {:else}
             {days.toFixed(1)} 天
           {/if}
@@ -220,18 +226,16 @@
   .fr-label { font-weight: 600; color: var(--ink-secondary); }
   .fr-muted { font-size: 0.6875rem; color: var(--ink-muted); }
   .fr-ess-title { display: inline-flex; align-items: center; gap: 0.35rem; font-weight: 600; color: var(--ink); }
-  .fr-ok-box { color: var(--ok); font-size: 0.6875rem; }
   .fr-stops { display: flex; flex-direction: column; gap: 0.5rem; }
-  .fr-stop-card { display: flex; flex-direction: column; gap: 0.45rem; padding: 0.625rem; border-radius: 4px; border: 1px solid var(--border); background: var(--surface-raised); }
+  .fr-stop-card { display: flex; flex-direction: column; gap: 0.45rem; }
   .fr-prob { font-size: 0.6875rem; font-weight: 700; color: var(--ok); }
-  .fr-plan-line { padding: 0.35rem 0.5rem; border-radius: 4px; border: 1px solid var(--border-subtle); background: color-mix(in srgb, var(--surface-subtle) 75%, transparent); font-size: 0.6875rem; color: var(--ink-secondary); }
+  .fr-plan-line { display: flex; flex-wrap: wrap; align-items: center; gap: 0.25rem; font-size: 0.6875rem; color: var(--ink-secondary); }
   .fr-plan-line strong { color: var(--ink); }
-  .fr-lock { display: inline-block; margin-left: 3px; padding: 1px 5px; border-radius: 3px; background: var(--accent-bright); color: var(--accent-ink); font-weight: 700; }
   .fr-chips { display: flex; flex-wrap: wrap; gap: 0.3rem; }
   .fr-rec-btns { display: flex; flex-wrap: wrap; align-items: center; gap: 0.3rem; }
-  .fr-accent-btn { border-color: var(--accent); background: var(--accent-bg); color: var(--ink); font-weight: 600; }
-  .fr-grow-grid { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 0.5rem; }
-  .fr-grow-cell { padding: 0.5rem 0.625rem; border-radius: 4px; border: 1px solid var(--border-subtle); background: color-mix(in srgb, var(--surface-subtle) 60%, transparent); }
+  .fr-grow-grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(6.25rem, 1fr)); gap: 0.5rem; }
+  .fr-grow-cell { padding: 0.5rem 0.625rem; }
   .fr-grow-val { margin-top: 0.25rem; font-size: 1rem; font-weight: 600; color: var(--ink); }
   .fr-grow-val.is-warn { font-size: 0.8125rem; color: var(--warn); }
+  .fr-skel { width: 3rem; height: 1rem; }
 </style>

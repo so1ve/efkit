@@ -23,7 +23,7 @@
       <div class="ef-subcard srr-item">
         <div class="srr-top">
           <div class="srr-id">
-            <span class="srr-slot font-display-num">0{op.slot + 1}</span>
+            <span class="ef-badge srr-slot font-display-num">0{op.slot + 1}</span>
             {#if onInspectSlot}
               <button type="button" class="srr-op-btn" title="查看 {opLabel} 能力详情" onclick={() => onInspectSlot(op.slot)}>
                 <OperatorAvatar name={op.operatorId} size="xs" />
@@ -33,12 +33,12 @@
               <OperatorAvatar name={op.operatorId} size="xs" />
               <span class="ef-trunc srr-name">{opLabel}</span>
             {/if}
-            <span class="srr-chip">{op.roleLabel}</span>
+            <span class="ef-badge">{op.roleLabel}</span>
             {#if op.comboStatus === "idle"}
-              <span class="srr-chip is-danger">未参战</span>
+              <span class="ef-badge ef-badge--danger">未参战</span>
             {/if}
             {#if op.activeStance}
-              <span class="srr-chip is-auto">{op.activeStance}</span>
+              <span class="ef-badge ef-badge--auto">{op.activeStance}</span>
             {/if}
           </div>
           <span class="srr-casts font-display-num tabular-nums">
@@ -76,13 +76,10 @@
   .srr-item { display: flex; flex-direction: column; gap: 0.375rem; font-size: 0.75rem; }
   .srr-top { display: flex; align-items: center; justify-content: space-between; gap: 0.5rem; }
   .srr-id { display: flex; min-width: 0; flex-wrap: wrap; align-items: center; gap: 0.375rem; }
-  .srr-slot { border-radius: 4px; background: var(--surface); padding: 0.0625rem 0.25rem; font-size: 0.625rem; font-weight: 700; color: var(--ink-muted); }
+  .srr-slot { background: var(--surface); color: var(--ink-muted); font-weight: 700; }
   .srr-op-btn { display: inline-flex; min-width: 0; align-items: center; gap: 0.375rem; border: 0; background: transparent; padding: 0; color: var(--ink); }
   .srr-op-btn:hover { text-decoration: underline; }
   .srr-name { font-weight: 700; color: var(--ink); }
-  .srr-chip { flex-shrink: 0; border-radius: 4px; background: var(--surface); padding: 0.0625rem 0.25rem; font-size: 0.625rem; font-weight: 600; color: var(--ink-secondary); }
-  .srr-chip.is-danger { border: 1px solid color-mix(in srgb, var(--danger) 40%, transparent); background: var(--danger-bg); font-weight: 700; color: var(--danger); }
-  .srr-chip.is-auto { background: var(--auto-bg); color: var(--auto); }
   .srr-casts { flex-shrink: 0; font-size: 0.6875rem; color: var(--ink-muted); white-space: nowrap; }
   .srr-rel { display: flex; flex-wrap: wrap; column-gap: 0.625rem; row-gap: 0.125rem; font-size: 0.6875rem; color: var(--ink-secondary); }
   .srr-rel strong { font-weight: 600; color: var(--ink); }

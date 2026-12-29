@@ -9,18 +9,11 @@
   import { DIJIANG_CLUE_LABELS, formatDijiangRoom } from "#lib/i18n/dijiang";
   import OperatorAvatar from "#lib/components/game/OperatorAvatar.svelte";
   import SegmentedControl from "#lib/components/ui/SegmentedControl.svelte";
-
-  const CLUE_MODE_OPTIONS: readonly { value: ClueBalanceMode; label: string }[] = [
-    { value: "balanced16", label: "均衡 1-6（避开 7）" },
-    { value: "balanced17", label: "全 1-7 均衡" },
-    { value: "custom", label: "自定义权重" },
-  ];
-
-  const TOLERANCE_OPTIONS: readonly { value: number; label: string }[] = [
-    { value: 0, label: "0%（满速）" },
-    { value: 0.02, label: "≤ 2%" },
-    { value: 0.05, label: "≤ 5%" },
-  ];
+  import {
+    CLUE_MODE_OPTIONS,
+    CLUE_TOLERANCE_OPTIONS,
+    withCluePolicyMode,
+  } from "./schedule-actions";
 
   let {
     distribution,
@@ -33,9 +26,7 @@
   } = $props();
 
   function applyPreset(mode: ClueBalanceMode) {
-    if (mode === "balanced16") onChangePolicy({ ...policy, mode, weights: [1, 1, 1, 1, 1, 1, 0] });
-    else if (mode === "balanced17") onChangePolicy({ ...policy, mode, weights: [1, 1, 1, 1, 1, 1, 1] });
-    else onChangePolicy({ ...policy, mode: "custom" });
+    onChangePolicy(withCluePolicyMode(policy, mode));
   }
 
   function cycleWeight(idx: number) {
@@ -45,6 +36,10 @@
     onChangePolicy({ ...policy, mode: "custom", weights: nextWeights });
   }
 
+  const selectedTolerance = $derived(
+    CLUE_TOLERANCE_OPTIONS.find((o) => Math.abs(policy.speed_tolerance - o.value) < 1e-6)?.value ??
+      policy.speed_tolerance,
+  );
   const maxPerClue = $derived(distribution ? Math.max(...distribution.per_clue, 0.001) : 1);
 </script>
 
@@ -62,21 +57,23 @@
     <div class="cd-body">
       <div class="cd-weights">
         {#each policy.weights as w, idx (idx)}
+          {const stateLabel = $derived(w === 0 ? "避开" : w > 1 ? "优先" : "均衡")}
           <button
             type="button"
+            aria-label="线索 {idx + 1}：{stateLabel}（点击切换权重）"
             class={["cd-w-btn", w === 0 && "is-avoid", w > 1 && "is-prio"]}
             onclick={() => cycleWeight(idx)}
           >
             <strong>线索 {idx + 1}</strong>
-            <span>{w === 0 ? "避开" : w > 1 ? "优先" : "均衡"}</span>
+            <span>{stateLabel}</span>
           </button>
         {/each}
       </div>
       <div class="cd-tol">
-        <span>允许为更均衡的线索 1-6 牺牲的总线索产速上限</span>
+        <span>产速容忍上限</span>
         <SegmentedControl
-          value={TOLERANCE_OPTIONS.find((o) => Math.abs(policy.speed_tolerance - o.value) < 1e-6)?.value ?? policy.speed_tolerance}
-          options={TOLERANCE_OPTIONS}
+          value={selectedTolerance}
+          options={CLUE_TOLERANCE_OPTIONS}
           ariaLabel="总线索产速牺牲上限"
           onchange={(tol) => onChangePolicy({ ...policy, speed_tolerance: tol })}
         />
@@ -105,9 +102,9 @@
           {const share = $derived(distribution.total_daily > 1e-6 ? (val / distribution.total_daily) * 100 : 0)}
           <div class="cd-bar-row">
             <span class="cd-bar-label">{DIJIANG_CLUE_LABELS[idx] ?? `线索 ${idx + 1}`}</span>
-            <div class="cd-bar-track">
+            <div class="ef-meter ef-meter--md cd-bar-track">
               <div
-                class={["cd-bar-fill", idx === 6 && distribution.clue7_boosted && "is-c7"]}
+                class={["ef-meter-fill cd-bar-fill", idx === 6 && distribution.clue7_boosted && "ef-meter-fill--warn"]}
                 style:width="{Math.max(2, (val / maxPerClue) * 100)}%"
               ></div>
             </div>
@@ -118,7 +115,7 @@
       {#if distribution.active_boosters.length > 0}
         <div class="cd-ops">
           {#each distribution.active_boosters as op (`${op.operator_id}-${op.shift}`)}
-            <div class="cd-op-chip">
+            <div class="ef-badge cd-op-chip">
               <OperatorAvatar name={op.operator_id} size="xs" />
               <span>{OPERATOR_META[op.operator_id].name}</span>
               <span class="cd-muted">{op.shift}班 线索{op.clue_index}</span>
@@ -140,25 +137,43 @@
   @media (min-width: 1024px) { .cd-weights { grid-template-columns: repeat(7, minmax(0, 1fr)); } }
   .cd-w-btn {
     display: flex; flex-direction: column; align-items: center; gap: 2px;
-    padding: 0.5rem; border-radius: 6px; border: 1px solid var(--border);
+    padding: 0.5rem; border-radius: var(--radius-md); border: 1px solid var(--border);
     background: var(--surface-subtle); color: var(--ink); font-size: 0.75rem;
+    transition: border-color var(--motion-fast) ease, background-color var(--motion-fast) ease, color var(--motion-fast) ease;
   }
+  .cd-w-btn:hover { border-color: var(--border-strong); background: var(--surface-raised); }
   .cd-w-btn span { font-size: 0.6875rem; opacity: 0.85; }
   .cd-w-btn.is-avoid { border-color: color-mix(in srgb, var(--danger) 40%, transparent); background: var(--danger-bg); color: var(--danger); }
+  .cd-w-btn.is-avoid:hover { border-color: var(--danger); }
   .cd-w-btn.is-prio { border-color: var(--accent); background: var(--accent-bg); }
+  .cd-w-btn.is-prio:hover { border-color: var(--accent-bright); }
   .cd-tol {
     display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between;
     gap: 0.5rem; padding-top: 0.75rem; border-top: 1px solid var(--border-subtle);
     font-size: 0.72rem; color: var(--ink-muted);
   }
-  .cd-bars { display: flex; flex-direction: column; gap: 0.5rem; padding: 1rem; }
-  .cd-bar-row { display: grid; grid-template-columns: 5.5rem 1fr 7rem; align-items: center; gap: 0.625rem; font-size: 0.75rem; }
-  .cd-bar-label { font-weight: 500; color: var(--ink-secondary); }
-  .cd-bar-track { height: 0.75rem; border-radius: 3px; background: var(--surface-subtle); overflow: hidden; }
-  .cd-bar-fill { height: 100%; border-radius: 3px; background: var(--cat-clue); transition: width 0.2s ease; }
-  .cd-bar-fill.is-c7 { background: var(--warn); }
-  .cd-bar-val { text-align: right; color: var(--ink-muted); font-size: 0.6875rem; }
+  .cd-bars { display: flex; flex-direction: column; gap: 0.6rem; padding: 1rem; }
+  .cd-bar-row {
+    display: grid;
+    grid-template-columns: 1fr auto;
+    grid-template-areas:
+      "label val"
+      "track track";
+    align-items: center;
+    gap: 0.25rem 0.625rem;
+    font-size: 0.75rem;
+  }
+  @media (min-width: 640px) {
+    .cd-bar-row {
+      grid-template-columns: 5.5rem 1fr 7rem;
+      grid-template-areas: "label track val";
+    }
+  }
+  .cd-bar-label { grid-area: label; font-weight: 500; color: var(--ink-secondary); }
+  .cd-bar-track { grid-area: track; height: 0.625rem; border-radius: var(--radius-xs); }
+  .cd-bar-fill { background: var(--cat-clue); }
+  .cd-bar-val { grid-area: val; text-align: right; color: var(--ink-muted); font-size: 0.6875rem; }
   .cd-ops { display: flex; flex-wrap: wrap; gap: 0.375rem; padding: 0.75rem 1rem; border-top: 1px solid var(--border-subtle); }
-  .cd-op-chip { display: inline-flex; align-items: center; gap: 0.35rem; padding: 0.2rem 0.5rem; border-radius: 4px; background: var(--surface-subtle); font-size: 0.6875rem; }
+  .cd-op-chip { padding: 0.2rem 0.5rem; font-size: 0.6875rem; font-weight: 500; color: var(--ink); }
   .cd-muted { color: var(--ink-muted); }
 </style>

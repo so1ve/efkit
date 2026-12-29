@@ -43,16 +43,16 @@
               {isFixedWindow ? formatWan(solution.totalDamage) : `${formatWan(solution.elapsedDps)}/s`}
             </strong>
           {:else}
-            <span class="cpt-skel"></span>
+            <span class="ef-skel cpt-skel"></span>
           {/if}
         </span>
-        <span class="cpt-slash">/</span>
+        <span class="ef-divider-slash cpt-slash">/</span>
         <span class="cpt-mob-m">
           <small>停表</small>
           {#if solution}
             <strong class="font-display-num is-ok">{formatWan(solution.combatDps)}/s</strong>
           {:else}
-            <span class="cpt-skel"></span>
+            <span class="ef-skel cpt-skel"></span>
           {/if}
         </span>
       </div>
@@ -62,7 +62,7 @@
         data-testid="mobile-combat-config-toggle"
         aria-label={`${showMobileConfig ? "收起" : "展开"}战斗场景与配装设置${conditionCount ? `，已开启${conditionCount}项条件` : ""}${combatStore.hasAutoConsumables ? `，${CONSUMABLE_LABELS.auto}` : ""}`}
         aria-expanded={showMobileConfig}
-        class={["cpt-mob-toggle", showMobileConfig && "is-open"]}
+        class={["ef-btn ef-btn--sm cpt-mob-toggle", showMobileConfig && "ef-btn--dark is-open"]}
         onclick={() => (showMobileConfig = !showMobileConfig)}
       >
         {#if busy}
@@ -80,7 +80,7 @@
   </div>
 
   {#if showMobileConfig}
-    <div class="cpt-mob-panel">
+    <div class="ef-panel cpt-mob-panel">
       <ProgressionScopeControls layout="stacked" />
       <ScenarioEnemyBar layout="stacked" />
     </div>
@@ -88,12 +88,12 @@
 
   <div class="cpt-row2">
     <ProgressionScopeControls layout="inline" />
-    <span class="cpt-div" aria-hidden="true"></span>
+    <span class="ef-vdiv" aria-hidden="true"></span>
     <ScenarioEnemyBar layout="inline" />
   </div>
 
   {#if combatStore.solveError}
-    <div role="alert" class="cpt-err">
+    <div role="alert" class="ef-banner ef-banner--danger ef-banner--center">
       <AlertCircle size={14} />
       <span>{combatStore.solveError}</span>
     </div>
@@ -122,34 +122,21 @@
   .cpt-mob-m small { font-size: 0.625rem; color: var(--ink-muted); }
   .cpt-mob-m strong { font-size: 0.875rem; font-weight: 700; color: var(--ink); }
   .cpt-mob-m strong.is-ok { font-size: 0.75rem; color: var(--ok); }
-  .cpt-slash { color: var(--border-strong); }
+  .cpt-slash { margin: 0; }
   @media (max-width: 359px) {
     .cpt-mob-metrics { gap: 0.125rem 0.25rem; }
     .cpt-slash { display: none; }
   }
-  .cpt-skel { display: inline-block; width: 2.75rem; height: 0.875rem; border-radius: 3px; background: color-mix(in srgb, var(--border) 70%, transparent); }
-  .cpt-mob-toggle {
-    display: inline-flex; height: 1.875rem; flex-shrink: 0; align-items: center; gap: 0.25rem;
-    border-radius: 4px; border: 1px solid var(--border); background: var(--surface);
-    padding: 0 0.5rem; font-size: 0.6875rem; font-weight: 600; color: var(--ink); white-space: nowrap;
-  }
+  .cpt-skel { width: 2.75rem; height: 0.875rem; }
+  .cpt-mob-toggle { height: 1.875rem; flex-shrink: 0; font-size: 0.6875rem; font-weight: 600; }
+  .cpt-mob-toggle:not(.ef-btn--dark) { color: var(--ink); }
   .cpt-conditions::before { content: ""; display: inline-block; width: 2px; height: 2px; margin: 0 0.25rem; vertical-align: middle; border-radius: 50%; background: currentColor; }
-  .cpt-mob-toggle.is-open { border-color: var(--ink); background: var(--ink); color: var(--surface); }
-  .cpt-auto-marker { padding: 0.12rem 0.2rem; border-radius: 3px; background: var(--auto-bg); color: var(--auto); font-size: 0.625rem; }
+  .cpt-auto-marker { padding: 0.12rem 0.2rem; border-radius: var(--radius-xs); background: var(--auto-bg); color: var(--auto); font-size: 0.625rem; }
   .cpt-mob-toggle.is-open .cpt-auto-marker { background: color-mix(in srgb, var(--auto) 8%, var(--surface)); }
-  .cpt-chev { display: inline-flex; transition: transform 0.14s ease; }
+  .cpt-chev { display: inline-flex; transition: transform var(--motion-fast) ease; }
   .cpt-chev.is-open { transform: rotate(180deg); }
-  .cpt-mob-panel {
-    display: flex; flex-direction: column; gap: 0.5rem;
-    border-radius: 6px; border: 1px solid var(--border); background: var(--surface); padding: 0.625rem;
-  }
+  .cpt-mob-panel { display: flex; flex-direction: column; gap: 0.5rem; padding: 0.625rem; }
   @media (min-width: 768px) { .cpt-mob-panel { display: none; } }
   .cpt-row2 { display: none; flex-wrap: wrap; align-items: center; gap: 0.375rem 0.625rem; }
   @media (min-width: 768px) { .cpt-row2 { display: flex; } }
-  .cpt-div { height: 0.875rem; width: 1px; background: var(--border); }
-  .cpt-err {
-    display: flex; align-items: center; gap: 0.375rem; border-radius: 4px;
-    border: 1px solid color-mix(in srgb, var(--danger) 40%, transparent);
-    background: var(--danger-bg); padding: 0.375rem 0.625rem; font-size: 0.75rem; color: var(--danger);
-  }
 </style>

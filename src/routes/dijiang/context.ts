@@ -1,6 +1,7 @@
 import { Context } from "runed";
 import type { CatalogOperator } from "#lib/domains/dijiang/catalog";
 import type {
+  CluePolicy,
   DijiangSolveOutput,
   RoomKey,
   RoomLock,
@@ -40,6 +41,7 @@ export interface DijiangUiContext {
     newOperatorId: OperatorId,
   ) => void;
   inspectRoomCurve: (roomKey: RoomKey) => void;
+  changeCluePolicy: (next: CluePolicy) => void;
   maxedAll: () => void;
 }
 

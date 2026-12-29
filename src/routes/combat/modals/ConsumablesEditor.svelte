@@ -1,6 +1,6 @@
 <script lang="ts">
   import { Check, ChevronDown, Info, Sparkles, X } from "@lucide/svelte";
-  import EnhancedImg from "#lib/components/ui/EnhancedImg.svelte";
+  import ItemIconBox from "#lib/components/game/ItemIconBox.svelte";
   import ResponsivePopover from "#lib/components/ui/ResponsivePopover.svelte";
   import SegmentedControl from "#lib/components/ui/SegmentedControl.svelte";
   import {
@@ -18,8 +18,6 @@
     PREBATTLE_POTION_CATEGORY_LABELS,
   } from "#lib/i18n/combat-consumables";
   import { combatStore } from "#lib/stores/combat.svelte";
-  import { getItemPicture } from "#lib/utils/assets/items";
-  import { rarityColorVar } from "#lib/utils/format";
 
   type Category = "all" | PrebattlePotionCategory;
   const categories: { value: Category; label: string }[] = [
@@ -52,9 +50,7 @@
 </script>
 
 {#snippet itemFace(item: CombatTacticalItem | CombatPrebattlePotion)}
-  <span class="ce-icon" style:--item-rarity={rarityColorVar(item.rarity)}>
-    <EnhancedImg picture={getItemPicture(item.icon)} class="ce-img" />
-  </span>
+  <ItemIconBox icon={item.icon} name={item.name} rarity={item.rarity} size="sm" />
   <span class="ce-item-text">
     <strong>{item.name}</strong>
     <span class="ce-effects">
@@ -66,9 +62,13 @@
 {/snippet}
 
 {#snippet potionFilters()}
-  <div class="ce-filters">
-    <SegmentedControl value={category} options={categories} ariaLabel={labels.filterCategories} onchange={(next) => (category = next)} />
-  </div>
+  <SegmentedControl
+    value={category}
+    options={categories}
+    size="xs"
+    ariaLabel={labels.filterCategories}
+    onchange={(next) => (category = next)}
+  />
 {/snippet}
 
 {#snippet consumableRow(kind: ConsumableKind)}
@@ -83,7 +83,7 @@
   <div class="ce-field">
     <strong>{copy.label}</strong>
     <div class="ce-controls">
-      <div class={["ce-box", isManual && "is-locked", isAuto && "is-auto"]}>
+      <div class={["ce-box", isManual && "ef-state--locked", isAuto && "ef-state--auto"]}>
         <ResponsivePopover
           bind:open={open[kind]}
           title={copy.label}
@@ -100,7 +100,7 @@
           <div class="ce-options">
             <button
               type="button"
-              class="ce-option is-auto"
+              class={["ef-menu-item ce-opt-auto", isAuto && "is-selected--auto"]}
               aria-pressed={isAuto}
               disabled={tactical && !tacticalEligible && !isAuto}
               onclick={() => select(kind, null, true)}
@@ -108,19 +108,29 @@
               <span class="ce-option-label"><Sparkles size={13} />{labels.autoOption}</span>
               {#if isAuto}<Check size={14} />{/if}
             </button>
-            <button type="button" class="ce-option" aria-pressed={emptySelected} onclick={() => select(kind, null, false)}>
-              {copy.remove}
+            <button
+              type="button"
+              class={["ef-menu-item", emptySelected && "is-selected"]}
+              aria-pressed={emptySelected}
+              onclick={() => select(kind, null, false)}
+            >
+              <span>{copy.remove}</span>
               {#if emptySelected}<Check size={14} />{/if}
             </button>
             {#each tactical ? tacticalItems : filteredPotions as option (option.id)}
               {const selected = $derived(isManual && item?.id === option.id)}
               {const recommended = $derived(isAuto && item?.id === option.id)}
-              <button type="button" class="ce-option" aria-pressed={selected} onclick={() => select(kind, option.id, false)}>
-                {@render itemFace(option)}
+              <button
+                type="button"
+                class={["ef-menu-item ce-opt-item", selected && "is-selected"]}
+                aria-pressed={selected}
+                onclick={() => select(kind, option.id, false)}
+              >
+                <span class="ce-opt-face">{@render itemFace(option)}</span>
                 {#if selected}
                   <Check size={14} />
                 {:else if recommended}
-                  <span class="ce-rec-tag">{labels.currentRecommended}</span>
+                  <span class="ef-badge ef-badge--auto">{labels.currentRecommended}</span>
                 {/if}
               </button>
             {/each}
@@ -172,7 +182,7 @@
     <strong>{labels.sectionTitle}</strong>
     <button
       type="button"
-      class={["ef-btn ef-btn--xs ce-auto-toggle", slotAllAuto && "is-active"]}
+      class={["ef-btn ef-btn--xs", slotAllAuto && "ef-btn--auto"]}
       aria-pressed={slotAllAuto}
       onclick={() => combatStore.setSlotConsumablesAuto(slotIndex, !slotAllAuto, tacticalEligible)}
     >
@@ -186,25 +196,24 @@
 <style>
   .ce-editor { display: grid; gap: 0.55rem; }
   .ce-head { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 0.375rem; font-size: 0.75rem; }
-  .ce-auto-toggle.is-active { border-color: var(--auto-border); background: var(--auto-bg); color: var(--auto); }
   .ce-field { display: grid; min-width: 0; gap: 0.25rem; font-size: 0.75rem; }
   .ce-controls { display: flex; align-items: center; gap: 0.25rem; }
-  .ce-trigger, .ce-option {
-    display: flex; min-width: 0; align-items: center; gap: 0.4rem;
-    min-height: 2rem; border: 1px solid var(--border); border-radius: 4px;
-    padding: 0.25rem 0.45rem; font-size: 0.75rem; text-align: left; color: var(--ink);
-  }
   .ce-box {
     display: flex; flex: 1; align-items: stretch; min-width: 0;
-    border: 1px solid var(--border); border-radius: 4px; background: var(--surface-subtle);
+    border-width: 1px; border-radius: var(--radius-sm);
   }
-  .ce-box.is-auto { border-style: dashed; border-color: var(--auto-border); background: var(--auto-bg); }
-  .ce-box.is-locked { border-color: var(--accent); background: var(--accent-bg); }
-  .ce-trigger { flex: 1; border: 0; background: transparent; }
+  .ce-box:not(.ef-state--locked):not(.ef-state--auto) {
+    border-style: solid; border-color: var(--border); background: var(--surface-subtle);
+  }
+  .ce-trigger {
+    display: flex; flex: 1; min-width: 0; align-items: center; gap: 0.4rem;
+    min-height: 2rem; border: 0; border-radius: var(--radius-sm); background: transparent;
+    padding: 0.25rem 0.45rem; font-size: 0.75rem; text-align: left; color: var(--ink);
+  }
   .ce-side-btn {
     display: grid; flex: 0 0 2rem; place-items: center; padding: 0;
     border: 0; border-left: 1px solid var(--border);
-    border-radius: 0 3px 3px 0; background: transparent; color: var(--ink-muted);
+    border-radius: 0 var(--radius-xs) var(--radius-xs) 0; background: transparent; color: var(--ink-muted);
   }
   .ce-side-btn.is-auto {
     border-left-color: color-mix(in srgb, var(--auto-border) 70%, transparent);
@@ -218,30 +227,16 @@
   .ce-side-btn.is-clear:hover { color: var(--ink); }
   .ce-side-btn:disabled { opacity: 0.4; cursor: not-allowed; }
   .ce-trigger:hover, .ce-trigger[aria-expanded="true"], .ce-side-btn:hover:not(:disabled) { background: color-mix(in srgb, var(--ink) 6%, transparent); }
-  .ce-trigger:focus-visible, .ce-side-btn:focus-visible { outline: 2px solid var(--ink); outline-offset: -2px; }
-  .ce-rec-tag {
-    flex-shrink: 0; border-radius: 3px; border: 1px dashed var(--auto-border);
-    background: var(--auto-bg); padding: 1px 4px; font-size: 0.625rem; font-weight: 600; color: var(--auto);
-  }
+  .ce-trigger:focus-visible, .ce-side-btn:focus-visible { outline-offset: -2px; }
   .ce-action { flex-shrink: 0; min-height: 2rem; white-space: nowrap; }
   .ce-options { display: grid; gap: 2px; }
-  .ce-option { width: 100%; justify-content: space-between; border-color: transparent; background: transparent; }
-  .ce-option:hover:not(:disabled) { background: var(--surface-subtle); }
-  .ce-option:disabled { opacity: 0.45; cursor: not-allowed; }
-  .ce-option[aria-pressed="true"] { border-color: var(--accent); background: var(--accent-bg); }
-  .ce-option.is-auto { color: var(--auto); }
-  .ce-option.is-auto[aria-pressed="true"] { border-color: var(--auto-border); background: var(--auto-bg); }
+  .ce-opt-auto { color: var(--auto); }
+  .ce-opt-item { align-items: center; }
+  .ce-opt-face { display: flex; flex: 1; min-width: 0; align-items: center; gap: 0.4rem; }
   .ce-option-label { display: flex; align-items: center; gap: 0.4rem; }
-  .ce-icon {
-    display: grid; width: 1.75rem; height: 1.75rem; flex-shrink: 0; place-items: center;
-    overflow: hidden; border-radius: 3px; border-bottom: 2px solid var(--item-rarity);
-    background: var(--surface-subtle);
-  }
-  .ce-icon :global(.ce-img) { display: block; width: 1.5rem; height: 1.5rem; object-fit: contain; }
   .ce-item-text { display: grid; flex: 1; min-width: 0; gap: 2px; }
   .ce-effects { display: flex; flex-wrap: wrap; gap: 2px 0.25rem; }
-  .ce-effects small { border-radius: 3px; background: var(--surface); padding: 0 0.25rem; color: var(--ink-secondary); }
-  .ce-filters :global(.seg-item) { padding-inline: 0.32rem; }
+  .ce-effects small { border-radius: var(--radius-xs); background: var(--surface); padding: 0 0.25rem; color: var(--ink-secondary); }
   :global(.ce-chevron) { margin-left: auto; flex-shrink: 0; color: var(--ink-muted); }
   .ce-rule, .ce-warning { margin: 0; font-size: 0.6875rem; color: var(--ink-secondary); }
   .ce-warning { display: flex; align-items: flex-start; gap: 0.3rem; color: var(--warn); }

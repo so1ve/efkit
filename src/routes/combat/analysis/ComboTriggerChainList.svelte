@@ -42,7 +42,7 @@
               <OperatorAvatar name={edge.fromOperatorId} size="xs" />
               <span>{fromLabel}</span>
             </span>
-            <span class="ctc-act">{edge.sourceAction}</span>
+            <span class="ef-badge">{edge.sourceAction}</span>
             {#if edge.isSelfTrigger}
               <Repeat size={13} class="ctc-ico-ok" />
             {:else}
@@ -54,7 +54,7 @@
             </span>
             <span class="ctc-reason">{edge.reason}</span>
           </div>
-          <span class="ctc-count font-display-num tabular-nums">×{edge.castCount}</span>
+          <span class="ef-badge ctc-count font-display-num tabular-nums">×{edge.castCount}</span>
         </div>
       {/each}
     </div>
@@ -91,9 +91,8 @@
   .ctc-edge:last-child { border-bottom: 0; }
   .ctc-flow { display: flex; min-width: 0; flex-wrap: wrap; align-items: center; gap: 0.375rem; }
   .ctc-op { display: inline-flex; align-items: center; gap: 0.375rem; font-weight: 700; color: var(--ink); }
-  .ctc-act { border-radius: 4px; background: var(--surface-subtle); padding: 0.125rem 0.375rem; font-size: 0.656rem; font-weight: 600; color: var(--ink-secondary); }
   .ctc-reason { font-size: 0.6875rem; color: var(--ink-muted); }
-  .ctc-count { flex-shrink: 0; border-radius: 4px; border: 1px solid var(--border); background: var(--surface-subtle); padding: 0.125rem 0.375rem; font-size: 0.6875rem; font-weight: 700; color: var(--ink); }
+  .ctc-count { flex-shrink: 0; font-size: 0.6875rem; font-weight: 700; color: var(--ink); }
   .ctc-unmet { margin-top: 0.75rem; display: flex; flex-direction: column; gap: 0.375rem; border-top: 1px solid var(--border-subtle); padding-top: 0.625rem; }
   .ctc-unmet-item { padding: 0.5rem 0.625rem; }
   .ctc-unmet-body { min-width: 0; flex: 1; }

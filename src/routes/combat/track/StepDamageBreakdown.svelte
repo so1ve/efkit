@@ -25,10 +25,10 @@
   const hitLabel = $derived(formatHitKey(breakdown.hitKey, operatorId));
 </script>
 
-<div class="sdb-card tabular-nums">
+<div class="ef-subcard sdb-card tabular-nums">
   <div class="sdb-head">
     <div class="sdb-title">
-      <span class={["sdb-kind", breakdown.isReaction && "is-react"]}>{tag}</span>
+      <span class={["ef-badge", breakdown.isReaction && "ef-badge--warn"]}>{tag}</span>
       <strong class="sdb-name">{hitLabel}</strong>
     </div>
     <div class="sdb-head-r">
@@ -36,7 +36,7 @@
       {#if hasSources}
         <button
           type="button"
-          class="sdb-src-btn"
+          class="ef-btn ef-btn--xs sdb-src-btn"
           aria-expanded={showSources}
           onclick={() => (showSources = !showSources)}
         >
@@ -147,8 +147,7 @@
     display: flex;
     flex-direction: column;
     gap: 0.45rem;
-    border-radius: 6px;
-    border: 1px solid var(--border-subtle);
+    border-radius: var(--radius-md);
     background: var(--surface-raised);
     padding: 0.5rem 0.65rem;
   }
@@ -165,21 +164,6 @@
     gap: 0.4rem;
     min-width: 0;
   }
-  .sdb-kind {
-    flex-shrink: 0;
-    border-radius: 3px;
-    border: 1px solid var(--border);
-    background: var(--surface-subtle);
-    padding: 1px 6px;
-    font-size: 0.656rem;
-    font-weight: 700;
-    color: var(--ink-secondary);
-  }
-  .sdb-kind.is-react {
-    border-color: color-mix(in srgb, var(--warn) 45%, transparent);
-    background: var(--warn-bg);
-    color: var(--warn);
-  }
   .sdb-name {
     font-size: 0.78rem;
     font-weight: 700;
@@ -195,26 +179,8 @@
     font-weight: 800;
     color: var(--accent-text);
   }
-  .sdb-src-btn {
-    display: inline-flex;
-    align-items: center;
-    gap: 0.2rem;
-    border-radius: 4px;
-    border: 1px solid var(--border);
-    background: var(--surface-subtle);
-    padding: 2px 7px;
-    font-size: 0.6875rem;
-    font-weight: 600;
-    color: var(--ink-secondary);
-    cursor: pointer;
-    transition: border-color 0.14s ease, color 0.14s ease;
-  }
-  .sdb-src-btn:hover {
-    border-color: var(--border-strong);
-    color: var(--ink);
-  }
   .sdb-src-btn :global(.sdb-chev) {
-    transition: transform 0.15s ease;
+    transition: transform var(--motion-fast) ease;
   }
   .sdb-src-btn :global(.sdb-chev.is-open) {
     transform: rotate(180deg);
@@ -233,7 +199,7 @@
     display: flex;
     flex-direction: column;
     gap: 1px;
-    border-radius: 4px;
+    border-radius: var(--radius-sm);
     border: 1px solid var(--border-subtle);
     background: var(--surface-subtle);
     padding: 0.28rem 0.45rem;

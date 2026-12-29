@@ -1,13 +1,12 @@
 <script lang="ts">
   import { Check, Copy } from "@lucide/svelte";
-  import SegmentedControl from "#lib/components/ui/SegmentedControl.svelte";
-  import TabsBar, { type TabItem } from "#lib/components/ui/TabsBar.svelte";
+  import SegmentedControl, { type SegmentedOption } from "#lib/components/ui/SegmentedControl.svelte";
   import { useClipboardCopy } from "#lib/utils/clipboard.svelte";
 
   export type SheetSubTab = "mastery" | "charge_tiers" | "weapons" | "suits" | "potentials";
   export type MetricBasis = "personal" | "team";
 
-  const SUB_TAB_ITEMS: readonly TabItem<SheetSubTab>[] = [
+  const SUB_TAB_OPTIONS: readonly SegmentedOption<SheetSubTab>[] = [
     { value: "mastery", label: "专精优先级" },
     { value: "charge_tiers", label: "充能速算" },
     { value: "weapons", label: "武器拉表" },
@@ -15,7 +14,7 @@
     { value: "potentials", label: "潜能阶梯" },
   ];
 
-  const BASIS_OPTIONS: readonly { value: MetricBasis; label: string }[] = [
+  const BASIS_OPTIONS: readonly SegmentedOption<MetricBasis>[] = [
     { value: "personal", label: "个人伤害%" },
     { value: "team", label: "全队秒伤%" },
   ];
@@ -44,18 +43,18 @@
 </script>
 
 <div class="tct-bar">
-  <TabsBar
-    bind:value={subTab}
-    items={SUB_TAB_ITEMS}
-    variant="segment"
+  <SegmentedControl
+    value={subTab}
+    options={SUB_TAB_OPTIONS}
     size="sm"
     ariaLabel="切换拉表维度"
+    onchange={(v) => (subTab = v)}
   />
 
   <div class="tct-right">
-    {#if isComputing}
-      <span class="tct-busy" aria-live="polite"><i></i>计算中</span>
-    {/if}
+    <span class={["ef-busy-pill", isComputing && "is-busy"]} aria-hidden={!isComputing}>
+      <i class="ef-busy-dot"></i>计算中
+    </span>
     {#if showBasisToggle}
       <SegmentedControl
         value={metricBasis}
@@ -77,7 +76,5 @@
 <style>
   .tct-bar { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 0.5rem; }
   .tct-right { display: flex; flex-wrap: wrap; align-items: center; gap: 0.375rem; }
-  .tct-busy { display: inline-flex; align-items: center; gap: 4px; border-radius: 3px; background: var(--auto-bg); padding: 2px 6px; font-size: 0.656rem; font-weight: 600; color: var(--auto); }
-  .tct-busy i { width: 6px; height: 6px; border-radius: 999px; background: var(--auto); }
   :global(.tct-ok) { color: var(--ok); }
 </style>

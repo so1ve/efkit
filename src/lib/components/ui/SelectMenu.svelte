@@ -20,6 +20,8 @@
     value,
     options,
     ariaLabel,
+    title,
+    disabled = false,
     size = "sm",
     surface = "raised",
     highlighted = false,
@@ -31,6 +33,8 @@
     value: T;
     options: readonly SelectOption<T>[];
     ariaLabel: string;
+    title?: string;
+    disabled?: boolean;
     size?: "sm" | "md";
     surface?: "raised" | "subtle";
     highlighted?: boolean;
@@ -105,11 +109,15 @@
 {#if viewport.isMobile}
   <button
     type="button"
+    {disabled}
+    {title}
     aria-label={ariaLabel}
     aria-haspopup="listbox"
     aria-expanded={sheetOpen}
     class={triggerClass}
-    onclick={() => (sheetOpen = true)}
+    onclick={() => {
+      if (!disabled) sheetOpen = true;
+    }}
   >
     {@render triggerContent(sheetOpen)}
   </button>
@@ -135,12 +143,13 @@
 {:else}
   <Select.Root
     type="single"
+    {disabled}
     value={strValue}
     open={popOpen}
     onOpenChange={(v) => (popOpen = v)}
     onValueChange={pickByString}
   >
-    <Select.Trigger aria-label={ariaLabel} class={triggerClass}>
+    <Select.Trigger aria-label={ariaLabel} {title} {disabled} class={triggerClass}>
       {@render triggerContent(popOpen)}
     </Select.Trigger>
     <Select.Portal>
@@ -173,7 +182,7 @@
     gap: 0.375rem;
     height: 1.75rem;
     padding: 0 0.5rem;
-    border-radius: 4px;
+    border-radius: var(--radius-sm);
     border: 1px solid var(--border);
     background: var(--surface);
     color: var(--ink);
@@ -182,10 +191,16 @@
     font-variant-numeric: tabular-nums;
     white-space: nowrap;
     min-width: 0;
-    transition: border-color 0.14s ease, background-color 0.14s ease;
+    transition:
+      border-color var(--motion-fast) ease,
+      background-color var(--motion-fast) ease;
   }
-  :global(.sel-trigger:hover) {
+  :global(.sel-trigger:hover:not(:disabled)) {
     border-color: var(--border-strong);
+  }
+  :global(.sel-trigger:disabled) {
+    opacity: 0.45;
+    cursor: not-allowed;
   }
   :global(.sel-trigger--md) {
     height: 2rem;
@@ -211,7 +226,7 @@
     width: 1.125rem;
     height: 1.125rem;
     flex-shrink: 0;
-    border-radius: 3px;
+    border-radius: var(--radius-xs);
     border: 1px solid var(--border-subtle);
     background: var(--avatar-dark-bg);
     object-fit: cover;
@@ -220,12 +235,12 @@
     display: inline-flex;
     flex-shrink: 0;
     color: var(--ink-muted);
-    transition: transform 0.15s ease;
+    transition: transform var(--motion-fast) ease;
   }
   .sel-chev.is-open {
     transform: rotate(180deg);
   }
-  :global(.sel-scroll) { flex: 1; min-height: 0; max-height: min(300px, var(--bits-select-content-available-height, 300px)); }
+  :global(.sel-scroll) { flex: 1; min-height: 0; }
   :global(.sel-vp-pad) { padding: 0.25rem; }
   .sel-sheet-list {
     display: flex;
@@ -252,14 +267,14 @@
     color: var(--ink-muted);
     white-space: normal;
   }
-  :global(.sel-item-desc) {
-    height: auto !important;
+  :global(.ef-menu-item.sel-item-desc) {
+    height: auto;
     min-height: 2.35rem;
-    align-items: flex-start !important;
-    padding-block: 0.35rem !important;
+    align-items: flex-start;
+    padding-block: 0.35rem;
     max-width: min(20rem, calc(100vw - 2rem));
   }
-  :global(.sel-item-desc svg) {
+  :global(.ef-menu-item.sel-item-desc svg) {
     margin-top: 2px;
     flex-shrink: 0;
   }
@@ -267,7 +282,7 @@
     width: 1.25rem;
     height: 1.25rem;
     flex-shrink: 0;
-    border-radius: 3px;
+    border-radius: var(--radius-xs);
     border: 1px solid var(--border-subtle);
     background: var(--avatar-dark-bg);
     object-fit: cover;

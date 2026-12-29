@@ -36,8 +36,8 @@
     data-testid="squad-panel-skeleton-{slotIndex}"
     class="scf-stats scf-stats--skel"
   >
-    <div><span></span><span></span></div>
-    <div><span></span><span></span></div>
+    <div><span class="ef-skel"></span><span class="ef-skel"></span></div>
+    <div><span class="ef-skel"></span><span class="ef-skel"></span></div>
   </div>
 {:else}
   <div data-combat-panel-box="true" class="scf-stats tabular-nums">
@@ -70,7 +70,7 @@
         onclick={onInspectTheorycraft}
       >
         {#if isChargePending}
-          <span class="scf-mini-skel"></span>
+          <span class="ef-skel scf-mini-skel"></span>
         {:else if !chargeReport}
           <span class="is-muted">{EMPTY_CELL}</span>
         {:else if chargeReport.status === "no_target"}
@@ -114,8 +114,6 @@
   .scf-stats--skel span {
     width: 42%;
     height: 0.75rem;
-    border-radius: 3px;
-    background: color-mix(in srgb, var(--border) 70%, transparent);
   }
   .scf-stat-row {
     display: flex;
@@ -124,7 +122,7 @@
     justify-content: space-between;
     gap: 0.375rem;
     border: 0;
-    border-radius: 3px;
+    border-radius: var(--radius-xs);
     background: transparent;
     padding: 0 2px;
     text-align: left;
@@ -151,7 +149,7 @@
   .scf-charge-l strong { color: var(--ink); }
   .scf-charge-r {
     border: 0;
-    border-radius: 3px;
+    border-radius: var(--radius-xs);
     background: transparent;
     padding: 0 3px;
     font-size: 0.6875rem;
@@ -159,11 +157,8 @@
   }
   .scf-charge-r:hover { background: var(--surface-subtle); }
   .scf-mini-skel {
-    display: inline-block;
     width: 4.5rem;
     height: 0.75rem;
-    border-radius: 3px;
-    background: color-mix(in srgb, var(--border) 70%, transparent);
   }
   .is-muted { color: var(--ink-muted); }
   .is-danger { font-weight: 700; color: var(--danger); }

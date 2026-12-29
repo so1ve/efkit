@@ -5,9 +5,7 @@
   import { getOperatorAtlasEntry } from "#lib/domains/atlas";
   import { plannerStore } from "#lib/stores/planner.svelte";
   import { rosterStore } from "#lib/stores/roster.svelte";
-  import { formatPotentialLabel } from "#lib/domains/operators/progression";
   import { registerTourHooks } from "#lib/tour";
-  import { ELITE_LABELS } from "#lib/utils/format";
   import TabsBar, { type TabItem } from "#lib/components/ui/TabsBar.svelte";
   import type { PageData } from "./$types";
   import OperatorBaseSkillsBar from "./OperatorBaseSkillsBar.svelte";
@@ -52,20 +50,10 @@
   const rosterEntry = $derived(rosterStore.roster[data.operatorId]);
   const plannedGoal = $derived(plannerStore.plannedGoalsByOperator.get(data.operatorId));
 
-  const tabItems = $derived<TabItem<DetailTab>[]>([
+  const tabItems: readonly TabItem<DetailTab>[] = [
     { value: "dossier", label: "档案与技能", icon: BookOpen },
-    {
-      value: "build",
-      label: "我的练度",
-      icon: SlidersHorizontal,
-      badge:
-        rosterEntry?.owned
-          ? `${ELITE_LABELS[rosterEntry.elite] ?? `E${rosterEntry.elite}`} Lv.${rosterEntry.level}${
-              rosterEntry.potential > 0 ? ` ${formatPotentialLabel(rosterEntry.potential)}` : ""
-            }`
-          : "未持有",
-    },
-  ]);
+    { value: "build", label: "我的练度", icon: SlidersHorizontal },
+  ];
 </script>
 
 <svelte:head>
@@ -96,7 +84,7 @@
     />
 
     {#if activeTab === "build"}
-      <OperatorBuildPanel {entry} {rosterEntry} {plannedGoal} />
+      <OperatorBuildPanel {entry} {rosterEntry} />
     {:else}
       {#key op.id}
         <OperatorBaseStatsBar {op} {rosterEntry} />
@@ -119,13 +107,20 @@
       </div>
     {/if}
   </div>
+{:else}
+  <div class="od-page">
+    <div class="ef-empty">
+      <span>未找到该干员的档案数据。</span>
+      <a href="/operators" class="ef-btn ef-btn--sm">返回全部干员</a>
+    </div>
+  </div>
 {/if}
 
 <style>
-  .od-page { display: flex; flex-direction: column; gap: 0.75rem; max-width: 72rem; margin: 0 auto; }
+  .od-page { display: flex; flex-direction: column; gap: 0.75rem; max-width: 76rem; margin: 0 auto; }
   .od-combat { display: grid; grid-template-columns: minmax(0, 1fr); gap: 1rem; align-items: start; margin-top: 0.25rem; }
   .od-related { display: flex; flex-direction: column; gap: 1.5rem; margin-top: 0.75rem; }
-  @media (max-width: 479px) {
+  @media (max-width: 639px) {
     .od-page { gap: 0.625rem; }
     .od-related { margin-top: 0.875rem; }
   }

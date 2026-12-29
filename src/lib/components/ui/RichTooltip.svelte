@@ -32,6 +32,8 @@
     trigger: Snippet;
     children: Snippet;
   } = $props();
+
+  let lastPointerType = "";
 </script>
 
 <Tooltip.Root bind:open {delayDuration} {disableCloseOnTriggerClick}>
@@ -40,8 +42,14 @@
     class={triggerClass}
     aria-label={ariaLabel}
     data-no-drag={noDrag ? "true" : undefined}
-    onclick={() => {
-      open = !open;
+    onpointerdown={(e) => {
+      lastPointerType = e.pointerType;
+    }}
+    onclick={(e) => {
+      if (lastPointerType === "touch" || e.detail === 0) {
+        open = !open;
+      }
+      lastPointerType = "";
       onTriggerClick?.();
     }}
   >

@@ -38,11 +38,7 @@
 
 <aside data-tour="planner-step2" class="ef-panel ef-panel--clip">
   <header class="ef-panel-head">
-    <div class="pm-step">
-      <span class="ef-step-num">2</span>
-      <h2>扣减库存与刷本路线</h2>
-    </div>
-    <span class="ef-sec-meta tabular-nums">待刷 {missingCount} / {allRowCount} 项</span>
+    <h2>库存与刷本路线</h2>
   </header>
 
   <div data-tour="planner-views" class="pm-tabs">
@@ -63,6 +59,5 @@
 </aside>
 
 <style>
-  .pm-step { display: flex; align-items: center; gap: 0.5rem; }
   .pm-tabs { padding: 0 0.625rem; }
 </style>

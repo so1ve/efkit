@@ -16,8 +16,8 @@
 
 <section class="err-wrap" aria-labelledby="err-heading">
   <div class="ef-panel err-card">
-    <div class="err-code-row">
-      <AlertTriangle size={18} class="err-icon" />
+    <div class={["err-code-row", status >= 500 && "is-danger"]}>
+      <AlertTriangle size={18} />
       <span class="font-display-num err-code">{status}</span>
     </div>
     <h1 id="err-heading" class="err-title">
@@ -58,6 +58,9 @@
     align-items: center;
     gap: 0.5rem;
     color: var(--warn);
+  }
+  .err-code-row.is-danger {
+    color: var(--danger);
   }
   .err-code {
     font-size: 2rem;

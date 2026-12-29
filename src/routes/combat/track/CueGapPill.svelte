@@ -56,7 +56,7 @@
     flex-direction: column;
     align-items: center;
     border: 0;
-    border-radius: 4px;
+    border-radius: var(--radius-sm);
     background: transparent;
     padding: 1.2rem 3px 3px;
     font-family: inherit;
@@ -68,17 +68,13 @@
     border-color: var(--accent);
     color: var(--ink);
   }
-  :global(.cgp-root:focus-visible) {
-    outline: 2px solid var(--accent);
-    outline-offset: 1px;
-  }
   :global(.cgp-root.has-rail) {
     border-bottom: 2px solid var(--accent);
     border-bottom-left-radius: 0;
     border-bottom-right-radius: 0;
   }
   .cgp-top {
-    border-radius: 3px;
+    border-radius: var(--radius-xs);
     border: 1px dashed color-mix(in srgb, var(--border-strong) 85%, transparent);
     background: color-mix(in srgb, var(--surface-subtle) 80%, transparent);
     padding: 1px 5px;

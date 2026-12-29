@@ -54,7 +54,7 @@
             <div class="scs-title">
               <EnhancedImg picture={suitPic} alt={meta.suitName} class="scs-sicon" />
               <strong>{meta.suitName}</strong>
-              {#if s.isCurrent}<span class="ef-badge ef-badge--dark">当前</span>{/if}
+              {#if s.isCurrent}<span class="ef-badge ef-badge--solid-accent">当前</span>{/if}
             </div>
             <div class="scs-strip">
               <EquipMiniStrip equipIds={s.equipIds} activeSuitId={s.suitId} {forge} size="xs" />
@@ -111,7 +111,7 @@
               <div class="scs-title">
                 <EnhancedImg picture={suitPic} alt={meta.suitName} class="scs-sicon" />
                 <strong>{meta.suitName}</strong>
-                {#if s.isCurrent}<span class="ef-badge ef-badge--dark">当前</span>{/if}
+                {#if s.isCurrent}<span class="ef-badge ef-badge--solid-accent">当前</span>{/if}
               </div>
               <div class="scs-strip">
                 <EquipMiniStrip equipIds={s.equipIds} activeSuitId={s.suitId} {forge} size="xs" />
@@ -152,7 +152,7 @@
   .scs-mtop { display: flex; align-items: flex-start; justify-content: space-between; gap: 0.5rem; }
   .scs-mleft { min-width: 0; }
   .scs-title { display: flex; flex-wrap: wrap; align-items: center; gap: 0.375rem; color: var(--ink); }
-  .scs-title :global(.scs-sicon) { height: 1.5rem; width: 1.5rem; flex-shrink: 0; border-radius: 3px; border: 1px solid var(--border); background: var(--surface-subtle); object-fit: contain; padding: 2px; pointer-events: none; }
+  .scs-title :global(.scs-sicon) { height: 1.5rem; width: 1.5rem; flex-shrink: 0; border-radius: var(--radius-xs); border: 1px solid var(--border); background: var(--surface-subtle); object-fit: contain; padding: 2px; pointer-events: none; }
   .scs-strip { margin-top: 0.25rem; display: flex; flex-wrap: wrap; align-items: center; gap: 0.375rem; }
   .scs-sum, .scs-dsum { font-size: 0.6875rem; color: var(--ink-muted); }
   .scs-using { flex-shrink: 0; font-size: 0.6875rem; font-weight: 600; color: var(--ink-muted); }

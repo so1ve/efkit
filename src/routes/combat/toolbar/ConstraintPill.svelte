@@ -44,7 +44,7 @@
   {/if}
 {/snippet}
 
-<span class={["constraint-pill", tone]} {title}>
+<span class={["constraint-pill", tone === "auto" && "ef-state--auto", tone]} {title}>
   {#if onClick}
     <button type="button" class="pill-body is-clickable" onclick={onClick}>
       {@render bodyContent()}
@@ -68,10 +68,13 @@
 <style>
   .constraint-pill {
     display: inline-flex; align-items: stretch; max-width: 100%; height: 1.625rem;
-    overflow: hidden; white-space: nowrap; border-radius: 5px;
-    border: 1px solid color-mix(in srgb, var(--accent) 42%, var(--border));
-    background: color-mix(in srgb, var(--accent-bg) 72%, var(--surface));
+    overflow: hidden; white-space: nowrap; border-width: 1px; border-radius: var(--radius-sm);
     color: var(--ink); font-size: 0.7rem; font-weight: 600; line-height: 1;
+  }
+  .constraint-pill.locked {
+    border-style: solid;
+    border-color: color-mix(in srgb, var(--accent) 42%, var(--border));
+    background: color-mix(in srgb, var(--accent-bg) 72%, var(--surface));
   }
   .pill-body {
     display: inline-flex; min-width: 0; align-items: center; gap: 0.275rem;
@@ -80,13 +83,13 @@
   }
   .pill-body.is-clickable {
     cursor: pointer;
-    transition: background-color 0.12s ease;
+    transition: background-color var(--motion-fast) ease;
   }
   .pill-body.is-clickable:hover {
     background: color-mix(in srgb, var(--ink) 6%, transparent);
   }
-  .pill-body.is-clickable:focus-visible {
-    outline: 2px solid var(--accent);
+  .pill-body.is-clickable:focus-visible,
+  .pill-clear:focus-visible {
     outline-offset: -2px;
   }
   .pill-icon { display: inline-flex; flex-shrink: 0; color: var(--warn); }
@@ -103,13 +106,12 @@
     color: var(--ink-secondary); font-weight: 600; font-variant-numeric: tabular-nums;
   }
   .constraint-pill.auto {
-    background: var(--auto-bg);
-    border: 1px dashed var(--auto-border);
     color: var(--auto);
   }
   .auto .pill-icon, .auto .pill-tag { color: var(--auto); }
   .auto .pill-detail { color: var(--ink); }
   .constraint-pill.custom {
+    border-style: solid;
     background: var(--surface-subtle);
     border-color: var(--border-strong);
   }
@@ -118,8 +120,7 @@
     display: grid; width: 1.5rem; flex-shrink: 0; place-items: center; padding: 0;
     border: 0; border-left: 1px solid color-mix(in srgb, currentColor 16%, transparent);
     background: transparent; color: var(--ink-muted); cursor: pointer;
-    transition: background-color 0.12s ease, color 0.12s ease;
+    transition: background-color var(--motion-fast) ease, color var(--motion-fast) ease;
   }
   .pill-clear:hover { background: color-mix(in srgb, var(--ink) 8%, transparent); color: var(--ink); }
-  .pill-clear:focus-visible { outline: 2px solid var(--accent); outline-offset: -2px; }
 </style>

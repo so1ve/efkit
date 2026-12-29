@@ -64,7 +64,7 @@
         onchange={(next) => combatStore.setProgressionSource(next)}
       />
     </div>
-    <span class="psc-div" aria-hidden="true"></span>
+    <span class="ef-vdiv" aria-hidden="true"></span>
     <div class="psc-group">
       <span class="psc-lbl is-auto"><Sparkles size={10} />配装</span>
       <SegmentedControl
@@ -93,5 +93,4 @@
     font-size: 0.6875rem; font-weight: 500; color: var(--ink-muted);
   }
   .psc-lbl.is-auto { font-weight: 600; color: var(--auto); }
-  .psc-div { height: 0.875rem; width: 1px; background: var(--border); }
 </style>

@@ -44,6 +44,8 @@ textarea {
 button,
 a,
 label,
+summary,
+[role="button"],
 [role="tab"],
 [role="option"],
 [role="switch"] {
@@ -56,9 +58,19 @@ button:not(:disabled) {
 }
 
 button:focus-visible,
-a:focus-visible {
+a:focus-visible,
+summary:focus-visible,
+[role="button"]:focus-visible,
+[role="tab"]:focus-visible,
+[role="option"]:focus-visible,
+[role="switch"]:focus-visible,
+[tabindex]:not([tabindex="-1"]):focus-visible {
   outline: 1.5px solid var(--accent);
   outline-offset: 2px;
+}
+
+input[type="checkbox"] {
+  accent-color: var(--accent);
 }
 
 input:focus:not(:focus-visible),
@@ -102,7 +114,6 @@ select {
   background-image: none;
 }
 
-/* Endfield architectural drafting grid + diagonal hatching */
 .font-display-num {
   font-family: var(--font-display);
   font-variant-numeric: tabular-nums;
@@ -111,6 +122,18 @@ select {
 
 .tabular-nums {
   font-variant-numeric: tabular-nums;
+}
+
+.sr-only {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  padding: 0;
+  margin: -1px;
+  overflow: hidden;
+  clip: rect(0, 0, 0, 0);
+  white-space: nowrap;
+  border: 0;
 }
 
 /* OverlayScrollbars unified theme (adapts to light & dark tokens automatically) */
@@ -174,6 +197,10 @@ select {
 }
 
 .ef-spin {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  flex-shrink: 0;
   animation: ef-spin 0.9s linear infinite;
 }
 
@@ -183,5 +210,11 @@ select {
     animation: none;
     transform: none;
     opacity: 0.65;
+  }
+
+  *,
+  *::before,
+  *::after {
+    scroll-behavior: auto !important;
   }
 }

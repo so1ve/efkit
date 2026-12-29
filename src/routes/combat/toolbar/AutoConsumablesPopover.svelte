@@ -123,22 +123,25 @@
       <div class="acp-quick" role="group" aria-label="快捷自动配药范围">
         <button
           type="button"
-          class={["acp-qbtn", isAllMode && "is-active"]}
+          aria-pressed={isAllMode}
+          class={["ef-btn ef-btn--sm acp-qbtn", isAllMode && "ef-btn--auto"]}
           onclick={() => combatStore.setSquadAutoConsumablesScope("all", tacticalEligible)}
         >{labels.autoAll}</button>
         <button
           type="button"
-          class={["acp-qbtn", isTacticalOnlyMode && "is-active"]}
+          aria-pressed={isTacticalOnlyMode}
+          class={["ef-btn ef-btn--sm acp-qbtn", isTacticalOnlyMode && "ef-btn--auto"]}
           onclick={() => combatStore.setSquadAutoConsumablesScope("tactical", tacticalEligible)}
         >{labels.autoTacticalOnly}</button>
         <button
           type="button"
-          class={["acp-qbtn", isPotionOnlyMode && "is-active"]}
+          aria-pressed={isPotionOnlyMode}
+          class={["ef-btn ef-btn--sm acp-qbtn", isPotionOnlyMode && "ef-btn--auto"]}
           onclick={() => combatStore.setSquadAutoConsumablesScope("potion", tacticalEligible)}
         >{labels.autoPotionOnly}</button>
         <button
           type="button"
-          class="acp-qbtn"
+          class="ef-btn ef-btn--sm acp-qbtn"
           disabled={!hasAuto}
           onclick={() => combatStore.setSquadAutoConsumablesScope("off")}
         >{labels.autoOff}</button>
@@ -176,8 +179,8 @@
               type="button"
               class={[
                 "acp-cell",
-                slot.tacticalItemAuto && "is-auto",
-                !slot.tacticalItemAuto && equipped.tacticalItem && "is-locked",
+                slot.tacticalItemAuto && "ef-state--auto is-auto",
+                !slot.tacticalItemAuto && equipped.tacticalItem && "ef-state--locked",
               ]}
               aria-pressed={slot.tacticalItemAuto}
               disabled={!canTactical && !slot.tacticalItemAuto && !equipped.tacticalItem}
@@ -213,8 +216,8 @@
               type="button"
               class={[
                 "acp-cell",
-                slot.prebattlePotionAuto && "is-auto",
-                !slot.prebattlePotionAuto && equipped.prebattlePotion && "is-locked",
+                slot.prebattlePotionAuto && "ef-state--auto is-auto",
+                !slot.prebattlePotionAuto && equipped.prebattlePotion && "ef-state--locked",
               ]}
               aria-pressed={slot.prebattlePotionAuto}
               title={slot.prebattlePotionAuto
@@ -243,7 +246,7 @@
 
             <button
               type="button"
-              class="acp-tune"
+              class="ef-btn ef-btn--icon acp-tune"
               aria-label={`细调 ${name} 消耗品`}
               title={`在细调中手动指定 ${name} 消耗品`}
               onclick={() => openFineTune(idx)}
@@ -260,7 +263,7 @@
 <style>
   .acp-split {
     display: inline-flex; height: 1.75rem; align-items: stretch;
-    border-radius: 4px; border: 1px solid var(--border); background: var(--surface-subtle);
+    border-radius: var(--radius-sm); border: 1px solid var(--border); background: var(--surface-subtle);
     color: var(--ink-secondary);
   }
   .acp-split.is-active {
@@ -281,23 +284,16 @@
   .acp-main:hover, .acp-drop:hover, .acp-drop[aria-expanded="true"] {
     background: color-mix(in srgb, currentColor 8%, transparent);
   }
-  .acp-main:focus-visible, .acp-drop:focus-visible { outline: 2px solid var(--ink); outline-offset: -2px; }
+  .acp-main:focus-visible, .acp-drop:focus-visible { outline-offset: -2px; }
   .acp-count {
-    border-radius: 3px; padding: 0 0.25rem;
+    border-radius: var(--radius-xs); padding: 0 0.25rem;
     background: color-mix(in srgb, var(--auto) 15%, transparent);
     font-size: 0.625rem; font-weight: 700; line-height: 1.3;
   }
 
   .acp-panel { display: flex; flex-direction: column; gap: 0.625rem; }
   .acp-quick { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 0.25rem; }
-  .acp-qbtn {
-    height: 1.75rem; border-radius: 4px; border: 1px solid var(--border);
-    background: var(--surface-subtle); padding: 0 0.25rem;
-    color: var(--ink-secondary); font-size: 0.6875rem; font-weight: 600; white-space: nowrap;
-  }
-  .acp-qbtn:hover:not(:disabled) { border-color: var(--border-strong); color: var(--ink); }
-  .acp-qbtn.is-active { border-color: var(--auto-border); background: var(--auto-bg); color: var(--auto); }
-  .acp-qbtn:disabled { opacity: 0.45; cursor: not-allowed; }
+  .acp-qbtn { padding: 0 0.25rem; font-size: 0.6875rem; }
 
   .acp-table { display: flex; flex-direction: column; gap: 0.3rem; }
   .acp-head, .acp-row {
@@ -310,7 +306,7 @@
   }
   .acp-op {
     display: flex; height: 2rem; min-width: 0; align-items: center; gap: 0.35rem;
-    border-radius: 4px; border: 1px solid transparent; background: transparent;
+    border-radius: var(--radius-sm); border: 1px solid transparent; background: transparent;
     padding: 0 0.25rem; color: var(--ink); font-size: 0.72rem; font-weight: 600; text-align: left;
   }
   .acp-op:hover { background: var(--surface-subtle); border-color: var(--border); }
@@ -319,25 +315,18 @@
 
   .acp-cell {
     display: flex; height: 2rem; min-width: 0; align-items: center; gap: 0.25rem;
-    border-radius: 4px; border: 1px solid var(--border); background: var(--surface-subtle);
+    border-width: 1px; border-radius: var(--radius-sm);
     padding: 0 0.375rem; color: var(--ink); font-size: 0.6875rem; font-weight: 600; text-align: left;
   }
+  .acp-cell:not(.ef-state--auto):not(.ef-state--locked) {
+    border-style: solid; border-color: var(--border); background: var(--surface-subtle);
+  }
   .acp-cell:hover:not(:disabled) { border-color: var(--border-strong); }
-  .acp-cell.is-auto {
-    border-style: dashed; border-color: var(--auto-border); background: var(--auto-bg); color: var(--auto);
-  }
-  .acp-cell.is-locked {
-    border-color: var(--accent); background: var(--accent-bg); color: var(--ink);
-  }
+  .acp-cell.is-auto { color: var(--auto); }
   .acp-cell:disabled { opacity: 0.55; cursor: not-allowed; }
   .acp-cell :global(.acp-ic) { display: block; width: 1rem; height: 1rem; flex-shrink: 0; object-fit: contain; }
   .acp-cell :global(.acp-tag-ic) { margin-left: auto; flex-shrink: 0; }
   .acp-muted { color: var(--ink-muted); font-weight: 500; }
 
-  .acp-tune {
-    display: grid; width: 1.75rem; height: 2rem; place-items: center; padding: 0;
-    border-radius: 4px; border: 1px solid var(--border); background: var(--surface-subtle);
-    color: var(--ink-secondary);
-  }
-  .acp-tune:hover { border-color: var(--border-strong); color: var(--ink); }
+  .acp-tune { width: 1.75rem; border-radius: var(--radius-sm); }
 </style>

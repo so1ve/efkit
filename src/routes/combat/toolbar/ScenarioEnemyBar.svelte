@@ -6,6 +6,7 @@
   import ResponsivePopover from "#lib/components/ui/ResponsivePopover.svelte";
   import SegmentedControl from "#lib/components/ui/SegmentedControl.svelte";
   import SelectMenu, { type SelectOption } from "#lib/components/ui/SelectMenu.svelte";
+  import Switch from "#lib/components/ui/Switch.svelte";
   import UnitNumberInput from "#lib/components/ui/UnitNumberInput.svelte";
   import type { ScenarioMode } from "#lib/domains/combat/api.gen";
   import { getCombatCatalog } from "#lib/domains/combat/catalog";
@@ -127,7 +128,7 @@
     </div>
   </div>
 
-  {#if !stacked}<span class="seb-div" aria-hidden="true"></span>{/if}
+  {#if !stacked}<span class="ef-vdiv" aria-hidden="true"></span>{/if}
 
   <div class="seb-group">
     <span class="seb-lbl">{stacked ? "靶场首领与等级" : "靶场"}</span>
@@ -182,11 +183,10 @@
         {#each CONDITIONS as [key, label, hint] (key)}
           <label class="seb-condition">
             <span>{label}<small>{hint}</small></span>
-            <input
-              type="checkbox"
-              aria-label={label}
+            <Switch
+              ariaLabel={label}
               checked={combatStore.state.target.conditions[key]}
-              onchange={(event) => combatStore.patchTarget({ conditions: { [key]: event.currentTarget.checked } })}
+              onchange={(checked) => combatStore.patchTarget({ conditions: { [key]: checked } })}
             />
           </label>
         {/each}
@@ -227,7 +227,7 @@
       <span class="seb-lbl">驻场主控</span>
       <ResponsivePopover bind:open={mainCtrlOpen} title="驻场主控干员" panelClass="seb-mc-panel">
         {#snippet trigger({ props })}
-          <button {...props} type="button" aria-label="驻场主控干员" class={["seb-mc-btn", isPinned ? "is-pinned" : "is-auto"]}>
+          <button {...props} type="button" aria-label="驻场主控干员" class={["seb-mc-btn", isPinned ? "ef-state--locked" : "ef-state--auto"]}>
             <span class="seb-mc-inner">
               {#if isPinned}<Lock size={12} />{:else}<Sparkles size={12} />{/if}
               <span class="ef-trunc">{isPinned ? `锁定 ${combatStore.mainControlName}` : `自动 (${combatStore.mainControlName})`}</span>
@@ -262,7 +262,6 @@
   .seb-lbl { display: inline-flex; flex-shrink: 0; align-items: center; gap: 0.25rem; font-size: 0.6875rem; font-weight: 500; color: var(--ink-muted); }
   .seb-root.is-stacked .seb-lbl { font-weight: 600; color: var(--ink-secondary); }
   .seb-hint { margin-left: auto; font-size: 0.625rem; font-weight: 500; color: var(--ink-muted); }
-  .seb-div { height: 0.875rem; width: 1px; background: var(--border); }
   :global(.seb-enemy-sel) { max-width: 10.5rem; }
   :global(.seb-timed) { width: 4.25rem; border-color: var(--border-strong); }
   :global(.seb-timed--sm) { width: 4rem; padding: 0 0.375rem; }
@@ -279,20 +278,14 @@
   }
   .seb-condition:hover, .seb-condition:focus-within { background: var(--surface-subtle); }
   .seb-condition small { display: block; color: var(--ink-secondary); font-size: 0.6875rem; font-weight: 400; }
-  .seb-condition input[type="checkbox"] { width: 1rem; height: 1rem; flex-shrink: 0; accent-color: var(--accent); cursor: pointer; }
   .seb-condition--num { cursor: default; }
   :global(.seb-ms-box) { width: 4.85rem; border-color: var(--border-strong); padding: 0 0.375rem; }
   :global(.seb-ms-in) { width: 3rem; font-weight: 700; }
-  .seb-condition input[type="checkbox"]:focus-visible, .seb-conditions-btn:focus-visible, .seb-reset button:focus-visible {
-    outline: 2px solid var(--accent); outline-offset: 2px;
-  }
   .seb-reset { display: flex; justify-content: flex-end; border-top: 1px solid var(--border-subtle); padding: 0.375rem 0.5rem 0; }
   .seb-mc-btn {
     display: inline-flex; height: 2rem; width: 100%; align-items: center; justify-content: space-between;
-    gap: 0.25rem; border-radius: 4px; padding: 0 0.5rem; font-size: 0.75rem; font-weight: 600; color: var(--ink);
+    gap: 0.25rem; border-width: 1px; border-radius: var(--radius-sm); padding: 0 0.5rem; font-size: 0.75rem; font-weight: 600; color: var(--ink);
   }
-  .seb-mc-btn.is-pinned { border: 1px solid var(--accent); background: var(--accent-bg); }
-  .seb-mc-btn.is-auto { border: 1px dashed var(--auto-border); background: var(--auto-bg); }
   .seb-mc-inner { display: inline-flex; min-width: 0; align-items: center; gap: 0.25rem; }
   :global(.seb-mc-panel) { width: 14rem; padding: 0.25rem; }
   .seb-mc-opt { display: inline-flex; align-items: center; gap: 0.375rem; }

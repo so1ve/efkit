@@ -12,7 +12,8 @@
   import SquadPresetBrowser from "#lib/components/game/SquadPresetBrowser.svelte";
   import SegmentedControl from "#lib/components/ui/SegmentedControl.svelte";
   import Switch from "#lib/components/ui/Switch.svelte";
-  import { GOAL_PRESETS } from "./planner-presets";
+  import UnitNumberInput from "#lib/components/ui/UnitNumberInput.svelte";
+  import { GOAL_PRESET_OPTIONS } from "./planner-presets";
 
   let {
     activeGoalCount,
@@ -77,10 +78,9 @@
 </script>
 
 <section class="ef-panel ef-panel--clip pt-wrap">
-  <div class="pt-top">
+  <header class="ef-panel-head">
     <div class="pt-title">
-      <span class="ef-step-num">1</span>
-      <h2>选定干员与目标</h2>
+      <h2>养成队列</h2>
       <span class="ef-badge tabular-nums">{activeGoalCount} / {totalGoalCount}</span>
     </div>
 
@@ -89,7 +89,9 @@
         <RotateCcw size={12} /><span>恢复示例</span>
       </button>
       {#if totalGoalCount > 0}
-        <button type="button" class="ef-btn ef-btn--sm" onclick={clearQueue}>清空队列</button>
+        <button type="button" class="ef-btn ef-btn--sm ef-btn--danger" onclick={clearQueue}>
+          清空队列
+        </button>
       {/if}
 
       <button
@@ -104,7 +106,7 @@
       <button
         bind:this={squadTriggerEl}
         type="button"
-        class={["ef-btn ef-btn--sm", squadBrowserOpen && "ef-btn--dark"]}
+        class={["ef-btn ef-btn--sm", squadBrowserOpen && "ef-btn--accent"]}
         onclick={() => {
           squadBrowserOpen = !squadBrowserOpen;
           pickerOpen = false;
@@ -124,7 +126,7 @@
         onSelect={togglePick}
       >
         {#snippet trigger({ props })}
-          <button {...props} type="button" class={["ef-btn ef-btn--sm", pickerOpen ? "ef-btn--primary" : "ef-btn--dark"]}>
+          <button {...props} type="button" class={["ef-btn ef-btn--sm", pickerOpen ? "ef-btn--dark" : "ef-btn--primary"]}>
             {#if pickerOpen}<Check size={13} /><span>完成点选</span>{:else}<Plus size={13} /><span>添加干员</span>{/if}
           </button>
         {/snippet}
@@ -137,23 +139,19 @@
         {#snippet footer()}
           <div class="pt-preset-foot">
             <span class="pt-foot-label">默认预设</span>
-            <div class="pt-preset-btns">
-              {#each GOAL_PRESETS as p (p.id)}
-                <button
-                  type="button"
-                  class={["ef-btn ef-btn--xs", addPreset === p.id && "ef-btn--primary"]}
-                  title={p.hint}
-                  onclick={() => (addPreset = p.id)}
-                >
-                  {p.label}
-                </button>
-              {/each}
-            </div>
+            <SegmentedControl
+              size="xs"
+              tone="accent"
+              value={addPreset}
+              options={GOAL_PRESET_OPTIONS}
+              ariaLabel="默认添加预设"
+              onchange={(val) => (addPreset = val)}
+            />
           </div>
         {/snippet}
       </OperatorPicker>
     </div>
-  </div>
+  </header>
 
   <div class="pt-settings">
     <div class="pt-sanity">
@@ -164,16 +162,17 @@
         ariaLabel="每日理智档位"
         onchange={(val) => plannerStore.setDailySanity(Number(val))}
       />
-      <input
-        type="number"
+      <UnitNumberInput
+        integer
         min={40}
         max={2000}
         step={10}
-        aria-label="自定义每日可用理智"
+        commitMode="blur"
+        surface="raised"
         value={plannerStore.state.dailySanity}
-        class="ef-input pt-num tabular-nums"
-        oninput={(e) =>
-          plannerStore.setDailySanity(Math.max(40, Number(e.currentTarget.value) || 200))}
+        ariaLabel="自定义每日可用理智"
+        class="pt-num"
+        onchange={(val) => plannerStore.setDailySanity(val)}
       />
     </div>
 
@@ -199,16 +198,14 @@
 
 <style>
   .pt-wrap { display: flex; flex-direction: column; }
-  .pt-top { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 0.5rem; padding: 0.625rem 0.875rem; }
   .pt-title { display: flex; align-items: center; gap: 0.45rem; }
-  .pt-title h2 { margin: 0; font-size: 0.875rem; font-weight: 600; color: var(--ink); }
   .pt-actions { display: flex; flex-wrap: wrap; align-items: center; gap: 0.35rem; }
-  .pt-settings { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 0.5rem 0.75rem; padding: 0.5rem 0.875rem; border-top: 1px solid var(--border-subtle); background: color-mix(in srgb, var(--surface-subtle) 50%, transparent); font-size: 0.75rem; }
+  .pt-settings { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 0.5rem 0.75rem; padding: 0.5rem 0.875rem; background: color-mix(in srgb, var(--surface-subtle) 50%, transparent); font-size: 0.75rem; }
   .pt-sanity { display: flex; flex-wrap: wrap; align-items: center; gap: 0.4rem; }
   .pt-set-label { font-weight: 600; color: var(--ink-secondary); font-size: 0.6875rem; }
-  .pt-num { width: 3.75rem; text-align: right; font-weight: 600; }
+  :global(.pt-num) { width: 3.75rem; }
+  :global(.pt-num .uni-input) { flex: 1; width: 100%; }
   .pt-base-toggle { display: inline-flex; align-items: center; gap: 0.45rem; font-size: 0.6875rem; font-weight: 500; color: var(--ink-secondary); cursor: pointer; }
   .pt-preset-foot { display: flex; flex-wrap: wrap; align-items: center; gap: 0.35rem; width: 100%; }
   .pt-foot-label { font-size: 0.65rem; font-weight: 600; color: var(--ink-muted); }
-  .pt-preset-btns { display: flex; flex-wrap: wrap; gap: 0.25rem; }
 </style>

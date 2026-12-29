@@ -6,6 +6,13 @@
   import CollapsibleSection from "#lib/components/ui/CollapsibleSection.svelte";
   import SegmentedControl from "#lib/components/ui/SegmentedControl.svelte";
   import Switch from "#lib/components/ui/Switch.svelte";
+  import UnitNumberInput from "#lib/components/ui/UnitNumberInput.svelte";
+  import { useDijiangUi } from "./context";
+  import {
+    CLUE_MODE_OPTIONS,
+    CLUE_TOLERANCE_OPTIONS,
+    withCluePolicyMode,
+  } from "./schedule-actions";
 
   const CAT_COLOR: Record<Category, string> = {
     clue: "var(--cat-clue)",
@@ -14,6 +21,7 @@
     grow: "var(--cat-grow)",
   };
 
+  const ui = useDijiangUi();
   let advancedOpen = $state(false);
   const config = $derived(dijiangStore.config);
 
@@ -22,8 +30,12 @@
   );
   const advSummary = $derived(
     `${config.objective === "weighted" ? "自定义权重" : "按优先级"} / ${
-      config.cluePolicy.mode === "balanced17" ? "1-7" : config.cluePolicy.mode === "custom" ? "自定线索" : "1-6"
+      config.cluePolicy.mode === "balanced17" ? "1-7" : config.cluePolicy.mode === "custom" ? "自定义" : "1-6"
     }`,
+  );
+  const selectedTolerance = $derived(
+    CLUE_TOLERANCE_OPTIONS.find((o) => Math.abs(config.cluePolicy.speed_tolerance - o.value) < 1e-6)?.value ??
+      config.cluePolicy.speed_tolerance,
   );
 
   function movePriority(idx: number, dir: -1 | 1) {
@@ -46,7 +58,7 @@
   <div class="st-prio-list">
     {#each config.priority as cat, idx (cat)}
       <div class="st-prio-row">
-        <span class="st-prio-lbl"><i style:background={CAT_COLOR[cat]}></i>{idx + 1}. {DIJIANG_CATEGORY_LABELS[cat]}</span>
+        <span class="st-prio-lbl"><span class="st-prio-dot" style:background={CAT_COLOR[cat]}></span>{idx + 1}. {DIJIANG_CATEGORY_LABELS[cat]}</span>
         <div class="st-prio-btns">
           <button type="button" class="ef-btn ef-btn--xs ef-btn--icon ef-btn--ghost" aria-label="上移 {DIJIANG_CATEGORY_LABELS[cat]}" disabled={idx === 0} onclick={() => movePriority(idx, -1)}><ArrowUp size={12} /></button>
           <button type="button" class="ef-btn ef-btn--xs ef-btn--icon ef-btn--ghost" aria-label="下移 {DIJIANG_CATEGORY_LABELS[cat]}" disabled={idx === config.priority.length - 1} onclick={() => movePriority(idx, 1)}><ArrowDown size={12} /></button>
@@ -58,6 +70,7 @@
   <CollapsibleSection bind:open={advancedOpen} title="进阶策略微调" summary={advSummary}>
     <div class="st-adv-body">
       <SegmentedControl
+        size="xs"
         fullWidth
         value={config.objective}
         ariaLabel="优化目标模式"
@@ -67,62 +80,50 @@
       {#if config.objective === "weighted"}
         <div class="st-w-grid">
           {#each (["clue", "op_exp", "wp_exp", "grow"] as const) as cat (cat)}
-            <label class="st-w-box">
+            <div class="st-w-box">
               <span>{DIJIANG_CATEGORY_LABELS[cat]}</span>
-              <input
-                type="number"
+              <UnitNumberInput
                 min={0}
                 step={0.1}
+                surface="raised"
                 value={config.weights[cat]}
-                class="ef-input st-w-in tabular-nums"
-                oninput={(e) => {
-                  const v = Math.max(0, Number(e.currentTarget.value) || 0);
-                  dijiangStore.updateConfig((p) => ({ ...p, weights: { ...p.weights, [cat]: v } }));
-                }}
+                ariaLabel="{DIJIANG_CATEGORY_LABELS[cat]}权重"
+                class="st-w-in"
+                onchange={(v) =>
+                  dijiangStore.updateConfig((p) => ({ ...p, weights: { ...p.weights, [cat]: v } }))}
               />
-            </label>
+            </div>
           {/each}
         </div>
       {/if}
       <SegmentedControl
+        size="xs"
         fullWidth
         value={config.cluePolicy.mode}
         ariaLabel="日常线索策略"
-        options={[
-          { value: "balanced16", label: "1-6 均衡" },
-          { value: "balanced17", label: "1-7 均衡" },
-          { value: "custom", label: "自定权重" },
-        ]}
-        onchange={(mode) =>
-          dijiangStore.updateConfig((p) => ({
-            ...p,
-            cluePolicy: {
-              ...p.cluePolicy,
-              mode,
-              weights:
-                mode === "balanced16"
-                  ? [1, 1, 1, 1, 1, 1, 0]
-                  : mode === "balanced17"
-                    ? [1, 1, 1, 1, 1, 1, 1]
-                    : p.cluePolicy.weights,
-            },
-          }))}
+        options={CLUE_MODE_OPTIONS}
+        onchange={(mode) => ui.changeCluePolicy(withCluePolicyMode(config.cluePolicy, mode))}
       />
       <SegmentedControl
+        size="xs"
         fullWidth
-        value={config.cluePolicy.speed_tolerance}
+        value={selectedTolerance}
         ariaLabel="线索产速容忍度"
-        options={[{ value: 0, label: "满速 0%" }, { value: 0.02, label: "容忍 2%" }, { value: 0.05, label: "容忍 5%" }]}
-        onchange={(tol) =>
-          dijiangStore.updateConfig((p) => ({ ...p, cluePolicy: { ...p.cluePolicy, speed_tolerance: tol } }))}
+        options={CLUE_TOLERANCE_OPTIONS}
+        onchange={(tol) => ui.changeCluePolicy({ ...config.cluePolicy, speed_tolerance: tol })}
       />
     </div>
   </CollapsibleSection>
 
   {#if activeLockCount > 0}
-    <div class="ef-banner ef-banner--accent st-lock-banner">
-      <span><Lock size={12} />已锁定 {activeLockCount} 项约束</span>
-      <button type="button" class="st-clear-locks" onclick={() => dijiangStore.updateConfig((p) => ({ ...p, locks: [] }))}>
+    <div class="ef-banner ef-banner--accent ef-banner--center st-lock-banner">
+      <Lock size={12} />
+      <span class="st-lock-text">已锁定 {activeLockCount} 项约束</span>
+      <button
+        type="button"
+        class="ef-btn ef-btn--xs ef-btn--danger"
+        onclick={() => dijiangStore.updateConfig((p) => ({ ...p, locks: [] }))}
+      >
         全部清除
       </button>
     </div>
@@ -135,16 +136,16 @@
   .st-prio-list { display: flex; flex-direction: column; gap: 0.2rem; }
   .st-prio-row {
     display: flex; align-items: center; justify-content: space-between;
-    padding: 0.2rem 0.45rem; border-radius: 4px; background: var(--surface-subtle); font-size: 0.72rem;
+    padding: 0.2rem 0.45rem; border-radius: var(--radius-sm); background: var(--surface-subtle); font-size: 0.72rem;
   }
   .st-prio-lbl { display: inline-flex; align-items: center; gap: 0.35rem; }
-  .st-prio-lbl i { width: 7px; height: 7px; border-radius: 999px; display: inline-block; }
+  .st-prio-dot { width: 7px; height: 7px; border-radius: 999px; display: inline-block; }
   .st-prio-btns { display: inline-flex; gap: 2px; }
   .st-adv-body { display: flex; flex-direction: column; gap: 0.45rem; padding-top: 0.55rem; }
   .st-w-grid { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 0.35rem; }
   .st-w-box { display: flex; flex-direction: column; gap: 2px; font-size: 0.65rem; color: var(--ink-muted); }
-  .st-w-in { width: 100%; text-align: right; font-weight: 600; }
-  .st-lock-banner { align-items: center; justify-content: space-between; padding: 0.45rem 0.625rem; font-size: 0.72rem; }
-  .st-lock-banner span { display: inline-flex; align-items: center; gap: 0.3rem; font-weight: 500; }
-  .st-clear-locks { border: 0; background: transparent; color: var(--danger); font-size: 0.7rem; font-weight: 600; }
+  :global(.st-w-in) { width: 100%; }
+  :global(.st-w-in .uni-input) { flex: 1; width: 100%; }
+  .st-lock-banner { padding: 0.45rem 0.625rem; font-size: 0.72rem; }
+  .st-lock-text { flex: 1; min-width: 0; font-weight: 500; }
 </style>

@@ -43,7 +43,7 @@
 {/if}
 
 <style>
-  h2 { margin-bottom: 0.625rem; font-size: 0.9375rem; }
+  h2 { margin-bottom: 0.625rem; }
   h2 span { color: var(--ink-muted); font-weight: 500; }
   .ors-grid { display: grid; grid-template-columns: minmax(0, 1fr); gap: 0.75rem; }
   @media (min-width: 768px) { .ors-grid { grid-template-columns: repeat(2, minmax(0, 1fr)); } }

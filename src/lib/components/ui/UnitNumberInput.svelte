@@ -9,6 +9,8 @@
     integer = false,
     prefix = "",
     suffix = "",
+    placeholder = "",
+    emptyWhenZero = false,
     ariaLabel,
     title,
     disabled = false,
@@ -28,6 +30,8 @@
     integer?: boolean;
     prefix?: string;
     suffix?: string;
+    placeholder?: string;
+    emptyWhenZero?: boolean;
     ariaLabel: string;
     title?: string;
     disabled?: boolean;
@@ -42,7 +46,12 @@
   } = $props();
 
   let draft = $state<string | null>(null);
-  const displayValue = $derived(draft ?? String(value));
+  const displayValue = $derived(
+    draft !== null ? draft : emptyWhenZero && value === 0 ? "" : String(value),
+  );
+  const inputMode = $derived<"numeric" | "decimal">(
+    integer && (min == null || min >= 0) ? "numeric" : "decimal",
+  );
 
   function normalize(rawNum: number): number {
     const lo = min ?? -Infinity;
@@ -54,8 +63,15 @@
   function handleInput(raw: string) {
     draft = raw;
     if (commitMode !== "immediate") return;
-    if (raw.trim() === "") return;
-    const parsed = Number(raw);
+    const trimmed = raw.trim();
+    if (trimmed === "") {
+      if (emptyWhenZero) {
+        const zero = normalize(0);
+        if (zero !== value) onchange(zero);
+      }
+      return;
+    }
+    const parsed = Number(trimmed);
     if (!Number.isFinite(parsed)) return;
     if ((min != null && parsed < min) || (max != null && parsed > max)) return;
     const next = integer ? Math.round(parsed) : parsed;
@@ -66,7 +82,13 @@
     if (draft === null) return;
     const raw = draft.trim();
     draft = null;
-    if (raw === "") return;
+    if (raw === "") {
+      if (emptyWhenZero) {
+        const zero = normalize(0);
+        if (zero !== value) onchange(zero);
+      }
+      return;
+    }
     const parsed = Number(raw);
     if (!Number.isFinite(parsed)) return;
     const next = normalize(parsed);
@@ -90,16 +112,19 @@
   {/if}
   <input
     type="number"
-    inputmode={integer ? "numeric" : "decimal"}
+    inputmode={inputMode}
     {min}
     {max}
     {step}
     {disabled}
+    placeholder={placeholder || undefined}
     aria-label={ariaLabel}
     value={displayValue}
     class={["uni-input tabular-nums", displayNum && "font-display-num", inputClass]}
     onfocus={() => {
-      if (draft === null) draft = String(value);
+      if (draft === null) {
+        draft = emptyWhenZero && value === 0 ? "" : String(value);
+      }
     }}
     oninput={(e) => handleInput(e.currentTarget.value)}
     onkeydown={(e) => {
@@ -127,7 +152,7 @@
     height: 1.75rem;
     padding: 0 0.45rem;
     flex-shrink: 0;
-    border-radius: 4px;
+    border-radius: var(--radius-sm);
     border: 1px solid var(--border);
     background: var(--surface);
   }
@@ -168,6 +193,10 @@
     font-weight: 600;
     color: var(--ink);
     outline: none;
+  }
+  .uni-input::placeholder {
+    color: var(--ink-muted);
+    font-weight: 500;
   }
   .uni-input:focus-visible {
     outline: none;

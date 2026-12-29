@@ -45,7 +45,7 @@
       type="button"
       aria-label="{operatorLabel} 战术定位"
       title={titleText}
-      class={["rip-btn", isAuto ? "is-auto" : "is-manual"]}
+      class={["rip-btn", isAuto ? "ef-state--auto" : "ef-state--locked is-manual"]}
     >
       {#if isAuto}
         <Sparkles size={11} />
@@ -95,22 +95,15 @@
     flex-shrink: 0;
     align-items: center;
     gap: 0.2rem;
-    border-radius: 4px;
+    border-width: 1px;
+    border-radius: var(--radius-sm);
     padding: 0 0.4rem;
     font-size: 0.75rem;
     font-weight: 600;
     color: var(--ink);
     white-space: nowrap;
   }
-  .rip-btn.is-auto {
-    border: 1px dashed var(--auto-border);
-    background: var(--auto-bg);
-  }
-  .rip-btn.is-manual {
-    border: 1px solid var(--accent);
-    background: var(--accent-bg);
-    font-weight: 700;
-  }
+  .rip-btn.is-manual { font-weight: 700; }
   :global(.rip-pop) { width: 12.5rem; padding: 0.25rem; }
   .rip-opt-auto { display: inline-flex; align-items: center; gap: 0.3rem; color: var(--auto); }
   .rip-opt-sub { font-size: 0.6875rem; color: var(--ink-muted); }

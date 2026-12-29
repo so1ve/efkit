@@ -8,7 +8,7 @@
   import { atlasText as t } from "#lib/i18n/operator-atlas";
   import { formatSkillLevel } from "#lib/utils/format";
   import ScrollArea from "#lib/components/ui/ScrollArea.svelte";
-  import TabsBar, { type TabItem } from "#lib/components/ui/TabsBar.svelte";
+  import SegmentedControl, { type SegmentedOption } from "#lib/components/ui/SegmentedControl.svelte";
 
   let {
     slotKey,
@@ -34,7 +34,7 @@
   }
 
   const dualForms = $derived(skill.dualForms ?? []);
-  const formTabs = $derived<TabItem<string>[]>(
+  const formTabs = $derived<SegmentedOption<string>[]>(
     dualForms.map((df, idx) => ({ value: String(idx), label: df.name })),
   );
   const activeDual = $derived(dualForms[Number(formKey)]);
@@ -80,12 +80,12 @@
         <span class="ef-badge">{t.cooldown} {skill.cd}s</span>
       {/if}
       {#if dualForms.length > 0}
-        <TabsBar
-          bind:value={formKey}
-          items={formTabs}
-          variant="segment"
+        <SegmentedControl
+          value={formKey}
+          options={formTabs}
           size="sm"
           ariaLabel="{skill.name} {t.forms}"
+          onchange={(v) => (formKey = v)}
         />
       {/if}
     </div>
@@ -126,7 +126,7 @@
               <tr>
                 <th>{t.item}</th>
                 {#each comparisonLevels as level (level)}
-                  <th class={{ "is-cur": level === skillLevel }}>{formatSkillLevel(level)}</th>
+                  <th class={["is-num", level === skillLevel && "is-cur"]}>{formatSkillLevel(level)}</th>
                 {/each}
               </tr>
             </thead>
@@ -135,7 +135,7 @@
                 <tr>
                   <td class="sk-td-label">{row.label}</td>
                   {#each comparisonLevels as level (level)}
-                    <td class={{ "is-cur": level === skillLevel }}>{row.values[level - 1] ?? row.values[0]}</td>
+                    <td class={["is-num", level === skillLevel && "is-cur"]}>{row.values[level - 1] ?? row.values[0]}</td>
                   {/each}
                 </tr>
               {/each}
@@ -178,10 +178,9 @@
   }
   :global(.sk-table-wrap) { border-radius: var(--radius-sm); border: 1px solid var(--border-subtle); }
   .sk-table { min-width: 300px; }
-  .sk-table th, .sk-table td { text-align: right; white-space: nowrap; }
-  .sk-table th:first-child { text-align: left; }
+  .sk-table th.is-num, .sk-table td.is-num { white-space: nowrap; }
   .sk-table td { color: var(--ink-muted); }
-  .sk-table td.sk-td-label { text-align: left; white-space: normal; color: var(--ink-secondary); }
+  .sk-table td.sk-td-label { white-space: normal; color: var(--ink-secondary); }
   .sk-table .is-cur { color: var(--ink); font-weight: 700; background: var(--accent-bg); }
   .sk-sum-grid { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 0.375rem 0.75rem; }
   .sk-sum-cell {
@@ -190,7 +189,7 @@
     font-size: 0.75rem; color: var(--ink-secondary);
   }
   .sk-sum-cell strong { flex-shrink: 0; color: var(--ink); font-size: 0.9375rem; }
-  @media (max-width: 479px) {
+  @media (max-width: 639px) {
     .sk-sum-grid { grid-template-columns: minmax(0, 1fr); }
     .sk-effect { font-size: 0.8125rem; }
     .sk-trigger { flex-direction: column; gap: 0.25rem; }

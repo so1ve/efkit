@@ -114,12 +114,12 @@
           onSelectSlot={selectFocusSlot}
         />
       {:else if combatStore.isComputingTables && !hasTablesForSlot}
-        <div class="tcp-state" role="status" aria-live="polite">
+        <div class="ef-empty tcp-state" role="status" aria-live="polite">
           <Loader2 size={15} class="ef-spin" />
-          <span>正在后台 Worker 计算 {OPERATOR_META[focusSlot.operatorId].name} 拉表数据...</span>
+          <span>正在计算 {OPERATOR_META[focusSlot.operatorId].name} 对比数据...</span>
         </div>
       {:else if tables && !tables.ok}
-        <div class="ef-banner ef-banner--danger tcp-error" role="alert">
+        <div class="ef-banner ef-banner--danger ef-banner--center tcp-error" role="alert">
           <span>{formatCombatError(tables.error, "计算拉表失败")}</span>
           <button
             type="button"
@@ -164,7 +164,10 @@
           {/if}
         {/key}
       {:else}
-        <div class="tcp-state">正在准备拉表计算...</div>
+        <div class="ef-empty tcp-state" role="status" aria-live="polite">
+          <Loader2 size={15} class="ef-spin" />
+          <span>正在准备对比数据...</span>
+        </div>
       {/if}
     </section>
   </div>
@@ -172,8 +175,7 @@
 
 <style>
   .tcp-root { display: flex; flex-direction: column; gap: 0.75rem; }
-
   .tcp-sheet-head { display: flex; flex-direction: column; gap: 0.5rem; border-bottom: 1px solid var(--border-subtle); padding-bottom: 0.625rem; }
-  .tcp-state { margin-top: 0.75rem; display: flex; align-items: center; justify-content: center; gap: 0.45rem; padding: 1.5rem 1rem; border-radius: 4px; border: 1px dashed var(--border); text-align: center; font-size: 0.75rem; color: var(--ink-muted); }
+  .tcp-state { margin-top: 0.75rem; flex-direction: row; padding: 1.5rem 1rem; }
   .tcp-error { margin-top: 0.75rem; justify-content: center; padding: 1.5rem 1rem; }
 </style>
