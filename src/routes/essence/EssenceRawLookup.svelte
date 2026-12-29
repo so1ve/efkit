@@ -12,9 +12,9 @@
   import type { EquippedWeaponOwner } from "./EssenceWeaponRow.svelte";
 
   let {
-    equippedOwnerByWeapon,
+    equippedOwnersByWeapon,
   }: {
-    equippedOwnerByWeapon: Map<string, EquippedWeaponOwner>;
+    equippedOwnersByWeapon: Map<string, EquippedWeaponOwner[]>;
   } = $props();
 
   let lookupPrim = $state("");
@@ -101,11 +101,9 @@
         {#each matches as w (w.id)}
           {const isTarget = $derived(selectedSet.has(w.id))}
           {const isGrad = $derived(gradSet.has(w.id))}
-          {const equippedOwner = $derived(equippedOwnerByWeapon.get(w.id))}
-          {const sigOpId = $derived(
-            equippedOwner?.operatorId ?? w.signatureFor[0] ?? w.recommendedFor[0] ?? null,
-          )}
-          {const sigOpName = $derived(sigOpId ? OPERATOR_META[sigOpId].name : undefined)}
+          {const owners = $derived(equippedOwnersByWeapon.get(w.id) ?? [])}
+          {const fallbackOpId = $derived(w.signatureFor[0] ?? w.recommendedFor[0] ?? null)}
+          {const fallbackOpName = $derived(fallbackOpId ? OPERATOR_META[fallbackOpId].name : undefined)}
           <div class="rl-card">
             <div class="rl-card-left">
               <div class="rl-wpn-box" style:border-bottom-color={rarityColorVar(w.rarity)}>
@@ -115,9 +113,18 @@
                 <div class="rl-card-title">
                   <strong class="ef-trunc">{w.name}</strong>
                   <span class="tabular-nums" style:color={rarityColorVar(w.rarity)}>{w.rarity}★</span>
-                  {#if sigOpId && sigOpName}
-                    <a href={operatorAtlasHref(sigOpId)} class="rl-op-chip">
-                      <OperatorAvatar name={sigOpId} size="xs" /><span>{sigOpName}</span>
+                  {#if owners.length > 0}
+                    {#each owners.slice(0, 2) as owner (owner.operatorId)}
+                      <a href={operatorAtlasHref(owner.operatorId)} class="rl-op-chip">
+                        <OperatorAvatar name={owner.operatorId} size="xs" /><span>{owner.name}</span>
+                      </a>
+                    {/each}
+                    {#if owners.length > 2}
+                      <span class="ef-badge">+{owners.length - 2}</span>
+                    {/if}
+                  {:else if fallbackOpId && fallbackOpName}
+                    <a href={operatorAtlasHref(fallbackOpId)} class="rl-op-chip">
+                      <OperatorAvatar name={fallbackOpId} size="xs" /><span>{fallbackOpName}</span>
                     </a>
                   {/if}
                   {#if isTarget && !isGrad}<span class="ef-badge ef-badge--accent">待刷目标</span>{/if}

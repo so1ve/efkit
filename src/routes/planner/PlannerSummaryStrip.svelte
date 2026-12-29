@@ -1,5 +1,5 @@
 <script lang="ts">
-  import { RefreshCw } from "@lucide/svelte";
+  import { ArrowRight, RefreshCw } from "@lucide/svelte";
   import HelpTip from "#lib/components/ui/HelpTip.svelte";
   import { dijiangStore } from "#lib/stores/dijiang.svelte";
   import { plannerStore } from "#lib/stores/planner.svelte";
@@ -29,15 +29,20 @@
         尚未计算基建排班，当前按 0 日产估算
       {/if}
     </span>
-    {#if !dijiangStore.solving}
-      <button
-        type="button"
-        class="ef-btn ef-btn--xs ef-btn--primary"
-        onclick={() => void dijiangStore.runSolve()}
-      >
-        <RefreshCw size={12} /><span>立即更新基建产出</span>
-      </button>
-    {/if}
+    <div class="ps-notice-acts">
+      <a href="/dijiang" class="ef-btn ef-btn--xs">
+        <span>帝江号</span><ArrowRight size={11} />
+      </a>
+      {#if !dijiangStore.solving}
+        <button
+          type="button"
+          class="ef-btn ef-btn--xs ef-btn--primary"
+          onclick={() => void dijiangStore.runSolve()}
+        >
+          <RefreshCw size={12} /><span>立即更新基建产出</span>
+        </button>
+      {/if}
+    </div>
   </div>
 {/if}
 
@@ -67,7 +72,7 @@
       <span class="ef-kpi-dot" style:background="var(--cat-grow)"></span>
       <span>培养舱质料周期</span>
       <HelpTip title="培养舱质料培育周期">
-        <p>干员精阶突破需菌类、技能升级/专精需晶植、武器进阶突破需矿物；按帝江号各品类实际等效小时与培养舱等级核算。</p>
+        <p>干员精阶需菌类、技能升级需晶植、武器突破需矿物；按帝江号各品类实际等效小时与培养舱等级核算。</p>
       </HelpTip>
     </div>
     <div class="ef-kpi-value">
@@ -106,6 +111,11 @@
           一键调地块
         </button>
       {/if}
+      {#if summary.growInsufficientLevelKinds.length > 0 || summary.growZeroOutputKinds.length > 0 || summary.growMissingPlotKinds.length > 0}
+        <a href="/dijiang" class="ef-btn ef-btn--xs">
+          <span>去帝江号</span><ArrowRight size={11} />
+        </a>
+      {/if}
     </div>
   </div>
 
@@ -134,6 +144,7 @@
 
 <style>
   .ps-notice { flex-wrap: wrap; align-items: center; justify-content: space-between; }
+  .ps-notice-acts { display: inline-flex; align-items: center; gap: 0.35rem; }
   .ps-sub { display: flex; flex-wrap: wrap; align-items: center; gap: 0.25rem; }
   .is-ok { color: var(--ok); }
   .is-warn { color: var(--warn); font-weight: 600; font-size: 1rem; }

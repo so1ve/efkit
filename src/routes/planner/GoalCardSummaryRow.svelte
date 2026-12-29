@@ -1,5 +1,5 @@
 <script lang="ts">
-  import { CheckCheck, Trash2 } from "@lucide/svelte";
+  import { CheckCheck, SlidersHorizontal, Trash2 } from "@lucide/svelte";
   import { OPERATOR_META } from "#lib/domains/operators/operators.gen";
   import { getPlannerCatalog, getPlannerOperator } from "#lib/domains/planner/catalog";
   import type { GoalCostBreakdown } from "#lib/domains/planner/cost";
@@ -14,6 +14,7 @@
   import { getWeaponPicture } from "#lib/utils/assets/weapons";
   import { efDraggable } from "#lib/utils/dnd.svelte";
   import { rarityColorVar } from "#lib/utils/format";
+  import { usePlannerUi } from "./context";
   import { detectMatchingPreset, GOAL_PRESETS } from "./planner-presets";
 
   const GOAL_PRESET_OPTIONS = GOAL_PRESETS.map((p) => ({
@@ -34,13 +35,17 @@
     goalIndex: number;
   } = $props();
 
+  const ui = usePlannerUi();
   const opName = $derived(OPERATOR_META[goal.operatorId].name);
   const op = $derived(getPlannerOperator(goal.operatorId));
   const rosterEntry = $derived(rosterStore.roster[goal.operatorId]);
-  const activePreset = $derived(detectMatchingPreset(goal, rosterEntry));
+  const activePreset = $derived(
+    detectMatchingPreset(goal, rosterEntry, rosterStore.weapons),
+  );
   const selectedWeapon = $derived(
     resolved.weaponId ? getPlannerCatalog().weapons[resolved.weaponId] : undefined,
   );
+  const isEditing = $derived(ui.editingOperatorId === goal.operatorId);
 </script>
 
 <header class="gs-head">
@@ -87,6 +92,9 @@
             {op.rarity}★
           </span>
         {/if}
+        {#if !rosterEntry?.owned}
+          <span class="ef-badge" title="名册未标记已持有，当前按 0 起步计算">未持有</span>
+        {/if}
         <span class="ef-badge tabular-nums">
           E{resolved.curElite} Lv.{resolved.curLevel} → E{resolved.targetElite} Lv.{resolved.targetLevel}
         </span>
@@ -120,6 +128,16 @@
     <span class="gs-sanity tabular-nums">
       约 <strong class="font-display-num">{Math.ceil(cost.sanityEquiv)}</strong> 理智
     </span>
+
+    <button
+      type="button"
+      class={["ef-btn ef-btn--sm", isEditing && "ef-btn--dark"]}
+      aria-haspopup="dialog"
+      aria-expanded={isEditing}
+      onclick={() => ui.openGoalEditor(goal.operatorId)}
+    >
+      <SlidersHorizontal size={13} /><span>细调</span>
+    </button>
 
     <button
       type="button"

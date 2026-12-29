@@ -189,8 +189,16 @@
   }
 
   function handleMaxedAll() {
-    rosterStore.applyMaxedAll();
-    toast.success("已将全员设为精四满级");
+    rosterStore.applyMaxedDijiang(shipCatalog);
+    toast.success("已将帝江号全员设为精四满基建技能", {
+      action: {
+        label: "撤销",
+        onClick: () => {
+          rosterStore.undo();
+          void dijiangStore.runSolve();
+        },
+      },
+    });
     void dijiangStore.runSolve();
   }
 
@@ -223,7 +231,7 @@
 </script>
 
 <svelte:head>
-  <title>帝江号排班 | efkit</title>
+  <title>帝江号排班 | EFKit</title>
 </svelte:head>
 
 <div class="dj-layout">

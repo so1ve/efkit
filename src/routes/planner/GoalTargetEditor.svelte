@@ -1,5 +1,4 @@
 <script lang="ts">
-  import { ExternalLink } from "@lucide/svelte";
   import { OPERATOR_META } from "#lib/domains/operators/operators.gen";
   import {
     ELITE_MIN_LEVEL,
@@ -7,7 +6,6 @@
   } from "#lib/domains/operators/progression";
   import { getPlannerOperator } from "#lib/domains/planner/catalog";
   import type { ResolvedUpgradeGoal, UpgradeGoal } from "#lib/domains/planner/goal";
-  import { operatorBuildHref } from "#lib/routes";
   import { plannerStore } from "#lib/stores/planner.svelte";
   import { clamp } from "#lib/utils/math";
   import SkillLevelSelect from "#lib/components/game/SkillLevelSelect.svelte";
@@ -24,8 +22,8 @@
 
   const SKILL_QUICK_TARGETS = [
     ["不升", [1, 1, 1, 1], false],
-    ["全 Lv.6", [6, 6, 6, 6], false],
-    ["全 Lv.9", [9, 9, 9, 9], false],
+    ["Lv.6", [6, 6, 6, 6], false],
+    ["Lv.9", [9, 9, 9, 9], false],
     ["战技+终结专三", [9, 12, 9, 12], true],
     ["全专三", [12, 12, 12, 12], true],
   ] as const;
@@ -65,38 +63,31 @@
 </script>
 
 <div class="gte-wrap">
-  <div class="gte-roster-bar">
-    <span class="gte-roster-txt tabular-nums">
-      当前起点（名册实时同步）：E{resolved.curElite} Lv.{resolved.curLevel}
-      <span class="ef-divider-slash">/</span>
-      技能 {resolved.curSkills.map(formatSkillLevel).join(" / ")}
-    </span>
-    <a href={operatorBuildHref(goal.operatorId)} class="ef-btn ef-btn--xs">
-      <ExternalLink size={11} /><span>去干员页改练度</span>
-    </a>
+  <div class="gte-stage-row">
+    <span class="gte-label">干员目标</span>
+    <StageLevelControl
+      stageLabels={ELITE_LABELS}
+      stage={resolved.targetElite}
+      minStage={resolved.curElite}
+      level={resolved.targetLevel}
+      minLevel={resolved.curLevel}
+      tone="target"
+      showMilestones={false}
+      inline
+      ariaLabelPrefix="{OPERATOR_META[goal.operatorId].name} 目标"
+      onchange={(nextElite, nextLv) =>
+        plannerStore.updateGoal(goal.operatorId, {
+          targetElite: nextElite,
+          targetLevel: nextLv,
+        })}
+    />
   </div>
-
-  <StageLevelControl
-    title="干员目标"
-    stageLabels={ELITE_LABELS}
-    stage={resolved.targetElite}
-    minStage={resolved.curElite}
-    level={resolved.targetLevel}
-    minLevel={resolved.curLevel}
-    tone="target"
-    ariaLabelPrefix="{OPERATOR_META[goal.operatorId].name} 目标"
-    onchange={(nextElite, nextLv) =>
-      plannerStore.updateGoal(goal.operatorId, {
-        targetElite: nextElite,
-        targetLevel: nextLv,
-      })}
-  />
 
   {#if op}
     <div class="gte-sec">
       <div class="gte-sec-head">
+        <span class="gte-label">技能等级</span>
         <div class="gte-quick">
-          <strong>技能与天赋节点</strong>
           {#each SKILL_QUICK_TARGETS as [label, targets, needsE4] (label)}
             <button
               type="button"
@@ -105,21 +96,6 @@
             >
               {label}
             </button>
-          {/each}
-        </div>
-        <div class="gte-nodes">
-          {#each NODE_FIELDS as [field, label] (field)}
-            <label class="gte-check">
-              <input
-                type="checkbox"
-                checked={goal[field]}
-                onchange={(e) =>
-                  plannerStore.updateGoal(goal.operatorId, {
-                    [field]: e.currentTarget.checked,
-                  })}
-              />
-              <span>{label}</span>
-            </label>
           {/each}
         </div>
       </div>
@@ -146,29 +122,48 @@
           </div>
         {/each}
       </div>
+
+      <div class="gte-nodes">
+        <span class="gte-nodes-label">额外节点</span>
+        {#each NODE_FIELDS as [field, label] (field)}
+          <label class="gte-check">
+            <input
+              type="checkbox"
+              checked={goal[field]}
+              onchange={(e) =>
+                plannerStore.updateGoal(goal.operatorId, {
+                  [field]: e.currentTarget.checked,
+                })}
+            />
+            <span>{label}</span>
+          </label>
+        {/each}
+      </div>
     </div>
   {/if}
 </div>
 
 <style>
-  .gte-wrap { display: flex; flex-direction: column; gap: 0.65rem; padding-top: 0.625rem; }
-  .gte-roster-bar {
+  .gte-wrap { display: flex; flex-direction: column; gap: 0.6rem; }
+  .gte-stage-row {
     display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between;
-    gap: 0.4rem; padding: 0.4rem 0.6rem; border-radius: 4px;
-    border: 1px solid var(--border-subtle); background: var(--surface-subtle);
-    font-size: 0.6875rem; color: var(--ink-secondary);
+    gap: 0.45rem; padding: 0.45rem 0.6rem; border-radius: 6px;
+    border: 1px solid var(--border); background: var(--surface-subtle);
   }
-  .gte-roster-txt { min-width: 0; }
-  .gte-sec { display: flex; flex-direction: column; gap: 0.55rem; }
-  .gte-sec-head { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 0.5rem; }
-  .gte-quick { display: flex; flex-wrap: wrap; align-items: center; gap: 0.25rem; font-size: 0.75rem; }
-  .gte-quick strong { margin-right: 0.2rem; color: var(--ink); }
-  .gte-nodes { display: flex; flex-wrap: wrap; gap: 0.6rem; font-size: 0.6875rem; }
-  .gte-check { display: inline-flex; align-items: center; gap: 0.25rem; cursor: pointer; color: var(--ink-secondary); }
-  .gte-sk-grid { gap: 0.5rem; }
-  .gte-sk-row { display: flex; align-items: center; justify-content: space-between; gap: 0.5rem; padding: 0.375rem 0.6rem; }
+  .gte-label { font-size: 0.75rem; font-weight: 700; color: var(--ink); }
+  .gte-sec { display: flex; flex-direction: column; gap: 0.45rem; }
+  .gte-sec-head { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 0.4rem; }
+  .gte-quick { display: flex; flex-wrap: wrap; align-items: center; gap: 0.25rem; }
+  .gte-sk-grid { gap: 0.4rem; }
+  .gte-sk-row { display: flex; align-items: center; justify-content: space-between; gap: 0.45rem; padding: 0.325rem 0.55rem; }
   .gte-sk-name { display: flex; align-items: center; gap: 0.35rem; min-width: 0; font-size: 0.75rem; font-weight: 500; }
-  .gte-sk-ctrl { display: flex; align-items: center; gap: 0.3rem; flex-shrink: 0; }
+  .gte-sk-ctrl { display: flex; align-items: center; gap: 0.25rem; flex-shrink: 0; }
   .gte-cur-lv { font-size: 0.6875rem; color: var(--ink-muted); font-weight: 600; }
   .gte-arrow { color: var(--ink-muted); font-size: 0.6875rem; }
+  .gte-nodes {
+    display: flex; flex-wrap: wrap; align-items: center; gap: 0.65rem;
+    font-size: 0.71875rem; color: var(--ink-secondary);
+  }
+  .gte-nodes-label { font-size: 0.6875rem; font-weight: 600; color: var(--ink-muted); }
+  .gte-check { display: inline-flex; align-items: center; gap: 0.25rem; cursor: pointer; }
 </style>

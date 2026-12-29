@@ -1,5 +1,6 @@
 <script lang="ts">
   import { Check, Download, Plus, Sparkles, Trash2, Upload } from "@lucide/svelte";
+  import { toast } from "svelte-sonner";
   import OperatorAvatar from "#lib/components/game/OperatorAvatar.svelte";
   import ShipSkillNodeGrid from "#lib/components/game/ShipSkillNodeGrid.svelte";
   import FilterChipBar, { type FilterChipOption } from "#lib/components/ui/FilterChipBar.svelte";
@@ -12,7 +13,7 @@
     type CatalogOperator,
     type CatalogSkill,
   } from "#lib/domains/dijiang/catalog";
-  import type { RosterSolverEntry } from "#lib/domains/dijiang/types";
+
   import { ELITE_MAX_LEVEL, ELITE_MIN_LEVEL } from "#lib/domains/operators/progression";
   import { compareOperatorsFeaturedFirst } from "#lib/domains/operators/sort";
   import { profileRosterToSolverEntries } from "#lib/domains/roster/profile";
@@ -81,17 +82,17 @@
   });
 
   function selectAllMaxed() {
-    const maxed: RosterSolverEntry[] = shipCatalog.map((op) => ({
-      id: op.id,
-      name: op.name,
-      elite: 4,
-      latestSpaceshipSkillNodes: maxSkillNodesFor(op, 4),
-    }));
-    rosterStore.applySolverEntries(maxed, shipCatalog);
+    rosterStore.applyMaxedDijiang(shipCatalog);
+    toast.success("已将帝江号全员设为精四满基建技能", {
+      action: { label: "撤销", onClick: () => rosterStore.undo() },
+    });
   }
 
   function clearSelected() {
     rosterStore.applySolverEntries([], shipCatalog);
+    toast.info("已清空帝江号已选干员", {
+      action: { label: "撤销", onClick: () => rosterStore.undo() },
+    });
   }
 
   function toggleOwned(op: CatalogOperator) {
@@ -112,7 +113,6 @@
       owned: true,
       elite,
       level: nextLv,
-      latestSpaceshipSkillNodes: maxSkillNodesFor(op, elite),
     });
   }
 </script>
@@ -169,12 +169,12 @@
           {#if owned && entry}
             <div class="rd-detail">
               <div class="rd-elite-row">
-                <span class="rd-muted">精英化阶段</span>
+                <span class="rd-muted">精阶</span>
                 <div class="rd-elites">
                   <SegmentedControl
                     value={entry.elite}
                     options={ELITE_OPTIONS}
-                    ariaLabel="{op.name} 精英化阶段"
+                    ariaLabel="{op.name} 精阶"
                     onchange={(lv) => setElite(op, lv)}
                   />
                 </div>

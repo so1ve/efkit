@@ -1,9 +1,10 @@
 <script lang="ts">
-  import { Check, Layers, LayoutGrid, Plus, RotateCcw } from "@lucide/svelte";
+  import { Check, LayoutGrid, Plus, RotateCcw, Swords } from "@lucide/svelte";
   import { toast } from "svelte-sonner";
   import type { GoalPresetId } from "#lib/domains/planner/constants";
   import { defaultPlannerState } from "#lib/domains/planner/goal";
   import type { OperatorId } from "#lib/domains/operators/operators.gen";
+  import { combatStore } from "#lib/stores/combat.svelte";
   import { dijiangStore } from "#lib/stores/dijiang.svelte";
   import { plannerStore } from "#lib/stores/planner.svelte";
   import { rosterStore } from "#lib/stores/roster.svelte";
@@ -16,15 +17,11 @@
   let {
     activeGoalCount,
     totalGoalCount,
-    allExpanded,
     addPreset = $bindable<GoalPresetId>("core_m3"),
-    onToggleExpandAll,
   }: {
     activeGoalCount: number;
     totalGoalCount: number;
-    allExpanded: boolean;
     addPreset: GoalPresetId;
-    onToggleExpandAll: () => void;
   } = $props();
 
   const SANITY_OPTIONS = [
@@ -67,6 +64,16 @@
     plannerStore.setIncludeBaseOutput(checked);
     if (checked && !dijiangStore.verifiedDailyOutput) void dijiangStore.ensureInitialSolve();
   }
+
+  function importActiveCombatSquad() {
+    plannerStore.importSquadMembers(
+      combatStore.resolvedSquad.map((s) => ({
+        operatorId: s.operatorId,
+        weaponId: s.weaponId || undefined,
+      })),
+      "当前排轴编队",
+    );
+  }
 </script>
 
 <section class="ef-panel ef-panel--clip pt-wrap">
@@ -78,17 +85,21 @@
     </div>
 
     <div class="pt-actions">
-      {#if totalGoalCount > 0}
-        <button type="button" class="ef-btn ef-btn--sm" onclick={onToggleExpandAll}>
-          <Layers size={12} /><span>{allExpanded ? "收起细调" : "展开细调"}</span>
-        </button>
-      {/if}
       <button type="button" class="ef-btn ef-btn--sm" onclick={resetToSample}>
         <RotateCcw size={12} /><span>恢复示例</span>
       </button>
       {#if totalGoalCount > 0}
         <button type="button" class="ef-btn ef-btn--sm" onclick={clearQueue}>清空队列</button>
       {/if}
+
+      <button
+        type="button"
+        class="ef-btn ef-btn--sm"
+        title="将战斗排轴当前编队的 4 名干员与武器并入养成队列"
+        onclick={importActiveCombatSquad}
+      >
+        <Swords size={13} /><span>导入排轴编队</span>
+      </button>
 
       <button
         bind:this={squadTriggerEl}
@@ -108,6 +119,7 @@
         title="添加养成目标干员"
         showDesktopHeader={true}
         closeOnSelect={false}
+        showRosterStatus
         align="end"
         onSelect={togglePick}
       >

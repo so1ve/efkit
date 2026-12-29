@@ -90,8 +90,10 @@
   }
 
   function clearInventory() {
-    inventoryStore.replaceAll({});
-    toast.info("已清空材料仓库库存");
+    inventoryStore.replaceAll({}, true);
+    toast.info("已清空材料仓库库存", {
+      action: { label: "撤销", onClick: () => inventoryStore.undo() },
+    });
   }
 </script>
 
@@ -100,9 +102,13 @@
     <input type="checkbox" bind:checked={onlyMissing} />
     <span>只看未齐</span>
   </label>
-  {#if inventoryStore.trackedCount > 0}
-    <button type="button" class="mt-clear" onclick={clearInventory}>清空库存</button>
-  {/if}
+  <div class="mt-bar-acts">
+    <a href="/inventory?vision=1" class="mt-link">截图录入</a>
+    <a href="/inventory" class="mt-link">材料仓库</a>
+    {#if inventoryStore.trackedCount > 0}
+      <button type="button" class="mt-clear" onclick={clearInventory}>清空库存</button>
+    {/if}
+  </div>
 </div>
 
 {#if allRows.length === 0}
@@ -147,7 +153,7 @@
               <input
                 type="number"
                 min={0}
-                step={row.item.id === "item_gold" ? 0.5 : 1}
+                step={row.item.id === "item_gold" ? 0.1 : 1}
                 aria-label="已有 {row.item.name} ({row.unit})"
                 value={row.owned > 0 ? row.owned : ""}
                 placeholder="0"
@@ -176,6 +182,9 @@
 <style>
   .mt-bar { display: flex; align-items: center; justify-content: space-between; gap: 0.5rem; padding: 0.45rem 0.875rem; border-bottom: 1px solid var(--border-subtle); }
   .mt-check { display: inline-flex; align-items: center; gap: 0.3rem; font-size: 0.6875rem; color: var(--ink-secondary); cursor: pointer; }
+  .mt-bar-acts { display: inline-flex; align-items: center; gap: 0.625rem; }
+  .mt-link { color: var(--ink-secondary); font-size: 0.6875rem; font-weight: 500; }
+  .mt-link:hover { color: var(--ink); text-decoration: underline; }
   .mt-clear { border: 0; padding: 0; background: transparent; color: var(--ink-muted); font-size: 0.6875rem; }
   .mt-clear:hover { color: var(--danger); text-decoration: underline; }
   .mt-empty { margin: 0.875rem; }

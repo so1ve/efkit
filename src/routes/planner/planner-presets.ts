@@ -1,6 +1,7 @@
 import type { GoalPresetId } from "#lib/domains/planner/constants";
 import { applyGoalPreset, sanitizeGoal, type UpgradeGoal } from "#lib/domains/planner/goal";
 import type { OperatorProfileEntry } from "#lib/domains/roster/profile";
+import type { WeaponProgressMap } from "#lib/domains/roster/weapons";
 
 export interface GoalPresetMeta {
   readonly id: GoalPresetId;
@@ -18,9 +19,10 @@ export const GOAL_PRESETS: readonly GoalPresetMeta[] = [
 export function detectMatchingPreset(
   goal: UpgradeGoal,
   rosterEntry?: OperatorProfileEntry,
+  weapons?: Readonly<WeaponProgressMap>,
 ): GoalPresetId | null {
   for (const p of GOAL_PRESETS) {
-    const cand = sanitizeGoal(applyGoalPreset(goal, p.id, rosterEntry));
+    const cand = sanitizeGoal(applyGoalPreset(goal, p.id, rosterEntry, weapons));
     const sameSkills = cand.targetSkills.every((v, i) => v === goal.targetSkills[i]);
     const sameWeapon =
       cand.includeWeapon === goal.includeWeapon &&

@@ -41,7 +41,7 @@
     graduated,
     isFocused,
     canFocus,
-    equippedOwner,
+    equippedOwners,
     onFocusWeapon,
     onDropWeapon,
   }: {
@@ -50,17 +50,19 @@
     graduated: boolean;
     isFocused: boolean;
     canFocus: boolean;
-    equippedOwner?: EquippedWeaponOwner;
+    equippedOwners?: readonly EquippedWeaponOwner[];
     onFocusWeapon: (wid: string | null) => void;
     onDropWeapon: (payload: EssenceWeaponDragPayload, pos: "before" | "after") => void;
   } = $props();
 
   let dropEdge = $state<"before" | "after" | null>(null);
 
+  const primaryOwner = $derived(equippedOwners?.[0]);
+  const extraOwners = $derived(equippedOwners ? equippedOwners.slice(1) : []);
   const fallbackOpId = $derived(
     weapon.signatureFor[0] ?? weapon.recommendedFor[0] ?? null,
   );
-  const sigOpId = $derived(equippedOwner?.operatorId ?? fallbackOpId);
+  const sigOpId = $derived(primaryOwner?.operatorId ?? fallbackOpId);
   const sigOpName = $derived(sigOpId ? OPERATOR_META[sigOpId].name : undefined);
   const ownerInPlanner = $derived(
     sigOpId ? plannerStore.plannedOperatorIds.has(sigOpId) : false,
@@ -116,10 +118,19 @@
           <a href={operatorAtlasHref(sigOpId)} class="eqr-op">
             <OperatorAvatar name={sigOpId} size="xs" />
             <span>{sigOpName}</span>
-            {#if equippedOwner}
-              <span class="eqr-muted tabular-nums">Lv.{equippedOwner.weaponLevel}</span>
+            {#if primaryOwner}
+              <span class="eqr-muted tabular-nums">Lv.{primaryOwner.weaponLevel}</span>
             {/if}
           </a>
+          {#each extraOwners.slice(0, 2) as extra (extra.operatorId)}
+            <a href={operatorAtlasHref(extra.operatorId)} class="eqr-op">
+              <OperatorAvatar name={extra.operatorId} size="xs" />
+              <span>{extra.name}</span>
+            </a>
+          {/each}
+          {#if extraOwners.length > 2}
+            <span class="eqr-muted">+{extraOwners.length - 2}</span>
+          {/if}
           <button
             type="button"
             class={["ef-btn ef-btn--xs", ownerInPlanner && "eqr-in-plan"]}

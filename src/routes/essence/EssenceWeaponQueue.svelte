@@ -1,7 +1,8 @@
 <script lang="ts">
-  import { Plus } from "@lucide/svelte";
+  import { Plus, Swords } from "@lucide/svelte";
   import { toast } from "svelte-sonner";
   import { getEssenceCatalog, getEssenceWeapon, hasEssenceWeapon } from "#lib/domains/essence/catalog";
+  import { combatStore } from "#lib/stores/combat.svelte";
   import { essenceStore } from "#lib/stores/essence.svelte";
   import { plannerStore } from "#lib/stores/planner.svelte";
   import { rosterStore } from "#lib/stores/roster.svelte";
@@ -17,12 +18,12 @@
   let {
     activeTargetIds,
     effectiveFocusId,
-    equippedOwnerByWeapon,
+    equippedOwnersByWeapon,
     onFocusWeapon,
   }: {
     activeTargetIds: string[];
     effectiveFocusId: string | null;
-    equippedOwnerByWeapon: Map<string, EquippedWeaponOwner>;
+    equippedOwnersByWeapon: Map<string, EquippedWeaponOwner[]>;
     onFocusWeapon: (wid: string | null) => void;
   } = $props();
 
@@ -41,6 +42,14 @@
   );
   const missingPlannerIds = $derived(
     plannerSyncIds.filter((id) => !selectedSet.has(id)),
+  );
+  const combatSyncIds = $derived(
+    [...new Set(combatStore.resolvedSquad.map((s) => s.weaponId))].filter((id) =>
+      hasEssenceWeapon(catalog, id),
+    ),
+  );
+  const missingCombatIds = $derived(
+    combatSyncIds.filter((id) => !selectedSet.has(id)),
   );
 
   function clearAll() {
@@ -86,8 +95,23 @@
         <Plus size={12} />
         <span>
           {missingPlannerIds.length > 0
-            ? `并入养成专武 (+${missingPlannerIds.length})`
-            : `养成专武已在列 (${plannerSyncIds.length})`}
+            ? `并入养成武器 (+${missingPlannerIds.length})`
+            : `养成武器已在列 (${plannerSyncIds.length})`}
+        </span>
+      </button>
+    {/if}
+    {#if combatSyncIds.length > 0}
+      <button
+        type="button"
+        class="ef-btn ef-btn--sm"
+        disabled={missingCombatIds.length === 0}
+        onclick={() => essenceStore.mergeWeapons(missingCombatIds)}
+      >
+        <Swords size={12} />
+        <span>
+          {missingCombatIds.length > 0
+            ? `并入排轴武器 (+${missingCombatIds.length})`
+            : `排轴武器已在列 (${combatSyncIds.length})`}
         </span>
       </button>
     {/if}
@@ -123,7 +147,7 @@
             {graduated}
             isFocused={effectiveFocusId === w.id}
             canFocus={!graduated && activeTargetIds.length > 1}
-            equippedOwner={equippedOwnerByWeapon.get(w.id)}
+            equippedOwners={equippedOwnersByWeapon.get(w.id)}
             {onFocusWeapon}
             onDropWeapon={(payload, pos) => handleDropAt(idx, payload, pos)}
           />

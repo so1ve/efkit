@@ -4,7 +4,7 @@
   import { page } from "$app/state";
   import { onMount } from "svelte";
   import { toast } from "svelte-sonner";
-  import { Camera, Trash2 } from "@lucide/svelte";
+  import { ArrowRight, Camera, Trash2 } from "@lucide/svelte";
   import { getPlannerCatalog, type CatalogItem } from "#lib/domains/planner/catalog";
   import { inventoryStore } from "#lib/stores/inventory.svelte";
   import { plannerStore } from "#lib/stores/planner.svelte";
@@ -63,8 +63,10 @@
 
   function handleClearInventory() {
     const prevCount = filledKinds;
-    inventoryStore.replaceAll({});
-    toast.info(`已清空材料仓库（共 ${prevCount} 种材料）`);
+    inventoryStore.replaceAll({}, true);
+    toast.info(`已清空材料仓库（共 ${prevCount} 种材料）`, {
+      action: { label: "撤销", onClick: () => inventoryStore.undo() },
+    });
   }
 
   function handleApplyVisionInventory(
@@ -86,17 +88,18 @@
         if (mergeMode === "merge") updated++;
       }
     }
-    inventoryStore.replaceAll(clean);
+    inventoryStore.replaceAll(clean, true);
     toast.success(
       mergeMode === "replace"
         ? `已通过截图识别写入 ${Object.keys(clean).length} 种材料`
         : `已通过截图识别合并更新 ${updated} 种材料`,
+      { action: { label: "撤销", onClick: () => inventoryStore.undo() } },
     );
   }
 </script>
 
 <svelte:head>
-  <title>材料仓库 | efkit</title>
+  <title>材料仓库 | EFKit</title>
 </svelte:head>
 
 <div class="inv-page">
@@ -118,6 +121,11 @@
     </div>
 
     <div class="inv-toolbar-right">
+      {#if hasDemand}
+        <a href="/planner" class="ef-btn ef-btn--sm">
+          <span>返回养成规划</span><ArrowRight size={12} />
+        </a>
+      {/if}
       <button
         type="button"
         data-tour="inventory-vision"

@@ -16,12 +16,13 @@
   import { snapshotClone } from "#lib/utils/snapshot.svelte";
   import { setPlannerUiContext, type PlannerGoalDragPayload } from "./context";
   import PlannerGoalCard from "./PlannerGoalCard.svelte";
+  import PlannerGoalEditModal from "./PlannerGoalEditModal.svelte";
   import PlannerMaterialsPanel from "./PlannerMaterialsPanel.svelte";
   import PlannerSummaryStrip from "./PlannerSummaryStrip.svelte";
   import PlannerToolbar from "./PlannerToolbar.svelte";
 
   let addPreset = $state<GoalPresetId>("core_m3");
-  let expandedIds = $state<Partial<Record<OperatorId, boolean>>>({});
+  let editingOperatorId = $state<OperatorId | null>(null);
 
   onMount(() => {
     plannerStore.hydrateMissingWeaponIds();
@@ -42,7 +43,7 @@
     const byId = new Map<string, { weaponId: string; operators: string[] }>();
     for (const g of ps.goals) {
       if (!g.enabled || !g.includeWeapon) continue;
-      const resolved = resolveGoalWithRoster(g, rosterStore.roster[g.operatorId]);
+      const resolved = resolveGoalWithRoster(g, rosterStore.roster[g.operatorId], rosterStore.weapons);
       const wid = resolved.weaponId;
       if (!wid || !hasEssenceWeapon(essenceCatalog, wid)) continue;
       const opName = OPERATOR_META[g.operatorId].name;
@@ -68,20 +69,6 @@
   const missingInEssenceWeaponIds = $derived(
     activeQueueWeaponIds.filter((id) => !essenceSelectedSet.has(id)),
   );
-  const allExpanded = $derived(
-    ps.goals.length > 0 && ps.goals.every((g) => Boolean(expandedIds[g.operatorId])),
-  );
-
-  function toggleExpandAll() {
-    if (allExpanded) {
-      expandedIds = {};
-      return;
-    }
-    const next: Partial<Record<OperatorId, boolean>> = {};
-    for (const g of ps.goals) next[g.operatorId] = true;
-    expandedIds = next;
-  }
-
   function handleDropGoalAt(
     anchorIndex: number,
     payload: PlannerGoalDragPayload,
@@ -114,18 +101,20 @@
     get missingInEssenceWeaponIds() {
       return missingInEssenceWeaponIds;
     },
+    get editingOperatorId() {
+      return editingOperatorId;
+    },
     getEssenceStop: (weaponId) =>
       queueEssenceRoute.byWeaponId[weaponId] ?? getBestSpotForSingleWeapon(weaponId),
-    isExpanded: (operatorId) => Boolean(expandedIds[operatorId]),
-    setExpanded: (operatorId, open) => {
-      expandedIds[operatorId] = open;
+    openGoalEditor: (operatorId) => {
+      editingOperatorId = operatorId;
     },
     dropGoalAt: handleDropGoalAt,
   });
 </script>
 
 <svelte:head>
-  <title>养成规划 | efkit</title>
+  <title>养成规划 | EFKit</title>
 </svelte:head>
 
 {#if summary}
@@ -137,14 +126,12 @@
         <PlannerToolbar
           activeGoalCount={summary.activeGoalCount}
           totalGoalCount={ps.goals.length}
-          {allExpanded}
           bind:addPreset
-          onToggleExpandAll={toggleExpandAll}
         />
 
         {#if ps.goals.length === 0}
           <div class="ef-empty">
-            队列为空。点击「添加干员」或「按配队导入」规划等级、精阶、技能专精与配套专武。
+            队列为空。点击「添加干员」「导入排轴编队」或「按配队导入」规划等级、精阶、技能等级与配套武器。
           </div>
         {:else}
           <div class="pl-goals">
@@ -160,6 +147,11 @@
       </div>
     </div>
   </div>
+
+  <PlannerGoalEditModal
+    operatorId={editingOperatorId}
+    onClose={() => (editingOperatorId = null)}
+  />
 {/if}
 
 <style>

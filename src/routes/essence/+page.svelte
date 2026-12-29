@@ -3,8 +3,10 @@
   import { page } from "$app/state";
   import { onMount } from "svelte";
   import { getEssenceCatalog, getEssenceWeapon, hasEssenceWeapon } from "#lib/domains/essence/catalog";
-  import { OPERATOR_META } from "#lib/domains/operators/operators.gen";
-  import { defaultWeaponForOperator } from "#lib/domains/planner/catalog";
+  import {
+    defaultWeaponForOperator,
+    OPERATOR_META,
+  } from "#lib/domains/operators/operators.gen";
   import { essenceStore } from "#lib/stores/essence.svelte";
   import { plannerStore } from "#lib/stores/planner.svelte";
   import { rosterStore } from "#lib/stores/roster.svelte";
@@ -97,28 +99,24 @@
       : null,
   );
 
-  const equippedOwnerByWeapon = $derived.by(() => {
-    const map = new Map<string, EquippedWeaponOwner>();
+  const equippedOwnersByWeapon = $derived.by(() => {
+    const map = new Map<string, EquippedWeaponOwner[]>();
     const entries = Object.values(rosterStore.roster).filter((entry) => entry.owned);
-    for (const entry of entries) {
-      if (entry.weaponId && !map.has(entry.weaponId)) {
-        map.set(entry.weaponId, {
-          operatorId: entry.id,
-          name: OPERATOR_META[entry.id].name,
-          weaponLevel: entry.weaponLevel,
+    const pushOwner = (wid: string, entryId: (typeof entries)[number]["id"]) => {
+      const wpnProg = rosterStore.getWeaponProgress(wid);
+      const list = map.get(wid) ?? [];
+      if (!list.some((item) => item.operatorId === entryId)) {
+        list.push({
+          operatorId: entryId,
+          name: OPERATOR_META[entryId].name,
+          weaponLevel: wpnProg.level,
         });
+        map.set(wid, list);
       }
-    }
+    };
     for (const entry of entries) {
-      if (entry.weaponId) continue;
-      const wid = defaultWeaponForOperator(entry.id);
-      if (wid && !map.has(wid)) {
-        map.set(wid, {
-          operatorId: entry.id,
-          name: OPERATOR_META[entry.id].name,
-          weaponLevel: entry.weaponLevel,
-        });
-      }
+      const wid = entry.weaponId || defaultWeaponForOperator(entry.id);
+      if (wid) pushOwner(wid, entry.id);
     }
     return map;
   });
@@ -134,7 +132,7 @@
 </script>
 
 <svelte:head>
-  <title>武器基质联刷 | efkit</title>
+  <title>武器基质联刷 | EFKit</title>
 </svelte:head>
 
 <div class="es-grid">
@@ -142,7 +140,7 @@
     <EssenceWeaponQueue
       {activeTargetIds}
       {effectiveFocusId}
-      {equippedOwnerByWeapon}
+      {equippedOwnersByWeapon}
       onFocusWeapon={setFocusWeapon}
     />
   </div>
@@ -217,7 +215,7 @@
           onFocusWeapon={setFocusWeapon}
         />
       {:else}
-        <EssenceRawLookup {equippedOwnerByWeapon} />
+        <EssenceRawLookup {equippedOwnersByWeapon} />
       {/if}
     </section>
   </div>

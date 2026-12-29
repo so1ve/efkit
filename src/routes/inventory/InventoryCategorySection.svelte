@@ -79,7 +79,7 @@
                     class="inv-consumer-chip tabular-nums"
                     title="{c.name} 需 {c.count}{unit}（点击查看干员能力）"
                   >
-                    <OperatorAvatar name={c.name} size="xs" />
+                    <OperatorAvatar name={c.operatorId} size="xs" />
                     <span class="inv-consumer-name">{c.name}</span>
                     <span class="inv-consumer-cnt">×{c.count}</span>
                   </a>

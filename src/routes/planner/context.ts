@@ -17,9 +17,9 @@ export interface PlannerUiContext {
   readonly essenceGradSet: ReadonlySet<string>;
   readonly essenceSelectedSet: ReadonlySet<string>;
   readonly missingInEssenceWeaponIds: readonly string[];
+  readonly editingOperatorId: OperatorId | null;
   getEssenceStop: (weaponId: string) => EssenceRouteStop | null;
-  isExpanded: (operatorId: OperatorId) => boolean;
-  setExpanded: (operatorId: OperatorId, open: boolean) => void;
+  openGoalEditor: (operatorId: OperatorId) => void;
   dropGoalAt: (
     anchorIndex: number,
     payload: PlannerGoalDragPayload,

@@ -85,7 +85,7 @@
     </div>
 
     {#if queueEssenceStops.length === 0}
-      <div class="ef-banner ef-banner--ok fr-ok-box">当前养成队列中的所有配套武器均已标为「珠子已毕业」。</div>
+      <div class="ef-banner ef-banner--ok fr-ok-box">当前养成队列中的所有配套武器均已标为「基质已毕业」。</div>
     {:else}
       <div class="fr-stops">
         {#each queueEssenceStops as st, sIdx (`${st.spot.id}:${st.plan.lockKind}:${st.plan.lockTermId}:${st.plan.primThree.join(",")}`)}

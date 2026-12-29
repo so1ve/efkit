@@ -1,5 +1,5 @@
 <script lang="ts">
-  import { Swords } from "@lucide/svelte";
+  import { ExternalLink, Swords } from "@lucide/svelte";
   import StageLevelControl from "#lib/components/game/StageLevelControl.svelte";
   import WeaponEssenceBar from "#lib/components/game/WeaponEssenceBar.svelte";
   import WeaponPicker from "#lib/components/game/WeaponPicker.svelte";
@@ -7,6 +7,7 @@
   import type { EssenceWeapon } from "#lib/domains/essence/catalog";
   import { OPERATOR_META } from "#lib/domains/operators/operators.gen";
   import type { ResolvedUpgradeGoal, UpgradeGoal } from "#lib/domains/planner/goal";
+  import { operatorBuildHref } from "#lib/routes";
   import { essenceStore } from "#lib/stores/essence.svelte";
   import { plannerStore } from "#lib/stores/planner.svelte";
   import { BREAK_LABELS } from "#lib/utils/format";
@@ -49,24 +50,30 @@
   </div>
 
   {#if goal.includeWeapon}
-    <div class="gws-cur tabular-nums">
-      当前武器起点：突{resolved.curWeaponBreak} Lv.{resolved.curWeaponLevel}
+    <div class="gws-stage-row">
+      <span class="gws-cur tabular-nums">
+        起点 突{resolved.curWeaponBreak} Lv.{resolved.curWeaponLevel}
+        <a href={operatorBuildHref(goal.operatorId)} class="gws-edit-link">
+          <span>改武器练度</span><ExternalLink size={10} />
+        </a>
+      </span>
+      <StageLevelControl
+        stageLabels={BREAK_LABELS}
+        stage={resolved.targetWeaponBreak}
+        minStage={resolved.curWeaponBreak}
+        level={resolved.targetWeaponLevel}
+        minLevel={resolved.curWeaponLevel}
+        tone="target"
+        showMilestones={false}
+        inline
+        ariaLabelPrefix="{OPERATOR_META[goal.operatorId].name} 武器目标"
+        onchange={(nextBrk, nextLv) =>
+          plannerStore.updateGoal(goal.operatorId, {
+            targetWeaponBreak: nextBrk,
+            targetWeaponLevel: nextLv,
+          })}
+      />
     </div>
-    <StageLevelControl
-      title="武器目标"
-      stageLabels={BREAK_LABELS}
-      stage={resolved.targetWeaponBreak}
-      minStage={resolved.curWeaponBreak}
-      level={resolved.targetWeaponLevel}
-      minLevel={resolved.curWeaponLevel}
-      tone="target"
-      ariaLabelPrefix="{OPERATOR_META[goal.operatorId].name} 武器目标"
-      onchange={(nextBrk, nextLv) =>
-        plannerStore.updateGoal(goal.operatorId, {
-          targetWeaponBreak: nextBrk,
-          targetWeaponLevel: nextLv,
-        })}
-    />
   {/if}
 
   {#if essenceWeapon}
@@ -83,11 +90,18 @@
 
 <style>
   .gws-wrap {
-    display: flex; flex-direction: column; gap: 0.55rem;
-    padding-top: 0.65rem; border-top: 1px solid var(--border-subtle);
+    display: flex; flex-direction: column; gap: 0.5rem;
+    padding-top: 0.625rem; border-top: 1px solid var(--border-subtle);
   }
   .gws-head { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 0.5rem; }
   .gws-left { display: flex; flex-wrap: wrap; align-items: center; gap: 0.5rem; min-width: 0; }
-  .gws-label { display: inline-flex; align-items: center; gap: 0.35rem; font-weight: 600; font-size: 0.75rem; color: var(--ink); }
-  .gws-cur { font-size: 0.6875rem; color: var(--ink-muted); }
+  .gws-label { display: inline-flex; align-items: center; gap: 0.35rem; font-weight: 700; font-size: 0.75rem; color: var(--ink); }
+  .gws-stage-row {
+    display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between;
+    gap: 0.45rem; padding: 0.45rem 0.6rem; border-radius: 6px;
+    border: 1px solid var(--border); background: var(--surface-subtle);
+  }
+  .gws-cur { display: inline-flex; align-items: center; gap: 0.45rem; font-size: 0.6875rem; font-weight: 600; color: var(--ink-muted); }
+  .gws-edit-link { display: inline-flex; align-items: center; gap: 2px; font-weight: 600; color: var(--ink-secondary); }
+  .gws-edit-link:hover { color: var(--ink); text-decoration: underline; }
 </style>
