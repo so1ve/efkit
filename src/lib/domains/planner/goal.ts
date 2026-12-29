@@ -1,19 +1,22 @@
 import {
+  defaultWeaponForOperator,
   OPERATOR_ID,
   resolveOperatorId,
   type OperatorId,
 } from "#lib/domains/operators/operators.gen";
 import {
+  clampSkillsForElite,
+  clampStageAndLevel,
   ELITE_MAX_LEVEL,
   ELITE_MIN_LEVEL,
   maxSkillForElite,
   minBreakForLevel,
 } from "#lib/domains/operators/progression";
 import type { OperatorProfileEntry } from "#lib/domains/roster/profile";
+import type { WeaponProgressMap } from "#lib/domains/roster/weapons";
 import { isPlainObject, isSafeRecordKey } from "#lib/utils/json";
 import { clamp, clampInt } from "#lib/utils/math";
 import {
-  defaultWeaponForOperator,
   getPlannerCatalog,
   hasPlannerWeapon,
   isPlannerCatalogLoaded,
@@ -51,29 +54,6 @@ export interface PlannerState {
   includeBaseOutput: boolean;
 }
 
-function clampLevelAndBreak(
-  rawLevelInput: unknown,
-  rawBreakInput: unknown,
-  defaultLevel: number,
-  defaultBreak?: number,
-): { level: number; breakStage: number } {
-  const rawLevel = clampInt(rawLevelInput, 1, 90, defaultLevel);
-  const rawBreak = clampInt(
-    rawBreakInput,
-    0,
-    4,
-    defaultBreak ?? minBreakForLevel(rawLevel),
-  );
-  const breakStage = Math.max(minBreakForLevel(rawLevel), rawBreak);
-  const level = clampInt(
-    rawLevel,
-    ELITE_MIN_LEVEL[breakStage],
-    ELITE_MAX_LEVEL[breakStage],
-    ELITE_MIN_LEVEL[breakStage],
-  );
-  return { level, breakStage };
-}
-
 function clampTargetLevelAndBreak(
   curLevel: number,
   curBreak: number,
@@ -99,19 +79,7 @@ function resolveValidWeaponId(operatorId: OperatorId, rawWeaponId: unknown): str
     if (safeTrimmed && hasPlannerWeapon(catalog, safeTrimmed)) return safeTrimmed;
     return defaultWeaponForOperator(operatorId);
   }
-  return safeTrimmed;
-}
-
-function isSameWeaponAsRoster(
-  operatorId: OperatorId,
-  goalWeaponId: string,
-  rosterWeaponId: string,
-): boolean {
-  const defaultWpn = isPlannerCatalogLoaded() ? defaultWeaponForOperator(operatorId) : "";
-  const effectiveRoster = rosterWeaponId || defaultWpn;
-  const effectiveGoal = goalWeaponId || defaultWpn;
-  if (!effectiveRoster || !effectiveGoal) return true;
-  return effectiveRoster === effectiveGoal;
+  return safeTrimmed || defaultWeaponForOperator(operatorId);
 }
 
 export function sanitizeGoal(raw: UpgradeGoal): UpgradeGoal;
@@ -124,21 +92,16 @@ export function sanitizeGoal(raw: unknown): UpgradeGoal | null {
   );
   if (!operatorId) return null;
 
-  const { level: targetLevel, breakStage: targetElite } = clampLevelAndBreak(
+  const { level: targetLevel, stage: targetElite } = clampStageAndLevel(
     raw.targetLevel,
     raw.targetElite,
     80,
   );
 
   const tgtMaxSk = maxSkillForElite(targetElite);
-  const defaultSk = Math.min(9, tgtMaxSk);
-  const targetSkills = (
-    Array.isArray(raw.targetSkills) && raw.targetSkills.length === 4
-      ? raw.targetSkills
-      : [defaultSk, defaultSk, defaultSk, defaultSk]
-  ).map((v) => clampInt(v, 1, tgtMaxSk, 1)) as [number, number, number, number];
+  const targetSkills = clampSkillsForElite(raw.targetSkills, targetElite, Math.min(9, tgtMaxSk));
 
-  const { level: targetWeaponLevel, breakStage: targetWeaponBreak } = clampLevelAndBreak(
+  const { level: targetWeaponLevel, stage: targetWeaponBreak } = clampStageAndLevel(
     raw.targetWeaponLevel,
     raw.targetWeaponBreak,
     80,
@@ -165,6 +128,7 @@ export function sanitizeGoal(raw: unknown): UpgradeGoal | null {
 export function resolveGoalWithRoster(
   rawGoal: UpgradeGoal,
   rosterEntry?: OperatorProfileEntry,
+  weapons?: Readonly<WeaponProgressMap>,
 ): ResolvedUpgradeGoal {
   const goal = sanitizeGoal(rawGoal);
   const ownedEntry = rosterEntry?.owned ? rosterEntry : undefined;
@@ -181,27 +145,17 @@ export function resolveGoalWithRoster(
   let curWeaponBreak = 0;
 
   if (ownedEntry) {
-    const cur = clampLevelAndBreak(ownedEntry.level, ownedEntry.elite, 1, 0);
+    const cur = clampStageAndLevel(ownedEntry.level, ownedEntry.elite, 1, 0);
     curLevel = cur.level;
-    curElite = cur.breakStage;
-    const curMaxSk = maxSkillForElite(curElite);
-    curSkills = ownedEntry.skills.map((v) => clampInt(v, 1, curMaxSk, 1)) as [
-      number,
-      number,
-      number,
-      number,
-    ];
+    curElite = cur.stage;
+    curSkills = clampSkillsForElite(ownedEntry.skills, curElite, 1);
+  }
 
-    if (isSameWeaponAsRoster(goal.operatorId, weaponId, ownedEntry.weaponId)) {
-      const curWpn = clampLevelAndBreak(
-        ownedEntry.weaponLevel,
-        ownedEntry.weaponBreak,
-        1,
-        0,
-      );
-      curWeaponLevel = curWpn.level;
-      curWeaponBreak = curWpn.breakStage;
-    }
+  const savedWeapon = weaponId && weapons ? weapons[weaponId] : undefined;
+  if (savedWeapon) {
+    const curWpn = clampStageAndLevel(savedWeapon.level, savedWeapon.breakStage, 1, 0);
+    curWeaponLevel = curWpn.level;
+    curWeaponBreak = curWpn.stage;
   }
 
   const target = clampTargetLevelAndBreak(
@@ -242,8 +196,9 @@ export function applyGoalPreset(
   goal: UpgradeGoal,
   preset: GoalPresetId,
   rosterEntry?: OperatorProfileEntry,
+  weapons?: Readonly<WeaponProgressMap>,
 ): UpgradeGoal {
-  const resolved = resolveGoalWithRoster(goal, rosterEntry);
+  const resolved = resolveGoalWithRoster(goal, rosterEntry, weapons);
   const clampSkills = (
     targets: [number, number, number, number],
   ): [number, number, number, number] => [
@@ -324,6 +279,7 @@ export function createGoalForOperator(
   operatorId: OperatorId,
   preset: GoalPresetId = "core_m3",
   rosterEntry?: OperatorProfileEntry,
+  weapons?: Readonly<WeaponProgressMap>,
 ): UpgradeGoal {
   const initialWeaponId = resolveValidWeaponId(
     operatorId,
@@ -343,7 +299,7 @@ export function createGoalForOperator(
     targetWeaponLevel: 80,
     targetWeaponBreak: 4,
   };
-  return applyGoalPreset(base, preset, rosterEntry);
+  return applyGoalPreset(base, preset, rosterEntry, weapons);
 }
 
 export function defaultPlannerState(): PlannerState {

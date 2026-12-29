@@ -1,4 +1,5 @@
 import type { OperatorId } from "#lib/domains/operators/operators.gen";
+import type { EquipForgeLevel, OperatorPotential } from "#lib/domains/operators/progression";
 import type {
   DerivedMovePolicyMode, Elem, GearScope,
   ProgramInstruction, RoleIntent, ScenarioMode,
@@ -21,9 +22,13 @@ export interface CombatRosterEntry {
   readonly owned: boolean;
   readonly elite: number;
   readonly level: number;
+  readonly potential?: OperatorPotential;
   readonly skills: readonly [number, number, number, number];
   readonly weaponId: string;
   readonly weaponLevel: number;
+  readonly weaponRanks?: readonly [number, number, number];
+  readonly equipIds?: readonly [string, string, string, string];
+  readonly equipForge?: EquipForgeLevel;
 }
 export interface SlotUserInput {
   operatorId: OperatorId;

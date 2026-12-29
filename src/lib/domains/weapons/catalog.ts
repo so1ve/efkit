@@ -1,7 +1,4 @@
-import {
-  resolveOperatorId,
-  type OperatorId,
-} from "#lib/domains/operators/operators.gen";
+import type { OperatorId } from "#lib/domains/operators/operators.gen";
 import { createLazyCatalog, loadJsonModule } from "#lib/utils/json";
 
 export interface WeaponMeta {
@@ -55,9 +52,3 @@ export function getOperatorWeaponPrefs(
   return weaponsMetaCatalog.peek()?.operatorWeapons[id];
 }
 
-export function defaultWeaponForOperator(idOrName: string): string {
-  const id = resolveOperatorId(idOrName);
-  if (!id) return "";
-  const prefs = getOperatorWeaponPrefs(id);
-  return prefs?.recommended[0] ?? prefs?.default ?? "";
-}

@@ -6,6 +6,7 @@ import {
 } from "#lib/domains/dijiang/catalog";
 import { OPERATOR_META, type OperatorId } from "#lib/domains/operators/operators.gen";
 import type { OperatorProfileEntry } from "#lib/domains/roster/profile";
+import type { WeaponProgressMap } from "#lib/domains/roster/weapons";
 import {
   getPlannerCatalog,
   getPlannerOperator,
@@ -158,8 +159,9 @@ export interface GoalCostBreakdown {
 export function computeGoalCost(
   rawGoal: UpgradeGoal,
   rosterEntry?: OperatorProfileEntry,
+  weapons?: Readonly<WeaponProgressMap>,
 ): GoalCostBreakdown {
-  const goal = resolveGoalWithRoster(rawGoal, rosterEntry);
+  const goal = resolveGoalWithRoster(rawGoal, rosterEntry, weapons);
   const catalog = getPlannerCatalog();
   const op = getPlannerOperator(goal.operatorId);
 
@@ -326,6 +328,7 @@ export interface ItemOperatorDemand {
 export function selectOperatorsByItem(
   goals: readonly UpgradeGoal[],
   roster?: Partial<Record<OperatorId, OperatorProfileEntry>>,
+  weapons?: Readonly<WeaponProgressMap>,
 ): Record<string, ItemOperatorDemand[]> {
   const map: Record<string, ItemOperatorDemand[]> = {};
   const add = (itemId: string, operatorId: OperatorId, rawCount: number) => {
@@ -342,7 +345,7 @@ export function selectOperatorsByItem(
 
   for (const g of goals) {
     if (!g.enabled) continue;
-    const cost = computeGoalCost(g, roster?.[g.operatorId]);
+    const cost = computeGoalCost(g, roster?.[g.operatorId], weapons);
     for (const [iid, cnt] of Object.entries(goalCostToItemAmounts(cost))) {
       add(iid, g.operatorId, cnt);
     }

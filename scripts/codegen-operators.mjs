@@ -94,6 +94,7 @@ const operators = orderedIds.map((id, index) => {
     element: String(c.element),
     profession: Number(c.profession),
     weaponType: Number(c.weaponType),
+    defaultWeaponId: String(c.recommendedWeapons?.[0] || c.defaultWeaponId || ""),
     aliases,
   };
 });
@@ -125,6 +126,7 @@ function generateTs() {
   lines.push("  readonly element: string;");
   lines.push("  readonly profession: number;");
   lines.push("  readonly weaponType: number;");
+  lines.push("  readonly defaultWeaponId: string;");
   lines.push("  readonly aliases: readonly string[];");
   lines.push("}");
   lines.push("");
@@ -149,7 +151,7 @@ function generateTs() {
   lines.push("export const OPERATOR_META: Record<OperatorId, OperatorIdentityMeta> = {");
   for (const op of operators) {
     lines.push(
-      `  ${JSON.stringify(op.id)}: { id: ${JSON.stringify(op.id)}, slug: ${JSON.stringify(op.slug)}, name: ${JSON.stringify(op.name)}, enName: ${JSON.stringify(op.enName)}, portrait: ${JSON.stringify(op.portrait)}, rarity: ${op.rarity}, element: ${JSON.stringify(op.element)}, profession: ${op.profession}, weaponType: ${op.weaponType}, aliases: ${JSON.stringify(op.aliases)} },`
+      `  ${JSON.stringify(op.id)}: { id: ${JSON.stringify(op.id)}, slug: ${JSON.stringify(op.slug)}, name: ${JSON.stringify(op.name)}, enName: ${JSON.stringify(op.enName)}, portrait: ${JSON.stringify(op.portrait)}, rarity: ${op.rarity}, element: ${JSON.stringify(op.element)}, profession: ${op.profession}, weaponType: ${op.weaponType}, defaultWeaponId: ${JSON.stringify(op.defaultWeaponId)}, aliases: ${JSON.stringify(op.aliases)} },`
     );
   }
   lines.push("} as const;");
@@ -190,6 +192,10 @@ function generateTs() {
   lines.push("");
   lines.push("export function resolveOperatorPortrait(input: string | null | undefined): string {");
   lines.push('  return getOperatorMeta(input)?.portrait ?? "";');
+  lines.push("}");
+  lines.push("");
+  lines.push("export function defaultWeaponForOperator(input: string | null | undefined): string {");
+  lines.push('  return getOperatorMeta(input)?.defaultWeaponId ?? "";');
   lines.push("}");
   lines.push("");
   return lines.join("\n");

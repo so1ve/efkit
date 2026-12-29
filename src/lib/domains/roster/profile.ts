@@ -1,21 +1,37 @@
-import { maxSkillNodesFor, type CatalogOperator } from "#lib/domains/dijiang/catalog";
+import { getCombatCatalog, isCombatCatalogLoaded } from "#lib/domains/combat/catalog";
+import type { CombatRosterEntry } from "#lib/domains/combat/types";
+import {
+  getShipCatalogOperator,
+  isShipCatalogLoaded,
+  maxSkillNodesFor,
+  type CatalogOperator,
+} from "#lib/domains/dijiang/catalog";
 import type { RosterSolverEntry } from "#lib/domains/dijiang/types";
 import {
   ALL_OPERATOR_IDS,
+  defaultWeaponForOperator,
   OPERATOR_ID,
   OPERATOR_META,
   resolveOperatorId,
   type OperatorId,
 } from "#lib/domains/operators/operators.gen";
 import {
+  clampEquipForge,
+  clampPotential,
+  clampSkillsForElite,
+  clampStageAndLevel,
   ELITE_MAX_LEVEL,
-  ELITE_MIN_LEVEL,
-  maxSkillForElite,
-  minBreakForLevel,
+  type EquipForgeLevel,
+  type OperatorPotential,
 } from "#lib/domains/operators/progression";
-import { defaultWeaponForOperator } from "#lib/domains/weapons/catalog";
-import { isPlainObject } from "#lib/utils/json";
+import { isPlainObject, isSafeRecordKey } from "#lib/utils/json";
 import { clampInt } from "#lib/utils/math";
+import {
+  resolveWeaponProgress,
+  sanitizeWeaponId,
+  type WeaponProgressEntry,
+  type WeaponProgressMap,
+} from "./weapons";
 
 export interface OperatorProfileEntry {
   id: OperatorId;
@@ -23,17 +39,53 @@ export interface OperatorProfileEntry {
   owned: boolean;
   elite: number;
   level: number;
+  potential: OperatorPotential;
   skills: [number, number, number, number];
   weaponId: string;
-  weaponBreak: number;
-  weaponLevel: number;
+  equipIds?: [string, string, string, string];
+  equipForge: EquipForgeLevel;
   latestSpaceshipSkillNodes?: string[];
 }
 
 export type ProfileRosterMap = Record<OperatorId, OperatorProfileEntry>;
 
+export interface ResolvedOperatorBuild {
+  entry: OperatorProfileEntry;
+  weaponId: string;
+  hasExplicitWeapon: boolean;
+  weapon: WeaponProgressEntry;
+  equipIds: [string, string, string, string] | null;
+  equipForge: EquipForgeLevel;
+}
+
 export interface SanitizeProfileEntryOptions {
   shipOperator?: CatalogOperator;
+}
+
+const EQUIP_SLOT_PARTS = [0, 1, 2, 2] as const;
+
+export function sanitizeEquipIds(
+  raw: unknown,
+): [string, string, string, string] | undefined {
+  if (!Array.isArray(raw) || raw.length !== 4) return undefined;
+  const catalog = isCombatCatalogLoaded() ? getCombatCatalog() : null;
+  const out: [string, string, string, string] = ["", "", "", ""];
+  let any = false;
+  for (let i = 0; i < 4; i++) {
+    const val = raw[i];
+    if (typeof val !== "string") continue;
+    const trimmed = val.trim();
+    if (!trimmed || !isSafeRecordKey(trimmed) || Object.hasOwn(Object.prototype, trimmed)) {
+      continue;
+    }
+    if (catalog) {
+      const eq = catalog.t4Equips.find((e) => e.id === trimmed);
+      if (!eq || eq.part !== EQUIP_SLOT_PARTS[i]) continue;
+    }
+    out[i] = trimmed;
+    any = true;
+  }
+  return any ? out : undefined;
 }
 
 export function sanitizeProfileEntry(
@@ -43,60 +95,39 @@ export function sanitizeProfileEntry(
   const id = raw.id;
   const name = OPERATOR_META[id].name;
 
-  const rawElite = clampInt(raw.elite, 0, 4, 0);
-  const rawLevel =
-    typeof raw.level === "number" && Number.isFinite(raw.level)
-      ? Math.round(raw.level)
-      : ELITE_MAX_LEVEL[rawElite];
-  const level = clampInt(rawLevel, 1, 90, 1);
-  const elite = Math.max(minBreakForLevel(level), rawElite);
-  const clampedLevel = clampInt(
-    level,
-    ELITE_MIN_LEVEL[elite],
-    ELITE_MAX_LEVEL[elite],
-    ELITE_MIN_LEVEL[elite],
+  const rawEliteFallback = clampInt(raw.elite, 0, 4, 0);
+  const defaultLevel = ELITE_MAX_LEVEL[rawEliteFallback];
+  const { level, stage: elite } = clampStageAndLevel(
+    raw.level,
+    raw.elite,
+    defaultLevel,
+    rawEliteFallback,
   );
 
-  const maxSk = maxSkillForElite(elite);
-  const skills = (
-    Array.isArray(raw.skills) && raw.skills.length === 4
-      ? raw.skills
-      : [maxSk, maxSk, maxSk, maxSk]
-  ).map((v) => clampInt(v, 1, maxSk, 1)) as [number, number, number, number];
+  const potential = clampPotential(raw.potential, 0);
+  const skills = clampSkillsForElite(raw.skills, elite);
+  const weaponId = sanitizeWeaponId(raw.weaponId, id);
+  const equipIds = sanitizeEquipIds(raw.equipIds);
+  const equipForge = clampEquipForge(raw.equipForge, 3);
 
-  const weaponId = typeof raw.weaponId === "string" ? raw.weaponId.trim() : "";
+  const shipOp =
+    options?.shipOperator ?? (isShipCatalogLoaded() ? getShipCatalogOperator(id) : undefined);
 
-  const rawWpnBreak =
-    typeof raw.weaponBreak === "number" && Number.isFinite(raw.weaponBreak)
-      ? clampInt(raw.weaponBreak, 0, 4, elite)
-      : elite;
-  const rawWpnLv =
-    typeof raw.weaponLevel === "number" && Number.isFinite(raw.weaponLevel)
-      ? Math.round(raw.weaponLevel)
-      : clampedLevel;
-  const wpnLv = clampInt(rawWpnLv, 1, 90, 1);
-  const weaponBreak = Math.max(minBreakForLevel(wpnLv), rawWpnBreak);
-  const weaponLevel = clampInt(
-    wpnLv,
-    ELITE_MIN_LEVEL[weaponBreak],
-    ELITE_MAX_LEVEL[weaponBreak],
-    ELITE_MIN_LEVEL[weaponBreak],
-  );
-
-  const shipOp = options?.shipOperator;
   let latestSpaceshipSkillNodes: string[] | undefined;
-  if (shipOp) {
-    latestSpaceshipSkillNodes = Array.isArray(raw.latestSpaceshipSkillNodes)
-      ? raw.latestSpaceshipSkillNodes.filter(
-          (sid): sid is string =>
-            typeof sid === "string" &&
-            shipOp.skills.some((s) => s.skillId === sid && s.unlock <= elite),
-        )
-      : maxSkillNodesFor(shipOp, elite);
-  } else if (Array.isArray(raw.latestSpaceshipSkillNodes)) {
-    latestSpaceshipSkillNodes = raw.latestSpaceshipSkillNodes.filter(
-      (sid): sid is string => typeof sid === "string" && sid.length > 0,
-    );
+  if (Array.isArray(raw.latestSpaceshipSkillNodes)) {
+    const seen = new Set<string>();
+    const filtered: string[] = [];
+    for (const sid of raw.latestSpaceshipSkillNodes) {
+      if (typeof sid !== "string" || !sid || seen.has(sid)) continue;
+      if (shipOp && !shipOp.skills.some((s) => s.skillId === sid && s.unlock <= elite)) {
+        continue;
+      }
+      seen.add(sid);
+      filtered.push(sid);
+    }
+    latestSpaceshipSkillNodes = filtered;
+  } else if (options?.shipOperator) {
+    latestSpaceshipSkillNodes = maxSkillNodesFor(options.shipOperator, elite);
   }
 
   return {
@@ -104,12 +135,13 @@ export function sanitizeProfileEntry(
     name,
     owned: raw.owned !== false,
     elite,
-    level: clampedLevel,
+    level,
+    potential,
     skills,
     weaponId,
-    weaponBreak,
-    weaponLevel,
-    ...(latestSpaceshipSkillNodes ? { latestSpaceshipSkillNodes } : {}),
+    ...(equipIds ? { equipIds } : {}),
+    equipForge,
+    ...(latestSpaceshipSkillNodes !== undefined ? { latestSpaceshipSkillNodes } : {}),
   };
 }
 
@@ -124,10 +156,10 @@ export function createDefaultProfileRoster(
         owned: id === OPERATOR_ID.endministrator,
         elite: 0,
         level: 1,
+        potential: 0,
         skills: [1, 1, 1, 1],
         weaponId: "",
-        weaponBreak: 0,
-        weaponLevel: 1,
+        equipForge: 0,
       });
     } else {
       out[id] = sanitizeProfileEntry({
@@ -135,10 +167,10 @@ export function createDefaultProfileRoster(
         owned: true,
         elite: 4,
         level: 90,
+        potential: 0,
         skills: [12, 12, 12, 12],
         weaponId: defaultWeaponForOperator(id),
-        weaponBreak: 4,
-        weaponLevel: 90,
+        equipForge: 3,
       });
     }
   }
@@ -169,6 +201,54 @@ export function sanitizeProfileRoster(raw: unknown): ProfileRosterMap {
   for (const id of ALL_OPERATOR_IDS) {
     const saved = normalizedById.get(id);
     out[id] = saved ? sanitizeProfileEntry({ ...saved, id }) : base[id];
+  }
+  return out;
+}
+
+export function resolveOperatorBuild(
+  entry: OperatorProfileEntry,
+  weapons?: Readonly<WeaponProgressMap>,
+  graduatedWeaponIds?: readonly string[],
+): ResolvedOperatorBuild {
+  const hasExplicitWeapon = Boolean(entry.weaponId);
+  const weaponId = entry.weaponId || defaultWeaponForOperator(entry.id);
+  const isGraduated = graduatedWeaponIds?.includes(weaponId) ?? false;
+  const weapon = resolveWeaponProgress(weaponId, weapons, {
+    breakStage: entry.owned ? entry.elite : 0,
+    level: entry.owned ? entry.level : 1,
+    graduated: isGraduated,
+  });
+  return {
+    entry,
+    weaponId,
+    hasExplicitWeapon,
+    weapon,
+    equipIds: entry.equipIds ?? null,
+    equipForge: entry.equipForge,
+  };
+}
+
+export function projectProfileToCombatRoster(
+  roster: Readonly<ProfileRosterMap>,
+  weapons?: Readonly<WeaponProgressMap>,
+  graduatedWeaponIds?: readonly string[],
+): Record<OperatorId, CombatRosterEntry> {
+  const out = {} as Record<OperatorId, CombatRosterEntry>;
+  for (const id of ALL_OPERATOR_IDS) {
+    const entry = roster[id];
+    const built = resolveOperatorBuild(entry, weapons, graduatedWeaponIds);
+    out[id] = {
+      owned: entry.owned,
+      elite: entry.elite,
+      level: entry.level,
+      potential: entry.potential,
+      skills: entry.skills,
+      weaponId: entry.weaponId,
+      weaponLevel: built.weapon.level,
+      weaponRanks: built.weapon.ranks,
+      ...(built.equipIds ? { equipIds: built.equipIds } : {}),
+      equipForge: built.equipForge,
+    };
   }
   return out;
 }

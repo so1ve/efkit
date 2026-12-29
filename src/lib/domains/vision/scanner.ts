@@ -260,7 +260,7 @@ function resolveRosterLevelBadge(
     };
   }
   const level = clampInt(parsed.value, 1, 90, 1);
-  const elite = level >= 80 ? 4 : minBreakForLevel(level);
+  const elite = minBreakForLevel(level);
   return {
     level,
     elite,

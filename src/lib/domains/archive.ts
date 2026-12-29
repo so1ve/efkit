@@ -1,6 +1,7 @@
 import { sanitizeCombatState } from "#lib/domains/combat/state";
 import type { CombatPlannerState } from "#lib/domains/combat/types";
 import {
+  filterLocksByOwnedOperators,
   hasDuplicateRoomLocks,
   sanitizeDijiangConfig,
 } from "#lib/domains/dijiang/config";
@@ -10,7 +11,12 @@ import {
   sanitizeEssenceState,
   type EssencePlannerState,
 } from "#lib/domains/essence/catalog";
-import { resolveOperatorId } from "#lib/domains/operators/operators.gen";
+import {
+  OPERATOR_ID,
+  resolveOperatorId,
+  type OperatorId,
+} from "#lib/domains/operators/operators.gen";
+import { getPlannerCatalog, isPlannerCatalogLoaded } from "#lib/domains/planner/catalog";
 import {
   sanitizeGoal,
   sanitizePlannerState,
@@ -19,13 +25,19 @@ import {
 } from "#lib/domains/planner/goal";
 import {
   mergeSolverEntriesIntoProfile,
+  projectProfileToCombatRoster,
   sanitizeProfileRoster,
   type ProfileRosterMap,
 } from "#lib/domains/roster/profile";
+import {
+  sanitizeWeaponProgressMap,
+  type WeaponProgressMap,
+} from "#lib/domains/roster/weapons";
 import { isPlainObject, isSafeRecordKey } from "#lib/utils/json";
 
 export interface EfkitArchiveSnapshot {
   roster: ProfileRosterMap;
+  weapons: WeaponProgressMap;
   inventory: Record<string, number>;
   dijiang: DijiangConfig;
   planner: PlannerState;
@@ -37,6 +49,7 @@ export interface EfkitArchiveV2 {
   kind: "efkit-archive";
   version: 2;
   roster: ProfileRosterMap;
+  weapons: WeaponProgressMap;
   inventory: Record<string, number>;
   dijiang: DijiangConfig;
   planner: {
@@ -54,10 +67,7 @@ export interface ParsedArchiveResult {
   label: string;
   summary: string;
   importedSections?: string[];
-  warnings?: string[];
 }
-
-const SUPPORTED_ARCHIVE_VERSIONS = new Set<number>([1, 2]);
 const DIJIANG_KEYS = [
   "levels",
   "mfg",
@@ -88,11 +98,24 @@ function isNonNegativeNumericValue(val: unknown): boolean {
 
 export function sanitizeInventoryMap(raw: unknown): Record<string, number> {
   if (!isPlainObject(raw)) return {};
+  const catalog = isPlannerCatalogLoaded() ? getPlannerCatalog() : null;
   const out: Record<string, number> = {};
   for (const [key, val] of Object.entries(raw)) {
     if (!isSafeInventoryKey(key) || !isNonNegativeNumericValue(val)) continue;
-    const num = Math.round(Number(val) * 10) / 10;
+    if (catalog && !Object.hasOwn(catalog.items, key)) continue;
+    const rawNum = Number(val);
+    const num = key === "item_gold" ? Math.round(rawNum * 10) / 10 : Math.round(rawNum);
     if (Number.isFinite(num) && num > 0) out[key] = num;
+  }
+  return out;
+}
+
+function ownedShipOperatorIds(roster: ProfileRosterMap): Set<OperatorId> {
+  const out = new Set<OperatorId>();
+  for (const entry of Object.values(roster)) {
+    if (entry.owned && entry.id !== OPERATOR_ID.endministrator) {
+      out.add(entry.id);
+    }
   }
   return out;
 }
@@ -105,6 +128,7 @@ export function buildEfkitArchive(snapshot: EfkitArchiveSnapshot): EfkitArchiveV
     kind: "efkit-archive",
     version: 2,
     roster: snapshot.roster,
+    weapons: snapshot.weapons,
     inventory: snapshot.inventory,
     dijiang: snapshot.dijiang,
     planner: {
@@ -222,17 +246,21 @@ function parseEssenceSection(raw: unknown): EssencePlannerState {
 function parseCombatSection(
   raw: unknown,
   nextRoster: ProfileRosterMap,
-): { combat: CombatPlannerState; imported: boolean; warning?: string } {
+  nextWeapons: WeaponProgressMap,
+  graduatedWeaponIds: readonly string[],
+): CombatPlannerState {
   if (!isPlainObject(raw)) {
-    throw new Error("档案中的「连携排轴」格式无效，已取消导入");
+    throw new Error("档案中的「战斗排轴」格式无效，已取消导入");
   }
-  let validSlotCount = 0;
+  if (raw.version !== undefined && raw.version !== 10) {
+    throw new Error(`档案中的「战斗排轴」版本不支持（${String(raw.version)}），已取消导入`);
+  }
   if (raw.squad !== undefined) {
     if (!Array.isArray(raw.squad)) {
-      throw new Error("档案中的「连携排轴」编队格式无效，已取消导入");
+      throw new Error("档案中的「战斗排轴」编队格式无效，已取消导入");
     }
     if (raw.squad.length > 0) {
-      validSlotCount = raw.squad.filter(
+      const validSlotCount = raw.squad.filter(
         (slot) =>
           isPlainObject(slot) &&
           resolveOperatorId(
@@ -240,50 +268,31 @@ function parseCombatSection(
           ) !== null,
       ).length;
       if (validSlotCount === 0) {
-        throw new Error("档案中的「连携排轴」编队数据损坏，已取消导入");
+        throw new Error("档案中的「战斗排轴」编队数据损坏，已取消导入");
       }
     }
   }
 
-  const combatVer = raw.version;
-  const isCurrentCombatVer = combatVer === undefined || combatVer === 10;
-  const isLegacyCombatVer = typeof combatVer === "number" && combatVer < 10;
-  const hasPresetField =
-    typeof raw.presetId === "string" && raw.presetId.trim().length > 0;
-
-  if (isCurrentCombatVer) {
-    return { combat: sanitizeCombatState(raw, nextRoster), imported: true };
-  }
-  if (isLegacyCombatVer && (validSlotCount === 4 || hasPresetField)) {
-    return {
-      combat: sanitizeCombatState({ ...raw, version: 10, customProgram: null }, nextRoster),
-      imported: true,
-      warning: "旧版连携编队已迁移，旧版自定义排轴已重置",
-    };
-  }
-  return {
-    combat: sanitizeCombatState(raw, nextRoster),
-    imported: false,
-    warning: "旧版连携排轴版本不兼容，已重置为默认编队",
-  };
+  const combatRoster = projectProfileToCombatRoster(
+    nextRoster,
+    nextWeapons,
+    graduatedWeaponIds,
+  );
+  return sanitizeCombatState(raw, combatRoster);
 }
 
 function parseEfkitArchive(
   rec: Record<string, unknown>,
   current: EfkitArchiveSnapshot,
 ): ParsedArchiveResult {
-  if (
-    typeof rec.version !== "number" ||
-    !SUPPORTED_ARCHIVE_VERSIONS.has(rec.version)
-  ) {
+  if (rec.version !== 2) {
     throw new Error(
-      `不支持的 efkit 档案版本：${String(rec.version ?? "未知")}（仅支持 v1 / v2）`,
+      `不支持的 EFKit 档案版本：${String(rec.version ?? "未知")}（仅支持 v2）`,
     );
   }
 
   let appliedSections = 0;
   const importedSections: string[] = [];
-  const warnings: string[] = [];
 
   let nextDijiang = current.dijiang;
   let hasDijiangSection = false;
@@ -298,17 +307,6 @@ function parseEfkitArchive(
     nextRoster = parseRosterSection(rec.roster);
     importedSections.push("名册");
     appliedSections++;
-  } else if (
-    isPlainObject(rec.dijiang) &&
-    Array.isArray(rec.dijiang.operators) &&
-    rec.dijiang.operators.length > 0
-  ) {
-    const fromDijiang = parseRiicWebImport(rec.dijiang);
-    if (!fromDijiang?.operators || fromDijiang.operators.length === 0) {
-      throw new Error("档案中的「帝江号排班」干员数据损坏，已取消导入");
-    }
-    nextRoster = mergeSolverEntriesIntoProfile(current.roster, fromDijiang.operators);
-    importedSections.push("名册");
   }
 
   let nextInventory = current.inventory;
@@ -332,46 +330,62 @@ function parseEfkitArchive(
     appliedSections++;
   }
 
-  let nextCombat = current.combat;
-  if (rec.combat !== undefined) {
-    const parsedCombat = parseCombatSection(rec.combat, nextRoster);
-    nextCombat = parsedCombat.combat;
-    if (parsedCombat.imported) importedSections.push("连携排轴");
-    if (parsedCombat.warning) warnings.push(parsedCombat.warning);
+  let nextWeapons = current.weapons;
+  if (rec.weapons !== undefined) {
+    if (!isPlainObject(rec.weapons)) {
+      throw new Error("档案中的「武器练度」格式无效，已取消导入");
+    }
+    nextWeapons = sanitizeWeaponProgressMap(rec.weapons);
     appliedSections++;
   }
+
+  let nextCombat = current.combat;
+  if (rec.combat !== undefined) {
+    nextCombat = parseCombatSection(
+      rec.combat,
+      nextRoster,
+      nextWeapons,
+      nextEssence.graduatedWeaponIds,
+    );
+    importedSections.push("战斗排轴");
+    appliedSections++;
+  }
+
+  const ownedShip = ownedShipOperatorIds(nextRoster);
+  nextDijiang = {
+    ...nextDijiang,
+    locks: filterLocksByOwnedOperators(nextDijiang.locks, ownedShip),
+  };
 
   if (hasDijiangSection) {
     importedSections.push("基建配置");
   }
 
   if (appliedSections === 0) {
-    throw new Error("efkit 档案不包含任何有效的数据分区");
+    throw new Error("EFKit 档案不包含任何有效的数据分区");
   }
 
-  const isFullSix = importedSections.length === 6 && warnings.length === 0;
-  const sectionSummary =
+  const isFullSix = importedSections.length === 6;
+  const summary =
     importedSections.length > 0
       ? isFullSix
-        ? "已导入 efkit 完整档案（名册、材料仓库、养成规划、基质、连携排轴与基建配置）"
-        : `已导入 efkit 档案（${importedSections.join("、")}）`
-      : "已导入 efkit 档案";
-  const summary =
-    warnings.length > 0 ? `${sectionSummary}；${warnings.join("；")}` : sectionSummary;
+        ? "已导入 EFKit 完整档案（名册、材料仓库、养成规划、基质、战斗排轴与基建配置）"
+        : `已导入 EFKit 档案（${importedSections.join("、")}）`
+      : "已导入 EFKit 档案";
 
   return {
     snapshot: {
       roster: nextRoster,
+      weapons: nextWeapons,
       inventory: nextInventory,
       dijiang: nextDijiang,
       planner: nextPlanner,
       essence: nextEssence,
       combat: nextCombat,
     },
-    label: "导入 efkit 档案",
+    label: "导入 EFKit 档案",
     summary,
     importedSections,
-    ...(warnings.length > 0 ? { warnings } : {}),
   };
 }
 
@@ -385,9 +399,13 @@ function parseRiicArchive(
     riic.operators && riic.operators.length > 0
       ? mergeSolverEntriesIntoProfile(current.roster, riic.operators)
       : current.roster;
-  const nextDijiang = riic.configPatch
+  const rawDijiang = riic.configPatch
     ? sanitizeDijiangConfig({ ...current.dijiang, ...riic.configPatch })
     : current.dijiang;
+  const nextDijiang: DijiangConfig = {
+    ...rawDijiang,
+    locks: filterLocksByOwnedOperators(rawDijiang.locks, ownedShipOperatorIds(nextRoster)),
+  };
   return {
     snapshot: {
       ...current,
@@ -401,7 +419,7 @@ function parseRiicArchive(
 
 /**
  * Single ingress boundary for all JSON imports:
- * 1) Full `efkit-archive` (canonical v2 and v1 archive JSON)
+ * 1) Full `efkit-archive` (v2 archive JSON)
  * 2) RIIC-Web `endfield-workspace.json` / `endfield-roster.json` / dijiang workspace / raw operator arrays
  */
 export function parseImportedArchive(
@@ -417,5 +435,5 @@ export function parseImportedArchive(
   const riicResult = parseRiicArchive(raw, current);
   if (riicResult) return riicResult;
 
-  throw new Error("无法识别的 JSON 结构，请提供 efkit 档案、排班配置或干员名册 JSON");
+  throw new Error("无法识别的 JSON 结构，请提供 EFKit 档案、排班配置或干员名册 JSON");
 }

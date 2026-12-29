@@ -1,4 +1,4 @@
-import { isOperatorId, type OperatorId } from "#lib/domains/operators/operators.gen";
+import { isOperatorId, OPERATOR_ID, type OperatorId } from "#lib/domains/operators/operators.gen";
 import { isPlainObject } from "#lib/utils/json";
 import { clamp, clampInt } from "#lib/utils/math";
 import type {
@@ -196,7 +196,7 @@ export function sanitizeLocks(
       const res: OperatorId[] = [];
       for (const x of list) {
         if (res.length >= maxSlots) break;
-        if (typeof x === "string" && isOperatorId(x) && !seenOps.has(x)) {
+        if (typeof x === "string" && isOperatorId(x) && x !== OPERATOR_ID.endministrator && !seenOps.has(x)) {
           seenOps.add(x);
           res.push(x);
         }

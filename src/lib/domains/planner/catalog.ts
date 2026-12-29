@@ -4,10 +4,7 @@ import {
   type OperatorSlug,
 } from "#lib/domains/operators/operators.gen";
 import { compareOperatorsFeaturedFirst } from "#lib/domains/operators/sort";
-import {
-  ensureWeaponsMeta,
-  getOperatorWeaponPrefs,
-} from "#lib/domains/weapons/catalog";
+import { ensureWeaponsMeta } from "#lib/domains/weapons/catalog";
 import { createLazyCatalog, loadJsonModule } from "#lib/utils/json";
 
 export interface CatalogItem {
@@ -184,17 +181,3 @@ export function hasPlannerWeapon(
   return typeof weaponId === "string" && Object.hasOwn(catalog.weapons, weaponId);
 }
 
-export function defaultWeaponForOperator(idOrName: string): string {
-  const catalog = plannerCatalog.peek();
-  if (!catalog) {
-    const id = resolveOperatorId(idOrName);
-    const prefs = id ? getOperatorWeaponPrefs(id) : undefined;
-    return prefs?.recommended[0] ?? prefs?.default ?? "";
-  }
-  const op = getPlannerOperator(idOrName);
-  if (!op) return "";
-  for (const wid of op.recommendedWeapons) {
-    if (hasPlannerWeapon(catalog, wid)) return wid;
-  }
-  return weaponsForOperator(idOrName)[0]?.id ?? "";
-}

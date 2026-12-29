@@ -5,6 +5,7 @@ import type {
 } from "#lib/domains/dijiang/types";
 import type { OperatorId } from "#lib/domains/operators/operators.gen";
 import type { OperatorProfileEntry } from "#lib/domains/roster/profile";
+import type { WeaponProgressMap } from "#lib/domains/roster/weapons";
 import { formatDijiangGoal, formatMfgPairSummary } from "#lib/i18n/dijiang";
 import { getPlannerCatalog, type CatalogItem, type PlannerCatalog } from "./catalog";
 import {
@@ -249,6 +250,7 @@ function minSplitExpRuns(
 function aggregateMaterialDemands(
   goals: readonly UpgradeGoal[],
   roster?: Partial<Record<OperatorId, OperatorProfileEntry>>,
+  weapons?: Readonly<WeaponProgressMap>,
 ): AggregatedMaterialDemands {
   let activeGoalCount = 0;
   let grossCombatExp = 0;
@@ -263,7 +265,7 @@ function aggregateMaterialDemands(
   for (const g of goals) {
     if (g.enabled === false) continue;
     activeGoalCount++;
-    const c = computeGoalCost(g, roster?.[g.operatorId]);
+    const c = computeGoalCost(g, roster?.[g.operatorId], weapons);
     grossCombatExp += c.combatExp;
     grossCognitiveExp += c.cognitiveExp;
     grossWeaponExp += c.weaponExp;
@@ -996,6 +998,7 @@ export function computePlannerSummary(
   roster: Partial<Record<OperatorId, OperatorProfileEntry>>,
   inventory: Readonly<Record<string, number>>,
   baseOutput: PlannerBaseOutput,
+  weapons?: Readonly<WeaponProgressMap>,
 ): PlannerSummary {
   const effectiveBaseOutput: PlannerBaseOutput =
     state.includeBaseOutput !== false
@@ -1006,7 +1009,7 @@ export function computePlannerSummary(
           baseWpExpDaily: 0,
         };
 
-  const demands = aggregateMaterialDemands(state.goals, roster);
+  const demands = aggregateMaterialDemands(state.goals, roster, weapons);
   const deducted = deductInventory(demands, inventory, effectiveBaseOutput);
   const routes = computeFarmingRoutes(
     deducted,

@@ -1,4 +1,12 @@
 import { OPERATOR_ID, resolveOperatorId, type OperatorId } from "#lib/domains/operators/operators.gen";
+import {
+  clampEquipForge,
+  clampPotential,
+  clampSkillsForElite,
+  clampStageAndLevel,
+  clampWeaponRanks,
+  weaponRanksFromRefine,
+} from "#lib/domains/operators/progression";
 import { isPlainObject } from "#lib/utils/json";
 import { clamp, clampInt, mapTuple4 } from "#lib/utils/math";
 import {
@@ -13,10 +21,10 @@ import {
   clearAllSlotOverrides,
   createSlotUserInput,
   hasAutoConsumables,
+  resolveValidRosterEquipIds,
   resolveValidRosterWeaponId,
   toPlainSlotLoadoutInput,
   toSolverSlotInput,
-  weaponRanksFromRefine,
 } from "./loadout";
 import { inspectSlotLocks } from "./locks";
 import { getCombatPresets, isCombatPresetsLoaded } from "./presets";
@@ -151,20 +159,40 @@ export function applyProgressionSourceToSquad(
   if (source === "roster") {
     return mapTuple4(squad, (slot) => {
       const r = roster?.[slot.operatorId];
-      if (!r?.owned) return { ...slot };
+      if (!r?.owned) {
+        return {
+          ...slot,
+          elite: 4,
+          level: 90,
+          potential: 0,
+          skillLevels: [12, 12, 12, 12],
+          weaponLevel: 90,
+          weaponRanks: [9, 9, 4],
+          equipForge: 3,
+        };
+      }
+      const { level, stage: elite } = clampStageAndLevel(r.level, r.elite, slot.level, slot.elite);
       const rosterWeapon =
         opts?.materializeRosterWeapon && slot.weaponOverride === null
           ? resolveValidRosterWeaponId(slot.operatorId, r)
           : null;
+      const rosterEquips =
+        opts?.materializeRosterWeapon &&
+        slot.suitOverride === null &&
+        slot.equipOverrides.every((ov) => ov === null)
+          ? resolveValidRosterEquipIds(r)
+          : null;
       return {
         ...slot,
-        elite: clampInt(r.elite, 0, 4, slot.elite),
-        level: clampInt(r.level, 1, 90, slot.level),
-        skillLevels: mapTuple4(slot.skillLevels, (fallback, k) =>
-          clampInt(r.skills[k], 1, 12, fallback),
-        ),
-        weaponLevel: clampInt(r.weaponLevel, 1, 90, slot.weaponLevel),
+        elite,
+        level,
+        potential: clampPotential(r.potential, 0),
+        skillLevels: clampSkillsForElite(r.skills, elite, 12),
+        weaponLevel: clampInt(r.weaponLevel, 1, 90, 90),
+        weaponRanks: clampWeaponRanks(r.weaponRanks, [9, 9, 4]),
+        equipForge: clampEquipForge(r.equipForge, 3),
         ...(rosterWeapon ? { weaponOverride: rosterWeapon } : {}),
+        ...(rosterEquips ? { equipOverrides: rosterEquips } : {}),
       };
     });
   }
@@ -394,14 +422,14 @@ export function buildCombatSolveRequest(
   const workingSquad = applyProgressionSourceToSquad(state.squad, state.progressionSource, roster);
   const useRosterWeapons = state.progressionSource === "roster" && Boolean(roster);
   return {
-    squad: workingSquad.map((slot) =>
-      toSolverSlotInput(
+    squad: workingSquad.map((slot) => {
+      const r = useRosterWeapons ? roster?.[slot.operatorId] : undefined;
+      return toSolverSlotInput(
         slot,
-        useRosterWeapons
-          ? resolveValidRosterWeaponId(slot.operatorId, roster?.[slot.operatorId])
-          : null,
-      ),
-    ),
+        r ? resolveValidRosterWeaponId(slot.operatorId, r) : null,
+        r ? resolveValidRosterEquipIds(r) : null,
+      );
+    }),
     target: buildTargetInput(state.target),
     scenario: state.scenario,
     timedSeconds: effectiveWindowSeconds(state),
@@ -512,31 +540,17 @@ function sanitizeConsumableId(raw: unknown, lookup: (id: string) => unknown): st
   return id && (!isCombatCatalogLoaded() || lookup(id)) ? id : null;
 }
 
-function sanitizeConsumables(
-  slot: Record<string, unknown> | SlotUserInput,
-  legacyAutoConsumables = false,
-) {
-  const rawTactical = sanitizeConsumableId(slot.tacticalItemId, getTacticalItemById);
-  const rawPotion = sanitizeConsumableId(slot.prebattlePotionId, getPrebattlePotionById);
-  const resolveAuto = (autoFlag: unknown, legacyLocked: unknown, rawId: string | null) => {
-    if (typeof autoFlag === "boolean") return autoFlag;
-    if (!legacyAutoConsumables) return false;
-    return typeof legacyLocked === "boolean" ? !legacyLocked : rawId === null;
-  };
-  const tacticalItemAuto = resolveAuto(
-    "tacticalItemAuto" in slot ? slot.tacticalItemAuto : undefined,
-    "tacticalItemLocked" in slot ? slot.tacticalItemLocked : undefined,
-    rawTactical,
-  );
-  const prebattlePotionAuto = resolveAuto(
-    "prebattlePotionAuto" in slot ? slot.prebattlePotionAuto : undefined,
-    "prebattlePotionLocked" in slot ? slot.prebattlePotionLocked : undefined,
-    rawPotion,
-  );
+function sanitizeConsumables(slot: Record<string, unknown> | SlotUserInput) {
+  const tacticalItemAuto = slot.tacticalItemAuto === true;
+  const prebattlePotionAuto = slot.prebattlePotionAuto === true;
   return {
-    tacticalItemId: tacticalItemAuto ? null : rawTactical,
+    tacticalItemId: tacticalItemAuto
+      ? null
+      : sanitizeConsumableId(slot.tacticalItemId, getTacticalItemById),
     tacticalItemAuto,
-    prebattlePotionId: prebattlePotionAuto ? null : rawPotion,
+    prebattlePotionId: prebattlePotionAuto
+      ? null
+      : sanitizeConsumableId(slot.prebattlePotionId, getPrebattlePotionById),
     prebattlePotionAuto,
   };
 }
@@ -549,14 +563,12 @@ export function sanitizeProgram(
   const out: ProgramInstruction[] = [];
   for (const item of raw) {
     if (!isPlainObject(item)) continue;
-    const legacyUltimate = item.action === "ultimate_p2";
-    const rawAction = legacyUltimate ? "ultimate" : item.action;
-    if (typeof rawAction !== "string" || !ACTIONS.has(rawAction as InstructionActionKind)) continue;
-    const action = rawAction as InstructionActionKind;
+    if (typeof item.action !== "string" || !ACTIONS.has(item.action as InstructionActionKind)) continue;
+    const action = item.action as InstructionActionKind;
     const opId = resolveOperatorId(optStr(item.operatorId));
     if (!opId) continue;
     const slot = squad.findIndex((s) => s.operatorId === opId);
-    const formId = optStr(item.formId) ?? (legacyUltimate ? "ult_p2" : undefined);
+    const formId = optStr(item.formId) ?? undefined;
     const rawHoldKind = typeof item.holdKind === "string" ? item.holdKind : undefined;
     const holdKind: HoldKind | undefined =
       action !== "hold"
@@ -575,7 +587,7 @@ export function sanitizeProgram(
       operatorId: opId,
       action,
       ...(formId ? { formId } : {}),
-      cue: item.cue === "after_p2_open" ? "on_ready" : inSet(CUES, item.cue, "on_ready"),
+      cue: inSet(CUES, item.cue, "on_ready"),
       cueValue: clampInt(item.cueValue, 0, 255, 0),
       ...(holdKind ? { holdKind } : {}),
       ...(holdMs !== undefined ? { holdMs } : {}),
@@ -594,7 +606,6 @@ export function sanitizeCombatState(
   if (!isPlainObject(raw)) return fb;
   if (raw.version !== undefined && raw.version !== 10) return fb;
 
-  const legacyAutoConsumables = raw.autoConsumables === true;
   const catalog = isCombatCatalogLoaded() ? getCombatCatalog() : null;
   const rawSquad = Array.isArray(raw.squad) && raw.squad.length === 4 ? raw.squad : null;
   const squad: CombatPlannerState["squad"] = rawSquad
@@ -603,8 +614,7 @@ export function sanitizeCombatState(
         if (!isPlainObject(entry)) return fallbackSlot;
         const opId = resolveOperatorId(optStr(entry.operatorId));
         if (!opId) return fallbackSlot;
-        const skills = Array.isArray(entry.skillLevels) ? entry.skillLevels : [12, 12, 12, 12];
-        const ranks = Array.isArray(entry.weaponRanks) ? entry.weaponRanks : [9, 9, 4];
+        const { level, stage: elite } = clampStageAndLevel(entry.level, entry.elite, 90, 4);
         const eqOv = Array.isArray(entry.equipOverrides) ? entry.equipOverrides : [];
         const rawEqTuple: [string | null, string | null, string | null, string | null] = [
           optStr(eqOv[0]),
@@ -614,22 +624,13 @@ export function sanitizeCombatState(
         ];
         return {
           operatorId: opId,
-          level: clampInt(entry.level, 1, 90, 90),
-          elite: clampInt(entry.elite, 0, 4, 4),
-          potential: clampInt(entry.potential, 0, 5, 0) as 0 | 1 | 2 | 3 | 4 | 5,
-          skillLevels: [
-            clampInt(skills[0], 1, 12, 12),
-            clampInt(skills[1], 1, 12, 12),
-            clampInt(skills[2], 1, 12, 12),
-            clampInt(skills[3], 1, 12, 12),
-          ],
+          level,
+          elite,
+          potential: clampPotential(entry.potential, 0),
+          skillLevels: clampSkillsForElite(entry.skillLevels, elite, 12),
           weaponLevel: clampInt(entry.weaponLevel, 1, 90, 90),
-          weaponRanks: [
-            clampInt(ranks[0], 1, 9, 9),
-            clampInt(ranks[1], 1, 9, 9),
-            clampInt(ranks[2], 1, 9, 4),
-          ],
-          equipForge: clampInt(entry.equipForge, 0, 3, 3) as 0 | 1 | 2 | 3,
+          weaponRanks: clampWeaponRanks(entry.weaponRanks, [9, 9, 4]),
+          equipForge: clampEquipForge(entry.equipForge, 3),
           roleIntent: inSet(ROLES, entry.roleIntent, "auto"),
           ...validateOverrides(
             optStr(entry.weaponOverride),
@@ -637,7 +638,7 @@ export function sanitizeCombatState(
             rawEqTuple,
             catalog,
           ),
-          ...sanitizeConsumables(entry, legacyAutoConsumables),
+          ...sanitizeConsumables(entry),
           extraAtkPct: clamp(
             finiteOr(entry.extraAtkPct, 0),
             EXTRA_STAT_BOUNDS.extraAtkPct.min,
