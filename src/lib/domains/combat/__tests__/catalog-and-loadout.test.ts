@@ -76,10 +76,10 @@ describe("combat catalog, presets, nullable override loadout, structured icons, 
     expect(rank4Desc).toContain("120.0%");
   });
 
-  it("verifies preset coverage across all 36 operators and deduplicates featured archetypes", () => {
+  it("verifies preset coverage across all 36 operators, deduplicates featured archetypes, and keeps 4-char abbreviations aligned with slot order", () => {
     const presets = getCombatPresets();
     const featured = getFeaturedCombatPresets();
-    expect(presets.length).toBe(38);
+    expect(presets.length).toBe(39);
     expect(featured.length).toBeGreaterThanOrEqual(8);
     expect(featured.length).toBeLessThan(presets.length);
 
@@ -89,6 +89,45 @@ describe("combat catalog, presets, nullable override loadout, structured icons, 
       featuredKeys.add(fp.archetypeKey);
     }
 
+    const opShorthand: Record<string, readonly string[]> = {
+      endministrator: ["管"],
+      perlica: ["佩"],
+      chen_qianyu: ["陈"],
+      wulfgard: ["狼"],
+      arclight: ["弧"],
+      ember: ["余"],
+      xaihi: ["赛"],
+      avywenna: ["艾"],
+      gilberta: ["洁"],
+      snowshine: ["昼"],
+      lifeng: ["黎"],
+      laevatain: ["莱"],
+      yvonne: ["伊"],
+      da_pan: ["潘"],
+      akekuri: ["秋"],
+      catcher: ["卡"],
+      estella: ["埃"],
+      fluorite: ["萤"],
+      antal: ["安"],
+      alesh: ["阿"],
+      ardelia: ["羊"],
+      last_rite: ["别"],
+      tangtang: ["汤"],
+      rossi: ["洛"],
+      pogranichnik: ["骏"],
+      zhuang_fangyi: ["庄"],
+      mifu: ["弭"],
+      arcane: ["诀"],
+      camille: ["卡"],
+      typhoeus: ["提"],
+      liino: ["梨"],
+      si: ["祀"],
+      argent_flow: ["明"],
+      purrchena: ["噗"],
+      mimino: ["米"],
+      kay: ["刻"],
+    };
+
     const coveredIds = new Set<string>();
     for (const p of presets) {
       expect(p.members.length).toBe(4);
@@ -96,6 +135,17 @@ describe("combat catalog, presets, nullable override loadout, structured icons, 
         expect(m.portrait.length).toBeGreaterThan(0);
         expect(m.weaponIcon.length).toBeGreaterThan(0);
         coveredIds.add(m.operatorId);
+      }
+      for (const label of [p.name, p.shortName]) {
+        if (/^[\u4e00-\u9fff]{4}$/.test(label)) {
+          for (let i = 0; i < 4; i++) {
+            const allowed = opShorthand[p.members[i]!.slug] ?? [];
+            expect(
+              allowed,
+              `${p.id} "${label}" char[${i}]='${label[i]}' should match slot ${i} (${p.members[i]!.slug})`,
+            ).toContain(label[i]);
+          }
+        }
       }
     }
     expect(coveredIds.size).toBe(ALL_OPERATOR_IDS.length);

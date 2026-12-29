@@ -246,7 +246,7 @@ describe("deriveCombatPlaybook", () => {
   });
 
   it("distinguishes prompt waits from postponed, manually gated and precise combos", () => {
-    const squad = resolveSquadLoadout(stateForPreset("hybrid_rossi_dual_combo").squad);
+    const squad = resolveSquadLoadout(stateForPreset("hybrid_si_rossi_arcane_gilberta").squad);
     const sol = makeSyntheticSolution(squad);
     const operatorId = OPERATOR_ID.rossi;
     const combo = makeCueReport({
@@ -348,7 +348,7 @@ describe("deriveCombatPlaybook", () => {
   });
 
   it("handles one-time 25-SP stance toggles, 0-Ult timed squads, 1-op solo squads, and parent-verified combo chains", () => {
-    const squad = resolveSquadLoadout(stateForPreset("fire_laevatain_liino_hyper").squad);
+    const squad = resolveSquadLoadout(stateForPreset("fire_laevatain_si").squad);
     const sol = makeSyntheticSolution(squad);
     sol.mainControlSlot = 0;
     sol.mainControlOperatorId = OPERATOR_ID.laevatain;
@@ -742,7 +742,7 @@ describe("buildCueDisplayRows & buildCausalBeats", () => {
   });
 
   it("never misattributes micro pool closers as Combo follow-ups and renders the ultimate follow-up in burst playbook", () => {
-    const squad = resolveSquadLoadout(stateForPreset("cryst_si_tangtang_carry").squad);
+    const squad = resolveSquadLoadout(stateForPreset("cryst_si_tangtang_arcane_xaihi").squad);
     const sol = makeSyntheticSolution(squad);
     sol.mainControlSlot = 1;
     sol.mainControlOperatorId = OPERATOR_ID.tangtang;

@@ -137,13 +137,13 @@ fn assert_preset_solve_clean<'a>(
         if let Some(slot) = base_squad
             .iter()
             .position(|s| op_slug_from_id(&s.operator_id) == "arcane")
-        {
-            let last_ult = tier_rep.cues.iter().rfind(|cue| {
+            && let Some(last_ult) = tier_rep.cues.iter().rfind(|cue| {
                 cue.slot as usize == slot && cue.action == InstructionActionKind::Ultimate
-            });
+            })
+        {
             assert_eq!(
-                last_ult.map(|cue| cue.form_id.as_str()),
-                Some("ult_p2"),
+                last_ult.form_id.as_str(),
+                "ult_p2",
                 "{label} {:?} must complete Arcane's Ultimate",
                 tier_rep.tier,
             );
@@ -718,7 +718,7 @@ fn test_presets_featured_keep_weapons() {
                     .unwrap();
                 assert!(zfy_chg.actual_eff - zfy_chg.required_eff <= 0.16);
             }
-            "cryst_si_tangtang_carry" => {
+            "cryst_si_yvonne_tangtang" => {
                 assert_eq!(
                     std.resolved_roles
                         .iter()
@@ -727,7 +727,7 @@ fn test_presets_featured_keep_weapons() {
                     1
                 );
             }
-            "phys_lifeng_pogranichnik" => {
+            "phys_endministrator_mimino_pogranichnik" => {
                 let phys_easy_charge = easy
                     .sections
                     .iter()
@@ -793,7 +793,7 @@ fn test_presets_non_featured_physical_and_hybrid() {
     let snaps = solve_non_featured_group(&["phys_", "hybrid_"]);
     assert!(!snaps.is_empty());
 
-    // Confirm all 38 presets belong to featured or one of the 3 non-featured domain groups.
+    // Confirm all presets belong to featured or one of the 3 non-featured domain groups.
     let covered = presets()
         .iter()
         .filter(|p| {
@@ -1109,14 +1109,14 @@ fn test_scenarios_locks_and_derived_forbid() {
         preset_by_id("fire_laevatain_si"),
         GearScope::WeaponsAndEquips,
     );
-    lock_req.squad[0].weapon_id = "wpn_sword_0006".to_string();
-    lock_req.squad[0].weapon_locked = true;
+    lock_req.squad[2].weapon_id = "wpn_sword_0006".to_string();
+    lock_req.squad[2].weapon_locked = true;
     lock_req.squad[1].equip_locked = [true, false, false, false];
     let orig_body1 = lock_req.squad[1].equip_ids[0].clone();
     let lock_res = combat::solve(&lock_req);
     assert!(lock_res.ok, "{:?}", lock_res.error);
     assert_eq!(
-        lock_res.tiers[1].squad_loadout[0].weapon_id,
+        lock_res.tiers[1].squad_loadout[2].weapon_id,
         "wpn_sword_0006"
     );
     assert_eq!(lock_res.tiers[1].squad_loadout[1].equip_ids[0], orig_body1);
@@ -1252,7 +1252,7 @@ fn test_openers_mastery_and_architectural_invariants() {
 
     // 3. Wulfgard U->B replay
     let fire_squad = build_preset_req(
-        preset_by_id("fire_laevatain_wulfgard_gilberta"),
+        preset_by_id("fire_laevatain_wulfgard_si_arcane"),
         GearScope::KeepWeapons,
     )
     .squad;
@@ -1299,7 +1299,7 @@ fn test_openers_mastery_and_architectural_invariants() {
 
     // 4. Seed-gear invariance
     let base_tang = build_preset_req(
-        preset_by_id("cryst_si_tangtang_carry"),
+        preset_by_id("natural_typhoeus_super"),
         GearScope::KeepWeapons,
     );
     let mut pert_tang = base_tang.clone();
@@ -1428,8 +1428,11 @@ fn test_openers_mastery_and_architectural_invariants() {
     }
 
     // 7. Yvonne takeover drain
-    let yvonne_squad =
-        build_preset_req(preset_by_id("cryst_yvonne_freeze"), GearScope::KeepWeapons).squad;
+    let yvonne_squad = build_preset_req(
+        preset_by_id("cryst_si_yvonne_tangtang"),
+        GearScope::KeepWeapons,
+    )
+    .squad;
     let yvonne_replay = combat::replay(&CombatReplayRequest {
         tier: None,
         resolved_roles: None,
@@ -1693,7 +1696,7 @@ fn test_multi_target_mechanics_and_single_target_parity() {
     );
 
     // Full solver comparison on Laevatain preset: target_count=4 improves primary-target DPS cleanly
-    let laev_preset = preset_by_id("fire_laevatain_wulfgard_gilberta");
+    let laev_preset = preset_by_id("fire_laevatain_wulfgard_si_arcane");
     let mut req1 = build_preset_req(laev_preset, GearScope::KeepWeapons);
     req1.target.target_count = 1;
     let mut req4 = req1.clone();

@@ -36,7 +36,7 @@ describe("custom rotation state", () => {
   });
 
   it("keys the benchmark on solver inputs, independent of draft edits and policy insertion order", () => {
-    const state = stateForPreset("hybrid_laevatain_rossi_dream");
+    const state = stateForPreset("hybrid_si_rossi_arcane_gilberta");
     state.progressionSource = "custom";
     state.derivedPolicies = { a: "prefer", b: "forbid" };
     const key = (value: CombatPlannerState) => solveContextSignature(value, buildCombatSolveRequest(value));
@@ -66,7 +66,7 @@ describe("custom rotation state", () => {
   });
 
   it("replays the selected tier and solved primary and omits missing or infeasible benchmarks", () => {
-    const state = stateForPreset("hybrid_laevatain_rossi_dream");
+    const state = stateForPreset("hybrid_si_rossi_arcane_gilberta");
     state.activeTier = "limit";
     const squad = resolveSquadLoadout(state.squad);
     const autoSolution = makeSyntheticSolution(squad, { tier: "limit" });

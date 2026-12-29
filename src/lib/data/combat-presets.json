@@ -8,7 +8,7 @@
     "featured": true,
     "origin": "meta",
     "badge": "别礼主C",
-    "description": "01位祀减连携冷却并开笔意记伤，汤汤水阵下落与意诀复制攒满4层寒冷，别礼噬冬接终结技。",
+    "description": "祀开笔意记伤并给01位减连携冷却，汤汤水阵下落与意诀复制攒满4层寒冷，别礼噬冬接终结技打顶配冰队爆发。",
     "slots": [
       {
         "slug": "si"
@@ -50,24 +50,24 @@
     ]
   },
   {
-    "id": "cryst_yvonne_freeze",
-    "name": "伊汤赛诀",
-    "shortName": "伊冯碎冰",
+    "id": "cryst_si_yvonne_tangtang",
+    "name": "伊祀汤诀",
+    "shortName": "伊祀汤诀",
     "group": "cryst",
     "archetypeKey": "cryst_yvonne",
     "featured": true,
     "origin": "meta",
     "badge": "伊冯主C",
-    "description": "伊冯战技消寒冷附着触发冻结回能，赛希与意诀挂法术增幅脆弱，开大进入冷冻射手打强化重击。",
+    "description": "01位伊冯吃满祀大招减连携冷却，汤汤水阵与意诀补寒冷附着与破晦增幅，伊冯战技冻结回能接终结技强化重击。",
     "slots": [
       {
         "slug": "yvonne"
       },
       {
-        "slug": "tangtang"
+        "slug": "si"
       },
       {
-        "slug": "xaihi"
+        "slug": "tangtang"
       },
       {
         "slug": "arcane"
@@ -75,77 +75,77 @@
     ]
   },
   {
-    "id": "cryst_last_rite_classic_gilberta",
-    "name": "别汤赛洁",
-    "shortName": "别汤赛洁",
+    "id": "cryst_last_rite_xaihi_si_perlica",
+    "name": "别赛祀佩",
+    "shortName": "别赛祀佩",
     "group": "cryst",
     "archetypeKey": "cryst_lastrite",
     "featured": false,
     "origin": "wheelchair",
-    "badge": "别礼主C",
-    "description": "不占祀与诀的别礼冰队，赛希供能增幅，汤汤与洁尔佩塔在别礼大招前叠法术脆弱。",
+    "badge": "无诀单限定",
+    "description": "不占诀与汤汤的祀别礼轮椅冰队，01位别礼吃满祀减冷却，赛希挂寒冷增幅，佩丽卡重击常驻导电补易伤。",
     "slots": [
       {
         "slug": "last_rite"
       },
       {
-        "slug": "tangtang"
+        "slug": "xaihi"
+      },
+      {
+        "slug": "si"
+      },
+      {
+        "slug": "perlica"
+      }
+    ]
+  },
+  {
+    "id": "cryst_si_last_rite_xaihi_fluorite",
+    "name": "别祀赛萤",
+    "shortName": "别祀赛萤",
+    "group": "cryst",
+    "archetypeKey": "cryst_lastrite",
+    "featured": false,
+    "origin": "budget",
+    "badge": "2金低配冰",
+    "description": "仅需祀与别礼两名六星的无诀无汤冰队，赛希增幅寒冷，四星萤石延迟引爆补附着层数。",
+    "slots": [
+      {
+        "slug": "last_rite"
+      },
+      {
+        "slug": "si"
       },
       {
         "slug": "xaihi"
       },
       {
-        "slug": "gilberta"
+        "slug": "fluorite"
       }
     ]
   },
   {
-    "id": "cryst_dual_last_rite_yvonne",
-    "name": "祀别伊汤",
-    "shortName": "祀别伊汤",
+    "id": "cryst_si_tangtang_arcane_xaihi",
+    "name": "祀汤诀赛",
+    "shortName": "祀汤诀赛",
     "group": "cryst",
     "archetypeKey": "cryst_lastrite",
     "featured": false,
-    "origin": "wheelchair",
-    "badge": "别礼+伊冯双C",
-    "description": "别礼与伊冯双C编队，祀20s笔意同时记录两人终结技伤害，汤汤水阵补寒冷层数。",
+    "origin": "meta",
+    "badge": "祀主C速通",
+    "description": "祀主C速通轴，汤汤水阵与意诀双龙痰腐蚀叠加法术脆弱，赛希增幅充能保祀战技与笔意收笔爆发。",
     "slots": [
       {
         "slug": "si"
       },
       {
-        "slug": "last_rite"
-      },
-      {
-        "slug": "yvonne"
-      },
-      {
         "slug": "tangtang"
-      }
-    ]
-  },
-  {
-    "id": "cryst_last_rite_alesh_wheelchair",
-    "name": "别赛阿洁",
-    "shortName": "别赛阿洁",
-    "group": "cryst",
-    "archetypeKey": "cryst_lastrite",
-    "featured": false,
-    "origin": "wheelchair",
-    "badge": "无汤无祀",
-    "description": "阿列什消冰回技维持战技循环，赛希挂寒冷与增幅，洁尔佩塔补法术脆弱。",
-    "slots": [
+      },
       {
-        "slug": "last_rite"
+        "slug": "arcane"
       },
       {
         "slug": "xaihi"
-      },
-      {
-        "slug": "alesh"
-      },
-      {
-        "slug": "gilberta"
       }
     ]
   },
@@ -157,8 +157,8 @@
     "archetypeKey": "cryst_yvonne",
     "featured": false,
     "origin": "wheelchair",
-    "badge": "无汤伊冯",
-    "description": "阿列什回技支撑伊冯高频放战技冻结回能，意诀复制寒冷层数并补破晦增幅。",
+    "badge": "无汤无祀",
+    "description": "阿列什消冰回技支撑伊冯高频放战技冻结回能，赛希增幅寒冷，意诀复制附着并补破晦增幅。",
     "slots": [
       {
         "slug": "yvonne"
@@ -183,7 +183,7 @@
     "featured": false,
     "origin": "budget",
     "badge": "四五星低配",
-    "description": "零六星寒冷队，昼雪提供护盾，阿列什回技，赛希增幅埃特拉打冻结碎冰。",
+    "description": "零六星寒冷队，昼雪提供护盾与反击，阿列什回技，赛希增幅埃特拉打冻结碎冰。",
     "slots": [
       {
         "slug": "estella"
@@ -201,14 +201,39 @@
   },
   {
     "id": "fire_laevatain_si",
-    "name": "莱祀卡诀",
-    "shortName": "莱万汀火队",
+    "name": "卡祀莱诀",
+    "shortName": "卡祀莱诀",
     "group": "fire",
     "archetypeKey": "fire_laevat",
     "featured": true,
     "origin": "meta",
     "badge": "莱万汀主C",
-    "description": "01位莱万汀使祀战技转挂灼热，配合意诀复制与重击叠4层熔火，卡缪吸火衔接大招0技力追猎。",
+    "description": "01位卡缪使祀战技转挂灼热并吃满减连携冷却，卡缪吸火回技衔接0技力追猎，配合意诀复制保莱万汀叠熔火爆发。",
+    "slots": [
+      {
+        "slug": "camille"
+      },
+      {
+        "slug": "si"
+      },
+      {
+        "slug": "laevatain"
+      },
+      {
+        "slug": "arcane"
+      }
+    ]
+  },
+  {
+    "id": "fire_laevatain_si_ardelia_arcane",
+    "name": "莱祀羊诀",
+    "shortName": "莱祀羊诀",
+    "group": "fire",
+    "archetypeKey": "fire_laevat",
+    "featured": false,
+    "origin": "wheelchair",
+    "badge": "无卡缪轮椅",
+    "description": "无卡缪高容错火队，01位莱万汀使祀转挂灼热并减冷却，艾尔黛拉提供腐蚀减抗与治疗，无需严苛控连击。",
     "slots": [
       {
         "slug": "laevatain"
@@ -217,7 +242,7 @@
         "slug": "si"
       },
       {
-        "slug": "camille"
+        "slug": "ardelia"
       },
       {
         "slug": "arcane"
@@ -225,27 +250,53 @@
     ]
   },
   {
-    "id": "fire_laevatain_wulfgard_gilberta",
-    "name": "莱狼洁秋",
-    "shortName": "莱狼洁秋",
+    "id": "fire_laevatain_wulfgard_si_arcane",
+    "name": "莱狼祀诀",
+    "shortName": "莱狼祀诀",
     "group": "fire",
     "archetypeKey": "fire_laevat",
     "featured": false,
-    "origin": "wheelchair",
-    "badge": "常规火队",
-    "description": "狼卫挂灼热辅助，秋栗回技，洁尔佩塔在莱万汀强化战技前开大挂法术脆弱。",
+    "origin": "meta",
+    "badge": "明日之星狼卫",
+    "description": "狼卫佩戴明日之星提供团队拐力与高频灼热附着，配合祀与意诀支撑莱万汀快速叠满熔火进黄昏爆发。",
     "slots": [
       {
         "slug": "laevatain"
       },
       {
-        "slug": "wulfgard"
+        "slug": "wulfgard",
+        "overrideWeaponId": "wpn_pistol_0013"
       },
       {
-        "slug": "gilberta"
+        "slug": "si"
       },
       {
-        "slug": "akekuri"
+        "slug": "arcane"
+      }
+    ]
+  },
+  {
+    "id": "fire_laevatain_ember_sustain",
+    "name": "卡祀莱余",
+    "shortName": "卡祀莱余",
+    "group": "fire",
+    "archetypeKey": "fire_laevat",
+    "featured": false,
+    "origin": "wheelchair",
+    "badge": "带盾生存",
+    "description": "用余烬替换诀，补充护盾治疗与倒地控制，01位卡缪继续吃满祀减冷却并维持灼热循环。",
+    "slots": [
+      {
+        "slug": "camille"
+      },
+      {
+        "slug": "si"
+      },
+      {
+        "slug": "laevatain"
+      },
+      {
+        "slug": "ember"
       }
     ]
   },
@@ -275,90 +326,40 @@
     ]
   },
   {
-    "id": "fire_laevatain_ember_sustain",
-    "name": "莱祀卡余",
-    "shortName": "莱祀卡余",
-    "group": "fire",
-    "archetypeKey": "fire_laevat",
-    "featured": false,
-    "origin": "wheelchair",
-    "badge": "带盾生存",
-    "description": "用余烬替换诀，补充护盾治疗与倒地控制，适合高压生存环境。",
-    "slots": [
-      {
-        "slug": "laevatain"
-      },
-      {
-        "slug": "si"
-      },
-      {
-        "slug": "camille"
-      },
-      {
-        "slug": "ember"
-      }
-    ]
-  },
-  {
-    "id": "fire_laevatain_liino_hyper",
-    "name": "莱祀梨诀",
-    "shortName": "莱祀梨诀",
-    "group": "fire",
-    "archetypeKey": "fire_laevat",
-    "featured": false,
+    "id": "pulse_argent_flow_burst",
+    "name": "明诀洁梨",
+    "shortName": "明诀洁梨",
+    "group": "pulse",
+    "archetypeKey": "pulse_argent_flow",
+    "featured": true,
     "origin": "meta",
-    "badge": "三拐单核",
-    "description": "祀、梨诺与意诀三辅助保莱万汀，梨诺启停演唱补充能。",
+    "badge": "明河核爆",
+    "description": "意诀、洁尔佩塔与梨诺铺满2级腐蚀、法术脆弱与充能增幅，明河开大引爆高层殷雷打轮椅核爆。",
     "slots": [
       {
-        "slug": "laevatain"
+        "slug": "argent_flow"
       },
       {
-        "slug": "si"
+        "slug": "arcane"
+      },
+      {
+        "slug": "gilberta"
       },
       {
         "slug": "liino"
-      },
-      {
-        "slug": "arcane"
-      }
-    ]
-  },
-  {
-    "id": "fire_camille_main_hunt",
-    "name": "卡祀秋诀",
-    "shortName": "卡祀秋诀",
-    "group": "fire",
-    "archetypeKey": "fire_laevat",
-    "featured": false,
-    "origin": "offmeta",
-    "badge": "卡缪主C",
-    "description": "卡缪核心输出，秋栗与01火位祀高频挂火，卡缪吸火回技并在大招后打0技力追猎。",
-    "slots": [
-      {
-        "slug": "camille"
-      },
-      {
-        "slug": "si"
-      },
-      {
-        "slug": "akekuri"
-      },
-      {
-        "slug": "arcane"
       }
     ]
   },
   {
     "id": "pulse_zhuang_fangyi_conduct",
     "name": "庄佩诀梨",
-    "shortName": "庄方宜电磁",
+    "shortName": "庄佩诀梨",
     "group": "pulse",
     "archetypeKey": "pulse_zhuangfy",
     "featured": true,
     "origin": "meta",
     "badge": "庄方宜主C",
-    "description": "庄方宜4+5攒满9柄青霆剑进大招，佩丽卡重击常驻导电，03意诀与04梨诺提供充能与增幅。",
+    "description": "庄方宜攒满青霆剑进大招，佩丽卡重击常驻导电，意诀与梨诺提供充能与全队法术增幅。",
     "slots": [
       {
         "slug": "zhuang_fangyi"
@@ -383,7 +384,7 @@
     "featured": false,
     "origin": "wheelchair",
     "badge": "弧光回技",
-    "description": "弧光替换梨诺，借佩丽卡常驻导电触发短冷却连携与消导电回技，技力更宽裕。",
+    "description": "弧光替换梨诺，借佩丽卡常驻导电触发短冷却连携与消导电回技，技力循环更宽裕。",
     "slots": [
       {
         "slug": "zhuang_fangyi"
@@ -396,6 +397,31 @@
       },
       {
         "slug": "arcane"
+      }
+    ]
+  },
+  {
+    "id": "pulse_zhuang_fangyi_arclight_liino",
+    "name": "庄佩弧梨",
+    "shortName": "庄佩弧梨",
+    "group": "pulse",
+    "archetypeKey": "pulse_zhuangfy",
+    "featured": false,
+    "origin": "wheelchair",
+    "badge": "无诀电磁",
+    "description": "不占诀的庄方宜电磁队，弧光回技配佩丽卡常驻导电，梨诺启停演唱补充能与增幅。",
+    "slots": [
+      {
+        "slug": "zhuang_fangyi"
+      },
+      {
+        "slug": "perlica"
+      },
+      {
+        "slug": "arclight"
+      },
+      {
+        "slug": "liino"
       }
     ]
   },
@@ -425,31 +451,6 @@
     ]
   },
   {
-    "id": "pulse_argent_flow_hyper_thunder",
-    "name": "明佩诀梨",
-    "shortName": "明佩诀梨",
-    "group": "pulse",
-    "archetypeKey": "pulse_zhuangfy",
-    "featured": false,
-    "origin": "wheelchair",
-    "badge": "明河主C",
-    "description": "明河纯电磁单核队，佩丽卡挂导电，意诀与04梨诺增幅明河强化战技奔霆与终结技。",
-    "slots": [
-      {
-        "slug": "argent_flow"
-      },
-      {
-        "slug": "perlica"
-      },
-      {
-        "slug": "arcane"
-      },
-      {
-        "slug": "liino"
-      }
-    ]
-  },
-  {
     "id": "pulse_avywenna_spear",
     "name": "艾弧佩安",
     "shortName": "艾弧佩安",
@@ -475,40 +476,15 @@
     ]
   },
   {
-    "id": "pulse_argent_flow_avywenna_dual",
-    "name": "明艾弧梨",
-    "shortName": "明艾弧梨",
-    "group": "pulse",
-    "archetypeKey": "pulse_zhuangfy",
-    "featured": false,
-    "origin": "meta",
-    "badge": "明河+艾维双C",
-    "description": "明河与艾维文娜双电磁输出，弧光回技支撑双人战技消耗，梨诺大招覆盖爆发期。",
-    "slots": [
-      {
-        "slug": "argent_flow"
-      },
-      {
-        "slug": "avywenna"
-      },
-      {
-        "slug": "arclight"
-      },
-      {
-        "slug": "liino"
-      }
-    ]
-  },
-  {
     "id": "natural_typhoeus_super",
     "name": "提刻诀梨",
     "shortName": "提刻诀梨",
     "group": "natural",
     "archetypeKey": "natural_typhoeus",
     "featured": true,
-    "origin": "wheelchair",
+    "origin": "meta",
     "badge": "提弗洛斯主C",
-    "description": "小刻带本职武器高频挂自然并回技，意诀与梨诺提供增幅充能，提弗洛斯叠启示转猎矢输出。",
+    "description": "小刻强制自然爆发与高频回技彻底盘活提弗洛斯启示转猎矢循环，意诀与梨诺拉满增幅与充能。",
     "slots": [
       {
         "slug": "typhoeus"
@@ -550,6 +526,56 @@
     ]
   },
   {
+    "id": "natural_typhoeus_kay_perlica_liino",
+    "name": "提刻佩梨",
+    "shortName": "提刻佩梨",
+    "group": "natural",
+    "archetypeKey": "natural_typhoeus",
+    "featured": false,
+    "origin": "wheelchair",
+    "badge": "无诀自然",
+    "description": "无诀提刻公式化替代解，佩丽卡补常驻导电易伤，小刻回技挂自然，梨诺保大招循环。",
+    "slots": [
+      {
+        "slug": "typhoeus"
+      },
+      {
+        "slug": "kay"
+      },
+      {
+        "slug": "perlica"
+      },
+      {
+        "slug": "liino"
+      }
+    ]
+  },
+  {
+    "id": "natural_arcane_kay_typhoeus_liino",
+    "name": "诀刻提梨",
+    "shortName": "诀刻提梨",
+    "group": "natural",
+    "archetypeKey": "natural_arcane",
+    "featured": false,
+    "origin": "meta",
+    "badge": "智诀小刻双C",
+    "description": "01位智诀与提弗洛斯自然双C，小刻高回技解放智诀二段与提弗洛斯浮空循环，梨诺补全队增幅。",
+    "slots": [
+      {
+        "slug": "arcane"
+      },
+      {
+        "slug": "kay"
+      },
+      {
+        "slug": "typhoeus"
+      },
+      {
+        "slug": "liino"
+      }
+    ]
+  },
+  {
     "id": "natural_typhoeus_ardelia_safe",
     "name": "提刻洁羊",
     "shortName": "提刻洁羊",
@@ -558,7 +584,7 @@
     "featured": false,
     "origin": "wheelchair",
     "badge": "带奶生存",
-    "description": "艾尔黛拉负责群体治疗与腐蚀减抗，洁尔佩塔聚怪挂法术脆弱，小刻挂自然回技。",
+    "description": "艾尔黛拉负责群体治疗与腐蚀减抗，洁尔佩塔聚怪挂法术脆弱，小刻挂自然回技保提弗洛斯安逸输出。",
     "slots": [
       {
         "slug": "typhoeus"
@@ -575,65 +601,40 @@
     ]
   },
   {
-    "id": "natural_typhoeus_fluorite_budget",
-    "name": "提萤赛梨",
-    "shortName": "提萤赛梨",
-    "group": "natural",
-    "archetypeKey": "natural_typhoeus",
-    "featured": false,
-    "origin": "budget",
-    "badge": "无刻低配",
-    "description": "无小刻与诀时用四星萤石延迟引爆补自然附着，赛希与梨诺提供法术增幅。",
+    "id": "phys_mifu_argent_flow_crush",
+    "name": "明陈弭骏",
+    "shortName": "明陈弭骏",
+    "group": "physical",
+    "archetypeKey": "phys_mifu",
+    "featured": true,
+    "origin": "meta",
+    "badge": "顶配3C物理",
+    "description": "明河兼顾破防、殷雷猛击增幅与自身核爆，弭弗打三段战技与追形开天，陈千语叠破防、骏卫碎甲回技。",
     "slots": [
       {
-        "slug": "typhoeus"
+        "slug": "argent_flow"
       },
       {
-        "slug": "fluorite"
+        "slug": "chen_qianyu"
       },
       {
-        "slug": "xaihi"
+        "slug": "mifu"
       },
       {
-        "slug": "liino"
+        "slug": "pogranichnik"
       }
     ]
   },
   {
-    "id": "natural_kay_carry_honey",
-    "name": "刻洁萤梨",
-    "shortName": "刻洁萤梨",
-    "group": "natural",
-    "archetypeKey": "natural_typhoeus",
-    "featured": false,
-    "origin": "offmeta",
-    "badge": "小刻主C",
-    "description": "小刻自然队，萤石补自然附着，洁尔佩塔与梨诺提供脆弱和增幅。",
-    "slots": [
-      {
-        "slug": "kay"
-      },
-      {
-        "slug": "gilberta"
-      },
-      {
-        "slug": "fluorite"
-      },
-      {
-        "slug": "liino"
-      }
-    ]
-  },
-  {
-    "id": "phys_lifeng_pogranichnik",
-    "name": "管陈黎骏",
-    "shortName": "管理员物理",
+    "id": "phys_endministrator_mimino_pogranichnik",
+    "name": "管陈米骏",
+    "shortName": "管陈米骏",
     "group": "physical",
     "archetypeKey": "phys_endmin",
     "featured": true,
-    "origin": "wheelchair",
-    "badge": "管理员主C",
-    "description": "陈千语与黎风叠4层破防并挂物理脆弱，骏卫消破防挂碎甲回技，管理员连携封存源石结晶接大招。",
+    "origin": "budget",
+    "badge": "0限定免费",
+    "description": "全员免费0限定高性价比物理队，陈千语击飞触发米米诺连携物理增幅，骏卫消破防碎甲回技，管理员收割。",
     "slots": [
       {
         "slug": "endministrator"
@@ -642,7 +643,7 @@
         "slug": "chen_qianyu"
       },
       {
-        "slug": "lifeng"
+        "slug": "mimino"
       },
       {
         "slug": "pogranichnik"
@@ -650,18 +651,18 @@
     ]
   },
   {
-    "id": "phys_mifu_argent_flow_crush",
-    "name": "弭明陈骏",
-    "shortName": "弭弗明河",
+    "id": "phys_endmin_argent_flow_chen_pograni",
+    "name": "管明陈骏",
+    "shortName": "管明陈骏",
     "group": "physical",
-    "archetypeKey": "phys_mifu",
-    "featured": true,
-    "origin": "meta",
-    "badge": "弭弗+明河",
-    "description": "弭弗打三段战技与终结技，明河终结技直挂破防与殷雷使猛击倍率提升1.2倍，骏卫碎甲回技。",
+    "archetypeKey": "phys_endmin",
+    "featured": false,
+    "origin": "wheelchair",
+    "badge": "无弭弗明河",
+    "description": "无需弭弗的明河物理轮椅队，明河提供破防与猛击增幅，陈千语与骏卫维系循环，管理员稳定收层爆发。",
     "slots": [
       {
-        "slug": "mifu"
+        "slug": "endministrator"
       },
       {
         "slug": "argent_flow"
@@ -675,18 +676,43 @@
     ]
   },
   {
-    "id": "phys_endministrator_mimino_pogranichnik",
-    "name": "管陈米骏",
-    "shortName": "管陈米骏",
+    "id": "phys_mifu_argent_flow_chen_gilberta",
+    "name": "明陈弭洁",
+    "shortName": "明陈弭洁",
     "group": "physical",
-    "archetypeKey": "phys_endmin",
+    "archetypeKey": "phys_mifu",
     "featured": false,
-    "origin": "budget",
-    "badge": "单金骏卫",
-    "description": "管理员主C配单六星骏卫，陈千语击飞触发米米诺连携与物理增幅，骏卫消4层破防挂碎甲回技。",
+    "origin": "meta",
+    "badge": "聚怪爆发",
+    "description": "洁尔佩塔替换骏卫补充聚怪与法术脆弱，兼顾明河殷雷核爆与弭弗物理清场。",
     "slots": [
       {
-        "slug": "endministrator"
+        "slug": "argent_flow"
+      },
+      {
+        "slug": "chen_qianyu"
+      },
+      {
+        "slug": "mifu"
+      },
+      {
+        "slug": "gilberta"
+      }
+    ]
+  },
+  {
+    "id": "phys_mifu_chen_mimino_pogranichnik",
+    "name": "弭陈米骏",
+    "shortName": "弭陈米骏",
+    "group": "physical",
+    "archetypeKey": "phys_mifu",
+    "featured": false,
+    "origin": "wheelchair",
+    "badge": "无明河弭弗",
+    "description": "未抽明河时的弭弗物理队，米米诺替代黎风提供稳定物理增幅与充能手感，陈千语与骏卫打满破防回技。",
+    "slots": [
+      {
+        "slug": "mifu"
       },
       {
         "slug": "chen_qianyu"
@@ -708,7 +734,7 @@
     "featured": false,
     "origin": "wheelchair",
     "badge": "纯物弭弗",
-    "description": "纯物理弭弗队，黎风挂物理脆弱与连击增幅，陈千语补破防，骏卫碎甲回技。",
+    "description": "经典纯物理弭弗队，黎风挂物理脆弱与连击增幅，陈千语补破防，骏卫碎甲回技。",
     "slots": [
       {
         "slug": "mifu"
@@ -721,31 +747,6 @@
       },
       {
         "slug": "pogranichnik"
-      }
-    ]
-  },
-  {
-    "id": "phys_mifu_ember_fortress",
-    "name": "弭骏黎余",
-    "shortName": "弭骏黎余",
-    "group": "physical",
-    "archetypeKey": "phys_mifu",
-    "featured": false,
-    "origin": "wheelchair",
-    "badge": "带盾生存",
-    "description": "余烬替换陈千语提供护盾与治疗，减少弭弗近战打三段战技时的生存压力。",
-    "slots": [
-      {
-        "slug": "mifu"
-      },
-      {
-        "slug": "pogranichnik"
-      },
-      {
-        "slug": "lifeng"
-      },
-      {
-        "slug": "ember"
       }
     ]
   },
@@ -782,7 +783,7 @@
     "archetypeKey": "phys_endmin",
     "featured": false,
     "origin": "budget",
-    "badge": "免费全五星",
+    "badge": "全免费五星",
     "description": "无需抽卡六星，噗切娜提供护盾并补破防，米米诺提供物理增幅，管理员主C输出。",
     "slots": [
       {
@@ -825,27 +826,52 @@
     ]
   },
   {
-    "id": "hybrid_rossi_dual_combo",
-    "name": "洛佩卡安",
-    "shortName": "洛茜混伤",
+    "id": "hybrid_si_rossi_arcane_gilberta",
+    "name": "洛祀诀洁",
+    "shortName": "洛祀诀洁",
     "group": "hybrid",
-    "archetypeKey": "hybrid_rossi",
+    "archetypeKey": "hybrid_si_rossi",
     "featured": true,
     "origin": "meta",
-    "badge": "洛茜主C",
-    "description": "佩丽卡与卡缪补法术附着配合洛茜物理破防，触发洛茜二段连携与物火易伤。",
+    "badge": "祀洛无限循环",
+    "description": "01位洛茜吃满祀大招减连携冷却形成高频压制循环，意诀与洁尔佩塔补法术附着、聚怪与全系脆弱。",
     "slots": [
       {
         "slug": "rossi"
       },
       {
-        "slug": "perlica"
+        "slug": "si"
       },
       {
-        "slug": "camille"
+        "slug": "arcane"
       },
       {
-        "slug": "antal"
+        "slug": "gilberta"
+      }
+    ]
+  },
+  {
+    "id": "hybrid_rossi_argent_flow_burst",
+    "name": "洛明诀洁",
+    "shortName": "洛明诀洁",
+    "group": "hybrid",
+    "archetypeKey": "hybrid_rossi_minghe",
+    "featured": true,
+    "origin": "wheelchair",
+    "badge": "混伤超级轮椅",
+    "description": "明河一身兼顾破防、附着与导电，配合洛茜二段连携与物火易伤，意诀与洁尔佩塔拉满混伤核爆。",
+    "slots": [
+      {
+        "slug": "rossi"
+      },
+      {
+        "slug": "argent_flow"
+      },
+      {
+        "slug": "arcane"
+      },
+      {
+        "slug": "gilberta"
       }
     ]
   },
@@ -876,24 +902,24 @@
     ]
   },
   {
-    "id": "hybrid_laevatain_rossi_dream",
-    "name": "莱洛狼洁",
-    "shortName": "莱洛狼洁",
+    "id": "hybrid_rossi_endmin_argent_flow_gilberta",
+    "name": "洛管明洁",
+    "shortName": "洛管明洁",
     "group": "hybrid",
-    "archetypeKey": "hybrid_rossi",
+    "archetypeKey": "hybrid_rossi_minghe",
     "featured": false,
-    "origin": "wheelchair",
-    "badge": "莱万汀+洛茜",
-    "description": "洛茜挂物火易伤并借洁尔佩塔自然附着打二段连携，狼卫挂火供莱万汀叠熔火。",
+    "origin": "meta",
+    "badge": "冷热混伤",
+    "description": "洛茜、管理员与明河三核破防混伤轴，洁尔佩塔提供聚怪与脆弱，冷热启动爆发兼备。",
     "slots": [
-      {
-        "slug": "laevatain"
-      },
       {
         "slug": "rossi"
       },
       {
-        "slug": "wulfgard"
+        "slug": "endministrator"
+      },
+      {
+        "slug": "argent_flow"
       },
       {
         "slug": "gilberta"
@@ -901,52 +927,52 @@
     ]
   },
   {
-    "id": "hybrid_rossi_ember_wheelchair",
-    "name": "洛余狼骏",
-    "shortName": "洛余狼骏",
+    "id": "hybrid_arcane_argent_flow_rossi_si",
+    "name": "洛祀明诀",
+    "shortName": "洛祀明诀",
     "group": "hybrid",
-    "archetypeKey": "hybrid_rossi",
+    "archetypeKey": "hybrid_si_rossi",
     "featured": false,
-    "origin": "offmeta",
-    "badge": "物火带盾",
-    "description": "不带杂色法术角色避免吞火，余烬提供护盾，骏卫4层破防挂碎甲，狼卫挂灼热配洛茜。",
+    "origin": "meta",
+    "badge": "三C殷雷核爆",
+    "description": "01位洛茜吃祀减冷却与笔意记伤，明河叠高层殷雷与洛茜打混伤爆发，意诀补附着与增幅。",
     "slots": [
       {
         "slug": "rossi"
       },
       {
-        "slug": "ember"
+        "slug": "si"
       },
       {
-        "slug": "wulfgard"
+        "slug": "argent_flow"
       },
       {
-        "slug": "pogranichnik"
+        "slug": "arcane"
       }
     ]
   },
   {
-    "id": "hybrid_z7_action_team",
-    "name": "Z7行动组",
-    "shortName": "Z7行动组",
+    "id": "hybrid_rossi_si_typhoeus_kay",
+    "name": "洛祀提刻",
+    "shortName": "洛祀提刻",
     "group": "hybrid",
-    "archetypeKey": "hybrid_jet",
+    "archetypeKey": "hybrid_si_rossi",
     "featured": false,
-    "origin": "budget",
-    "badge": "全四星",
-    "description": "Z7行动组四星队，秋栗回技挂火，萤石挂自然，安塔尔聚焦增伤，埃特拉打碎冰。",
+    "origin": "offmeta",
+    "badge": "跨系双核",
+    "description": "01位洛茜配祀形成高频连携压制，小刻高回技与强制自然爆发同步驱动提弗洛斯输出。",
     "slots": [
       {
-        "slug": "estella"
+        "slug": "rossi"
       },
       {
-        "slug": "akekuri"
+        "slug": "si"
       },
       {
-        "slug": "antal"
+        "slug": "typhoeus"
       },
       {
-        "slug": "fluorite"
+        "slug": "kay"
       }
     ]
   }

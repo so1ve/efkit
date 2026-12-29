@@ -269,8 +269,8 @@ fn test_natural_typhoeus_gear_optimality_and_weapon_monotonicity() {
 #[test]
 fn test_cryo_yvonne_gear_optimality_and_weapon_monotonicity() {
     assert_archetype_gear_optimality_and_monotonicity(
-        "伊汤赛诀",
-        ["yvonne", "tangtang", "xaihi", "arcane"],
+        "伊祀汤诀",
+        ["yvonne", "si", "tangtang", "arcane"],
         ScenarioMode::Sustained,
         40_000.0,
     );
@@ -279,28 +279,48 @@ fn test_cryo_yvonne_gear_optimality_and_weapon_monotonicity() {
 #[test]
 fn test_heat_laevatain_gear_optimality_and_weapon_monotonicity() {
     assert_archetype_gear_optimality_and_monotonicity(
-        "莱祀卡诀",
-        ["laevatain", "si", "camille", "arcane"],
+        "卡祀莱诀",
+        ["camille", "si", "laevatain", "arcane"],
         ScenarioMode::Sustained,
         65_000.0,
     );
 }
 
 #[test]
-fn test_cryo_si_tangtang_gear_optimality_and_weapon_monotonicity() {
+fn test_cryo_si_last_rite_gear_optimality_and_weapon_monotonicity() {
     assert_archetype_gear_optimality_and_monotonicity(
-        "祀汤诀梨",
-        ["si", "tangtang", "arcane", "liino"],
+        "祀别汤诀",
+        ["si", "last_rite", "tangtang", "arcane"],
         ScenarioMode::Sustained,
-        58_000.0,
+        80_000.0,
+    );
+}
+
+#[test]
+fn test_pulse_argent_flow_gear_optimality_and_weapon_monotonicity() {
+    assert_archetype_gear_optimality_and_monotonicity(
+        "明诀洁梨",
+        ["argent_flow", "arcane", "gilberta", "liino"],
+        ScenarioMode::Sustained,
+        55_000.0,
+    );
+}
+
+#[test]
+fn test_hybrid_si_rossi_gear_optimality_and_weapon_monotonicity() {
+    assert_archetype_gear_optimality_and_monotonicity(
+        "洛祀诀洁",
+        ["rossi", "si", "arcane", "gilberta"],
+        ScenarioMode::Sustained,
+        55_000.0,
     );
 }
 
 #[test]
 fn test_phys_mifu_hotburst_gear_optimality_and_enhanced_weave() {
     let std_tier = assert_archetype_gear_optimality_and_monotonicity(
-        "弭陈黎骏(热)",
-        ["mifu", "chen_qianyu", "lifeng", "pogranichnik"],
+        "明陈弭骏(热)",
+        ["argent_flow", "chen_qianyu", "mifu", "pogranichnik"],
         ScenarioMode::HotBurst,
         2_000_000.0,
     );
