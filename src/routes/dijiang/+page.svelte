@@ -1,15 +1,22 @@
 <script lang="ts">
-  import { Activity, Loader2, PieChart, Table2, Users } from "@lucide/svelte";
+  import { Activity, Clock, Loader2, PieChart, Table2, Users } from "@lucide/svelte";
   import { watch } from "runed";
-  import { onMount } from "svelte";
+  import { untrack } from "svelte";
   import { toast } from "svelte-sonner";
+  import ProgressBar from "#lib/components/ui/ProgressBar.svelte";
   import ResponsiveModal from "#lib/components/ui/ResponsiveModal.svelte";
+  import SelectMenu, { type SelectOption } from "#lib/components/ui/SelectMenu.svelte";
   import TabsBar, { type TabItem } from "#lib/components/ui/TabsBar.svelte";
-  import { getShipCatalog } from "#lib/domains/dijiang/catalog";
+  import {
+    ensureShipCatalog,
+    getShipCatalog,
+    isShipCatalogLoaded,
+  } from "#lib/domains/dijiang/catalog";
   import {
     areRoomLocksEqual,
     filterLocksByOwnedOperators,
   } from "#lib/domains/dijiang/config";
+  import { formatClockHour } from "#lib/domains/dijiang/shift-time";
   import type {
     CluePolicy,
     ClueSnipeMode,
@@ -29,6 +36,7 @@
   import { rosterStore } from "#lib/stores/roster.svelte";
   import { viewport } from "#lib/stores/viewport.svelte";
   import { registerTourHooks } from "#lib/tour";
+  import { useCatalogGate } from "#lib/utils/catalog-gate.svelte";
   import { snapshotClone } from "#lib/utils/snapshot.svelte";
   import ClueDistributionPanel from "./ClueDistributionPanel.svelte";
   import { setDijiangUiContext } from "./context";
@@ -54,7 +62,25 @@
     { value: "clues", label: "线索分布与策略", icon: PieChart },
   ];
 
-  const shipCatalog = getShipCatalog();
+  const START_HOUR_OPTIONS: readonly SelectOption<number>[] = Array.from(
+    { length: 24 },
+    (_, hour) => {
+      const clock = formatClockHour(hour);
+      return {
+        value: hour,
+        label: clock,
+        triggerLabel: `起始 ${clock}`,
+        ...(hour === 0
+          ? { description: "默认" }
+          : hour === 4
+            ? { description: "日常刷新" }
+            : {}),
+      };
+    },
+  );
+
+  const gate = useCatalogGate(isShipCatalogLoaded, ensureShipCatalog);
+  const shipCatalog = $derived(gate.ready ? getShipCatalog() : []);
 
   let activeTab = $state<DijiangTab>("schedule");
   let mobileConfigOpen = $state(false);
@@ -62,19 +88,24 @@
   let rosterOpen = $state(false);
   let plannerReady = $state(isPlannerCatalogLoaded());
 
-  onMount(() => {
-    void dijiangStore.ensureInitialSolve();
-    if (plannerStore.activeGoalCount > 0 && !plannerReady) {
-      void ensurePlannerCatalog().then(() => {
-        plannerReady = true;
-      });
-    }
+  let initialized = false;
+  $effect(() => {
+    if (!gate.ready || initialized) return;
+    initialized = true;
+    untrack(() => {
+      void dijiangStore.ensureInitialSolve();
+      if (plannerStore.activeGoalCount > 0 && !plannerReady) {
+        void ensurePlannerCatalog().then(() => {
+          plannerReady = true;
+        });
+      }
+    });
   });
 
   watch(
     () => dijiangStore.currentFingerprint,
     () => {
-      dijiangStore.scheduleAutoSolve();
+      if (gate.ready) dijiangStore.scheduleAutoSolve();
     },
     { lazy: true },
   );
@@ -122,6 +153,7 @@
   const plannerSummary = $derived(plannerReady ? plannerStore.computeSummary() : null);
 
   $effect(() => {
+    if (!gate.ready) return;
     const pruned = filterLocksByOwnedOperators(config.locks, ownedSet);
     if (!areRoomLocksEqual(config.locks, pruned)) {
       dijiangStore.updateConfig((prev) => ({
@@ -152,11 +184,20 @@
     }));
   }
 
-  function handleChangeHour(roomKey: RoomKey, nextHour: number) {
+  function handleChangeHour(roomKey: RoomKey, nextHour: number): Promise<void> | void {
+    const existingLock = config.locks.find((l) => l.room_key === roomKey);
+    if (existingLock?.hour != null && existingLock.hour !== nextHour) {
+      dijiangStore.updateConfig((prev) => ({
+        ...prev,
+        locks: prev.locks.map((l) =>
+          l.room_key === roomKey ? { ...l, hour: nextHour } : l,
+        ),
+      }));
+    }
     const assignments = buildManualAssignments(result).map((a) =>
       a.room_key === roomKey ? { ...a, hour: nextHour } : a,
     );
-    if (assignments.length) void dijiangStore.runManualEvaluate(assignments);
+    if (assignments.length) return dijiangStore.runManualEvaluate(assignments);
   }
 
   function handleSwapOperator(roomKey: RoomKey, shift: "A" | "B", oldOperatorId: OperatorId, newOperatorId: OperatorId) {
@@ -219,6 +260,7 @@
     get candidates() { return candidates; },
     get assignedLocation() { return assignedLocation; },
     get baseline() { return baseline; },
+    get solvedResult() { return dijiangStore.solvedResult; },
     get locks() { return config.locks; },
     get plannerSummary() { return plannerSummary; },
     openRoster: () => {
@@ -245,7 +287,8 @@
   <title>帝江号排班 | EFKit</title>
 </svelte:head>
 
-<div class="dj-layout">
+{#if gate.ready}
+  <div class="dj-layout">
   {#if viewport.isCompact}
     <ResponsiveModal bind:open={mobileConfigOpen} variant="sheet" title="帝江号配置">
       <FacilityConfigPanel />
@@ -270,13 +313,31 @@
       onToggleKeepOtherRooms={(keep) => applySnipePatch({}, keep)}
     />
 
-    <TabsBar
-      bind:value={activeTab}
-      items={VIEW_TAB_ITEMS}
-      ariaLabel="排班视图切换"
-      variant="underline"
-      size="md"
-    />
+    <div class="dj-view-bar">
+      <TabsBar
+        bind:value={activeTab}
+        items={VIEW_TAB_ITEMS}
+        ariaLabel="排班视图切换"
+        variant="underline"
+        size="md"
+        class="dj-view-tabs"
+      />
+      {#if activeTab !== "clues"}
+        <div class="dj-start-ctrl">
+          <Clock size={13} class="dj-start-icon" aria-hidden="true" />
+          <SelectMenu
+            size="sm"
+            compact
+            align="end"
+            value={dijiangStore.shiftStartHour}
+            options={START_HOUR_OPTIONS}
+            ariaLabel="排班起始时刻"
+            title="平移全船 A/B 班显示时间段，不影响稳态产出"
+            onchange={(h) => dijiangStore.setShiftStartHour(h)}
+          />
+        </div>
+      {/if}
+    </div>
 
     {#if !result || !result.center}
       {#if solving}
@@ -321,12 +382,33 @@
   </div>
 </div>
 
-<RosterDrawer bind:open={rosterOpen} />
+  <RosterDrawer bind:open={rosterOpen} />
+{:else if gate.error}
+  <div class="ef-empty" role="alert">
+    <span>帝江号数据加载失败：{gate.error}</span>
+    <button type="button" class="ef-btn ef-btn--sm" onclick={gate.retry}>
+      重试
+    </button>
+  </div>
+{:else}
+  <ProgressBar fixedTop active label="正在加载帝江号数据" />
+{/if}
 
 <style>
   .dj-layout { display: grid; grid-template-columns: 1fr; gap: 1rem; align-items: start; }
   @media (min-width: 1024px) { .dj-layout { grid-template-columns: 280px minmax(0, 1fr); gap: 1.25rem; } }
   .dj-sidebar { overflow: hidden; }
   .dj-main { display: flex; flex-direction: column; gap: 0.875rem; min-width: 0; }
+  .dj-view-bar {
+    display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between;
+    gap: 0.5rem; border-bottom: 1px solid var(--border);
+  }
+  :global(.dj-view-tabs) { flex: 1 1 auto; }
+  :global(.dj-view-tabs .ef-tabs-list--underline) { border-bottom-color: transparent; }
+  .dj-start-ctrl {
+    display: inline-flex; align-items: center; gap: 0.35rem;
+    padding-bottom: 0.3rem; flex-shrink: 0;
+  }
+  :global(.dj-start-icon) { color: var(--ink-muted); flex-shrink: 0; }
   .dj-loading-empty { flex-direction: row; }
 </style>

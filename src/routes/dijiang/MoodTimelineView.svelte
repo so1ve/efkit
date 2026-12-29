@@ -1,6 +1,10 @@
 <script lang="ts">
   import { clamp } from "#lib/utils/math";
   import { sampleMoodCurveAt } from "#lib/domains/dijiang/mood";
+  import {
+    formatClockTime,
+    getRoomShiftTimes,
+  } from "#lib/domains/dijiang/shift-time";
   import type {
     CenterResult,
     OperatorMoodCurve,
@@ -9,6 +13,7 @@
   } from "#lib/domains/dijiang/types";
   import { OPERATOR_META } from "#lib/domains/operators/operators.gen";
   import { formatDijiangRoom, formatMoodState } from "#lib/i18n/dijiang";
+  import { dijiangStore } from "#lib/stores/dijiang.svelte";
   import OperatorAvatar from "#lib/components/game/OperatorAvatar.svelte";
   import SegmentedControl from "#lib/components/ui/SegmentedControl.svelte";
 
@@ -33,6 +38,7 @@
     "var(--chart-6)",
   ] as const;
   let hoverHour = $state<number | null>(null);
+  const startHour = $derived(dijiangStore.shiftStartHour);
 
   const roomTabs = $derived([
     {
@@ -97,6 +103,7 @@
       {#each roomTabs as item (item.key)}
         {const aPct = $derived((item.hour / 24) * 100)}
         {const isSelected = $derived(item.key === active.key)}
+        {const times = $derived(getRoomShiftTimes(startHour, item.hour))}
         <button
           type="button"
           aria-pressed={isSelected}
@@ -105,20 +112,42 @@
         >
           <span class="mt-room-lbl">{item.label}</span>
           <div class="mt-track">
-            <div class="mt-seg mt-seg--a" style:width="{aPct}%">
-              <span>A {item.hour}h</span>
+            <div
+              class="mt-seg mt-seg--a"
+              style:width="{aPct}%"
+              title="A 班 {times.shiftA.range}（{times.shiftA.duration}h）"
+            >
+              {#if aPct >= 34}
+                <span class="mt-seg-range tabular-nums">{times.shiftA.range}</span>
+                <span class="mt-seg-short tabular-nums">A {item.hour}h</span>
+              {:else if aPct >= 22}
+                <span class="tabular-nums">A {item.hour}h</span>
+              {:else}
+                <span class="tabular-nums">{item.hour}h</span>
+              {/if}
               <span class="mt-avatars">
                 {#each item.a as n (n)}<OperatorAvatar name={n} size="xs" />{/each}
               </span>
             </div>
-            <div class="mt-seg mt-seg--b" style:width="{100 - aPct}%">
-              <span>B {24 - item.hour}h</span>
+            <div
+              class="mt-seg mt-seg--b"
+              style:width="{100 - aPct}%"
+              title="B 班 {times.shiftB.range}（{times.shiftB.duration}h）"
+            >
+              {#if 100 - aPct >= 34}
+                <span class="mt-seg-range tabular-nums">{times.shiftB.range}</span>
+                <span class="mt-seg-short tabular-nums">B {24 - item.hour}h</span>
+              {:else if 100 - aPct >= 22}
+                <span class="tabular-nums">B {24 - item.hour}h</span>
+              {:else}
+                <span class="tabular-nums">{24 - item.hour}h</span>
+              {/if}
               <span class="mt-avatars">
                 {#each item.b as n (n)}<OperatorAvatar name={n} size="xs" />{/each}
               </span>
             </div>
           </div>
-          <span class="mt-hour-lbl tabular-nums">{item.hour}:00 换</span>
+          <span class="mt-hour-lbl tabular-nums">{times.swapClock} 换</span>
         </button>
       {/each}
     </div>
@@ -151,18 +180,19 @@
           {/each}
           {#each [0, 4, 8, 12, 16, 20, 24] as hr (hr)}
             <line x1={xOf(hr)} y1={padT} x2={xOf(hr)} y2={height - padB} stroke="var(--border-subtle)" />
-            <text x={xOf(hr)} y={height - 10} text-anchor="middle" font-size="11" fill="var(--ink-muted)">{hr}h</text>
+            <text x={xOf(hr)} y={height - 10} text-anchor="middle" font-size="11" fill="var(--ink-muted)">{formatClockTime(hr, startHour)}</text>
           {/each}
           <line x1={xOf(active.hour)} y1={padT} x2={xOf(active.hour)} y2={height - padB} stroke="var(--accent)" stroke-dasharray="4 3" stroke-width="1.5" />
           {#each active.curves as curve, idx (`${curve.operator_id}-${curve.shift}`)}
             <path d={buildPath(curve)} fill="none" stroke={LINE_COLORS[idx % LINE_COLORS.length]} stroke-width="2" />
           {/each}
           {#if hoverHour !== null}
+            {const hoverClock = $derived(formatClockTime(hoverHour, startHour))}
             <line x1={xOf(hoverHour)} y1={padT} x2={xOf(hoverHour)} y2={height - padB} stroke="var(--ink-muted)" stroke-width="1" />
             {#each active.curves as curve, idx (`${curve.operator_id}-${curve.shift}`)}
               {const pt = $derived(sampleMoodCurveAt(curve, hoverHour))}
               <circle cx={xOf(hoverHour)} cy={yOf(pt.mood)} r="3.5" fill={LINE_COLORS[idx % LINE_COLORS.length]}>
-                <title>{OPERATOR_META[curve.operator_id].name} {hoverHour.toFixed(2)}h {Math.round(pt.mood * 100)}% {formatMoodState(pt.state)}</title>
+                <title>{OPERATOR_META[curve.operator_id].name} {hoverClock} {Math.round(pt.mood * 100)}% {formatMoodState(pt.state)}</title>
               </circle>
             {/each}
           {/if}
@@ -181,7 +211,7 @@
             <span>{OPERATOR_META[curve.operator_id].name}</span>
             <span class="mt-muted">
               {#if pt && hoverHour !== null}
-                {hoverHour.toFixed(2)}h: {Math.round(pt.mood * 100)}% {formatMoodState(pt.state)}
+                {formatClockTime(hoverHour, startHour)} {Math.round(pt.mood * 100)}% {formatMoodState(pt.state)}
               {:else}
                 最低 {Math.round(curve.min_mood * 100)}%{curve.burned_out ? ` (${formatMoodState("burnout")})` : ""}
               {/if}
@@ -209,12 +239,18 @@
   .mt-gantt-row.is-sel { border-color: var(--accent); background: var(--accent-bg); }
   .mt-room-lbl { width: 4.5rem; flex-shrink: 0; font-size: 0.75rem; font-weight: 500; }
   .mt-track { display: flex; flex: 1; height: 1.75rem; border-radius: var(--radius-sm); border: 1px solid var(--border); overflow: hidden; background: var(--surface-subtle); }
-  .mt-seg { display: flex; align-items: center; justify-content: center; gap: 0.25rem; padding: 0 0.25rem; font-size: 0.6875rem; font-weight: 500; overflow: hidden; }
+  .mt-seg { display: flex; align-items: center; justify-content: center; gap: 0.25rem; padding: 0 0.25rem; font-size: 0.6875rem; font-weight: 500; overflow: hidden; white-space: nowrap; }
+  .mt-seg-range { display: none; }
+  .mt-seg-short { display: inline; }
   .mt-seg--a { background: color-mix(in srgb, var(--shift-a) 22%, transparent); border-right: 1px solid var(--shift-a); }
   .mt-seg--b { background: color-mix(in srgb, var(--shift-b) 22%, transparent); }
   .mt-avatars { display: none; align-items: center; gap: 2px; }
-  @media (min-width: 640px) { .mt-avatars { display: inline-flex; } }
-  .mt-hour-lbl { width: 3.2rem; text-align: right; flex-shrink: 0; font-size: 0.72rem; color: var(--ink-muted); }
+  @media (min-width: 640px) {
+    .mt-seg-range { display: inline; }
+    .mt-seg-short { display: none; }
+    .mt-avatars { display: inline-flex; }
+  }
+  .mt-hour-lbl { min-width: 3.6rem; text-align: right; flex-shrink: 0; font-size: 0.72rem; color: var(--ink-muted); white-space: nowrap; }
   .mt-chart-box { padding: 1rem; display: flex; flex-direction: column; gap: 0.75rem; }
   .mt-svg-scroll { width: 100%; overflow-x: auto; -webkit-overflow-scrolling: touch; }
   .mt-svg { width: 100%; min-width: 520px; height: auto; display: block; touch-action: pan-x pan-y; }

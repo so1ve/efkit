@@ -298,7 +298,12 @@ describe("DijiangStore regressions (D-P0-2, D-P0-3, D-P0-6, D-P1-3, P2 #17)", ()
     rosterStore.applyMaxedAll();
 
     const out = makeSolveOutput();
-    autoResolveOutput = () => out;
+    autoResolveOutput = (method) =>
+      method === "evaluate"
+        ? makeSolveOutput({
+            rooms: [{ ...out.rooms[0]!, hour: 14 }],
+          })
+        : out;
     await dijiangStore.runSolve();
     flushSync();
 
@@ -323,6 +328,8 @@ describe("DijiangStore regressions (D-P0-2, D-P0-3, D-P0-6, D-P1-3, P2 #17)", ()
     flushSync();
     expect(dijiangStore.lastError).toBeNull();
     expect(rpcLog.at(-1)?.method).toBe("evaluate");
+    expect(dijiangStore.result?.rooms[0]?.hour).toBe(14);
+    expect(dijiangStore.solvedResult?.rooms[0]?.hour).toBe(12);
   });
 
   it("D-P0-6: verifiedDailyOutput exposes per-kind grow hours and returns null when stale or unverified", async () => {

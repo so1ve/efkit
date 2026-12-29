@@ -1,5 +1,11 @@
 import { describe, expect, it } from "vitest";
 import { sampleMoodCurveAt } from "#lib/domains/dijiang/mood";
+import {
+  formatClockHour,
+  formatClockTime,
+  getRoomShiftTimes,
+  normalizeShiftStartHour,
+} from "#lib/domains/dijiang/shift-time";
 import { parseRiicWebImport } from "#lib/domains/dijiang/riic-import";
 import {
   allocateGrowPlot,
@@ -371,5 +377,54 @@ describe("dijiang config sanitization, RIIC import & mood sampling", () => {
     expect(
       allocateGrowPlot({ crystal: 2, fungus: 4, mineral: 3 }, "mineral", 12, 9),
     ).toEqual({ crystal: 0, fungus: 0, mineral: 9 });
+  });
+
+  it("maps shift start hour and split hour onto 24h clock time ranges", () => {
+    expect(normalizeShiftStartHour(0)).toBe(0);
+    expect(normalizeShiftStartHour(24)).toBe(0);
+    expect(normalizeShiftStartHour(-1)).toBe(23);
+    expect(normalizeShiftStartHour(27.4)).toBe(3);
+    expect(normalizeShiftStartHour("bad")).toBe(0);
+    expect(normalizeShiftStartHour(Number.NaN)).toBe(0);
+
+    expect(formatClockHour(0)).toBe("00:00");
+    expect(formatClockHour(24, false)).toBe("00:00");
+    expect(formatClockHour(24, true)).toBe("24:00");
+
+    expect(formatClockTime(0, 0)).toBe("00:00");
+    expect(formatClockTime(11.5, 0)).toBe("11:30");
+    expect(formatClockTime(24, 0)).toBe("24:00");
+    expect(formatClockTime(0, 4)).toBe("04:00");
+    expect(formatClockTime(11.25, 4)).toBe("15:15");
+    expect(formatClockTime(21.5, 4)).toBe("01:30");
+    expect(formatClockTime(24, 4)).toBe("04:00");
+
+    expect(getRoomShiftTimes(0, 14)).toEqual({
+      startHour: 0,
+      splitHour: 14,
+      startClock: "00:00",
+      swapClock: "14:00",
+      shiftA: { start: "00:00", end: "14:00", range: "00:00 - 14:00", duration: 14 },
+      shiftB: { start: "14:00", end: "24:00", range: "14:00 - 24:00", duration: 10 },
+    });
+
+    expect(getRoomShiftTimes(4, 14)).toEqual({
+      startHour: 4,
+      splitHour: 14,
+      startClock: "04:00",
+      swapClock: "18:00",
+      shiftA: { start: "04:00", end: "18:00", range: "04:00 - 18:00", duration: 14 },
+      shiftB: { start: "18:00", end: "04:00", range: "18:00 - 04:00", duration: 10 },
+    });
+
+    // When shift A lands exactly on midnight, end uses 24:00 while B restarts at 00:00
+    expect(getRoomShiftTimes(10, 14)).toEqual({
+      startHour: 10,
+      splitHour: 14,
+      startClock: "10:00",
+      swapClock: "00:00",
+      shiftA: { start: "10:00", end: "24:00", range: "10:00 - 24:00", duration: 14 },
+      shiftB: { start: "00:00", end: "10:00", range: "00:00 - 10:00", duration: 10 },
+    });
   });
 });

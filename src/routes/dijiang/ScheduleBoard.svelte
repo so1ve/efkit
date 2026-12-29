@@ -26,6 +26,7 @@
       label: formatDijiangRoom("control_center"),
       category: "center",
       hour: center.hour,
+      optimalHour: ui.solvedResult?.center?.hour ?? null,
       a: center.a,
       b: center.b,
       stable: center.mood_curves.every((c) => !c.burned_out),
@@ -36,6 +37,9 @@
       label: formatDijiangRoom(r.room_key),
       category: r.category,
       hour: r.hour,
+      optimalHour:
+        ui.solvedResult?.rooms.find((x) => x.room_key === r.room_key)?.hour ??
+        null,
       a: r.a,
       b: r.b,
       stable: r.stable_a && r.stable_b,

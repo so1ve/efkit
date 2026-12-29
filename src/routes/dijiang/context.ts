@@ -23,6 +23,7 @@ export interface DijiangUiContext {
   readonly candidates: readonly CatalogOperator[];
   readonly assignedLocation: ReadonlyMap<OperatorId, string>;
   readonly baseline: DijiangSolveOutput | null;
+  readonly solvedResult: DijiangSolveOutput | null;
   readonly locks: readonly RoomLock[];
   readonly plannerSummary: PlannerSummary | null;
   openRoster: () => void;
@@ -33,7 +34,7 @@ export interface DijiangUiContext {
     operatorId: OperatorId,
   ) => void;
   toggleHourLock: (roomKey: RoomKey, hour: number) => void;
-  changeHour: (roomKey: RoomKey, nextHour: number) => void;
+  changeHour: (roomKey: RoomKey, nextHour: number) => Promise<void> | void;
   swapOperator: (
     roomKey: RoomKey,
     shift: "A" | "B",

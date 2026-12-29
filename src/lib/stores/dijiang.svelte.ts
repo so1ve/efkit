@@ -8,6 +8,7 @@ import {
   filterLocksByOwnedOperators,
   sanitizeDijiangConfig,
 } from "#lib/domains/dijiang/config";
+import { normalizeShiftStartHour } from "#lib/domains/dijiang/shift-time";
 import {
   disposeDijiangWorker,
   evaluateDijiangAsync,
@@ -93,7 +94,16 @@ class DijiangStore {
     sanitize: sanitizeDijiangConfig,
   });
 
+  private readonly shiftStartHourSlice = createPersistedSlice<number>({
+    key: "efkit:dijiang_start_hour",
+    label: "帝江号排班起始时刻",
+    fallback: () => 0,
+    sanitize: normalizeShiftStartHour,
+    warnOnUnavailable: false,
+  });
+
   result = $state<DijiangSolveOutput | null>(null);
+  solvedResult = $state<DijiangSolveOutput | null>(null);
   baseline = $state<DijiangSolveOutput | null>(null);
   keepOtherRooms = $state(false);
   solving = $state(false);
@@ -141,6 +151,14 @@ class DijiangStore {
 
   get config(): DijiangConfig {
     return this.slice.current;
+  }
+
+  get shiftStartHour(): number {
+    return this.shiftStartHourSlice.current;
+  }
+
+  setShiftStartHour(hour: number): void {
+    this.shiftStartHourSlice.current = normalizeShiftStartHour(hour);
   }
 
   readonly currentFingerprint = $derived(
@@ -306,6 +324,7 @@ class DijiangStore {
       this.inFlightFingerprint = null;
       this.failedFingerprint = fp;
       this.result = null;
+      this.solvedResult = null;
       this.resultFingerprint = null;
       this.lastError = "当前可用干员为空，请先在干员名册勾选已持有干员";
       toast.warning(this.lastError);
@@ -389,6 +408,7 @@ class DijiangStore {
         return;
       }
       this.result = output;
+      this.solvedResult = output;
       this.resultFingerprint = fp;
       this.failedFingerprint = null;
       if (isDailyBaseline && output.verified) {
@@ -518,6 +538,7 @@ class DijiangStore {
         this.baselineFingerprint === targetFp
       ) {
         this.result = this.baseline;
+        this.solvedResult = this.baseline;
         this.resultFingerprint = targetFp;
         this.lastError = null;
       } else {
@@ -575,6 +596,7 @@ class DijiangStore {
     this.cancelPendingSolves();
     this.reqSeq += 1;
     this.terminateWorker("WASM 模块已热更新");
+    this.solvedResult = null;
     this.baseline = null;
     this.baselineFingerprint = null;
     this.resultFingerprint = null;

@@ -45,7 +45,7 @@ export function buildTourSteps(
           popover: {
             title: "工具与底表自动互通",
             description:
-              "左侧「战斗排轴 / 养成规划 / 基质联刷 / 帝江号排班」是计算工具，右侧「干员 / 武器 / 材料仓库」是账号底表与资料。底表改一次，各工具自动生效。",
+              "左侧「战斗排轴 / 养成规划 / 基质刷取 / 帝江号排班」是计算工具，右侧「干员 / 武器 / 材料仓库」是账号底表与资料。底表改一次，各工具自动生效。",
             side: "bottom",
             align: "start",
           },
@@ -149,7 +149,7 @@ export function buildTourSteps(
             popover: {
               title: "直达排轴、基质与养成",
               description:
-                "从干员详情可一键载入推荐配队进排轴、跳转基质联刷、加入养成规划或维护该干员练度。",
+                "从干员详情可一键载入推荐配队进排轴、跳转基质刷取、加入养成规划或维护该干员练度。",
               side: "bottom",
               align: "end",
             },
@@ -208,7 +208,7 @@ export function buildTourSteps(
           popover: {
             title: "点击武器查看技能与双向装配",
             description:
-              "点击任意武器卡片可编辑突破、潜能与基质，并直接给适配干员装备或卸下；修改会实时同步到干员、养成规划、基质联刷与战斗排轴。",
+              "点击任意武器卡片可编辑突破、潜能与基质，并直接给适配干员装备或卸下；修改会实时同步到干员、养成规划、基质刷取与战斗排轴。",
             side: isCompact ? "top" : "right",
             align: "start",
           },
@@ -340,7 +340,7 @@ export function buildTourSteps(
           popover: {
             title: "第四步：自动重算与手动重新求解",
             description:
-              "调整舱室、干员或锁定约束后会自动重算最优两班制排班；手动换人或修改换班时长后，可点这里重新按策略求解。",
+              "调整舱室、干员或锁定约束后会自动重算最优两班制排班；手动换人或调整换班时间段后，可点这里重新按策略求解。",
             side: "bottom",
             align: "end",
             onPrevClick: () => {
@@ -368,7 +368,7 @@ export function buildTourSteps(
           popover: {
             title: "照表进驻、手动换人与心情曲线",
             description:
-              "右上角如 12h / 12h 表示 A/B 两班换班时长，绿标「稳态」代表永不红脸。点击任意干员头像可手动换人，顶部标签还可查看 24h 心情曲线与线索分布。",
+              "每张舱室卡顶部的 24h 分段滑块可直接拖动调整 A/B 班换班时间段，视图栏右侧可调整全船起始时刻；绿标「稳态」代表永不红脸。点击任意干员头像可手动换人，顶部标签还可查看 24h 心情曲线与线索分布。",
             side: "top",
             align: "start",
           },
