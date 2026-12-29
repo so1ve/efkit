@@ -74,14 +74,14 @@ build-all: codegen ts-bindings build-wasm build
 # Run full CI checks locally
 ci: lint-rust check-operators check-ts-bindings build-wasm test-ts test-rust build deploy-dry-run
 
-# Validate Cloudflare Workers static assets deployment
+# Validate Cloudflare Workers deployment
 deploy-dry-run:
-    pnpm exec cf deploy ./dist --dry-run
+    pnpm exec cf deploy --prebuilt --dry-run
 
 # Deploy preview to Cloudflare Workers
 deploy-preview:
-    pnpm exec cf previews deploy ./dist
+    pnpm exec cf previews deploy --prebuilt
 
 # Deploy production to Cloudflare Workers
 deploy:
-    pnpm exec cf deploy ./dist
+    pnpm exec cf deploy --prebuilt

@@ -1,6 +1,6 @@
 import path from "node:path";
 import { defineConfig, type Plugin } from "vite";
-import adapter from "@sveltejs/adapter-static";
+import adapter from "@sveltejs/adapter-cloudflare";
 import { enhancedImages } from "@sveltejs/enhanced-img";
 import { sveltekit } from "@sveltejs/kit/vite";
 import { vitePreprocess } from "@sveltejs/vite-plugin-svelte";
@@ -128,19 +128,51 @@ function createWasmHmrPlugin(): Plugin {
   };
 }
 
+/**
+ * SvelteKit still compiles `ssr = false; prerender = true` routes into its SSR
+ * bundle, and `@sveltejs/adapter-cloudflare` uploads every `.wasm` emitted under
+ * `server/`. Stubbing browser-only `.wasm?url` and `.worker?worker` imports in
+ * SSR builds keeps the client WASM solvers out of the Worker without touching
+ * runtime loader code.
+ */
+function createSsrBrowserOnlyStubPlugin(): Plugin {
+  const STUB_WASM_URL = "\0efkit-ssr-stub:wasm-url";
+  const STUB_WORKER = "\0efkit-ssr-stub:worker";
+
+  return {
+    name: "efkit-ssr-browser-only-stub",
+    apply: "build",
+    enforce: "pre",
+    resolveId(source) {
+      if (this.environment?.name !== "ssr") return null;
+      if (source.endsWith(".wasm?url")) return STUB_WASM_URL;
+      if (source.endsWith(".worker?worker") || source.includes(".worker?worker")) {
+        return STUB_WORKER;
+      }
+      return null;
+    },
+    load(id) {
+      if (this.environment?.name !== "ssr") return null;
+      if (id === STUB_WASM_URL) {
+        return 'export default "";';
+      }
+      if (id === STUB_WORKER) {
+        return 'export default class SsrNoopWorker { constructor() { throw new Error("Web Workers are browser-only"); } }';
+      }
+      return null;
+    },
+  };
+}
+
 export default defineConfig({
   plugins: [
+    createSsrBrowserOnlyStubPlugin(),
     createCoopCoepPlugin(),
     createWasmHmrPlugin(),
     enhancedImages(),
     sveltekit({
       preprocess: vitePreprocess(),
-      adapter: adapter({
-        pages: "dist",
-        assets: "dist",
-        fallback: "404.html",
-        strict: false,
-      }),
+      adapter: adapter(),
     }),
   ],
   worker: {

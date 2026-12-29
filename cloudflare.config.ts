@@ -3,12 +3,13 @@ import { defineConfig } from "cf/config";
 export default defineConfig({
   worker: {
     name: "efkit",
-    compatibilityDate: "2026-12-22",
+    compatibilityDate: "2026-12-29",
     domains: ["ef.so1ve.dev"],
     previewUrls: true,
     assets: {
       htmlHandling: "auto-trailing-slash",
       notFoundHandling: "404-page",
+      runWorkerFirst: ["/api/*"],
     },
     observability: {
       enabled: true,
