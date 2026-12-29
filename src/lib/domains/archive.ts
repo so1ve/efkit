@@ -9,8 +9,23 @@ import { parseRiicWebImport } from "#lib/domains/dijiang/riic-import";
 import type { DijiangConfig } from "#lib/domains/dijiang/types";
 import {
   sanitizeEssenceState,
+  type EssenceCatalog,
   type EssencePlannerState,
 } from "#lib/domains/essence/catalog";
+import {
+  parseEndfieldIsShare,
+  type EndfieldIsImportResult,
+} from "#lib/domains/integrations/endfield-is";
+import {
+  isMaaEndEssenceInventory,
+  parseMaaEndEssenceInventory,
+  type MaaEndEssencePreview,
+} from "#lib/domains/integrations/maaend-essence";
+import {
+  isSklandRawPayload,
+  parseSklandSyncData,
+  type SklandSyncPreview,
+} from "#lib/domains/integrations/skland-parser";
 import {
   OPERATOR_ID,
   resolveOperatorId,
@@ -417,15 +432,56 @@ function parseRiicArchive(
   };
 }
 
+export type ExternalImportInspection =
+  | { kind: "efkit-archive"; result: ParsedArchiveResult }
+  | { kind: "riic-web"; result: ParsedArchiveResult }
+  | {
+      kind: "endfield-is";
+      parsed: EndfieldIsImportResult;
+      result: ParsedArchiveResult;
+    }
+  | { kind: "skland-raw"; preview: SklandSyncPreview }
+  | { kind: "maaend-essence"; preview: MaaEndEssencePreview };
+
+function projectEndfieldIsToArchive(
+  parsed: EndfieldIsImportResult,
+  current: EfkitArchiveSnapshot,
+): ParsedArchiveResult {
+  const nextRoster = mergeSolverEntriesIntoProfile(current.roster, parsed.operators);
+  const rawDijiang = sanitizeDijiangConfig({
+    ...current.dijiang,
+    ...(parsed.mfg ? { mfg: parsed.mfg } : {}),
+    ...(parsed.grow ? { grow: parsed.grow } : {}),
+  });
+  const nextDijiang: DijiangConfig = {
+    ...rawDijiang,
+    locks: filterLocksByOwnedOperators(rawDijiang.locks, ownedShipOperatorIds(nextRoster)),
+  };
+  return {
+    snapshot: {
+      ...current,
+      roster: nextRoster,
+      dijiang: nextDijiang,
+    },
+    label: "导入 Endfield-IS 分享配置",
+    summary: parsed.summary,
+  };
+}
+
 /**
- * Single ingress boundary for all JSON imports:
- * 1) Full `efkit-archive` (v2 archive JSON)
- * 2) RIIC-Web `endfield-workspace.json` / `endfield-roster.json` / dijiang workspace / raw operator arrays
+ * Single ingress boundary for all JSON archive / RIIC-Web / Endfield-IS imports.
  */
 export function parseImportedArchive(
   jsonText: string,
   current: EfkitArchiveSnapshot,
 ): ParsedArchiveResult {
+  const trimmed = jsonText.trim();
+  if (!trimmed.startsWith("{") && !trimmed.startsWith("[")) {
+    const maxPlots = current.dijiang.levels.grow * 3;
+    const eis = parseEndfieldIsShare(trimmed, maxPlots);
+    if (eis) return projectEndfieldIsToArchive(eis, current);
+  }
+
   const raw = JSON.parse(jsonText) as unknown;
 
   if (isPlainObject(raw) && raw.kind === "efkit-archive") {
@@ -436,4 +492,77 @@ export function parseImportedArchive(
   if (riicResult) return riicResult;
 
   throw new Error("无法识别的 JSON 结构，请提供 EFKit 档案、排班配置或干员名册 JSON");
+}
+
+/**
+ * Unified auto-detector for the Sync & Interop Hub:
+ * recognizes EFKit v2 archives, RIIC-Web exports, Endfield-IS `#config=` share links,
+ * MaaEnd `maaend.essence_inventory` files, and raw Skland JSON responses.
+ */
+export function inspectExternalImport(
+  inputText: string,
+  current: EfkitArchiveSnapshot,
+  opts: {
+    essenceCatalog: EssenceCatalog;
+    ownedWeaponIds: ReadonlySet<string>;
+  },
+): ExternalImportInspection {
+  const trimmed = inputText.trim();
+  if (!trimmed) {
+    throw new Error("请粘贴数据文本或选择需要导入的 JSON 文件");
+  }
+
+  if (!trimmed.startsWith("{") && !trimmed.startsWith("[")) {
+    const maxPlots = current.dijiang.levels.grow * 3;
+    const eis = parseEndfieldIsShare(trimmed, maxPlots);
+    if (eis) {
+      return {
+        kind: "endfield-is",
+        parsed: eis,
+        result: projectEndfieldIsToArchive(eis, current),
+      };
+    }
+    throw new Error(
+      "未识别为有效的 JSON 或 Endfield-IS 分享链接（#config=...）",
+    );
+  }
+
+  let raw: unknown;
+  try {
+    raw = JSON.parse(trimmed);
+  } catch {
+    throw new Error("JSON 语法解析失败，请确认内容完整未被截断");
+  }
+
+  if (isPlainObject(raw) && raw.kind === "efkit-archive") {
+    return { kind: "efkit-archive", result: parseEfkitArchive(raw, current) };
+  }
+
+  if (isMaaEndEssenceInventory(raw)) {
+    return {
+      kind: "maaend-essence",
+      preview: parseMaaEndEssenceInventory(
+        raw,
+        opts.essenceCatalog,
+        current.essence.graduatedWeaponIds,
+        opts.ownedWeaponIds,
+      ),
+    };
+  }
+
+  if (isSklandRawPayload(raw)) {
+    return {
+      kind: "skland-raw",
+      preview: parseSklandSyncData({ cardDetail: raw }),
+    };
+  }
+
+  const riicResult = parseRiicArchive(raw, current);
+  if (riicResult) {
+    return { kind: "riic-web", result: riicResult };
+  }
+
+  throw new Error(
+    "无法识别的格式，当前支持 EFKit 档案、森空岛原始 JSON、MaaEnd 基质库存、RIIC-Web 排班与 Endfield-IS 分享链接",
+  );
 }

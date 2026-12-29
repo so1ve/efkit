@@ -1,9 +1,29 @@
 import { toast } from "svelte-sonner";
 import {
   buildEfkitArchive,
+  inspectExternalImport,
   parseImportedArchive,
   type EfkitArchiveSnapshot,
+  type ExternalImportInspection,
 } from "#lib/domains/archive";
+import { ensureShipCatalog } from "#lib/domains/dijiang/catalog";
+import { ensureEssenceCatalog } from "#lib/domains/essence/catalog";
+import {
+  buildEndfieldIsShare,
+  type EndfieldIsShareExport,
+} from "#lib/domains/integrations/endfield-is";
+import { applyMaaEndGraduationToSnapshot } from "#lib/domains/integrations/maaend-essence";
+import {
+  buildRiicRosterExport,
+  buildRiicWorkspaceExport,
+} from "#lib/domains/integrations/riic-export";
+import {
+  applySklandPreviewToSnapshot,
+  type SklandApplyOptions,
+  type SklandSyncPreview,
+} from "#lib/domains/integrations/skland-parser";
+import { ensurePlannerCatalog } from "#lib/domains/planner/catalog";
+import { ensureWeaponsMeta } from "#lib/domains/weapons/catalog";
 import { downloadJson, pickJsonFile } from "#lib/utils/file";
 import { snapshotClone } from "#lib/utils/snapshot.svelte";
 import { isRealLocalStorageAvailable } from "#lib/utils/storage";
@@ -39,7 +59,7 @@ function clearAllLastPersistErrors(): void {
   }
 }
 
-function captureCurrentSnapshot(): EfkitArchiveSnapshot {
+export function captureCurrentSnapshot(): EfkitArchiveSnapshot {
   return {
     roster: snapshotClone(rosterStore.roster),
     weapons: snapshotClone(rosterStore.weapons),
@@ -111,97 +131,182 @@ function restoreRawStorage(
   }
 }
 
+export function commitSnapshotAtomically(
+  snapshot: EfkitArchiveSnapshot,
+  summary: string,
+  prevSnapshot = captureCurrentSnapshot(),
+): boolean {
+  const storageAvailable = isRealLocalStorageAvailable();
+  const realStorage = storageAvailable ? globalThis.window.localStorage : null;
+  const prevRaw = realStorage ? captureRawStorage(realStorage) : null;
+
+  clearAllLastPersistErrors();
+
+  try {
+    applySnapshotToStores(snapshot);
+
+    if (realStorage) {
+      let storeWriteErr: unknown = null;
+      for (const store of PERSISTED_STORES) {
+        if (store.lastPersistError) {
+          storeWriteErr = store.lastPersistError;
+          break;
+        }
+      }
+      if (storeWriteErr) {
+        throw storeWriteErr;
+      }
+
+      const expectedEntries: Array<
+        [string, unknown, { readonly isMemoryFallback: boolean }]
+      > = [
+        ["efkit:roster", snapshot.roster, rosterStore],
+        ["efkit:weapons", snapshot.weapons, rosterStore],
+        ["efkit:inventory", snapshot.inventory, inventoryStore],
+        ["efkit:dijiang", snapshot.dijiang, dijiangStore],
+        ["efkit:planner", snapshot.planner, plannerStore],
+        ["efkit:essence", snapshot.essence, essenceStore],
+        ["efkit:combat", snapshot.combat, combatStore],
+      ];
+
+      for (const [key, expected, store] of expectedEntries) {
+        if (store.isMemoryFallback) continue;
+        const raw = realStorage.getItem(key);
+        let persisted = false;
+        if (raw !== null) {
+          try {
+            persisted = jsonValuesEqual(JSON.parse(raw), expected);
+          } catch {
+            persisted = false;
+          }
+        }
+        if (!persisted) {
+          realStorage.setItem(key, JSON.stringify(expected));
+          const recheck = realStorage.getItem(key);
+          if (recheck === null || !jsonValuesEqual(JSON.parse(recheck), expected)) {
+            throw new Error(`本地存储写入校验失败（${key}）`);
+          }
+        }
+      }
+    }
+  } catch (persistErr) {
+    if (realStorage && prevRaw) {
+      restoreRawStorage(realStorage, prevRaw);
+    }
+    applySnapshotToStores(prevSnapshot);
+    clearAllLastPersistErrors();
+    const isQuota =
+      persistErr instanceof Error &&
+      (persistErr.name === "QuotaExceededError" || /quota/i.test(persistErr.message));
+    toast.error(
+      isQuota
+        ? "本地存储空间不足，档案导入已回滚，原有数据保持不变"
+        : "本地存储写入失败，档案导入已回滚，原有数据保持不变",
+    );
+    return false;
+  }
+
+  if (
+    typeof window !== "undefined" &&
+    (!storageAvailable || PERSISTED_STORES.some((store) => store.isMemoryFallback))
+  ) {
+    toast.warning(`${summary}（本地存储不可用，当前仅保存在内存中）`);
+  } else {
+    toast.success(summary);
+  }
+  return true;
+}
+
+export async function ensureIntegrationCatalogs(): Promise<{
+  essenceCatalog: Awaited<ReturnType<typeof ensureEssenceCatalog>>;
+  shipCatalog: Awaited<ReturnType<typeof ensureShipCatalog>>;
+}> {
+  const [essenceCatalog, shipCatalog] = await Promise.all([
+    ensureEssenceCatalog(),
+    ensureShipCatalog(),
+    ensureWeaponsMeta(),
+    ensurePlannerCatalog(),
+  ]);
+  return { essenceCatalog, shipCatalog };
+}
+
+export async function inspectExternalInput(
+  text: string,
+): Promise<ExternalImportInspection> {
+  const { essenceCatalog } = await ensureIntegrationCatalogs();
+  return inspectExternalImport(text, captureCurrentSnapshot(), {
+    essenceCatalog,
+    ownedWeaponIds: new Set(rosterStore.ownedWeaponIds),
+  });
+}
+
+export async function applySklandSync(
+  preview: SklandSyncPreview,
+  options: SklandApplyOptions,
+): Promise<boolean> {
+  await ensureIntegrationCatalogs();
+  const prev = captureCurrentSnapshot();
+  const { snapshot, summary } = applySklandPreviewToSnapshot(prev, preview, options);
+  return commitSnapshotAtomically(snapshot, summary, prev);
+}
+
+export async function applyMaaEndEssenceGraduation(
+  weaponIds: readonly string[],
+  syncWeaponRanks = true,
+): Promise<boolean> {
+  const { essenceCatalog } = await ensureIntegrationCatalogs();
+  const prev = captureCurrentSnapshot();
+  const { snapshot, summary } = applyMaaEndGraduationToSnapshot(
+    prev,
+    weaponIds,
+    essenceCatalog,
+    syncWeaponRanks,
+  );
+  return commitSnapshotAtomically(snapshot, summary, prev);
+}
+
 export function exportFullArchive(): void {
   const archive = buildEfkitArchive(captureCurrentSnapshot());
   downloadJson("efkit-profile.json", archive);
   toast.success("已导出 EFKit 完整本地档案");
 }
 
+export async function exportRiicWorkspace(): Promise<void> {
+  const shipCatalog = await ensureShipCatalog();
+  const payload = buildRiicWorkspaceExport(
+    snapshotClone(rosterStore.roster),
+    snapshotClone(dijiangStore.config),
+    shipCatalog,
+  );
+  downloadJson("endfield-workspace.json", payload);
+  toast.success("已导出 RIIC-Web 完整工作区（endfield-workspace.json）");
+}
+
+export async function exportRiicRoster(): Promise<void> {
+  const shipCatalog = await ensureShipCatalog();
+  const payload = buildRiicRosterExport(
+    snapshotClone(rosterStore.roster),
+    shipCatalog,
+  );
+  downloadJson("endfield-roster.json", payload);
+  toast.success("已导出 RIIC-Web 干员名册（endfield-roster.json）");
+}
+
+export async function buildCurrentEndfieldIsShare(): Promise<EndfieldIsShareExport> {
+  const shipCatalog = await ensureShipCatalog();
+  return buildEndfieldIsShare(
+    snapshotClone(rosterStore.roster),
+    snapshotClone(dijiangStore.config),
+    shipCatalog,
+  );
+}
+
 export async function importArchiveFile(file: File): Promise<boolean> {
   const prevSnapshot = captureCurrentSnapshot();
-  const storageAvailable = isRealLocalStorageAvailable();
-  const realStorage = storageAvailable ? globalThis.window.localStorage : null;
-  const prevRaw = realStorage ? captureRawStorage(realStorage) : null;
-
   try {
     const text = await file.text();
     const { snapshot, summary } = parseImportedArchive(text, prevSnapshot);
-
-    clearAllLastPersistErrors();
-
-    try {
-      applySnapshotToStores(snapshot);
-
-      if (realStorage) {
-        let storeWriteErr: unknown = null;
-        for (const store of PERSISTED_STORES) {
-          if (store.lastPersistError) {
-            storeWriteErr = store.lastPersistError;
-            break;
-          }
-        }
-        if (storeWriteErr) {
-          throw storeWriteErr;
-        }
-
-        const expectedEntries: Array<
-          [string, unknown, { readonly isMemoryFallback: boolean }]
-        > = [
-          ["efkit:roster", snapshot.roster, rosterStore],
-          ["efkit:weapons", snapshot.weapons, rosterStore],
-          ["efkit:inventory", snapshot.inventory, inventoryStore],
-          ["efkit:dijiang", snapshot.dijiang, dijiangStore],
-          ["efkit:planner", snapshot.planner, plannerStore],
-          ["efkit:essence", snapshot.essence, essenceStore],
-          ["efkit:combat", snapshot.combat, combatStore],
-        ];
-
-        for (const [key, expected, store] of expectedEntries) {
-          if (store.isMemoryFallback) continue;
-          const raw = realStorage.getItem(key);
-          let persisted = false;
-          if (raw !== null) {
-            try {
-              persisted = jsonValuesEqual(JSON.parse(raw), expected);
-            } catch {
-              persisted = false;
-            }
-          }
-          if (!persisted) {
-            realStorage.setItem(key, JSON.stringify(expected));
-            const recheck = realStorage.getItem(key);
-            if (recheck === null || !jsonValuesEqual(JSON.parse(recheck), expected)) {
-              throw new Error(`本地存储写入校验失败（${key}）`);
-            }
-          }
-        }
-      }
-    } catch (persistErr) {
-      if (realStorage && prevRaw) {
-        restoreRawStorage(realStorage, prevRaw);
-      }
-      applySnapshotToStores(prevSnapshot);
-      clearAllLastPersistErrors();
-      const isQuota =
-        persistErr instanceof Error &&
-        (persistErr.name === "QuotaExceededError" || /quota/i.test(persistErr.message));
-      toast.error(
-        isQuota
-          ? "本地存储空间不足，档案导入已回滚，原有数据保持不变"
-          : "本地存储写入失败，档案导入已回滚，原有数据保持不变",
-      );
-      return false;
-    }
-
-    if (
-      typeof window !== "undefined" &&
-      (!storageAvailable || PERSISTED_STORES.some((store) => store.isMemoryFallback))
-    ) {
-      toast.warning(`${summary}（本地存储不可用，当前仅保存在内存中）`);
-    } else {
-      toast.success(summary);
-    }
-    return true;
+    return commitSnapshotAtomically(snapshot, summary, prevSnapshot);
   } catch (err) {
     toast.error(err instanceof Error ? err.message : "JSON 档案导入失败");
     return false;
