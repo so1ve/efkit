@@ -1,7 +1,7 @@
 <script lang="ts">
   import { HelpCircle } from "@lucide/svelte";
   import type { Snippet } from "svelte";
-  import RichTooltip from "./RichTooltip.svelte";
+  import Tooltip from "./Tooltip.svelte";
 
   let {
     title,
@@ -16,7 +16,7 @@
   } = $props();
 </script>
 
-<RichTooltip
+<Tooltip
   {side}
   delayDuration={180}
   disableCloseOnTriggerClick={true}
@@ -28,7 +28,7 @@
   {/snippet}
   <div class="help-tip-title">{title}</div>
   <div class="help-tip-text">{@render children()}</div>
-</RichTooltip>
+</Tooltip>
 
 <style>
   :global(.help-tip-btn) {

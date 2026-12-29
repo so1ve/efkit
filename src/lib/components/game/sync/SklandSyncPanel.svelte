@@ -11,6 +11,7 @@
     RefreshCw,
     Smartphone,
   } from "@lucide/svelte";
+  import { RadioGroup } from "bits-ui";
   import { toast } from "svelte-sonner";
   import ProgressBar from "#lib/components/ui/ProgressBar.svelte";
   import SegmentedControl, {
@@ -447,16 +448,17 @@
         </div>
       </div>
     {:else if roles.length > 1}
-      <div class="ef-list sk-role-list" role="radiogroup" aria-label="选择终末地角色">
+      <RadioGroup.Root
+        bind:value={selectedRoleKey}
+        aria-label="选择终末地角色"
+        class="ef-list sk-role-list"
+      >
         {#each roles as role (roleKeyOf(role))}
           {const key = $derived(roleKeyOf(role))}
           {const selected = $derived(selectedRoleKey === key)}
-          <button
-            type="button"
-            role="radio"
-            aria-checked={selected}
+          <RadioGroup.Item
+            value={key}
             class={["sk-role-row", selected && "is-selected"]}
-            onclick={() => (selectedRoleKey = key)}
           >
             <span class={["sk-radio-mark", selected && "is-selected"]} aria-hidden="true">
               {#if selected}
@@ -480,9 +482,9 @@
                 <span class="ef-badge tabular-nums">Lv.{role.level}</span>
               {/if}
             </div>
-          </button>
+          </RadioGroup.Item>
         {/each}
-      </div>
+      </RadioGroup.Root>
     {/if}
 
     {#if errorMsg}
@@ -831,7 +833,7 @@
     border: 1px solid var(--border);
     background: var(--surface-raised);
   }
-  .sk-role-row {
+  :global(.sk-role-row) {
     display: flex;
     align-items: center;
     gap: 0.75rem;
@@ -844,10 +846,10 @@
     cursor: pointer;
     transition: background-color var(--motion-fast) ease;
   }
-  .sk-role-row:hover {
+  :global(.sk-role-row:hover) {
     background: var(--surface-subtle);
   }
-  .sk-role-row.is-selected {
+  :global(.sk-role-row[data-state="checked"]) {
     background: color-mix(in srgb, var(--accent-bg) 55%, var(--surface-raised));
   }
   .sk-radio-mark {

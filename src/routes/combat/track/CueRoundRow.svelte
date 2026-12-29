@@ -1,6 +1,6 @@
 <script lang="ts">
   import { ChevronDown, ChevronUp, Flag, Flame, Repeat, Zap } from "@lucide/svelte";
-  import RichTooltip from "#lib/components/ui/RichTooltip.svelte";
+  import Tooltip from "#lib/components/ui/Tooltip.svelte";
   import type {
     BuffCoverageSpan,
     CueInstructionReport,
@@ -230,7 +230,7 @@
     {/each}
 
     {#if tailCard && tailSpan}
-      <RichTooltip triggerClass={["crr-tail-card", tailSpan.activeStanceKey != null && "has-rail"]}>
+      <Tooltip delayDuration={140} triggerClass={["crr-tail-card", tailSpan.activeStanceKey != null && "has-rail"]}>
         {#snippet trigger()}
           <div class="crr-tail-top">
             <span class="crr-tail-badge font-display-num">{tailCard.badge}</span>
@@ -249,7 +249,7 @@
             <span class="crr-tail-tip-dmg">收尾阶段伤害：{formatWan(tailSpan.tailDamage)}</span>
           {/if}
         </div>
-      </RichTooltip>
+      </Tooltip>
     {/if}
   </div>
 </div>

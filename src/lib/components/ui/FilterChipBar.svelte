@@ -1,4 +1,6 @@
 <script lang="ts" generics="T extends string">
+  import { ToggleGroup } from "bits-ui";
+
   export interface FilterChipOption<V extends string = string> {
     key: V;
     label: string;
@@ -34,34 +36,36 @@
     onChangeValues?: (next: T[]) => void;
   } = $props();
 
-  function handleSelect(key: T) {
-    if (multiple) {
-      const cur = values ?? [];
-      const next = cur.includes(key) ? cur.filter((k) => k !== key) : [...cur, key];
-      values = next;
-      onChangeValues?.(next);
+  function getSingleValue(): string {
+    return value ?? "";
+  }
+
+  function setSingleValue(next: string) {
+    if (!next) {
+      if (!deselectable) return;
+      const cleared = (emptyValue ?? "") as T;
+      value = cleared;
+      onchange?.(cleared);
       return;
     }
-    if (deselectable && value === key) {
-      const next = (emptyValue ?? "") as T;
-      value = next;
-      onchange?.(next);
-      return;
-    }
-    value = key;
-    onchange?.(key);
+    value = next as T;
+    onchange?.(next as T);
+  }
+
+  function getMultiValue(): string[] {
+    return values ?? [];
+  }
+
+  function setMultiValue(next: string[]) {
+    const typed = next as T[];
+    values = typed;
+    onChangeValues?.(typed);
   }
 </script>
 
-<div role="group" aria-label={ariaLabel} class={["fcb-row no-scrollbar", wrap && "is-wrap", className]}>
+{#snippet chipItems()}
   {#each options as chip (chip.key)}
-    {const active = $derived(multiple ? Boolean(values?.includes(chip.key)) : value === chip.key)}
-    <button
-      type="button"
-      aria-pressed={active}
-      class={["fcb-chip", active && "is-active", active && tone === "accent" && "is-accent"]}
-      onclick={() => handleSelect(chip.key)}
-    >
+    <ToggleGroup.Item value={chip.key} class="fcb-chip">
       {#if chip.color}
         <span class="fcb-dot" style:background={chip.color}></span>
       {/if}
@@ -69,12 +73,34 @@
       {#if chip.count != null}
         <span class="fcb-count tabular-nums">{chip.count}</span>
       {/if}
-    </button>
+    </ToggleGroup.Item>
   {/each}
-</div>
+{/snippet}
+
+{#if multiple}
+  <ToggleGroup.Root
+    type="multiple"
+    orientation="horizontal"
+    bind:value={getMultiValue, setMultiValue}
+    aria-label={ariaLabel}
+    class={["fcb-row no-scrollbar", wrap && "is-wrap", tone === "accent" && "is-accent", className]}
+  >
+    {@render chipItems()}
+  </ToggleGroup.Root>
+{:else}
+  <ToggleGroup.Root
+    type="single"
+    orientation="horizontal"
+    bind:value={getSingleValue, setSingleValue}
+    aria-label={ariaLabel}
+    class={["fcb-row no-scrollbar", wrap && "is-wrap", tone === "accent" && "is-accent", className]}
+  >
+    {@render chipItems()}
+  </ToggleGroup.Root>
+{/if}
 
 <style>
-  .fcb-row {
+  :global(.fcb-row) {
     display: flex;
     align-items: center;
     gap: 0.35rem;
@@ -83,11 +109,11 @@
     overflow-x: auto;
     padding-bottom: 2px;
   }
-  .fcb-row.is-wrap {
+  :global(.fcb-row.is-wrap) {
     flex-wrap: wrap;
     overflow-x: visible;
   }
-  .fcb-chip {
+  :global(.fcb-chip) {
     display: inline-flex;
     align-items: center;
     gap: 0.25rem;
@@ -106,16 +132,16 @@
       background-color var(--motion-fast) ease,
       color var(--motion-fast) ease;
   }
-  .fcb-chip:hover:not(.is-active) {
+  :global(.fcb-chip:hover:not([data-state="on"])) {
     border-color: var(--border-strong);
     color: var(--ink);
   }
-  .fcb-chip.is-active {
+  :global(.fcb-chip[data-state="on"]) {
     background: var(--ink);
     border-color: var(--ink);
     color: var(--surface);
   }
-  .fcb-chip.is-active.is-accent {
+  :global(.fcb-row.is-accent .fcb-chip[data-state="on"]) {
     background: var(--accent-bright);
     border-color: transparent;
     color: var(--accent-ink);

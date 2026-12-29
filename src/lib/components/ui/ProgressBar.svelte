@@ -1,4 +1,6 @@
 <script lang="ts">
+  import { Progress } from "bits-ui";
+
   let {
     active = false,
     value = null,
@@ -21,7 +23,11 @@
   );
 </script>
 
-<div
+<Progress.Root
+  value={active ? clampedValue : null}
+  max={100}
+  aria-label={active ? label : undefined}
+  aria-hidden={active ? undefined : "true"}
   class={[
     "ef-progress",
     variant === "inline" && "ef-progress--inline",
@@ -29,12 +35,6 @@
     active && "is-active",
     className,
   ]}
-  role={active ? "progressbar" : undefined}
-  aria-label={active ? label : undefined}
-  aria-hidden={active ? undefined : "true"}
-  aria-valuemin={active && isDeterminate ? 0 : undefined}
-  aria-valuemax={active && isDeterminate ? 100 : undefined}
-  aria-valuenow={active && clampedValue != null ? clampedValue : undefined}
 >
   <span
     class={[
@@ -44,4 +44,4 @@
     ]}
     style:width={isDeterminate ? `${clampedValue}%` : undefined}
   ></span>
-</div>
+</Progress.Root>

@@ -1,6 +1,7 @@
 <script lang="ts" generics="T extends string | number">
-  import { RadioGroup } from "bits-ui";
+  import { RadioGroup, mergeProps } from "bits-ui";
   import type { Component } from "svelte";
+  import Tooltip from "./Tooltip.svelte";
 
   export interface SegmentedOption<V extends string | number = string> {
     value: V;
@@ -39,6 +40,17 @@
   }
 </script>
 
+{#snippet optionContent(opt: SegmentedOption<T>)}
+  {#if opt.icon}
+    {const Icon = $derived(opt.icon)}
+    <Icon size={size === "xs" ? 11 : 13} />
+  {/if}
+  <span>{opt.label}</span>
+  {#if opt.badge != null && opt.badge !== ""}
+    <span class="seg-badge tabular-nums">{opt.badge}</span>
+  {/if}
+{/snippet}
+
 <RadioGroup.Root
   orientation="horizontal"
   value={strValue}
@@ -47,21 +59,30 @@
   class="seg-root seg-root--{size} seg-root--{tone} {fullWidth ? 'is-full' : ''} no-scrollbar {className}"
 >
   {#each options as opt (String(opt.value))}
-    <RadioGroup.Item
-      value={String(opt.value)}
-      disabled={opt.disabled}
-      title={opt.title}
-      class="seg-item {fullWidth ? 'is-full' : ''}"
-    >
-      {#if opt.icon}
-        {const Icon = $derived(opt.icon)}
-        <Icon size={size === "xs" ? 11 : 13} />
-      {/if}
-      <span>{opt.label}</span>
-      {#if opt.badge != null && opt.badge !== ""}
-        <span class="seg-badge tabular-nums">{opt.badge}</span>
-      {/if}
-    </RadioGroup.Item>
+    {#if opt.title}
+      <Tooltip text={opt.title}>
+        {#snippet child({ props: tipProps })}
+          <RadioGroup.Item value={String(opt.value)} disabled={opt.disabled}>
+            {#snippet child({ props: radioProps })}
+              <button
+                {...mergeProps(tipProps, radioProps)}
+                class="seg-item {fullWidth ? 'is-full' : ''}"
+              >
+                {@render optionContent(opt)}
+              </button>
+            {/snippet}
+          </RadioGroup.Item>
+        {/snippet}
+      </Tooltip>
+    {:else}
+      <RadioGroup.Item
+        value={String(opt.value)}
+        disabled={opt.disabled}
+        class="seg-item {fullWidth ? 'is-full' : ''}"
+      >
+        {@render optionContent(opt)}
+      </RadioGroup.Item>
+    {/if}
   {/each}
 </RadioGroup.Root>
 

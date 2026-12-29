@@ -1,5 +1,5 @@
 <script lang="ts">
-  import RichTooltip from "#lib/components/ui/RichTooltip.svelte";
+  import Tooltip from "#lib/components/ui/Tooltip.svelte";
   import type {
     CueInstructionReport,
     CueWaitReport,
@@ -28,7 +28,8 @@
   const detail = $derived(formatCueWaitDetail(wait, context));
 </script>
 
-<RichTooltip
+<Tooltip
+  delayDuration={140}
   triggerClass={["cgp-root", pill.isCausal && "is-causal", hasStanceRail && "has-rail"]}
   ariaLabel="前置等待 {pill.top} {pill.bottom}，{detail.reasonLine}"
 >
@@ -48,7 +49,7 @@
       <span>期间动作：{detail.attackLine}</span>
     </div>
   </div>
-</RichTooltip>
+</Tooltip>
 
 <style>
   :global(.cgp-root) {

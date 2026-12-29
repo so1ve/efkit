@@ -2,7 +2,7 @@
   import { AlertCircle, AlertTriangle, ArrowLeftRight, Clock, Package } from "@lucide/svelte";
   import OperatorAvatar from "#lib/components/game/OperatorAvatar.svelte";
   import EnhancedImg from "#lib/components/ui/EnhancedImg.svelte";
-  import RichTooltip from "#lib/components/ui/RichTooltip.svelte";
+  import Tooltip from "#lib/components/ui/Tooltip.svelte";
   import type {
     BuffCoverageSpan,
     CueInstructionReport,
@@ -246,8 +246,9 @@
         <span class="ef-trunc coi-lbl">{opLabel}{labels.shortLabel || "终结"}</span>
       </div>
 
-      <RichTooltip
+      <Tooltip
         noDrag
+        delayDuration={140}
         triggerClass={[
           "coi-wing",
           stanceOp.kind === "enhanced_basic_stance" && stanceOp.takesForcedControl && "is-takeover",
@@ -272,7 +273,7 @@
             <span class="coi-tip-charge">充能收益：{chargeUltInfo.detail}</span>
           {/if}
         </div>
-      </RichTooltip>
+      </Tooltip>
     </div>
   {:else}
     <div class="coi-top">
@@ -301,7 +302,7 @@
         <span class="ef-trunc">{coverageWarnText}</span>
       </span>
     {:else if chargeUltInfo}
-      <RichTooltip noDrag triggerClass="coi-note coi-note--btn is-charge">
+      <Tooltip noDrag delayDuration={140} triggerClass="coi-note coi-note--btn is-charge">
         {#snippet trigger()}
           <span class="ef-trunc">{effectiveNote}</span>
         {/snippet}
@@ -309,9 +310,9 @@
           <strong>{opLabel} 充能期功能大招</strong>
           <span>{chargeUltInfo.detail}</span>
         </div>
-      </RichTooltip>
+      </Tooltip>
     {:else if compactOpInfo}
-      <RichTooltip noDrag triggerClass="coi-note coi-note--btn is-op">
+      <Tooltip noDrag delayDuration={140} triggerClass="coi-note coi-note--btn is-op">
         {#snippet trigger()}
           <span class="ef-trunc">{compactOpInfo.note}</span>
         {/snippet}
@@ -321,7 +322,7 @@
             <span>{line}</span>
           {/each}
         </div>
-      </RichTooltip>
+      </Tooltip>
     {:else if effectiveNote}
       <span class="coi-note">
         <span>{effectiveNote}</span>
