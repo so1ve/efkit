@@ -72,7 +72,7 @@
       onclick={onToggleGraduated}
     >
       <Check size={11} />
-      <span>{graduated ? "珠子已毕业" : "珠子毕业"}</span>
+      <span>{graduated ? "基质已毕业" : "基质毕业"}</span>
     </button>
     <button
       type="button"
@@ -85,7 +85,7 @@
         <span>{compact ? "联刷中" : "已在联刷"}</span>
       {:else}
         <Plus size={11} />
-        <span>{compact ? "刷珠子" : "并入联刷"}</span>
+        <span>{compact ? "刷基质" : "并入联刷"}</span>
       {/if}
     </button>
   </div>

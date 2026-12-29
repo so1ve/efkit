@@ -1,4 +1,8 @@
-import type { CombatT4Equip } from "#lib/domains/combat/catalog";
+import {
+  getEquipById,
+  isCombatCatalogLoaded,
+  type CombatT4Equip,
+} from "#lib/domains/combat/catalog";
 import { formatAttrMod } from "#lib/utils/format";
 import { clampInt } from "#lib/utils/math";
 
@@ -7,6 +11,20 @@ export interface EquipStatChip {
   fullLabel: string;
   value: string;
   tone: "attr" | "special" | "charge";
+}
+
+export function detectActiveSuitId(equipIds?: readonly string[]): string | null {
+  if (!equipIds || !isCombatCatalogLoaded()) return null;
+  const counts = new Map<string, number>();
+  for (const id of equipIds) {
+    if (!id) continue;
+    const eq = getEquipById(id);
+    if (!eq?.suitId) continue;
+    const next = (counts.get(eq.suitId) ?? 0) + 1;
+    if (next >= 3) return eq.suitId;
+    counts.set(eq.suitId, next);
+  }
+  return null;
 }
 
 export function getEquipStatChips(

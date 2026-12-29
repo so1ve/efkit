@@ -205,7 +205,7 @@
   .wp-trigger.is-compact { gap: 0.25rem; padding: 0 0.375rem; }
   .wp-trigger.is-borderless { border: 0; background: transparent; }
   .wp-trigger:hover:not(.is-borderless) { border-color: var(--border-strong); }
-  .wp-trigger-inner { display: flex; align-items: center; gap: 0.375rem; min-width: 0; }
+  .wp-trigger-inner { display: flex; align-items: center; gap: 0.375rem; min-width: 0; overflow: hidden; }
   :global(.wp-trigger-icon) { width: 1.125rem; height: 1.125rem; flex-shrink: 0; object-fit: contain; }
   .wp-name { font-weight: 600; }
   .wp-rarity { flex-shrink: 0; font-size: 0.6875rem; font-weight: 600; }

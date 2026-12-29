@@ -27,6 +27,7 @@
     panelClass = "",
     anchorEl = null,
     trigger,
+    toolbarExtra,
     item,
     footer,
     onSelect,
@@ -50,6 +51,7 @@
     panelClass?: string;
     anchorEl?: HTMLElement | null;
     trigger?: Snippet<[{ props: Record<string, unknown> }]>;
+    toolbarExtra?: Snippet;
     item: Snippet<[{ item: TItem; active: boolean }]>;
     footer?: Snippet;
     onSelect: (picked: TItem) => void;
@@ -170,6 +172,9 @@
     />
     {#if filterChips && filterChips.length > 0}
       <FilterChipBar bind:value={filter} options={filterChips} />
+    {/if}
+    {#if toolbarExtra}
+      {@render toolbarExtra()}
     {/if}
   </div>
 

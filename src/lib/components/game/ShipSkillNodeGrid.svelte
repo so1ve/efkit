@@ -16,8 +16,15 @@
     variant?: "detailed" | "compact";
   } = $props();
 
+  const unlockedIds = $derived(
+    new Set(shipOp.skills.filter((s) => s.unlock <= elite).map((s) => s.skillId)),
+  );
   const activeSet = $derived(
-    new Set(selectedNodes ?? maxSkillNodesFor(shipOp, elite)),
+    new Set(
+      (selectedNodes ?? maxSkillNodesFor(shipOp, elite)).filter((id) =>
+        unlockedIds.has(id),
+      ),
+    ),
   );
 </script>
 

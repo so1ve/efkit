@@ -12,6 +12,7 @@
   } from "#lib/domains/operators/operators.gen";
   import { compareOperatorsFeaturedFirst } from "#lib/domains/operators/sort";
   import { ELEM_LABELS } from "#lib/i18n/combat-core";
+  import { rosterStore } from "#lib/stores/roster.svelte";
   import { rarityColorVar, WEAPON_TYPE_LABEL } from "#lib/utils/format";
 
   export interface OperatorPickerOption {
@@ -60,6 +61,7 @@
     align = "start",
     showDesktopHeader = false,
     closeOnSelect = true,
+    showRosterStatus = false,
     trigger,
     trailing,
     footer,
@@ -74,6 +76,7 @@
     align?: "start" | "center" | "end";
     showDesktopHeader?: boolean;
     closeOnSelect?: boolean;
+    showRosterStatus?: boolean;
     trigger: Snippet<[{ props: Record<string, unknown> }]>;
     trailing?: Snippet<[{ op: OperatorPickerOption; active: boolean }]>;
     footer?: Snippet;
@@ -82,11 +85,14 @@
 
   let query = $state("");
   let elemFilter = $state<ElemFilter>("ALL");
+  let ownedOnly = $state(false);
 
   const filteredOps = $derived.by(() => {
     const q = query.trim().toLowerCase();
+    const roster = showRosterStatus ? rosterStore.roster : null;
     return ALL_OPERATORS.filter((o) => {
       if (elemFilter !== "ALL" && o.element !== elemFilter) return false;
+      if (showRosterStatus && ownedOnly && !roster?.[o.id]?.owned) return false;
       if (!q) return true;
       return (
         o.name.toLowerCase().includes(q) ||
@@ -129,11 +135,44 @@
   {trigger}
   {footer}
 >
+  {#snippet toolbarExtra()}
+    {#if showRosterStatus}
+      <div class="ef-op-roster-bar">
+        <button
+          type="button"
+          aria-pressed={ownedOnly}
+          class={["ef-op-owned-chip", ownedOnly && "is-active"]}
+          onclick={() => (ownedOnly = !ownedOnly)}
+        >
+          仅已持有 ({rosterStore.ownedCount}/{rosterStore.totalCount})
+        </button>
+      </div>
+    {/if}
+  {/snippet}
+
   {#snippet item({ item: o, active })}
     {const isSelected = $derived(active || Boolean(selectedIds?.has(o.id)))}
-    <div class={["ef-op-row", isSelected && "is-cur"]}>
+    {const rosterEntry = $derived(showRosterStatus ? rosterStore.roster[o.id] : undefined)}
+    <div
+      class={[
+        "ef-op-row",
+        isSelected && "is-cur",
+        showRosterStatus && !rosterEntry?.owned && "is-unowned",
+      ]}
+    >
       <OperatorAvatar name={o.id} size="sm" />
       <span class="ef-trunc ef-op-name">{o.name}</span>
+      {#if showRosterStatus}
+        {#if rosterEntry?.owned}
+          <span class="ef-op-status font-display-num tabular-nums">
+            E{rosterEntry.elite} Lv.{rosterEntry.level}{rosterEntry.potential > 0
+              ? ` P${rosterEntry.potential}`
+              : ""}
+          </span>
+        {:else}
+          <span class="ef-op-status is-muted">未持有</span>
+        {/if}
+      {/if}
       <span class="ef-op-elem" style:color={ELEMENT_COLORS[o.element]}>
         {ELEM_LABELS[o.element]}
       </span>
@@ -149,8 +188,36 @@
 
 <style>
   :global(.ef-op-picker-popover) {
-    --sp-width: 23rem;
+    --sp-width: 24rem;
     --sp-max-height: 24rem;
+  }
+  .ef-op-roster-bar {
+    display: flex;
+    align-items: center;
+    gap: 0.35rem;
+  }
+  .ef-op-owned-chip {
+    display: inline-flex;
+    align-items: center;
+    height: 1.45rem;
+    padding: 0 0.5rem;
+    border-radius: var(--radius-sm);
+    border: 1px solid var(--border);
+    background: var(--surface);
+    color: var(--ink-secondary);
+    font-size: 0.6875rem;
+    font-weight: 600;
+    font-variant-numeric: tabular-nums;
+    transition: border-color 0.14s ease, background-color 0.14s ease, color 0.14s ease;
+  }
+  .ef-op-owned-chip:hover {
+    border-color: var(--border-strong);
+    color: var(--ink);
+  }
+  .ef-op-owned-chip.is-active {
+    border-color: var(--ink);
+    background: var(--ink);
+    color: var(--surface);
   }
   .ef-op-row {
     display: flex;
@@ -169,9 +236,26 @@
     background: var(--accent-bg);
     font-weight: 700;
   }
+  .ef-op-row.is-unowned {
+    opacity: 0.72;
+  }
   .ef-op-name {
     flex: 1;
     font-weight: 600;
+  }
+  .ef-op-status {
+    flex-shrink: 0;
+    border-radius: 3px;
+    border: 1px solid var(--border-subtle);
+    background: var(--surface-subtle);
+    padding: 1px 4px;
+    font-size: 0.625rem;
+    font-weight: 600;
+    color: var(--ink-secondary);
+  }
+  .ef-op-status.is-muted {
+    color: var(--ink-muted);
+    font-weight: 500;
   }
   .ef-op-elem {
     font-size: 0.6875rem;
