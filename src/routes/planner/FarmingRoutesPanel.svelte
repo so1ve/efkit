@@ -4,6 +4,7 @@
   import { matchBossIdsInText } from "#lib/components/game/enemy-avatar";
   import EnhancedImg from "#lib/components/ui/EnhancedImg.svelte";
   import { getEssenceCatalog, termName } from "#lib/domains/essence/catalog";
+  import { groupWeaponsByEssence } from "#lib/domains/essence/route";
   import { formatDijiangGoal } from "#lib/i18n/dijiang";
   import { dijiangStore } from "#lib/stores/dijiang.svelte";
   import { essenceStore } from "#lib/stores/essence.svelte";
@@ -95,7 +96,9 @@
           <div class="ef-subcard fr-stop-card">
             <div class="fr-row">
               <div class="fr-dg-title">
-                <span class="ef-badge ef-badge--solid-accent tabular-nums">第 {sIdx + 1} 站</span>
+                <span class="ef-badge ef-badge--solid-accent tabular-nums">
+                  {queueEssenceStops.length > 1 ? `方案 ${sIdx + 1}` : "最优"}
+                </span>
                 <strong>{st.spot.fullName}</strong>
                 <span class="ef-badge">
                   <EnhancedImg
@@ -112,10 +115,10 @@
             </div>
 
             <div class="fr-plan-line">
-              <span>预刻写 <strong>{st.plan.primThree.map(termName).join(" / ")}</strong></span>
+              <span>基础 3 选 <strong>{st.plan.primThree.map(termName).join(" / ")}</strong></span>
               <span class="ef-divider-slash">/</span>
               <span>锁定{st.plan.lockKind === "sec" ? "附加" : "技能"}</span>
-              <span class="ef-badge ef-badge--solid-accent">{termName(st.plan.lockTermId)}</span>
+              <span class="ef-badge ef-badge--accent">{termName(st.plan.lockTermId)}</span>
             </div>
 
             <div class="fr-chips">
@@ -135,8 +138,18 @@
             </div>
 
             {#if st.plan.bonusWeapons.length > 0}
-              <div class="fr-muted">
-                顺带毕业勿拆：{st.plan.bonusWeapons.slice(0, 4).map((bw) => `${bw.name}(${bw.rarity}★)`).join(" / ")}
+              {const bonusGroups = $derived(groupWeaponsByEssence(st.plan.bonusWeapons))}
+              <div class="fr-bonus-list">
+                <span class="fr-muted">顺带勿拆：</span>
+                {#each bonusGroups.slice(0, 3) as g (g.key)}
+                  <span class="fr-bonus-entry">
+                    <span class="fr-bonus-terms">{g.terms.map(termName).join("/")}</span>
+                    <span class="fr-muted">→ {g.weapons.map((bw) => `${bw.name}(${bw.rarity}★)`).join("、")}</span>
+                  </span>
+                {/each}
+                {#if bonusGroups.length > 3}
+                  <span class="fr-muted">等 {bonusGroups.length} 种基质</span>
+                {/if}
               </div>
             {/if}
           </div>
@@ -232,6 +245,9 @@
   .fr-plan-line { display: flex; flex-wrap: wrap; align-items: center; gap: 0.25rem; font-size: 0.6875rem; color: var(--ink-secondary); }
   .fr-plan-line strong { color: var(--ink); }
   .fr-chips { display: flex; flex-wrap: wrap; gap: 0.3rem; }
+  .fr-bonus-list { display: flex; flex-wrap: wrap; align-items: baseline; gap: 0.2rem 0.55rem; font-size: 0.6875rem; }
+  .fr-bonus-entry { display: inline-flex; flex-wrap: wrap; align-items: baseline; gap: 0.2rem; }
+  .fr-bonus-terms { color: var(--ink-secondary); font-weight: 600; }
   .fr-rec-btns { display: flex; flex-wrap: wrap; align-items: center; gap: 0.3rem; }
   .fr-grow-grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(6.25rem, 1fr)); gap: 0.5rem; }
   .fr-grow-cell { padding: 0.5rem 0.625rem; }

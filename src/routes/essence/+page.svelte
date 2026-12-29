@@ -1,6 +1,7 @@
 <script lang="ts">
   import { afterNavigate, replaceState } from "$app/navigation";
   import { page } from "$app/state";
+  import { ToggleGroup } from "bits-ui";
   import { untrack } from "svelte";
   import {
     ensureEssenceCatalog,
@@ -153,6 +154,8 @@
     return map;
   });
 
+  const FOCUS_ALL_VALUE = "__all__";
+
   function setFocusWeapon(wid: string | null) {
     focusWeaponId = wid;
     if (wid) viewTab = "engrave";
@@ -160,6 +163,14 @@
     if (wid) url.searchParams.set("focus", wid);
     else url.searchParams.delete("focus");
     void replaceState(url, page.state);
+  }
+
+  function getFocusToggleValue(): string {
+    return effectiveFocusId ?? FOCUS_ALL_VALUE;
+  }
+
+  function setFocusToggleValue(next: string) {
+    setFocusWeapon(!next || next === FOCUS_ALL_VALUE ? null : next);
   }
 </script>
 
@@ -215,30 +226,34 @@
       </header>
 
       {#if viewTab === "engrave" && activeTargetIds.length > 1}
-        <div class="es-focus-bar" role="group" aria-label="按目标武器筛选刷取方案">
+        <div class="es-focus-bar">
           <span class="es-focus-label">目标筛选</span>
-          <button
-            type="button"
-            aria-pressed={effectiveFocusId === null}
-            class={["ef-btn ef-btn--sm", effectiveFocusId === null && "ef-btn--accent"]}
-            onclick={() => setFocusWeapon(null)}
+          <ToggleGroup.Root
+            type="single"
+            orientation="horizontal"
+            bind:value={getFocusToggleValue, setFocusToggleValue}
+            aria-label="按目标武器筛选刷取方案"
+            class="es-focus-group"
           >
-            全部联刷 ({activeTargetIds.length})
-          </button>
-          {#each activeTargetIds as wid (wid)}
-            {const w = $derived(getEssenceWeapon(catalog, wid))}
-            {#if w}
-              <button
-                type="button"
-                aria-pressed={effectiveFocusId === w.id}
-                class={["ef-btn ef-btn--sm", effectiveFocusId === w.id && "ef-btn--accent"]}
-                onclick={() => setFocusWeapon(effectiveFocusId === w.id ? null : w.id)}
-              >
-                <EnhancedImg picture={getWeaponPicture(w.icon)} alt="" class="es-focus-ic" />
-                <span>{w.name}</span>
-              </button>
-            {/if}
-          {/each}
+            <ToggleGroup.Item
+              value={FOCUS_ALL_VALUE}
+              class={["ef-btn ef-btn--sm", effectiveFocusId === null && "ef-btn--accent"]}
+            >
+              全部联刷 ({activeTargetIds.length})
+            </ToggleGroup.Item>
+            {#each activeTargetIds as wid (wid)}
+              {const w = $derived(getEssenceWeapon(catalog, wid))}
+              {#if w}
+                <ToggleGroup.Item
+                  value={w.id}
+                  class={["ef-btn ef-btn--sm", effectiveFocusId === w.id && "ef-btn--accent"]}
+                >
+                  <EnhancedImg picture={getWeaponPicture(w.icon)} alt="" class="es-focus-ic" />
+                  <span>{w.name}</span>
+                </ToggleGroup.Item>
+              {/if}
+            {/each}
+          </ToggleGroup.Root>
         </div>
       {/if}
 
@@ -274,6 +289,7 @@
   .es-head { padding: 0.625rem 0.875rem; }
   .es-head-left, .es-head-right { display: flex; flex-wrap: wrap; align-items: center; gap: 0.45rem; }
   .es-focus-bar { display: flex; flex-wrap: wrap; align-items: center; gap: 0.375rem; padding: 0.625rem 0.875rem; border-bottom: 1px solid var(--border-subtle); background: color-mix(in srgb, var(--surface-subtle) 45%, transparent); }
+  :global(.es-focus-group) { display: flex; flex-wrap: wrap; align-items: center; gap: 0.375rem; }
   .es-focus-label { font-size: 0.6875rem; font-weight: 600; color: var(--ink-secondary); margin-right: 0.25rem; }
   :global(.es-focus-ic) { width: 1rem; height: 1rem; object-fit: contain; }
 </style>
