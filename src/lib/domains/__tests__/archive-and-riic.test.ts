@@ -26,6 +26,7 @@ describe("archive export/import & RIIC-Web import adapter", () => {
     const weapons = createDefaultWeaponProgressMap("maxed");
     weapons["wpn_sword_0006"] = {
       weaponId: "wpn_sword_0006",
+      owned: true,
       breakStage: 4,
       level: 85,
       ranks: [9, 9, 6],
@@ -97,6 +98,7 @@ describe("archive export/import & RIIC-Web import adapter", () => {
     expect(parsed.snapshot.roster[OPERATOR_ID.laevatain].potential).toBe(3);
     expect(parsed.snapshot.weapons["wpn_sword_0006"]).toEqual({
       weaponId: "wpn_sword_0006",
+      owned: true,
       breakStage: 4,
       level: 85,
       ranks: [9, 9, 6],
@@ -160,6 +162,7 @@ describe("archive export/import & RIIC-Web import adapter", () => {
     const parsed = parseImportedArchive(JSON.stringify(incoming), current);
     expect(parsed.snapshot.weapons["wpn_sword_0006"]).toEqual({
       weaponId: "wpn_sword_0006",
+      owned: true,
       breakStage: 3,
       level: 72,
       ranks: [9, 9, 5],

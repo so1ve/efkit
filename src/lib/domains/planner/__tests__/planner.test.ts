@@ -75,13 +75,13 @@ describe("planner domain calculations (target-only goals + live roster baseline)
     );
     const wid = goal.weaponId;
     const wFresh: WeaponProgressMap = {
-      [wid]: { weaponId: wid, breakStage: 0, level: 1, ranks: [4, 4, 1] },
+      [wid]: { weaponId: wid, owned: true, breakStage: 0, level: 1, ranks: [4, 4, 1] },
     };
     const wMid: WeaponProgressMap = {
-      [wid]: { weaponId: wid, breakStage: 3, level: 60, ranks: [6, 6, 2] },
+      [wid]: { weaponId: wid, owned: true, breakStage: 3, level: 60, ranks: [6, 6, 2] },
     };
     const wMaxed: WeaponProgressMap = {
-      [wid]: { weaponId: wid, breakStage: 4, level: 90, ranks: [9, 9, 4] },
+      [wid]: { weaponId: wid, owned: true, breakStage: 4, level: 90, ranks: [9, 9, 4] },
     };
     const cFresh = computeGoalCost(goal, fresh, wFresh);
     const cMid = computeGoalCost(goal, mid, wMid);
@@ -200,6 +200,7 @@ describe("planner domain calculations (target-only goals + live roster baseline)
     const weapons: WeaponProgressMap = {
       wpn_sword_0021: {
         weaponId: "wpn_sword_0021",
+        owned: true,
         breakStage: 4,
         level: 90,
         ranks: [9, 9, 4],

@@ -6,7 +6,12 @@ import {
   OPERATOR_ID,
   OPERATOR_META,
 } from "#lib/domains/operators/operators.gen";
-import { sanitizeWeaponProgressEntry } from "#lib/domains/roster/weapons";
+import {
+  isWeaponOwned,
+  sanitizeWeaponProgressEntry,
+  type WeaponProgressEntry,
+  type WeaponProgressMap,
+} from "#lib/domains/roster/weapons";
 import {
   createDefaultProfileRoster,
   mergeSolverEntriesIntoProfile,
@@ -131,6 +136,7 @@ describe("canonical OperatorId profile roster", () => {
     rosterStore.equipWeapon(OPERATOR_ID.laevatain, "wpn_sword_0014");
     expect(rosterStore.weapons["wpn_sword_0006"]).toEqual({
       weaponId: "wpn_sword_0006",
+      owned: true,
       breakStage: 4,
       level: 85,
       ranks: [9, 9, 6],
@@ -149,5 +155,71 @@ describe("canonical OperatorId profile roster", () => {
     expect(rosterStore.roster[OPERATOR_ID.laevatain].level).toBe(70);
     rosterStore.redo();
     expect(rosterStore.roster[OPERATOR_ID.laevatain].elite).toBe(4);
+  });
+
+  it("manages independent weapon ownership, shared equippedByWeapon, atomic unequip on unown, and weapon-only presets", () => {
+    rosterStore.applyFreshStart();
+    expect(rosterStore.ownedWeaponCount).toBe(0);
+
+    rosterStore.updateEntry(OPERATOR_ID.laevatain, { owned: true, elite: 4, level: 90 });
+    rosterStore.updateEntry(OPERATOR_ID.endministrator, { owned: true, elite: 4, level: 90 });
+
+    // Equip the same sword on two operators -> shared in equippedByWeapon and marked owned
+    rosterStore.equipWeapon(OPERATOR_ID.laevatain, "wpn_sword_0006");
+    rosterStore.equipWeapon(OPERATOR_ID.endministrator, "wpn_sword_0006");
+    expect(rosterStore.isWeaponOwned("wpn_sword_0006")).toBe(true);
+    expect(rosterStore.ownedWeaponCount).toBe(1);
+    expect(rosterStore.equippedByWeapon.get("wpn_sword_0006")).toEqual(
+      expect.arrayContaining([OPERATOR_ID.laevatain, OPERATOR_ID.endministrator]),
+    );
+
+    // Level weapon, then mark unowned -> atomically unequips both operators while retaining saved progress
+    rosterStore.updateWeaponProgress("wpn_sword_0006", { breakStage: 3, level: 75 });
+    rosterStore.setWeaponOwned("wpn_sword_0006", false);
+    expect(rosterStore.isWeaponOwned("wpn_sword_0006")).toBe(false);
+    expect(rosterStore.roster[OPERATOR_ID.laevatain].weaponId).toBe("");
+    expect(rosterStore.roster[OPERATOR_ID.endministrator].weaponId).toBe("");
+    expect(rosterStore.equippedByWeapon.has("wpn_sword_0006")).toBe(false);
+
+    // Re-marking owned preserves previous Lv.75 progress
+    rosterStore.setWeaponOwned("wpn_sword_0006", true);
+    expect(rosterStore.weapons["wpn_sword_0006"]?.level).toBe(75);
+    expect(rosterStore.weapons["wpn_sword_0006"]?.breakStage).toBe(3);
+
+    // Undo restores unowned, second undo restores owned + both operators equipped
+    rosterStore.undo();
+    rosterStore.undo();
+    expect(rosterStore.isWeaponOwned("wpn_sword_0006")).toBe(true);
+    expect(rosterStore.roster[OPERATOR_ID.laevatain].weaponId).toBe("wpn_sword_0006");
+    expect(rosterStore.roster[OPERATOR_ID.endministrator].weaponId).toBe("wpn_sword_0006");
+
+    // Weapon-only presets do not overwrite operator progression
+    rosterStore.maxAllWeapons();
+    expect(rosterStore.ownedWeaponCount).toBeGreaterThan(20);
+    expect(rosterStore.weapons["wpn_sword_0006"]?.level).toBe(90);
+    rosterStore.resetWeapons();
+    expect(rosterStore.ownedWeaponCount).toBe(0);
+    expect(rosterStore.roster[OPERATOR_ID.laevatain].owned).toBe(true);
+    expect(rosterStore.roster[OPERATOR_ID.laevatain].weaponId).toBe("");
+
+    // Legacy weapon entries lacking explicit `owned` field still count as owned (only `owned: false` is unowned)
+    const legacyMap: WeaponProgressMap = {
+      wpn_sword_0006: {
+        weaponId: "wpn_sword_0006",
+        breakStage: 4,
+        level: 90,
+        ranks: [9, 9, 4],
+      } as unknown as WeaponProgressEntry,
+      wpn_sword_0014: {
+        weaponId: "wpn_sword_0014",
+        owned: false,
+        breakStage: 0,
+        level: 1,
+        ranks: [1, 1, 1],
+      },
+    };
+    expect(isWeaponOwned("wpn_sword_0006", legacyMap)).toBe(true);
+    expect(isWeaponOwned("wpn_sword_0014", legacyMap)).toBe(false);
+    expect(isWeaponOwned("wpn_sword_9999", legacyMap)).toBe(false);
   });
 });

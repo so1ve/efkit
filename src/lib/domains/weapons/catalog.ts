@@ -52,3 +52,19 @@ export function getOperatorWeaponPrefs(
   return weaponsMetaCatalog.peek()?.operatorWeapons[id];
 }
 
+let cachedSortedWeapons: WeaponMeta[] | null = null;
+
+export function getAllWeaponsMeta(): readonly WeaponMeta[] {
+  const catalog = getWeaponsMeta();
+  if (cachedSortedWeapons) return cachedSortedWeapons;
+  cachedSortedWeapons = Object.values(catalog.weapons).sort((a, b) => {
+    if (a.rarity !== b.rarity) return b.rarity - a.rarity;
+    const aSig = a.signatureFor.length > 0 ? 1 : 0;
+    const bSig = b.signatureFor.length > 0 ? 1 : 0;
+    if (aSig !== bSig) return bSig - aSig;
+    if (a.weaponType !== b.weaponType) return a.weaponType - b.weaponType;
+    return a.name.localeCompare(b.name, "zh-CN");
+  });
+  return cachedSortedWeapons;
+}
+

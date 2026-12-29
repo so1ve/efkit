@@ -1,7 +1,9 @@
 <script lang="ts">
-  import { ArrowRight, Check, Plus, RotateCcw, Sparkles } from "@lucide/svelte";
+  import { ExternalLink, Plus, RotateCcw, Sparkles, X } from "@lucide/svelte";
   import { toast } from "svelte-sonner";
   import EquipLoadoutGrid from "#lib/components/game/EquipLoadoutGrid.svelte";
+  import ItemIconBox from "#lib/components/game/ItemIconBox.svelte";
+  import OperatorAvatar from "#lib/components/game/OperatorAvatar.svelte";
   import PotentialSelect from "#lib/components/game/PotentialSelect.svelte";
   import ShipSkillNodeGrid from "#lib/components/game/ShipSkillNodeGrid.svelte";
   import SkillLevelSelect from "#lib/components/game/SkillLevelSelect.svelte";
@@ -21,21 +23,20 @@
   import { getShipCatalogOperator } from "#lib/domains/dijiang/catalog";
   import { getEssenceCatalog } from "#lib/domains/essence/catalog";
   import { getBestSpotForSingleWeapon } from "#lib/domains/essence/route";
+  import { OPERATOR_META } from "#lib/domains/operators/operators.gen";
   import {
     isWeaponEssenceFlawless,
     maxSkillForElite,
     type EquipForgeLevel,
   } from "#lib/domains/operators/progression";
   import { getPlannerCatalog } from "#lib/domains/planner/catalog";
-  import { computeGoalCost } from "#lib/domains/planner/cost";
-  import { resolveGoalWithRoster, type UpgradeGoal } from "#lib/domains/planner/goal";
   import type { OperatorProfileEntry } from "#lib/domains/roster/profile";
   import { weaponSkillCountFor } from "#lib/domains/roster/weapons";
   import { ATTR_KEY_LABELS } from "#lib/i18n/combat-core";
-  import { plannerHref } from "#lib/routes";
+  import { operatorBuildHref, weaponHref } from "#lib/routes";
   import { essenceStore } from "#lib/stores/essence.svelte";
-  import { plannerStore } from "#lib/stores/planner.svelte";
   import { rosterStore } from "#lib/stores/roster.svelte";
+  import { getWeaponPicture } from "#lib/utils/assets/weapons";
   import { BREAK_LABELS, ELITE_LABELS } from "#lib/utils/format";
 
   const FORGE_OPTIONS = (
@@ -45,11 +46,9 @@
   let {
     entry,
     rosterEntry,
-    plannedGoal,
   }: {
     entry: OperatorAtlasEntry;
     rosterEntry?: OperatorProfileEntry;
-    plannedGoal?: UpgradeGoal;
   } = $props();
 
   const op = $derived(entry.op);
@@ -65,9 +64,14 @@
   const mainLabel = $derived(combatOp ? ATTR_KEY_LABELS[combatOp.mainAttr] : "主能力");
   const subLabel = $derived(combatOp ? ATTR_KEY_LABELS[combatOp.subAttr] : "副能力");
   const maxSk = $derived(rosterEntry ? maxSkillForElite(rosterEntry.elite) : 12);
-  const effectiveWeaponId = $derived(built.weaponId);
+  const equippedWeaponId = $derived(built.hasExplicitWeapon ? (rosterEntry?.weaponId ?? "") : "");
+  const sharedWeaponOwners = $derived(
+    equippedWeaponId
+      ? (rosterStore.equippedByWeapon.get(equippedWeaponId) ?? []).filter((id) => id !== op.id)
+      : [],
+  );
   const curEssenceWpn = $derived(
-    effectiveWeaponId ? getEssenceCatalog().weapons[effectiveWeaponId] : undefined,
+    equippedWeaponId ? getEssenceCatalog().weapons[equippedWeaponId] : undefined,
   );
   const wpnEssenceGrad = $derived(
     curEssenceWpn ? essenceStore.graduatedWeaponIds.includes(curEssenceWpn.id) : false,
@@ -82,16 +86,6 @@
     built.equipIds ? [...built.equipIds] : ["", "", "", ""],
   );
   const activeSuitId = $derived(detectActiveSuitId(equipIdsTuple));
-  const resolvedGoal = $derived(
-    plannedGoal
-      ? resolveGoalWithRoster(plannedGoal, rosterEntry, rosterStore.weapons)
-      : null,
-  );
-  const plannedCost = $derived(
-    plannedGoal
-      ? computeGoalCost(plannedGoal, rosterEntry, rosterStore.weapons)
-      : null,
-  );
 
   function setSkillLevel(idx: number, level: number) {
     if (!rosterEntry) return;
@@ -106,11 +100,11 @@
   }
 
   function handleWeaponRanksChange(ranks: [number, number, number]) {
-    if (!effectiveWeaponId) return;
-    rosterStore.updateWeaponProgress(effectiveWeaponId, { ranks });
-    const skillCount = weaponSkillCountFor(effectiveWeaponId);
+    if (!equippedWeaponId) return;
+    rosterStore.updateWeaponProgress(equippedWeaponId, { ranks });
+    const skillCount = weaponSkillCountFor(equippedWeaponId);
     essenceStore.setGraduated(
-      effectiveWeaponId,
+      equippedWeaponId,
       isWeaponEssenceFlawless(ranks, skillCount),
       false,
     );
@@ -145,7 +139,7 @@
 </script>
 
 {#if !isOwned || !rosterEntry || !plannerOp}
-  <section class="ef-panel obp-empty">
+  <section class="ef-empty obp-empty">
     <p>尚未持有 <strong>{op.name}</strong>，标记持有后可维护精阶、潜能、技能、武器基质、金装与帝江号基建节点。</p>
     <button
       type="button"
@@ -160,7 +154,7 @@
     <div class="obp-col">
       <section class="ef-panel obp-sec">
         <div class="obp-head">
-          <h2>干员养成</h2>
+          <h2 class="ef-sec-title">干员养成</h2>
           <div class="obp-quick">
             <button type="button" class="ef-btn ef-btn--xs" onclick={handleMaxBuild}>
               <Sparkles size={11} color="var(--accent)" /><span>满级满专三</span>
@@ -226,7 +220,7 @@
 
       <section class="ef-panel obp-sec">
         <div class="obp-head">
-          <h2>穿戴金装</h2>
+          <h2 class="ef-sec-title">穿戴金装</h2>
           <div class="obp-quick">
             <span class="obp-field-lbl">精锻</span>
             <SegmentedControl
@@ -248,18 +242,18 @@
           </div>
         </div>
 
-        <div class="obp-suit-box">
-          <SuitLoadoutPicker
-            operatorId={op.id}
-            currentSuitId={activeSuitId ?? "__custom__"}
-            equipIds={equipIdsTuple}
-            isAutoScope={false}
-            forge={built.equipForge}
-            {mainLabel}
-            {subLabel}
-            onSelectSuit={handleSelectSuit}
-          />
-        </div>
+        <SuitLoadoutPicker
+          operatorId={op.id}
+          currentSuitId={activeSuitId ?? "__custom__"}
+          equipIds={equipIdsTuple}
+          isAutoScope={false}
+          forge={built.equipForge}
+          {mainLabel}
+          {subLabel}
+          surface="subtle"
+          borderless={false}
+          onSelectSuit={handleSelectSuit}
+        />
 
         <EquipLoadoutGrid
           operatorId={op.id}
@@ -275,16 +269,35 @@
     <div class="obp-col">
       <section class="ef-panel obp-sec">
         <div class="obp-head">
-          <h2>武器与基质</h2>
-          <span class="ef-badge tabular-nums">
-            {BREAK_LABELS[built.weapon.breakStage] ?? `突${built.weapon.breakStage}`} Lv.{built.weapon.level}
-          </span>
+          <h2 class="ef-sec-title">装备武器</h2>
+          <div class="obp-quick">
+            {#if equippedWeaponId}
+              <span class="ef-badge tabular-nums">
+                {BREAK_LABELS[built.weapon.breakStage] ?? `突${built.weapon.breakStage}`} Lv.{built.weapon.level}
+              </span>
+              <a href={weaponHref(equippedWeaponId)} class="ef-btn ef-btn--xs">
+                <span>武器库</span><ExternalLink size={11} />
+              </a>
+              <button
+                type="button"
+                class="ef-btn ef-btn--xs ef-btn--ghost"
+                title="卸下当前装备的武器（保留武器库练度）"
+                onclick={() => rosterStore.unequipWeapon(op.id)}
+              >
+                <X size={11} /><span>卸下</span>
+              </button>
+            {:else}
+              <a href="/weapons" class="ef-btn ef-btn--xs">
+                <span>打开武器库</span><ExternalLink size={11} />
+              </a>
+            {/if}
+          </div>
         </div>
 
         <div class="obp-wpn-row">
           <WeaponPicker
             operatorId={op.id}
-            weaponId={effectiveWeaponId}
+            weaponId={equippedWeaponId}
             fullWidth
             surface="subtle"
             onchange={(wid) =>
@@ -292,45 +305,89 @@
                 graduated: essenceStore.graduatedWeaponIds.includes(wid),
               })}
           />
-          <StageLevelControl
-            stageLabels={BREAK_LABELS}
-            stage={built.weapon.breakStage}
-            level={built.weapon.level}
-            showMilestones={false}
-            inline
-            ariaLabelPrefix="{op.name} 武器"
-            onchange={(nextBreak, nextLv) =>
-              rosterStore.updateWeaponProgress(effectiveWeaponId, {
-                breakStage: nextBreak,
-                level: nextLv,
-              })}
-          />
+          {#if equippedWeaponId}
+            <StageLevelControl
+              stageLabels={BREAK_LABELS}
+              stage={built.weapon.breakStage}
+              level={built.weapon.level}
+              showMilestones={false}
+              inline
+              ariaLabelPrefix="{op.name} 武器"
+              onchange={(nextBreak, nextLv) =>
+                rosterStore.updateWeaponProgress(equippedWeaponId, {
+                  breakStage: nextBreak,
+                  level: nextLv,
+                })}
+            />
+          {/if}
         </div>
 
-        {#if effectiveWeaponId}
+        {#if !equippedWeaponId}
+          <div class="obp-wpn-suggest">
+            <span class="obp-suggest-lbl">推荐快捷装备</span>
+            <div class="obp-suggest-list">
+              {#each entry.recommendedWeapons.slice(0, 3) as rw (rw.weaponId)}
+                {const wProg = $derived(rosterStore.getWeaponProgress(rw.weaponId))}
+                <button
+                  type="button"
+                  class="ef-btn ef-btn--xs obp-suggest-btn"
+                  onclick={() =>
+                    rosterStore.equipWeapon(op.id, rw.weaponId, {
+                      graduated: essenceStore.graduatedWeaponIds.includes(rw.weaponId),
+                    })}
+                >
+                  <ItemIconBox
+                    picture={getWeaponPicture(rw.weapon.icon)}
+                    name={rw.weapon.name}
+                    rarity={rw.weapon.rarity}
+                    size="sm"
+                  />
+                  <span>{rw.weapon.name}</span>
+                  {#if wProg.owned}
+                    <span class="ef-badge tabular-nums">Lv.{wProg.level}</span>
+                  {:else}
+                    <span class="obp-suggest-unowned">未持有</span>
+                  {/if}
+                </button>
+              {/each}
+            </div>
+          </div>
+        {:else}
+          {#if sharedWeaponOwners.length > 0}
+            <div class="ef-banner ef-banner--auto ef-banner--center obp-shared-note">
+              <span>武器库共用（同步生效）：</span>
+              {#each sharedWeaponOwners as otherId (otherId)}
+                <a href={operatorBuildHref(otherId)} class="ef-chip-link">
+                  <OperatorAvatar name={otherId} size="xs" />
+                  <span>{OPERATOR_META[otherId].name}</span>
+                </a>
+              {/each}
+            </div>
+          {/if}
+
           <WeaponRankEditor
-            weaponId={effectiveWeaponId}
+            weaponId={equippedWeaponId}
             weaponRanks={built.weapon.ranks}
             showHeader={false}
             onChangeRanks={handleWeaponRanksChange}
           />
-        {/if}
 
-        {#if curEssenceWpn}
-          <WeaponEssenceBar
-            weapon={curEssenceWpn}
-            stop={wpnBestStop}
-            graduated={wpnEssenceGrad}
-            inEssenceList={wpnInEssenceList}
-            onToggleGraduated={() => essenceStore.toggleGraduated(curEssenceWpn.id)}
-            onToggleInEssenceList={() => essenceStore.toggleSelected(curEssenceWpn.id)}
-          />
+          {#if curEssenceWpn}
+            <WeaponEssenceBar
+              weapon={curEssenceWpn}
+              stop={wpnBestStop}
+              graduated={wpnEssenceGrad}
+              inEssenceList={wpnInEssenceList}
+              onToggleGraduated={() => essenceStore.toggleGraduated(curEssenceWpn.id)}
+              onToggleInEssenceList={() => essenceStore.toggleSelected(curEssenceWpn.id)}
+            />
+          {/if}
         {/if}
       </section>
 
       <section class="ef-panel obp-sec">
         <div class="obp-head">
-          <h2>帝江号基建与养成规划</h2>
+          <h2 class="ef-sec-title">帝江号基建技能</h2>
         </div>
 
         {#if catOp}
@@ -343,48 +400,19 @@
         {:else}
           <div class="obp-base-empty">该干员无帝江号舱室技能</div>
         {/if}
-
-        <div class="obp-plan-bar">
-          <div class="obp-plan-meta tabular-nums">
-            <strong>养成规划联动</strong>
-            <span>
-              {resolvedGoal && plannedCost
-                ? `E${resolvedGoal.curElite} Lv.${resolvedGoal.curLevel} → E${resolvedGoal.targetElite} Lv.${resolvedGoal.targetLevel}（约 ${Math.ceil(plannedCost.sanityEquiv)} 理智）`
-                : "尚未加入养成规划队列"}
-            </span>
-          </div>
-          <div class="obp-quick">
-            <button
-              type="button"
-              class={["ef-btn ef-btn--xs", Boolean(plannedGoal) && "is-planned"]}
-              onclick={() => plannerStore.toggleOperator(op.id, effectiveWeaponId || undefined)}
-            >
-              {#if plannedGoal}<Check size={11} /><span>移出队列</span>{:else}<Plus size={11} /><span>加入规划</span>{/if}
-            </button>
-            {#if plannedGoal}
-              <a href={plannerHref()} class="ef-btn ef-btn--xs">
-                <span>前往规划</span><ArrowRight size={11} />
-              </a>
-            {/if}
-          </div>
-        </div>
       </section>
     </div>
   </div>
 {/if}
 
 <style>
-  .obp-empty {
-    display: flex; flex-direction: column; align-items: flex-start; gap: 0.75rem;
-    padding: 1.25rem; font-size: 0.8125rem; color: var(--ink-secondary);
-  }
+  .obp-empty { gap: 0.75rem; font-size: 0.8125rem; color: var(--ink-secondary); }
   .obp-empty p { margin: 0; line-height: 1.6; }
   .obp-grid { display: grid; grid-template-columns: minmax(0, 1fr); gap: 1rem; align-items: start; }
   @media (min-width: 1024px) { .obp-grid { grid-template-columns: repeat(2, minmax(0, 1fr)); } }
   .obp-col { display: flex; flex-direction: column; gap: 1rem; min-width: 0; }
   .obp-sec { display: flex; flex-direction: column; gap: 0.75rem; padding: 1rem; min-width: 0; }
   .obp-head { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 0.5rem; }
-  .obp-head h2 { margin: 0; font-size: 0.875rem; font-weight: 700; color: var(--ink); }
   .obp-inline-row {
     display: flex; align-items: center; justify-content: space-between; gap: 0.5rem;
     padding-top: 0.5rem; border-top: 1px solid var(--border-subtle);
@@ -402,20 +430,15 @@
   .obp-skill-label { font-size: 0.6875rem; font-weight: 500; color: var(--ink-muted); }
   .obp-wpn-row { display: flex; flex-wrap: wrap; align-items: center; gap: 0.5rem; min-width: 0; }
   .obp-wpn-row :global(.wp-wrap--full) { flex: 1 1 12.5rem; }
-  .obp-suit-box {
-    display: flex; align-items: center; min-height: 2rem; border-radius: var(--radius-xs);
-    border: 1px solid var(--border); background: var(--surface-subtle); padding: 0.125rem;
-  }
-  @media (max-width: 359px) {
+  .obp-wpn-suggest { display: flex; flex-direction: column; gap: 0.4rem; padding-top: 0.25rem; }
+  .obp-suggest-lbl { font-size: 0.6875rem; font-weight: 600; color: var(--ink-muted); }
+  .obp-suggest-list { display: flex; flex-wrap: wrap; gap: 0.35rem; }
+  .obp-suggest-btn { height: auto; padding: 0.25rem 0.45rem 0.25rem 0.25rem; }
+  .obp-suggest-unowned { font-size: 0.625rem; color: var(--ink-muted); }
+  .obp-shared-note { flex-wrap: wrap; gap: 0.35rem; padding: 0.4rem 0.6rem; font-size: 0.72rem; }
+  @media (max-width: 639px) {
     .obp-sec { padding: 0.75rem; }
     .obp-head, .obp-subhead { flex-wrap: wrap; }
   }
   .obp-base-empty { font-size: 0.75rem; color: var(--ink-muted); padding: 0.25rem 0; }
-  .obp-plan-bar {
-    display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 0.5rem;
-    padding-top: 0.625rem; border-top: 1px solid var(--border-subtle);
-  }
-  .obp-plan-meta { display: flex; flex-direction: column; gap: 2px; font-size: 0.72rem; color: var(--ink-muted); }
-  .obp-plan-meta strong { color: var(--ink-secondary); font-weight: 600; }
-  .is-planned { border-color: var(--accent); background: var(--accent-bg); color: var(--ink); font-weight: 600; }
 </style>

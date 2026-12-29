@@ -11,6 +11,7 @@ export type AppRouteId =
   | "essence"
   | "dijiang"
   | "operators"
+  | "weapons"
   | "inventory";
 
 export type ToolRouteId = Exclude<AppRouteId, "home">;
@@ -78,6 +79,16 @@ export const ROUTES: readonly RouteMeta[] = [
     hasTour: true,
   },
   {
+    id: "weapons",
+    href: "/weapons",
+    label: "武器",
+    shortLabel: "武器",
+    group: "data",
+    title: "武器库与图鉴 | EFKit",
+    description: "独立管理全武器持有、突破等级、潜能与基质毕业状态，双向查看装备干员",
+    hasTour: true,
+  },
+  {
     id: "inventory",
     href: "/inventory",
     label: "材料仓库",
@@ -103,6 +114,7 @@ export function resolveRouteId(svelteRouteId: string | null | undefined): AppRou
   if (svelteRouteId.startsWith("/essence")) return "essence";
   if (svelteRouteId.startsWith("/dijiang")) return "dijiang";
   if (svelteRouteId.startsWith("/operators")) return "operators";
+  if (svelteRouteId.startsWith("/weapons")) return "weapons";
   if (svelteRouteId.startsWith("/inventory")) return "inventory";
   return "home";
 }
@@ -123,6 +135,18 @@ export function operatorsHref(opts?: { q?: string; vision?: boolean }): string {
   if (opts?.vision) params.set("vision", "1");
   const qs = params.toString();
   return qs ? `/operators?${qs}` : "/operators";
+}
+
+export function weaponHref(weaponId: string): string {
+  return weaponId ? `/weapons?weapon=${encodeURIComponent(weaponId)}` : "/weapons";
+}
+
+export function weaponsHref(opts?: { q?: string; weapon?: string }): string {
+  const params = new URLSearchParams();
+  if (opts?.q?.trim()) params.set("q", opts.q.trim());
+  if (opts?.weapon?.trim()) params.set("weapon", opts.weapon.trim());
+  const qs = params.toString();
+  return qs ? `/weapons?${qs}` : "/weapons";
 }
 
 export function combatPresetHref(presetId: string): string {

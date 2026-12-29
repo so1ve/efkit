@@ -19,12 +19,12 @@
   import { Check, Crosshair, Plus, Trash2 } from "@lucide/svelte";
   import type { EssenceWeapon } from "#lib/domains/essence/catalog";
   import { OPERATOR_META } from "#lib/domains/operators/operators.gen";
-  import { operatorAtlasHref } from "#lib/routes";
+  import { operatorAtlasHref, weaponHref } from "#lib/routes";
   import { essenceStore } from "#lib/stores/essence.svelte";
   import { plannerStore } from "#lib/stores/planner.svelte";
   import DragGrip from "#lib/components/ui/DragGrip.svelte";
-  import EnhancedImg from "#lib/components/ui/EnhancedImg.svelte";
   import EssenceTermPills from "#lib/components/game/EssenceTermPills.svelte";
+  import ItemIconBox from "#lib/components/game/ItemIconBox.svelte";
   import OperatorAvatar from "#lib/components/game/OperatorAvatar.svelte";
   import { getWeaponPicture } from "#lib/utils/assets/weapons";
   import {
@@ -104,18 +104,18 @@
       <DragGrip title="按住拖动调整武器优先级" />
     </span>
 
-    <div class="eqr-box" style:border-bottom-color={rarityColorVar(weapon.rarity)}>
-      <EnhancedImg picture={pic} alt={weapon.name} class="eqr-img" />
-    </div>
+    <ItemIconBox picture={pic} name={weapon.name} rarity={weapon.rarity} size="md" />
 
     <div class="eqr-meta">
       <div class="eqr-title">
-        <strong class="ef-trunc">{weapon.name}</strong>
+        <a href={weaponHref(weapon.id)} class="eqr-wpn-link ef-trunc">
+          <strong>{weapon.name}</strong>
+        </a>
         <span class="tabular-nums eqr-rarity" style:color={rarityColorVar(weapon.rarity)}>
           {weapon.rarity}★
         </span>
         {#if sigOpId && sigOpName}
-          <a href={operatorAtlasHref(sigOpId)} class="eqr-op">
+          <a href={operatorAtlasHref(sigOpId)} class="ef-chip-link eqr-op">
             <OperatorAvatar name={sigOpId} size="xs" />
             <span>{sigOpName}</span>
             {#if primaryOwner}
@@ -123,7 +123,7 @@
             {/if}
           </a>
           {#each extraOwners.slice(0, 2) as extra (extra.operatorId)}
-            <a href={operatorAtlasHref(extra.operatorId)} class="eqr-op">
+            <a href={operatorAtlasHref(extra.operatorId)} class="ef-chip-link eqr-op">
               <OperatorAvatar name={extra.operatorId} size="xs" />
               <span>{extra.name}</span>
             </a>
@@ -133,7 +133,8 @@
           {/if}
           <button
             type="button"
-            class={["ef-btn ef-btn--xs", ownerInPlanner && "eqr-in-plan"]}
+            aria-pressed={ownerInPlanner}
+            class={["ef-btn ef-btn--xs", ownerInPlanner && "ef-btn--accent"]}
             onclick={() => plannerStore.toggleOperator(sigOpId, weapon.id)}
           >
             {#if ownerInPlanner}<Check size={10} />养成中{:else}<Plus size={10} />养成{/if}
@@ -157,7 +158,8 @@
     {/if}
     <button
       type="button"
-      class={["ef-btn ef-btn--sm", graduated && "eqr-grad"]}
+      aria-pressed={graduated}
+      class={["ef-btn ef-btn--sm", graduated && "ef-btn--ok"]}
       onclick={() => essenceStore.toggleGraduated(weapon.id)}
     >
       <Check size={12} /><span>{graduated ? "已毕业" : "毕业"}</span>
@@ -174,8 +176,7 @@
 </div>
 
 <style>
-  .eqr-row { position: relative; display: flex; flex-direction: column; gap: 0.5rem; padding: 0.625rem; border-bottom: 1px solid var(--border-subtle); }
-  .eqr-row:last-child { border-bottom: 0; }
+  .eqr-row { position: relative; display: flex; flex-direction: column; gap: 0.5rem; padding: 0.625rem; }
   @media (min-width: 640px) { .eqr-row { flex-direction: row; align-items: center; justify-content: space-between; } }
   .eqr-row.is-dim { opacity: 0.55; }
   .eqr-row.is-focused { background: color-mix(in srgb, var(--accent-bg) 55%, transparent); }
@@ -184,15 +185,12 @@
   .eqr-drop--bot { bottom: 0; }
   .eqr-left { display: flex; align-items: center; gap: 0.5rem; min-width: 0; }
   .eqr-grip { display: inline-flex; flex-shrink: 0; }
-  .eqr-box { display: flex; align-items: center; justify-content: center; width: 2.25rem; height: 2.25rem; padding: 3px; flex-shrink: 0; border-radius: 4px; border: 1px solid var(--border); border-bottom-width: 2px; background: var(--surface-subtle); }
-  :global(.eqr-img) { width: 100%; height: 100%; object-fit: contain; }
   .eqr-meta { display: flex; flex-direction: column; gap: 0.25rem; min-width: 0; }
   .eqr-title { display: flex; flex-wrap: wrap; align-items: center; gap: 0.35rem; font-size: 0.75rem; color: var(--ink); }
+  .eqr-wpn-link { color: inherit; text-decoration: none; }
+  .eqr-wpn-link:hover { text-decoration: underline; text-underline-offset: 2px; }
   .eqr-rarity { font-size: 0.6875rem; font-weight: 700; }
   .eqr-muted { font-size: 0.65rem; color: var(--ink-muted); }
-  .eqr-op { display: inline-flex; align-items: center; gap: 0.25rem; padding: 1px 5px; border: 0; border-radius: 3px; background: var(--surface-subtle); color: var(--ink-secondary); font-size: 0.625rem; }
-  .eqr-op:hover { color: var(--ink); text-decoration: underline; }
-  .eqr-in-plan { border-color: var(--accent); background: var(--accent-bg); color: var(--ink); font-weight: 600; }
-  .eqr-grad { border-color: color-mix(in srgb, var(--ok) 45%, transparent); background: var(--ok-bg); color: var(--ok); }
+  .eqr-op { font-size: 0.625rem; padding: 1px 5px 1px 2px; }
   .eqr-btns { display: flex; align-items: center; justify-content: flex-end; gap: 0.25rem; flex-shrink: 0; }
 </style>

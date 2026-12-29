@@ -49,17 +49,17 @@
   const shipTags = $derived(catOp ? operatorTagSummary(catOp) : []);
   const plannedGoal = $derived(plannerStore.plannedGoalsByOperator.get(op.id));
   const inPlanner = $derived(Boolean(plannedGoal));
-  const effectiveWeaponId = $derived(built.weaponId);
+  const equippedWeaponId = $derived(built.hasExplicitWeapon ? entry.weaponId : "");
   const curWpn = $derived(
-    effectiveWeaponId ? getPlannerCatalog().weapons[effectiveWeaponId] : undefined,
+    equippedWeaponId ? getPlannerCatalog().weapons[equippedWeaponId] : undefined,
   );
   const wpnPot = $derived(
-    effectiveWeaponId
-      ? decomposeWeaponRanks(built.weapon.ranks, weaponSkillCountFor(effectiveWeaponId)).potential
+    equippedWeaponId
+      ? decomposeWeaponRanks(built.weapon.ranks, weaponSkillCountFor(equippedWeaponId)).potential
       : 0,
   );
   const wpnEssenceGrad = $derived(
-    effectiveWeaponId ? essenceStore.graduatedWeaponIds.includes(effectiveWeaponId) : false,
+    equippedWeaponId ? essenceStore.graduatedWeaponIds.includes(equippedWeaponId) : false,
   );
   const skillBadge = $derived.by(() => {
     const allSame = entry.skills.every((v) => v === entry.skills[0]);
@@ -80,7 +80,8 @@
         <OperatorAvatar name={op.id} size="lg" />
         <span class="ogc-rbar" aria-hidden="true" style:background={rarityColorVar(op.rarity)}></span>
         {#if entry.owned}
-          <span class="ogc-owned-dot" title="已持有"></span>
+          <span class="ogc-owned-dot" title="已持有" aria-hidden="true"></span>
+          <span class="sr-only">已持有</span>
         {/if}
       </div>
 
@@ -112,19 +113,22 @@
 
     <div class="ogc-foot tabular-nums">
       {#if entry.owned}
-        <span class="ogc-lv-pill">{ELITE_LABELS[entry.elite] ?? `E${entry.elite}`} Lv.{entry.level}</span>
+        <span class="ef-badge ogc-lv-pill">{ELITE_LABELS[entry.elite] ?? `E${entry.elite}`} Lv.{entry.level}</span>
         {#if entry.potential > 0}
-          <span class="ogc-pot-pill">{formatPotentialLabel(entry.potential)}</span>
+          <span class="ef-badge ef-badge--accent">{formatPotentialLabel(entry.potential)}</span>
         {/if}
-        <span class="ogc-sk">{skillBadge}</span>
+        <span class="ogc-sk ef-trunc">{skillBadge}</span>
         {#if curWpn}
           <span class="ogc-wpn ef-trunc">
             <EnhancedImg picture={getWeaponPicture(curWpn.icon)} alt="" class="ogc-wpn-ic" />
             <span class="ef-trunc">{curWpn.name}</span>
             {#if wpnEssenceGrad}
-              <span class="ogc-grad-dot" title="武器基质已毕业"></span>
+              <span class="ogc-grad-dot" title="武器基质已毕业" aria-hidden="true"></span>
+              <span class="sr-only">武器基质已毕业</span>
             {/if}
           </span>
+        {:else}
+          <span class="ogc-wpn ogc-unowned-txt">未装武器</span>
         {/if}
       {:else}
         <span class="ogc-unowned-txt">未持有</span>
@@ -158,8 +162,9 @@
         <button
           type="button"
           data-tour="roster-plan-btn"
-          class={["ef-btn ef-btn--xs", inPlanner && "is-planned"]}
-          onclick={() => plannerStore.toggleOperator(op.id, effectiveWeaponId || undefined)}
+          aria-pressed={inPlanner}
+          class={["ef-btn ef-btn--xs", inPlanner && "ef-btn--accent"]}
+          onclick={() => plannerStore.toggleOperator(op.id, equippedWeaponId || undefined)}
         >
           {#if inPlanner}<Check size={11} /><span>规划中</span>{:else}<Plus size={11} /><span>养成</span>{/if}
         </button>
@@ -219,7 +224,7 @@
   .ogc-card {
     display: flex; flex-direction: column; justify-content: space-between; gap: 0.625rem;
     padding: 0.75rem; text-decoration: none;
-    transition: border-color 0.14s ease, transform 0.14s ease, box-shadow 0.14s ease;
+    transition: border-color var(--motion-fast) ease, transform var(--motion-fast) ease, box-shadow var(--motion-fast) ease;
   }
   .ogc-card:hover {
     border-color: var(--border-strong);
@@ -227,6 +232,12 @@
     transform: translateY(-1px);
   }
   .ogc-card:hover :global(.ogc-arrow) { transform: translateX(2px); color: var(--ink); }
+  @media (prefers-reduced-motion: reduce) {
+    .ogc-card:hover,
+    .ogc-card:hover :global(.ogc-arrow) {
+      transform: none;
+    }
+  }
   .ogc-card.is-unowned, .ogc-batch.is-unowned {
     border-color: var(--border-subtle);
     background: color-mix(in srgb, var(--surface-subtle) 65%, transparent);
@@ -236,7 +247,7 @@
 
   .ogc-top { display: flex; align-items: flex-start; gap: 0.625rem; min-width: 0; }
   .ogc-avatar-wrap {
-    position: relative; flex-shrink: 0; border-radius: 6px; overflow: hidden;
+    position: relative; flex-shrink: 0; border-radius: var(--radius-md); overflow: hidden;
     border: 1px solid var(--border);
   }
   .ogc-rbar { position: absolute; inset-inline: 0; bottom: 0; height: 2.5px; }
@@ -248,7 +259,7 @@
   .ogc-name-row { display: flex; align-items: center; gap: 0.3rem; min-width: 0; }
   .ogc-name { font-size: 0.875rem; font-weight: 700; color: var(--ink); }
   .ogc-rarity { font-size: 0.72rem; font-weight: 700; flex-shrink: 0; }
-  :global(.ogc-arrow) { margin-left: auto; color: var(--ink-muted); flex-shrink: 0; transition: transform 0.14s ease, color 0.14s ease; }
+  :global(.ogc-arrow) { margin-left: auto; color: var(--ink-muted); flex-shrink: 0; transition: transform var(--motion-fast) ease, color var(--motion-fast) ease; }
   .ogc-meta-row { display: flex; align-items: center; gap: 0.25rem; font-size: 0.6875rem; color: var(--ink-muted); min-width: 0; }
   .ogc-elem { font-weight: 600; flex-shrink: 0; }
   .ogc-tags { display: flex; flex-wrap: wrap; gap: 0.25rem; margin-top: 0.15rem; }
@@ -258,17 +269,8 @@
     padding-top: 0.5rem; border-top: 1px solid var(--border-subtle);
     font-size: 0.6875rem; color: var(--ink-secondary); min-width: 0;
   }
-  .ogc-lv-pill {
-    font-weight: 700; color: var(--ink); flex-shrink: 0;
-    padding: 0.08rem 0.35rem; border-radius: 3px; background: var(--surface-subtle);
-  }
-  .ogc-pot-pill {
-    font-weight: 700; color: var(--ink); flex-shrink: 0;
-    padding: 0.08rem 0.3rem; border-radius: 3px;
-    border: 1px solid color-mix(in srgb, var(--accent) 55%, transparent);
-    background: var(--accent-bg);
-  }
-  .ogc-sk { color: var(--ink-muted); flex-shrink: 0; }
+  .ogc-lv-pill { color: var(--ink); font-weight: 700; flex-shrink: 0; }
+  .ogc-sk { color: var(--ink-muted); }
   .ogc-wpn { margin-left: auto; display: inline-flex; align-items: center; gap: 0.25rem; color: var(--ink-muted); min-width: 0; }
   :global(.ogc-wpn-ic) { width: 0.9rem; height: 0.9rem; object-fit: contain; flex-shrink: 0; }
   .ogc-grad-dot { width: 6px; height: 6px; border-radius: 999px; background: var(--ok); flex-shrink: 0; }
@@ -280,7 +282,6 @@
   .ogc-batch-id { display: flex; align-items: center; gap: 0.55rem; min-width: 0; text-decoration: none; }
   .ogc-batch-id:hover .ogc-name { text-decoration: underline; text-underline-offset: 2px; }
   .ogc-batch-btns { display: flex; align-items: center; gap: 0.3rem; flex-shrink: 0; }
-  .is-planned { border-color: var(--accent); background: var(--accent-bg); color: var(--ink); font-weight: 600; }
   .ogc-batch-body {
     display: flex; flex-direction: column; gap: 0.45rem;
     padding-top: 0.625rem; border-top: 1px solid var(--border-subtle);

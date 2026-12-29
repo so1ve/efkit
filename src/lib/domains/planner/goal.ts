@@ -152,7 +152,7 @@ export function resolveGoalWithRoster(
   }
 
   const savedWeapon = weaponId && weapons ? weapons[weaponId] : undefined;
-  if (savedWeapon) {
+  if (savedWeapon?.owned) {
     const curWpn = clampStageAndLevel(savedWeapon.level, savedWeapon.breakStage, 1, 0);
     curWeaponLevel = curWpn.level;
     curWeaponBreak = curWpn.stage;

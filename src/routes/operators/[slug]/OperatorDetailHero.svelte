@@ -50,13 +50,13 @@
     rosterStore.resolveBuild(op.id, essenceStore.graduatedWeaponIds),
   );
   const isOwned = $derived(Boolean(rosterEntry?.owned));
-  const effectiveWeaponId = $derived(built.weaponId);
+  const equippedWeaponId = $derived(built.hasExplicitWeapon ? (rosterEntry?.weaponId ?? "") : "");
   const curWpn = $derived(
-    effectiveWeaponId ? getPlannerCatalog().weapons[effectiveWeaponId] : undefined,
+    equippedWeaponId ? getPlannerCatalog().weapons[equippedWeaponId] : undefined,
   );
   const wpnPot = $derived(
-    effectiveWeaponId
-      ? decomposeWeaponRanks(built.weapon.ranks, weaponSkillCountFor(effectiveWeaponId)).potential
+    equippedWeaponId
+      ? decomposeWeaponRanks(built.weapon.ranks, weaponSkillCountFor(equippedWeaponId)).potential
       : 0,
   );
   const activeSuitName = $derived.by(() => {
@@ -117,6 +117,8 @@
       {#if isOwned && rosterEntry}
         <button
           type="button"
+          aria-current={activeTab === "build" ? "true" : undefined}
+          aria-label="查看或编辑 {op.name} 练度与配装"
           class={["odh-pill", activeTab === "build" && "is-active"]}
           onclick={() => onSelectTab("build")}
         >
@@ -136,6 +138,9 @@
                 Lv.{built.weapon.level}{wpnPot > 0 ? ` ${formatPotentialLabel(wpnPot)}` : ""}
               </span>
             </span>
+          {:else}
+            <span class="ef-divider-slash" aria-hidden="true">/</span>
+            <span class="odh-seg">未装武器</span>
           {/if}
           {#if activeSuitName}
             <span class="ef-divider-slash" aria-hidden="true">/</span>
@@ -161,8 +166,9 @@
     </a>
     <button
       type="button"
-      class={["ef-btn", Boolean(plannedGoal) && "is-planned"]}
-      onclick={() => plannerStore.toggleOperator(op.id, effectiveWeaponId || undefined)}
+      aria-pressed={Boolean(plannedGoal)}
+      class={["ef-btn", Boolean(plannedGoal) && "ef-btn--accent"]}
+      onclick={() => plannerStore.toggleOperator(op.id, equippedWeaponId || undefined)}
     >
       {#if plannedGoal}
         <Check size={14} /><span>已在养成</span>
@@ -196,7 +202,6 @@
   .odh-rarity { font-size: 0.875rem; font-weight: 700; }
   .odh-tags { display: flex; flex-wrap: wrap; gap: 0.35rem; }
   .odh-links { grid-column: 3; display: flex; flex-wrap: wrap; align-items: center; gap: 0.375rem; }
-  .is-planned { border-color: var(--accent); background: var(--accent-bg); color: var(--ink); font-weight: 600; }
   .odh-strip {
     display: flex; flex-direction: column; align-items: flex-start; gap: 0.375rem; min-width: 0;
   }
@@ -206,7 +211,7 @@
     padding: 0.3rem 0.6rem; border-radius: var(--radius-xs);
     border: 1px solid var(--border-subtle); background: var(--surface-subtle);
     font-size: 0.72rem; color: var(--ink-secondary);
-    transition: border-color 0.12s ease, color 0.12s ease;
+    transition: border-color var(--motion-fast) ease, color var(--motion-fast) ease;
   }
   .odh-pill:hover, .odh-pill.is-active { border-color: var(--border-strong); color: var(--ink); }
   .odh-pill strong { color: var(--ink); }
@@ -226,9 +231,9 @@
   @media (max-width: 767px) {
     .odh-card { grid-template-columns: minmax(0, 1fr); padding: 0.75rem; gap: 0.5rem; }
     .odh-links { grid-area: auto; }
-    .odh-pill { padding-inline: 0.25rem; gap: 0.25rem; }
+    .odh-pill { padding-inline: 0.45rem; gap: 0.25rem; }
     .ef-divider-slash { margin-inline: 0.125rem; }
     .odh-id { gap: 0.625rem; }
-    .odh-links > .ef-btn { flex: 1; padding-inline: 0.25rem; gap: 0.25rem; }
+    .odh-links > .ef-btn { flex: 1 1 auto; }
   }
 </style>

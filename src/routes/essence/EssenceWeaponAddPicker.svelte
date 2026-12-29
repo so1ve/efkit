@@ -7,7 +7,7 @@
   import { getAllEssenceWeapons, termName, type EssenceWeapon } from "#lib/domains/essence/catalog";
   import { OPERATOR_META } from "#lib/domains/operators/operators.gen";
   import { essenceStore } from "#lib/stores/essence.svelte";
-  import EnhancedImg from "#lib/components/ui/EnhancedImg.svelte";
+  import ItemIconBox from "#lib/components/game/ItemIconBox.svelte";
   import type { FilterChipOption } from "#lib/components/ui/FilterChipBar.svelte";
   import SearchablePicker from "#lib/components/ui/SearchablePicker.svelte";
   import { getWeaponPicture } from "#lib/utils/assets/weapons";
@@ -31,7 +31,7 @@
 
   const filterChips = $derived<readonly FilterChipOption<WeaponPickerFilter>[]>([
     ...(rosterWeaponSet.size > 0
-      ? [{ key: "roster" as const, label: "名册已配", count: rosterWeaponSet.size }]
+      ? [{ key: "roster" as const, label: "已持有武器", count: rosterWeaponSet.size }]
       : []),
     { key: "6", label: "6★" },
     { key: "5", label: "5★" },
@@ -97,9 +97,7 @@
     {const picked = $derived(selectedSet.has(w.id))}
     {const pic = $derived(getWeaponPicture(w.icon))}
     <div class={["ewp-row", picked && "is-picked"]}>
-      <div class="ewp-box" style:border-bottom-color={rarityColorVar(w.rarity)}>
-        <EnhancedImg picture={pic} alt={w.name} class="ewp-img" />
-      </div>
+      <ItemIconBox picture={pic} name={w.name} rarity={w.rarity} size="sm" />
       <div class="ewp-meta">
         <div class="ewp-name">
           <strong class="ef-trunc">{w.name}</strong>
@@ -108,7 +106,7 @@
         </div>
         <div class="ewp-muted ef-trunc">{w.terms.map(termName).join(" + ")}</div>
       </div>
-      <span class={["ef-badge", picked && "ewp-picked-badge"]}>
+      <span class={["ef-badge", picked && "ef-badge--dark"]}>
         {picked ? "已选" : "加入"}
       </span>
     </div>
@@ -135,14 +133,11 @@
 
 <style>
   :global(.ewp-popover) { --sp-width: 25rem; --sp-max-height: 480px; }
-  .ewp-row { display: flex; align-items: center; gap: 0.5rem; width: 100%; padding: 0.4rem 0.5rem; border-radius: 4px; font-size: 0.75rem; color: var(--ink); }
+  .ewp-row { display: flex; align-items: center; gap: 0.5rem; width: 100%; padding: 0.4rem 0.5rem; border-radius: var(--radius-sm); font-size: 0.75rem; color: var(--ink); }
   .ewp-row:hover { background: var(--surface-subtle); }
   .ewp-row.is-picked { background: var(--accent-bg); }
-  .ewp-box { display: flex; align-items: center; justify-content: center; width: 1.85rem; height: 1.85rem; padding: 2px; flex-shrink: 0; border-radius: 4px; border: 1px solid var(--border); border-bottom-width: 2px; background: var(--surface-subtle); }
-  :global(.ewp-img) { width: 100%; height: 100%; object-fit: contain; }
   .ewp-meta { flex: 1; min-width: 0; }
   .ewp-name { display: flex; align-items: center; gap: 0.35rem; }
   .ewp-muted { font-size: 0.65rem; color: var(--ink-muted); }
-  .ewp-picked-badge { background: var(--ink); border-color: var(--ink); color: var(--surface); }
   .ewp-foot-btns { display: flex; align-items: center; gap: 0.3rem; }
 </style>

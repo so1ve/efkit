@@ -6,6 +6,7 @@
     Crosshair,
     Download,
     Package,
+    Shield,
     Swords,
     TrendingUp,
     Upload,
@@ -96,9 +97,7 @@
 </svelte:head>
 
 <section class="hub-page">
-  <header class="hub-head">
-    <h1 class="hub-title">EFKit</h1>
-  </header>
+  <h1 class="sr-only">EFKit 工具总览</h1>
 
   <div class="hub-grid">
     {#each toolCards as card (card.id)}
@@ -134,6 +133,15 @@
           <span class="hub-stat-label">干员名册与图鉴</span>
           <span class="hub-stat-val font-display-num">
             {rosterStore.ownedCount} / {rosterStore.totalCount}
+          </span>
+        </div>
+      </a>
+      <a href="/weapons" class="hub-stat-link">
+        <Shield size={16} />
+        <div class="hub-stat-meta">
+          <span class="hub-stat-label">武器库与图鉴</span>
+          <span class="hub-stat-val font-display-num">
+            {rosterStore.ownedWeaponCount} 把已持有
           </span>
         </div>
       </a>
@@ -177,17 +185,6 @@
     max-width: 68rem;
     margin: 0.5rem auto 1.5rem;
   }
-  .hub-head {
-    display: flex;
-    align-items: center;
-  }
-  .hub-title {
-    margin: 0;
-    font-size: 1.25rem;
-    font-weight: 800;
-    letter-spacing: -0.02em;
-    color: var(--ink);
-  }
   .hub-grid {
     display: grid;
     grid-template-columns: 1fr;
@@ -196,15 +193,15 @@
   @media (min-width: 640px) {
     .hub-grid { grid-template-columns: repeat(2, minmax(0, 1fr)); }
   }
-  @media (min-width: 1024px) {
-    .hub-grid { grid-template-columns: repeat(2, minmax(0, 1fr)); }
-  }
   .hub-card {
     display: flex;
     flex-direction: column;
     gap: 0.625rem;
     padding: 1rem;
-    transition: border-color 0.14s ease, transform 0.14s ease, box-shadow 0.14s ease;
+    transition:
+      border-color var(--motion-fast) ease,
+      transform var(--motion-fast) ease,
+      box-shadow var(--motion-fast) ease;
   }
   .hub-card:hover {
     border-color: var(--border-strong);
@@ -230,8 +227,14 @@
     background: var(--accent-bright); border-color: transparent; color: var(--accent-ink);
   }
   .hub-card-title { font-size: 0.9375rem; font-weight: 700; color: var(--ink); }
-  .hub-card-arrow { margin-left: auto; color: var(--ink-muted); transition: transform 0.14s ease; }
+  .hub-card-arrow { margin-left: auto; color: var(--ink-muted); transition: transform var(--motion-fast) ease; }
   .hub-card:hover .hub-card-arrow { transform: translateX(2px); color: var(--ink); }
+  @media (prefers-reduced-motion: reduce) {
+    .hub-card:hover,
+    .hub-card:hover .hub-card-arrow {
+      transform: none;
+    }
+  }
   .hub-card-desc {
     margin: 0;
     font-size: 0.75rem;

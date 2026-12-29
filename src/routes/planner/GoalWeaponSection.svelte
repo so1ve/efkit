@@ -7,9 +7,10 @@
   import type { EssenceWeapon } from "#lib/domains/essence/catalog";
   import { OPERATOR_META } from "#lib/domains/operators/operators.gen";
   import type { ResolvedUpgradeGoal, UpgradeGoal } from "#lib/domains/planner/goal";
-  import { operatorBuildHref } from "#lib/routes";
+  import { weaponHref } from "#lib/routes";
   import { essenceStore } from "#lib/stores/essence.svelte";
   import { plannerStore } from "#lib/stores/planner.svelte";
+  import { rosterStore } from "#lib/stores/roster.svelte";
   import { BREAK_LABELS } from "#lib/utils/format";
   import { usePlannerUi } from "./context";
 
@@ -27,6 +28,7 @@
   const essenceStop = $derived(essenceWeapon ? ui.getEssenceStop(essenceWeapon.id) : null);
   const essenceGraduated = $derived(essenceWeapon ? ui.essenceGradSet.has(essenceWeapon.id) : false);
   const inEssenceList = $derived(essenceWeapon ? ui.essenceSelectedSet.has(essenceWeapon.id) : false);
+  const weaponOwned = $derived(rosterStore.isWeaponOwned(resolved.weaponId));
 </script>
 
 <div class="gws-wrap">
@@ -50,11 +52,15 @@
   </div>
 
   {#if goal.includeWeapon}
-    <div class="gws-stage-row">
+    <div class="ef-panel--subtle gws-stage-row">
       <span class="gws-cur tabular-nums">
-        起点 突{resolved.curWeaponBreak} Lv.{resolved.curWeaponLevel}
-        <a href={operatorBuildHref(goal.operatorId)} class="gws-edit-link">
-          <span>改武器练度</span><ExternalLink size={10} />
+        {#if weaponOwned}
+          起点 突{resolved.curWeaponBreak} Lv.{resolved.curWeaponLevel}
+        {:else}
+          未持有（突0 Lv.1 起步）
+        {/if}
+        <a href={weaponHref(resolved.weaponId)} class="gws-edit-link">
+          <span>武器库练度</span><ExternalLink size={10} />
         </a>
       </span>
       <StageLevelControl
@@ -98,8 +104,7 @@
   .gws-label { display: inline-flex; align-items: center; gap: 0.35rem; font-weight: 700; font-size: 0.75rem; color: var(--ink); }
   .gws-stage-row {
     display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between;
-    gap: 0.45rem; padding: 0.45rem 0.6rem; border-radius: 6px;
-    border: 1px solid var(--border); background: var(--surface-subtle);
+    gap: 0.45rem; padding: 0.45rem 0.6rem; border-color: var(--border);
   }
   .gws-cur { display: inline-flex; align-items: center; gap: 0.45rem; font-size: 0.6875rem; font-weight: 600; color: var(--ink-muted); }
   .gws-edit-link { display: inline-flex; align-items: center; gap: 2px; font-weight: 600; color: var(--ink-secondary); }

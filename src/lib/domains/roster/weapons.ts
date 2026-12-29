@@ -16,12 +16,21 @@ import { isPlainObject, isSafeRecordKey } from "#lib/utils/json";
 
 export interface WeaponProgressEntry {
   weaponId: string;
+  owned: boolean;
   breakStage: number;
   level: number;
   ranks: [number, number, number];
 }
 
 export type WeaponProgressMap = Record<string, WeaponProgressEntry>;
+
+export function isWeaponOwned(
+  weaponId: string,
+  weapons?: Readonly<WeaponProgressMap>,
+): boolean {
+  const entry = weaponId ? weapons?.[weaponId] : undefined;
+  return Boolean(entry && entry.owned !== false);
+}
 
 export function isSafeWeaponKey(value: unknown): value is string {
   if (typeof value !== "string") return false;
@@ -62,6 +71,7 @@ export function createDefaultWeaponProgress(
   if (mode === "fresh") {
     return {
       weaponId,
+      owned: false,
       breakStage: 0,
       level: 1,
       ranks: weaponRanksForEssencePreset(graduated ? "flawless" : "none", 0, skillCount),
@@ -69,6 +79,7 @@ export function createDefaultWeaponProgress(
   }
   return {
     weaponId,
+    owned: true,
     breakStage: 4,
     level: 90,
     ranks: weaponRanksForEssencePreset("flawless", 0, skillCount),
@@ -92,8 +103,14 @@ export function createDefaultWeaponProgressMap(
 export function sanitizeWeaponProgressEntry(
   weaponId: string,
   raw?: Partial<WeaponProgressEntry> | null,
-  fallback?: { breakStage?: number; level?: number; ranks?: readonly [number, number, number] },
+  fallback?: {
+    owned?: boolean;
+    breakStage?: number;
+    level?: number;
+    ranks?: readonly [number, number, number];
+  },
 ): WeaponProgressEntry {
+  const owned = raw?.owned !== undefined ? raw.owned !== false : (fallback?.owned ?? true);
   const defaultBreak = fallback?.breakStage ?? 4;
   const defaultLevel = fallback?.level ?? (defaultBreak === 0 ? 1 : 90);
   const { level, stage: breakStage } = clampStageAndLevel(
@@ -110,6 +127,7 @@ export function sanitizeWeaponProgressEntry(
   }
   return {
     weaponId,
+    owned,
     breakStage,
     level,
     ranks,
@@ -130,7 +148,7 @@ export function sanitizeWeaponProgressMap(raw: unknown): WeaponProgressMap {
 export function resolveWeaponProgress(
   weaponId: string,
   weapons?: Readonly<WeaponProgressMap>,
-  fallback?: { breakStage?: number; level?: number; graduated?: boolean },
+  fallback?: { owned?: boolean; breakStage?: number; level?: number; graduated?: boolean },
 ): WeaponProgressEntry {
   const existing = weaponId && weapons ? weapons[weaponId] : undefined;
   if (existing) return existing;
@@ -144,6 +162,7 @@ export function resolveWeaponProgress(
       : "flawless";
   return sanitizeWeaponProgressEntry(weaponId, {
     weaponId,
+    owned: fallback?.owned ?? false,
     breakStage,
     level,
     ranks: weaponRanksForEssencePreset(preset, 0, skillCount),

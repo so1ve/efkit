@@ -3,17 +3,13 @@
   import { page } from "$app/state";
   import { onMount } from "svelte";
   import { getEssenceCatalog, getEssenceWeapon, hasEssenceWeapon } from "#lib/domains/essence/catalog";
-  import {
-    defaultWeaponForOperator,
-    OPERATOR_META,
-  } from "#lib/domains/operators/operators.gen";
+  import { OPERATOR_META } from "#lib/domains/operators/operators.gen";
   import { essenceStore } from "#lib/stores/essence.svelte";
   import { plannerStore } from "#lib/stores/planner.svelte";
   import { rosterStore } from "#lib/stores/roster.svelte";
   import EnhancedImg from "#lib/components/ui/EnhancedImg.svelte";
   import HelpTip from "#lib/components/ui/HelpTip.svelte";
-  import SegmentedControl from "#lib/components/ui/SegmentedControl.svelte";
-  import TabsBar, { type TabItem } from "#lib/components/ui/TabsBar.svelte";
+  import SegmentedControl, { type SegmentedOption } from "#lib/components/ui/SegmentedControl.svelte";
   import { getWeaponPicture } from "#lib/utils/assets/weapons";
   import type { Snapshot } from "./$types";
   import EssenceEngraveRecommendations from "./EssenceEngraveRecommendations.svelte";
@@ -23,7 +19,7 @@
 
   type ViewTab = "engrave" | "raw";
 
-  const VIEW_TABS: readonly TabItem<ViewTab>[] = [
+  const VIEW_TABS: readonly SegmentedOption<ViewTab>[] = [
     { value: "engrave", label: "最优淤积点与预刻写" },
     { value: "raw", label: "掉落基质防误拆速查" },
   ];
@@ -101,22 +97,16 @@
 
   const equippedOwnersByWeapon = $derived.by(() => {
     const map = new Map<string, EquippedWeaponOwner[]>();
-    const entries = Object.values(rosterStore.roster).filter((entry) => entry.owned);
-    const pushOwner = (wid: string, entryId: (typeof entries)[number]["id"]) => {
+    for (const [wid, opIds] of rosterStore.equippedByWeapon) {
       const wpnProg = rosterStore.getWeaponProgress(wid);
-      const list = map.get(wid) ?? [];
-      if (!list.some((item) => item.operatorId === entryId)) {
-        list.push({
-          operatorId: entryId,
-          name: OPERATOR_META[entryId].name,
+      map.set(
+        wid,
+        opIds.map((operatorId) => ({
+          operatorId,
+          name: OPERATOR_META[operatorId].name,
           weaponLevel: wpnProg.level,
-        });
-        map.set(wid, list);
-      }
-    };
-    for (const entry of entries) {
-      const wid = entry.weaponId || defaultWeaponForOperator(entry.id);
-      if (wid) pushOwner(wid, entry.id);
+        })),
+      );
     }
     return map;
   });
@@ -147,15 +137,15 @@
 
   <div data-tour="essence-step2" class="es-right">
     <section class="ef-panel ef-panel--clip">
-      <header data-tour="essence-mode" class="es-head">
+      <header data-tour="essence-mode" class="ef-panel-head es-head">
         <div class="es-head-left">
           <span class="ef-step-num">2</span>
-          <TabsBar
-            bind:value={viewTab}
-            items={VIEW_TABS}
-            variant="segment"
+          <SegmentedControl
+            value={viewTab}
+            options={VIEW_TABS}
             size="sm"
             ariaLabel="基质工具视图"
+            onchange={(v) => (viewTab = v)}
           />
           <HelpTip title="基质预刻写联刷原理">
             <p>每个重度能量淤积点包含 5 种基础属性、8 种附加属性与 8 种技能属性。裸刷单把武器全中仅 1/320（0.31%）。</p>
@@ -186,7 +176,8 @@
           <span class="es-focus-label">目标筛选</span>
           <button
             type="button"
-            class={["ef-btn ef-btn--sm", effectiveFocusId === null && "ef-btn--dark"]}
+            aria-pressed={effectiveFocusId === null}
+            class={["ef-btn ef-btn--sm", effectiveFocusId === null && "ef-btn--accent"]}
             onclick={() => setFocusWeapon(null)}
           >
             全部联刷 ({activeTargetIds.length})
@@ -196,7 +187,8 @@
             {#if w}
               <button
                 type="button"
-                class={["ef-btn ef-btn--sm", effectiveFocusId === w.id && "es-focus-active"]}
+                aria-pressed={effectiveFocusId === w.id}
+                class={["ef-btn ef-btn--sm", effectiveFocusId === w.id && "ef-btn--accent"]}
                 onclick={() => setFocusWeapon(effectiveFocusId === w.id ? null : w.id)}
               >
                 <EnhancedImg picture={getWeaponPicture(w.icon)} alt="" class="es-focus-ic" />
@@ -213,6 +205,7 @@
           {effectiveFocusId}
           {regionFilter}
           onFocusWeapon={setFocusWeapon}
+          onResetRegion={() => (regionFilter = "all")}
         />
       {:else}
         <EssenceRawLookup {equippedOwnersByWeapon} />
@@ -225,10 +218,9 @@
   .es-grid { display: grid; grid-template-columns: 1fr; gap: 1rem; align-items: start; }
   @media (min-width: 1024px) { .es-grid { grid-template-columns: minmax(0, 5fr) minmax(0, 7fr); gap: 1.25rem; } }
   .es-left, .es-right { min-width: 0; }
-  .es-head { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 0.5rem; padding: 0.75rem 1rem; border-bottom: 1px solid var(--border-subtle); }
+  .es-head { padding: 0.625rem 0.875rem; }
   .es-head-left, .es-head-right { display: flex; flex-wrap: wrap; align-items: center; gap: 0.45rem; }
-  .es-focus-bar { display: flex; flex-wrap: wrap; align-items: center; gap: 0.375rem; padding: 0.625rem 1rem; border-bottom: 1px solid var(--border-subtle); background: color-mix(in srgb, var(--surface-subtle) 45%, transparent); }
+  .es-focus-bar { display: flex; flex-wrap: wrap; align-items: center; gap: 0.375rem; padding: 0.625rem 0.875rem; border-bottom: 1px solid var(--border-subtle); background: color-mix(in srgb, var(--surface-subtle) 45%, transparent); }
   .es-focus-label { font-size: 0.6875rem; font-weight: 600; color: var(--ink-secondary); margin-right: 0.25rem; }
-  .es-focus-active { border-color: var(--accent); background: var(--accent-bg); color: var(--ink); }
   :global(.es-focus-ic) { width: 1rem; height: 1rem; object-fit: contain; }
 </style>

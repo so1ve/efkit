@@ -54,6 +54,9 @@
     if (id === "operators") {
       return rosterStore.ownedCount;
     }
+    if (id === "weapons") {
+      return rosterStore.ownedWeaponCount;
+    }
     return null;
   }
 
@@ -69,7 +72,12 @@
 
 <header class="top-bar">
   <div class="top-bar-inner">
-    <a href="/" class="brand-link" aria-label="EFKit 首页">
+    <a
+      href="/"
+      aria-current={activeRoute === "home" ? "page" : undefined}
+      class="brand-link"
+      aria-label="EFKit 首页"
+    >
       <BrandMark class="brand-mark" />
       <span class="brand-name">EFKit</span>
       {#if activeTool}
@@ -256,14 +264,14 @@
   }
   .brand-link {
     display: flex; align-items: center; gap: 0.5rem;
-    min-width: 0; flex-shrink: 0; border-radius: 4px;
+    min-width: 0; flex-shrink: 0; border-radius: var(--radius-sm);
   }
   :global(.brand-mark) { width: 1.25rem; height: 1.25rem; color: var(--ink); flex-shrink: 0; }
   @media (min-width: 640px) { :global(.brand-mark) { width: 1.375rem; height: 1.375rem; } }
   .brand-name { font-size: 1rem; font-weight: 800; line-height: 1; letter-spacing: -0.03em; color: var(--ink); }
   .mobile-page-tag {
     overflow: hidden; text-overflow: ellipsis; white-space: nowrap;
-    padding: 0.15rem 0.4rem; border-radius: 4px; background: var(--surface-subtle);
+    padding: 0.15rem 0.4rem; border-radius: var(--radius-sm); background: var(--surface-subtle);
     font-size: 0.6875rem; font-weight: 700; color: var(--ink-secondary);
   }
   @media (min-width: 768px) { .mobile-page-tag { display: none; } }
@@ -274,22 +282,21 @@
   @media (min-width: 768px) { .desktop-nav { display: flex; } }
   .nav-group {
     display: inline-flex; align-items: center; padding: 2px;
-    border-radius: 6px; border: 1px solid var(--border); background: var(--surface-subtle);
+    border-radius: var(--radius-md); border: 1px solid var(--border); background: var(--seg-track);
   }
   .nav-link {
     display: inline-flex; align-items: center; gap: 0.25rem; height: 1.75rem;
-    padding: 0 0.625rem; border-radius: 4px; font-size: 0.75rem; font-weight: 500;
+    padding: 0 0.625rem; border-radius: var(--radius-sm); font-size: 0.75rem; font-weight: 600;
     color: var(--ink-muted); white-space: nowrap;
-    transition: color 0.12s ease, background-color 0.12s ease;
+    transition: color var(--motion-fast) ease, background-color var(--motion-fast) ease;
   }
   .nav-link:hover { color: var(--ink); }
   .nav-link.is-active {
-    background: var(--surface); color: var(--ink); font-weight: 600;
-    box-shadow: var(--shadow-xs);
-    outline: 1px solid color-mix(in srgb, var(--border) 75%, transparent);
+    background: var(--seg-active); color: var(--ink);
+    box-shadow: var(--shadow-xs), inset 0 0 0 1px var(--seg-active-border);
   }
   .nav-badge {
-    padding: 0 0.25rem; border-radius: 3px; background: var(--surface-subtle);
+    padding: 0 0.25rem; border-radius: var(--radius-xs); background: var(--surface-subtle);
     color: var(--ink-muted); font-size: 0.625rem; font-weight: 600;
   }
   .nav-badge--accent { background: var(--accent-bg); color: var(--ink); font-weight: 700; }
@@ -303,12 +310,13 @@
   }
   .undo-group {
     display: inline-flex; height: 2rem; overflow: hidden;
-    border-radius: 6px; border: 1px solid var(--border); background: var(--surface);
+    border-radius: var(--radius-md); border: 1px solid var(--border); background: var(--surface);
   }
   .undo-btn {
     display: inline-flex; align-items: center; justify-content: center; gap: 0.25rem;
     height: 100%; padding: 0 0.5rem; border: 0; background: transparent;
     color: var(--ink-secondary); font-size: 0.75rem; font-weight: 500;
+    transition: background-color var(--motion-fast) ease, color var(--motion-fast) ease;
   }
   .undo-btn + .undo-btn { border-left: 1px solid var(--border); }
   .undo-btn--icon { width: 2rem; padding: 0; }

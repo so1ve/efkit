@@ -1,5 +1,5 @@
 <script lang="ts">
-  import { Lock, RotateCcw, Save, Sparkles, TableProperties, X } from "@lucide/svelte";
+  import { ExternalLink, Lock, RotateCcw, Save, Sparkles, TableProperties } from "@lucide/svelte";
   import EquipLoadoutGrid from "#lib/components/game/EquipLoadoutGrid.svelte";
   import LevelInput from "#lib/components/game/LevelInput.svelte";
   import OperatorAvatar from "#lib/components/game/OperatorAvatar.svelte";
@@ -20,10 +20,12 @@
     minBreakForLevel,
   } from "#lib/domains/operators/progression";
   import { PROGRESSION_SOURCE_LABELS } from "#lib/i18n/combat-core";
+  import { weaponHref } from "#lib/routes";
   import { combatStore } from "#lib/stores/combat.svelte";
   import { rosterStore } from "#lib/stores/roster.svelte";
   import { getWeaponPicture } from "#lib/utils/assets/weapons";
   import { clampInt } from "#lib/utils/math";
+  import { ZH_ELITE_LABELS } from "../context";
   import ConsumablesEditor from "./ConsumablesEditor.svelte";
   import ExtraStatsEditor from "./ExtraStatsEditor.svelte";
   import SkillLevelsEditor from "./SkillLevelsEditor.svelte";
@@ -34,13 +36,11 @@
     { value: 2, label: "+2" },
     { value: 3, label: "+3" },
   ];
-  const ELITE_OPTIONS = [
-    { value: 0, label: "精零 (Lv.1-20)", triggerLabel: "精零" },
-    { value: 1, label: "精一 (Lv.20-40)", triggerLabel: "精一" },
-    { value: 2, label: "精二 (Lv.40-60)", triggerLabel: "精二" },
-    { value: 3, label: "精三 (Lv.60-80)", triggerLabel: "精三" },
-    { value: 4, label: "精四 (Lv.80-90)", triggerLabel: "精四" },
-  ] as const;
+  const ELITE_OPTIONS = ZH_ELITE_LABELS.map((label, value) => ({
+    value,
+    label: `${label} (Lv.${ELITE_MIN_LEVEL[value] ?? 1}-${ELITE_MAX_LEVEL[value] ?? 90})`,
+    triggerLabel: label,
+  }));
 
   let {
     slotIndex,
@@ -110,24 +110,17 @@
 
 {#if slotIndex !== null}
   <ResponsiveModal open={true} title="{operatorLabel} 配装与练度细调" maxWidth="38rem" {onClose}>
-    {#snippet header()}
-      <div class="cft-head">
-        <div class="cft-head-id">
-          <span class="cft-slot font-display-num">0{activeIdx + 1}</span>
-          <OperatorAvatar name={resolved.operatorId} size="xs" />
-          <span class="ef-trunc">{operatorLabel} 配装与练度细调</span>
-        </div>
-        <div class="cft-acts">
-          {#if onOpenStatsInspector}
-            <button type="button" class="ef-btn ef-btn--xs" onclick={() => onOpenStatsInspector(activeIdx, "equipment")}>
-              <TableProperties size={11} />加成详单
-            </button>
-          {/if}
-          <button type="button" class="ef-btn ef-btn--sm ef-btn--icon" aria-label="关闭细调抽屉" onclick={onClose}>
-            <X size={14} />
-          </button>
-        </div>
-      </div>
+    {#snippet titleExtra()}
+      <span class="ef-badge ef-badge--dark font-display-num">0{activeIdx + 1}</span>
+      <OperatorAvatar name={resolved.operatorId} size="xs" />
+    {/snippet}
+
+    {#snippet headerActions()}
+      {#if onOpenStatsInspector}
+        <button type="button" class="ef-btn ef-btn--xs" onclick={() => onOpenStatsInspector(activeIdx, "equipment")}>
+          <TableProperties size={11} />加成详单
+        </button>
+      {/if}
     {/snippet}
 
     <div class="cft-body">
@@ -201,14 +194,13 @@
           <div class="cft-acts">
             <div class="cft-forge">
               <span>精锻</span>
-              <div class="cft-forge-seg">
-                <SegmentedControl
-                  value={resolved.equipForge as 0 | 1 | 2 | 3}
-                  options={FORGE_OPTIONS}
-                  ariaLabel="装备精锻等级"
-                  onchange={(equipForge) => combatStore.updateSlot(activeIdx, { equipForge }, true)}
-                />
-              </div>
+              <SegmentedControl
+                value={resolved.equipForge as 0 | 1 | 2 | 3}
+                options={FORGE_OPTIONS}
+                size="xs"
+                ariaLabel="装备精锻等级"
+                onchange={(equipForge) => combatStore.updateSlot(activeIdx, { equipForge }, true)}
+              />
             </div>
             {#if rosterEntry?.owned}
               <button
@@ -235,7 +227,7 @@
           </div>
         </div>
 
-        <div class="cft-lv-card">
+        <div class="ef-panel--subtle cft-lv-card">
           <span class="cft-lv-id"><OperatorAvatar name={resolved.operatorId} size="xs" /><strong>干员</strong></span>
           <span class="cft-lv-ctrl">
             <PotentialSelect value={resolved.potential} ariaLabel="干员潜能" compact surface="raised" onchange={(p) => combatStore.updateSlot(activeIdx, { potential: p }, true)} />
@@ -244,15 +236,20 @@
           </span>
         </div>
 
-        <div class="cft-lv-card">
+        <div class="ef-panel--subtle cft-lv-card">
           <span class="cft-lv-id">
             {#if weapon}<EnhancedImg picture={getWeaponPicture(weapon.icon)} alt={weapon.name} class="cft-wpn-ic" />{/if}
             <strong class="ef-trunc">{weapon?.name ?? "武器"}</strong>
+            {#if resolved.weaponId}
+              <a href={weaponHref(resolved.weaponId)} class="ef-btn ef-btn--xs ef-btn--ghost" title="在武器库中查看此武器">
+                <ExternalLink size={10} /><span>武器库</span>
+              </a>
+            {/if}
           </span>
           <LevelInput value={resolved.weaponLevel} min={1} max={90} compact surface="raised" ariaLabel="武器等级" onchange={(weaponLevel) => combatStore.updateSlot(activeIdx, { weaponLevel }, true)} />
         </div>
 
-        <div class="cft-wpn-box">
+        <div class="ef-panel--subtle cft-wpn-box">
           <WeaponRankEditor
             weaponId={resolved.weaponId}
             weaponRanks={resolved.weaponRanks}
@@ -273,22 +270,17 @@
 {/if}
 
 <style>
-  .cft-head { display: flex; width: 100%; align-items: center; justify-content: space-between; gap: 0.5rem; }
-  .cft-head-id { display: flex; min-width: 0; align-items: center; gap: 0.375rem; font-size: 0.8rem; font-weight: 700; color: var(--ink); }
-  .cft-slot { border-radius: 3px; background: var(--ink); padding: 2px 5px; font-size: 0.6875rem; color: var(--surface); }
   .cft-acts { display: flex; flex-wrap: wrap; align-items: center; gap: 0.3rem; min-width: 0; }
   .cft-body, .cft-sec { display: flex; flex-direction: column; gap: 0.55rem; }
   .cft-sep { border-top: 1px solid var(--border-subtle); padding-top: 0.625rem; }
   .cft-sec-head { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 0.375rem; font-size: 0.75rem; }
   .cft-forge { display: inline-flex; align-items: center; gap: 0.25rem; font-size: 0.656rem; color: var(--ink-muted); }
-  .cft-forge-seg :global(.seg-root) { height: 1.5rem; }
-  .cft-forge-seg :global(.seg-item) { padding: 0 0.375rem; font-size: 0.656rem; }
   .cft-lv-card {
     display: flex; min-height: 2.25rem; flex-wrap: wrap; align-items: center; justify-content: space-between;
-    gap: 0.375rem; border-radius: 6px; border: 1px solid var(--border); background: var(--surface-subtle); padding: 0.25rem 0.5rem;
+    gap: 0.375rem; border-color: var(--border); padding: 0.25rem 0.5rem;
   }
   .cft-lv-id { display: inline-flex; min-width: 0; align-items: center; gap: 0.375rem; font-size: 0.75rem; }
-  :global(.cft-wpn-ic) { width: 1.25rem; height: 1.25rem; border-radius: 3px; border: 1px solid var(--border-subtle); background: var(--surface); object-fit: contain; padding: 1px; }
+  :global(.cft-wpn-ic) { width: 1.25rem; height: 1.25rem; border-radius: var(--radius-xs); border: 1px solid var(--border-subtle); background: var(--surface); object-fit: contain; padding: 1px; }
   .cft-lv-ctrl { display: inline-flex; flex-shrink: 0; align-items: center; gap: 0.25rem; }
-  .cft-wpn-box { border-radius: 6px; border: 1px solid var(--border); background: var(--surface-subtle); padding: 0.5rem; }
+  .cft-wpn-box { border-color: var(--border); padding: 0.5rem; }
 </style>

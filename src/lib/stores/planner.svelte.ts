@@ -414,6 +414,7 @@ class PlannerStore {
       const baseWpn = resolveWeaponProgress(wid, prevWeapons);
       const afterWpn = sanitizeWeaponProgressEntry(wid, {
         ...baseWpn,
+        owned: true,
         breakStage: Math.max(baseWpn.breakStage, resolved.targetWeaponBreak),
         level: Math.max(baseWpn.level, resolved.targetWeaponLevel),
       });

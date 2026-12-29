@@ -37,6 +37,7 @@ import {
   applyWeaponEssenceGraduation,
   createDefaultWeaponProgress,
   createDefaultWeaponProgressMap,
+  isWeaponOwned,
   resolveWeaponProgress,
   sanitizeWeaponId,
   sanitizeWeaponProgressEntry,
@@ -44,6 +45,7 @@ import {
   type WeaponProgressEntry,
   type WeaponProgressMap,
 } from "#lib/domains/roster/weapons";
+import { getWeaponsMeta, isWeaponsMetaLoaded } from "#lib/domains/weapons/catalog";
 import { snapshotClone } from "#lib/utils/snapshot.svelte";
 import { createPersistedSlice } from "#lib/utils/storage";
 
@@ -83,6 +85,31 @@ class RosterStore {
 
   private undoStack = $state.raw<RosterHistorySnapshot[]>([]);
   private redoStack = $state.raw<RosterHistorySnapshot[]>([]);
+
+  constructor() {
+    this.reconcileEquippedWeapons();
+  }
+
+  private reconcileEquippedWeapons(): void {
+    const roster = this.slice.current;
+    const weapons = this.weaponsSlice.current;
+    let patch: WeaponProgressMap | null = null;
+    for (const id of ALL_OPERATOR_IDS) {
+      const entry = roster[id];
+      if (!entry?.owned || !entry.weaponId) continue;
+      const wid = entry.weaponId;
+      if (weapons[wid] || patch?.[wid]) continue;
+      if (!patch) patch = snapshotClone(weapons);
+      patch[wid] = resolveWeaponProgress(wid, patch, {
+        owned: true,
+        breakStage: entry.elite,
+        level: entry.level,
+      });
+    }
+    if (patch) {
+      this.weaponsSlice.current = patch;
+    }
+  }
 
   get isMemoryFallback(): boolean {
     return this.slice.isMemoryFallback || this.weaponsSlice.isMemoryFallback;
@@ -167,9 +194,36 @@ class RosterStore {
     return ALL_OPERATOR_IDS.length;
   }
 
+  readonly ownedWeaponIds = $derived.by((): string[] => {
+    const out: string[] = [];
+    for (const [wid, entry] of Object.entries(this.weaponsSlice.current)) {
+      if (entry && entry.owned !== false) out.push(wid);
+    }
+    return out;
+  });
+
+  readonly ownedWeaponCount = $derived(this.ownedWeaponIds.length);
+
+  readonly equippedByWeapon: ReadonlyMap<string, OperatorId[]> = $derived.by(() => {
+    const map = new Map<string, OperatorId[]>();
+    const roster = this.slice.current;
+    for (const id of ALL_OPERATOR_IDS) {
+      const entry = roster[id];
+      if (!entry?.owned || !entry.weaponId) continue;
+      const list = map.get(entry.weaponId);
+      if (list) list.push(id);
+      else map.set(entry.weaponId, [id]);
+    }
+    return map;
+  });
+
   readonly weaponIds = $derived.by((): string[] => {
     const seen = new Set<string>();
     const out: string[] = [];
+    for (const wid of this.ownedWeaponIds) {
+      seen.add(wid);
+      out.push(wid);
+    }
     const map = this.slice.current;
     for (const id of ALL_OPERATOR_IDS) {
       const e = map[id];
@@ -180,18 +234,16 @@ class RosterStore {
         out.push(wid);
       }
     }
-    for (const wid of Object.keys(this.weaponsSlice.current)) {
-      if (!seen.has(wid)) {
-        seen.add(wid);
-        out.push(wid);
-      }
-    }
     return out;
   });
 
+  isWeaponOwned(weaponId: string): boolean {
+    return isWeaponOwned(weaponId, this.weaponsSlice.current);
+  }
+
   getWeaponProgress(
     weaponId: string,
-    fallback?: { breakStage?: number; level?: number; graduated?: boolean },
+    fallback?: { owned?: boolean; breakStage?: number; level?: number; graduated?: boolean },
   ): WeaponProgressEntry {
     return resolveWeaponProgress(weaponId, this.weaponsSlice.current, fallback);
   }
@@ -235,28 +287,89 @@ class RosterStore {
     curRoster[operatorId] = sanitizeProfileEntry({ ...prev, id: operatorId, weaponId: validId });
     this.slice.current = curRoster;
 
-    if (!this.weaponsSlice.current[validId]) {
+    const existingWpn = this.weaponsSlice.current[validId];
+    if (!isWeaponOwned(validId, this.weaponsSlice.current)) {
       const curWeapons = snapshotClone(this.weaponsSlice.current);
-      curWeapons[validId] = resolveWeaponProgress(validId, curWeapons, {
-        breakStage: prev?.owned ? prev.elite : 0,
-        level: prev?.owned ? prev.level : 1,
-        graduated: opts?.graduated,
-      });
+      curWeapons[validId] = existingWpn
+        ? sanitizeWeaponProgressEntry(validId, { ...existingWpn, owned: true })
+        : resolveWeaponProgress(validId, curWeapons, {
+            owned: true,
+            breakStage: 0,
+            level: 1,
+            graduated: opts?.graduated,
+          });
       this.weaponsSlice.current = curWeapons;
+    }
+  }
+
+  unequipWeapon(operatorId: OperatorId): void {
+    const prev = this.slice.current[operatorId];
+    if (!prev?.weaponId) return;
+    this.pushUndoSnapshot();
+    const curRoster = snapshotClone(this.slice.current);
+    curRoster[operatorId] = sanitizeProfileEntry({ ...prev, id: operatorId, weaponId: "" });
+    this.slice.current = curRoster;
+  }
+
+  setWeaponOwned(
+    weaponId: string,
+    owned: boolean,
+    opts?: { graduated?: boolean },
+  ): void {
+    const validId = sanitizeWeaponId(weaponId);
+    if (!validId) return;
+    const prevEntry = this.weaponsSlice.current[validId];
+    const wasOwned = isWeaponOwned(validId, this.weaponsSlice.current);
+    if (wasOwned === owned && (owned || !this.equippedByWeapon.has(validId))) return;
+
+    this.pushUndoSnapshot();
+    const curWeapons = snapshotClone(this.weaponsSlice.current);
+    if (owned) {
+      curWeapons[validId] = prevEntry
+        ? sanitizeWeaponProgressEntry(validId, { ...prevEntry, owned: true })
+        : createDefaultWeaponProgress(validId, "fresh", opts?.graduated);
+      curWeapons[validId] = sanitizeWeaponProgressEntry(validId, {
+        ...curWeapons[validId],
+        owned: true,
+      });
+    } else if (prevEntry) {
+      curWeapons[validId] = sanitizeWeaponProgressEntry(validId, {
+        ...prevEntry,
+        owned: false,
+      });
+    }
+    this.weaponsSlice.current = curWeapons;
+
+    if (!owned) {
+      const curRoster = snapshotClone(this.slice.current);
+      let rosterChanged = false;
+      for (const id of ALL_OPERATOR_IDS) {
+        if (curRoster[id]?.weaponId === validId) {
+          curRoster[id] = sanitizeProfileEntry({ ...curRoster[id], id, weaponId: "" });
+          rosterChanged = true;
+        }
+      }
+      if (rosterChanged) {
+        this.slice.current = curRoster;
+      }
     }
   }
 
   updateWeaponProgress(
     weaponId: string,
     patch: Partial<Omit<WeaponProgressEntry, "weaponId">>,
-    fallback?: { breakStage?: number; level?: number; graduated?: boolean },
+    fallback?: { owned?: boolean; breakStage?: number; level?: number; graduated?: boolean },
   ): void {
     const validId = sanitizeWeaponId(weaponId);
     if (!validId) return;
     this.pushUndoSnapshot();
     const curWeapons = snapshotClone(this.weaponsSlice.current);
     const base = resolveWeaponProgress(validId, curWeapons, fallback);
-    curWeapons[validId] = sanitizeWeaponProgressEntry(validId, { ...base, ...patch });
+    curWeapons[validId] = sanitizeWeaponProgressEntry(validId, {
+      ...base,
+      owned: patch.owned ?? true,
+      ...patch,
+    });
     this.weaponsSlice.current = curWeapons;
   }
 
@@ -266,7 +379,7 @@ class RosterStore {
     const curWeapons = snapshotClone(this.weaponsSlice.current);
     const existing = curWeapons[validId];
     if (!existing && !graduated) return;
-    const base = existing ?? createDefaultWeaponProgress(validId, "maxed", graduated);
+    const base = existing ?? createDefaultWeaponProgress(validId, "fresh", graduated);
     const updated = applyWeaponEssenceGraduation(base, graduated);
     if (
       existing &&
@@ -315,6 +428,7 @@ class RosterStore {
       );
       curWeapons[validWpn] = sanitizeWeaponProgressEntry(validWpn, {
         weaponId: validWpn,
+        owned: true,
         breakStage: wpnLvStage.stage,
         level: wpnLvStage.level,
         ranks: clampWeaponRanks(payload.weaponRanks, prevWpn?.ranks ?? [9, 9, 4]),
@@ -349,11 +463,54 @@ class RosterStore {
       const prevWpn = curWeapons[wid];
       curWeapons[wid] = sanitizeWeaponProgressEntry(wid, {
         weaponId: wid,
+        owned: true,
         breakStage: 4,
         level: 90,
         ranks: prevWpn?.ranks ?? [9, 9, 4],
       });
       this.weaponsSlice.current = curWeapons;
+    }
+  }
+
+  maxAllWeapons(): void {
+    this.pushUndoSnapshot();
+    const curWeapons = snapshotClone(this.weaponsSlice.current);
+    const targetIds = new Set<string>(this.ownedWeaponIds);
+    for (const opId of ALL_OPERATOR_IDS) {
+      const wid = defaultWeaponForOperator(opId);
+      if (wid) targetIds.add(wid);
+    }
+    if (isWeaponsMetaLoaded()) {
+      for (const w of Object.values(getWeaponsMeta().weapons)) {
+        if (w.signatureFor.length > 0) targetIds.add(w.id);
+      }
+    }
+    for (const wid of targetIds) {
+      const prev = curWeapons[wid];
+      curWeapons[wid] = sanitizeWeaponProgressEntry(wid, {
+        weaponId: wid,
+        owned: true,
+        breakStage: 4,
+        level: 90,
+        ranks: prev?.ranks ?? createDefaultWeaponProgress(wid, "maxed").ranks,
+      });
+    }
+    this.weaponsSlice.current = curWeapons;
+  }
+
+  resetWeapons(): void {
+    this.pushUndoSnapshot();
+    this.weaponsSlice.current = {};
+    const curRoster = snapshotClone(this.slice.current);
+    let rosterChanged = false;
+    for (const id of ALL_OPERATOR_IDS) {
+      if (curRoster[id]?.weaponId) {
+        curRoster[id] = sanitizeProfileEntry({ ...curRoster[id], id, weaponId: "" });
+        rosterChanged = true;
+      }
+    }
+    if (rosterChanged) {
+      this.slice.current = curRoster;
     }
   }
 

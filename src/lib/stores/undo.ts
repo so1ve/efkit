@@ -23,6 +23,7 @@ export function getActiveUndoDomain(route: AppRouteId): UndoableDomain | null {
     case "planner":
       return plannerStore;
     case "operators":
+    case "weapons":
       return rosterStore;
     case "inventory":
       return inventoryStore;

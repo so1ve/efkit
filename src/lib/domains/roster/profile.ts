@@ -53,6 +53,7 @@ export interface ResolvedOperatorBuild {
   entry: OperatorProfileEntry;
   weaponId: string;
   hasExplicitWeapon: boolean;
+  weaponOwned: boolean;
   weapon: WeaponProgressEntry;
   equipIds: [string, string, string, string] | null;
   equipForge: EquipForgeLevel;
@@ -213,15 +214,20 @@ export function resolveOperatorBuild(
   const hasExplicitWeapon = Boolean(entry.weaponId);
   const weaponId = entry.weaponId || defaultWeaponForOperator(entry.id);
   const isGraduated = graduatedWeaponIds?.includes(weaponId) ?? false;
-  const weapon = resolveWeaponProgress(weaponId, weapons, {
-    breakStage: entry.owned ? entry.elite : 0,
-    level: entry.owned ? entry.level : 1,
-    graduated: isGraduated,
-  });
+  const savedWeapon = weaponId && weapons ? weapons[weaponId] : undefined;
+  const weapon = savedWeapon
+    ? savedWeapon
+    : resolveWeaponProgress(weaponId, weapons, {
+        owned: false,
+        breakStage: hasExplicitWeapon && entry.owned ? entry.elite : 0,
+        level: hasExplicitWeapon && entry.owned ? entry.level : 1,
+        graduated: isGraduated,
+      });
   return {
     entry,
     weaponId,
     hasExplicitWeapon,
+    weaponOwned: weapon.owned,
     weapon,
     equipIds: entry.equipIds ?? null,
     equipForge: entry.equipForge,

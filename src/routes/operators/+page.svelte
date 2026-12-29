@@ -19,6 +19,7 @@
   import { rosterStore } from "#lib/stores/roster.svelte";
   import { WEAPON_TYPE_LABEL } from "#lib/utils/format";
   import { snapshotClone } from "#lib/utils/snapshot.svelte";
+  import RosterTabSwitch from "#lib/components/game/RosterTabSwitch.svelte";
   import RosterVisionImportModal from "./RosterVisionImportModal.svelte";
   import OperatorFilterBar, { type OwnedFilter, type RarityFilter } from "./OperatorFilterBar.svelte";
   import OperatorGridCard from "./OperatorGridCard.svelte";
@@ -150,6 +151,8 @@
 </svelte:head>
 
 <div class="ops-page">
+  <RosterTabSwitch active="operators" />
+
   <section data-tour="roster-toolbar" class="ef-panel ops-toolbar">
     <OperatorToolbar
       ownedCount={stats.owned}
@@ -200,10 +203,10 @@
   .ops-page { display: flex; flex-direction: column; gap: 0.875rem; max-width: 76rem; margin: 0 auto; }
   .ops-toolbar { display: flex; flex-direction: column; gap: 0.75rem; padding: 0.875rem 1rem; }
   .ops-grid { display: grid; grid-template-columns: repeat(1, minmax(0, 1fr)); gap: 0.625rem; }
-  @media (min-width: 520px) { .ops-grid { grid-template-columns: repeat(2, minmax(0, 1fr)); } }
-  @media (min-width: 900px) { .ops-grid { grid-template-columns: repeat(3, minmax(0, 1fr)); } }
-  @media (min-width: 1200px) { .ops-grid { grid-template-columns: repeat(4, minmax(0, 1fr)); } }
+  @media (min-width: 640px) { .ops-grid { grid-template-columns: repeat(2, minmax(0, 1fr)); } }
+  @media (min-width: 1024px) { .ops-grid { grid-template-columns: repeat(3, minmax(0, 1fr)); } }
+  @media (min-width: 1280px) { .ops-grid { grid-template-columns: repeat(4, minmax(0, 1fr)); } }
   .ops-grid.is-batch { grid-template-columns: repeat(1, minmax(0, 1fr)); }
   @media (min-width: 768px) { .ops-grid.is-batch { grid-template-columns: repeat(2, minmax(0, 1fr)); } }
-  @media (min-width: 1200px) { .ops-grid.is-batch { grid-template-columns: repeat(3, minmax(0, 1fr)); } }
+  @media (min-width: 1280px) { .ops-grid.is-batch { grid-template-columns: repeat(3, minmax(0, 1fr)); } }
 </style>
