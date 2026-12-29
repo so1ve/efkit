@@ -83,8 +83,6 @@ pub(super) fn apply_world_move_blocks(
     list: &mut MoveList,
 ) {
     let squad = ctx.squad;
-    // A default press may resolve to a different form after a wait.
-    squad[slot_idx].filter_forms(list);
     let ctrl = usize::from(world.current_controller_slot());
     let mut tags = world.slot_state_tags(ctrl, squad) | ctx.guard_tags(ctrl, world.clock.combat_ms);
     tags.set(
@@ -727,7 +725,13 @@ impl<'a> SimStepper<'a> {
                 if mv_opt.is_some_and(|m| m.disposition() == BlockDisposition::Ready)
                     && cue_err.is_none()
                 {
-                    chosen_move = Ok(entry.expect("matched move"));
+                    let entry = entry.expect("matched move");
+                    chosen_move = if squad[slot_idx].excluded_forms & entry.mv.form.local_bit() != 0
+                    {
+                        Err(Some(MoveBlockReason::DerivedUnavailable))
+                    } else {
+                        Ok(entry)
+                    };
                     break;
                 }
                 if let Some(early_err) = self.evaluate_early_block(

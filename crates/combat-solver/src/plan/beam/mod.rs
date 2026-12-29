@@ -7,7 +7,7 @@ mod state;
 pub use self::burst::{BurstPolishInput, polish_program_burst_on_squad};
 pub(super) use self::state::{
     ActionSpace, allows_burst_ultimate, cast_edge, make_program_instruction,
-    resegment_unsplit_sustained_charge, sustained_controller_closed,
+    pure_support_wastes_link, resegment_unsplit_sustained_charge, sustained_controller_closed,
 };
 pub use self::state::{SlotChargeEnvelope, SynthesizedProgram};
 

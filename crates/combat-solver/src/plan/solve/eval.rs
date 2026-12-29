@@ -1,7 +1,8 @@
 use crate::api::{
     CueLinkageKind, CueWaitKind, DerivedMovePolicyMode as Policy, GearScope,
-    InstructionActionKind as Action, ProgramInstruction as Inst, ResolvedRole, ScenarioMode,
-    SectionKind as Section, SlotLoadoutInput, SlotRoleReport, TierKey, TierSolutionReport,
+    InstructionActionKind as Action, ProgramInstruction as Inst, ResolvedRole, RoleIntent,
+    ScenarioMode, SectionKind as Section, SlotLoadoutInput, SlotRoleReport, TierKey,
+    TierSolutionReport,
 };
 use crate::build::domain::{PreCompiledSquadTemplate, SlotChargeEnvelope, UltimateChargeProfile};
 use crate::build::panel::compute_squad_panels;
@@ -18,14 +19,14 @@ use crate::report::trace::{TierReportInput, build_tier_solution_report};
 
 use super::context::SolveContext;
 use super::finalize::{
-    ProgSigKey, WinningNative, counters_attack, is_clean_report, preference_score,
-    tier_objective_score,
+    EASY_PRESS_COST, ProgSigKey, WinningNative, counters_attack, explicit_subcore_multiplier,
+    is_clean_report, is_periodic_report, preference_score, tier_objective_score,
 };
 use super::loadout_opt::{
     LoadoutOptOutcome, LoadoutOptRequest, optimize_exact_program, optimize_full_loadout,
     polish_equips, screen_loadout, upgrade_weapons,
 };
-use super::prefix_tape::{PrefixTape, Step};
+use super::prefix_tape::{PrefixTape, Step, needs_repeat_check, repeat_block_from};
 use crate::report::energy::program_charge_intervals;
 use rustc_hash::{FxHashMap, FxHashSet};
 use smallvec::SmallVec;
@@ -42,6 +43,9 @@ pub(super) struct FastScreenOutcome {
     pub program: Vec<Inst>,
     pub score: f64,
     pub clean: bool,
+    pub repeatable: bool,
+    pub charge_repeat_count: u8,
+    pub has_tail_variation: bool,
     pub sims: u32,
 }
 
@@ -232,12 +236,27 @@ pub(super) fn eval_fast_screen(ctx: &SolveContext<'_>, job: &FastScreenJob) -> F
     let equipped = EquippedFinalist::new(ctx, job.tier, hyp_idx, job.skey.ctrl_slot, inputs);
     let rep = equipped.audit(program.clone());
     let clean = is_clean_report(&rep) && rep.cues.iter().all(|c| c.coverage_warning.is_none());
+    let repeatable = if needs_repeat_check(ctx.req.scenario, &rep) {
+        let start = SimStepper::new(
+            &equipped.squad,
+            &ctx.req.target,
+            ctx.req.scenario,
+            ctx.horizon_ms,
+            job.skey.ctrl_slot,
+        );
+        repeat_block_from(&start, 0, &rep, ctx.req.auto_consumables, &mut sims).is_none()
+    } else {
+        true
+    };
     FastScreenOutcome {
         countered: super::finalize::counters_attack(&rep),
         skey: job.skey.clone(),
         program,
         score,
         clean,
+        repeatable,
+        charge_repeat_count: rep.charge_repeat_count,
+        has_tail_variation: rep.has_tail_variation,
         sims: sims + 1,
     }
 }
@@ -522,11 +541,14 @@ pub(super) fn finish_loadout(ctx: &SolveContext<'_>, winner: &mut WinningNative,
         winner.ctrl_slot,
         winner.inputs.clone(),
     );
+    let preserve_easy_periodic =
+        winner.report.tier == TierKey::Easy && winner.valid && is_periodic_report(&winner.report);
     let mut result = optimize_rotation(&eq, winner.report.program.clone(), None, sims);
     let refit = result.refit;
     let proposal = result.proposal.take();
     let rotation = eq.winner(result);
-    let changed = rank(&rotation) > rank(winner);
+    let changed = rank(&rotation) > rank(winner)
+        && (!preserve_easy_periodic || is_periodic_report(&rotation.report));
     if changed {
         *winner = rotation;
     }
@@ -725,13 +747,14 @@ impl<'a> Search<'a> {
             };
             match self.policies.get(key) {
                 Some(Policy::Forbid)
-                    if self
-                        .eq
-                        .ctx
-                        .req
-                        .derived_policies
-                        .iter()
-                        .any(|p| p.key == key) =>
+                    if self.eq.ctx.req.scenario == ScenarioMode::Sustained
+                        || self
+                            .eq
+                            .ctx
+                            .req
+                            .derived_policies
+                            .iter()
+                            .any(|p| p.key == key) =>
                 {
                     return None;
                 }
@@ -862,6 +885,7 @@ impl<'a> Search<'a> {
             self.eq.tier.charge_cushion(),
             true,
         );
+        let mut explicit_sub_ults = 0usize;
         for (i, (slot, sw, charge)) in charges.enumerate() {
             if scenario == ScenarioMode::Timed {
                 if charge.status == crate::api::ChargeStatusCode::Tight {
@@ -891,6 +915,8 @@ impl<'a> Search<'a> {
             }
             if stats.ult_casts == 0 {
                 weight *= if sustained { 0.995 } else { 0.80 };
+            } else if self.eq.ctx.req.squad[slot.slot as usize].role_intent == RoleIntent::SubCore {
+                explicit_sub_ults += 1;
             }
             if self.staged & (1 << i) != 0 {
                 let mut open = false;
@@ -957,6 +983,7 @@ impl<'a> Search<'a> {
                 }
             }
         }
+        weight *= explicit_subcore_multiplier(self.eq.tier, explicit_sub_ults);
         if sustained
             && self.eq.ctx.req.gear_scope != GearScope::LockedOnly
             && world
@@ -981,6 +1008,7 @@ impl<'a> Search<'a> {
         }
         let metric = scenario.primary_metric(world.total_damage, world.clock.elapsed_ms);
         let cost = match self.eq.tier {
+            TierKey::Easy if sustained => EASY_PRESS_COST,
             TierKey::Easy => 0.00045,
             TierKey::Standard => 0.00015,
             TierKey::Limit => 0.0,
@@ -1047,12 +1075,29 @@ impl<'a> Search<'a> {
         {
             score *= 0.8;
         }
+        let has_core_ally = self
+            .eq
+            .squad
+            .iter()
+            .any(|s| s.role != ResolvedRole::PureSupport);
         for cue in &report.cues {
             if cue.consumed_link_stacks > 0
                 && cue.total_damage <= 1e-6
                 && cue.section == Section::BurstPayoff
             {
                 score *= 0.8;
+            }
+            if has_core_ally
+                && cue.section == Section::BurstPayoff
+                && cue.consumed_link_stacks > 0
+                && cue.is_base_ult()
+                && report
+                    .resolved_roles
+                    .iter()
+                    .any(|r| r.slot == cue.slot && r.resolved == ResolvedRole::PureSupport)
+            {
+                score *= 0.5;
+                valid = false;
             }
             if cue.sp_before >= 150.0
                 && cue.wait_before.as_ref().is_some_and(|w| {

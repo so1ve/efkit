@@ -733,6 +733,43 @@ fn slot_ult_has_auto_finisher(stepper: &SimStepper<'_>, slot_idx: usize) -> bool
         .ult_stance_has_auto_finisher
 }
 
+#[inline]
+pub(in crate::plan) fn pure_support_wastes_link(
+    squad: &[SquadSlotStatic],
+    slot_idx: usize,
+    link_stacks: u8,
+    form: FormId,
+) -> bool {
+    link_stacks > 0
+        && matches!(form, FormId::BATTLE | FormId::ULTIMATE)
+        && squad
+            .get(slot_idx)
+            .is_some_and(|s| s.role == ResolvedRole::PureSupport)
+        && squad.iter().any(|s| s.role != ResolvedRole::PureSupport)
+}
+
+#[inline]
+pub(super) fn derived_ult_expiring_soon(stepper: &SimStepper<'_>, slot_idx: usize) -> bool {
+    stepper.world.active_slots()[slot_idx]
+        .energy_lock_until_ms
+        .checked_sub(stepper.world.clock.combat_ms)
+        .is_some_and(|rem| rem <= 3_800)
+}
+
+#[inline]
+pub(super) fn should_defer_support_derived_ult(
+    stepper: &SimStepper<'_>,
+    slot_idx: usize,
+    blocking_owner: Option<u8>,
+    any_uncast_primary_ult: bool,
+) -> bool {
+    if stepper.squad()[slot_idx].role != ResolvedRole::PureSupport {
+        return false;
+    }
+    let blocked_by_other = blocking_owner.is_some_and(|owner| usize::from(owner) != slot_idx);
+    (any_uncast_primary_ult || blocked_by_other) && !derived_ult_expiring_soon(stepper, slot_idx)
+}
+
 pub(super) fn step_wasted_link_penalty(
     before: &SimStepper<'_>,
     avail_link: (u8, u64),

@@ -14,9 +14,10 @@ use crate::operators::{BlockDisposition, BuffStat, MoveBlock, MoveFlags, MoveLis
 use super::state::{
     BeamProbeScratch, RawActionStep, SquadPotentialCalibration, allows_burst_ultimate,
     append_sustained_controller_closure, available_link_window,
-    controller_final_strike_unlocks_combo, copy_stepper, enumerate_legal_edges,
-    estimate_controller_sp_per_sec, impact_states, missing_opening_setup_with_priority,
-    once_policy, slot_has_active_non_pool_chain_continuation, squad_supports_plunge, used_in_burst,
+    controller_final_strike_unlocks_combo, copy_stepper, derived_ult_expiring_soon,
+    enumerate_legal_edges, estimate_controller_sp_per_sec, impact_states,
+    missing_opening_setup_with_priority, once_policy, should_defer_support_derived_ult,
+    slot_has_active_non_pool_chain_continuation, squad_supports_plunge, used_in_burst,
 };
 
 /// Detects slots whose Ultimate enters an on-field carry stance, returning `Some(is_forced)`
@@ -354,20 +355,18 @@ fn pick_rollout_step<'a>(
                     }
                 }
                 ActionButton::Ultimate if mv.is_derived_ult() => {
-                    let followup_expiring_soon = stepper.world.active_slots()[slot_idx]
-                        .energy_lock_until_ms
-                        .checked_sub(now)
-                        .map(|v| v as u32)
-                        .is_some_and(|rem| rem <= 3_800);
-                    let carry_stance_active = cfg
-                        .active_takeover
-                        .is_some_and(|(fc, _, _)| usize::from(fc) != slot_idx);
-                    if slot_static.role == ResolvedRole::PureSupport
-                        && (any_uncast_primary_ult || carry_stance_active)
-                        && !followup_expiring_soon
-                    {
+                    let blocking_owner = cfg.active_takeover.map(|(fc, _, _)| fc);
+                    if should_defer_support_derived_ult(
+                        stepper,
+                        slot_idx,
+                        blocking_owner,
+                        any_uncast_primary_ult,
+                    ) {
                         continue;
                     }
+                    let followup_expiring_soon = derived_ult_expiring_soon(stepper, slot_idx);
+                    let carry_stance_active =
+                        blocking_owner.is_some_and(|fc| usize::from(fc) != slot_idx);
                     match mv.block {
                         None | Some(MoveBlock::ActorBusy { .. }) => {
                             let self_combo_pending = slot_static.role != ResolvedRole::PureSupport

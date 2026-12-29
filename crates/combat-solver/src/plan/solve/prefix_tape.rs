@@ -51,7 +51,7 @@ fn advance(
 pub struct PrefixTape<'a> {
     pub checkpoints: Vec<SimStepper<'a>>,
     pub program: Vec<ProgramInstruction>,
-    steps: Vec<Step>,
+    pub(super) steps: Vec<Step>,
 }
 
 impl<'a> PrefixTape<'a> {
@@ -140,68 +140,80 @@ impl<'a> PrefixTape<'a> {
         finite_items: bool,
         sims: &mut u32,
     ) -> Option<usize> {
-        let start = &self.checkpoints[k];
-        if start.scenario() != ScenarioMode::Sustained
-            || !(report.cues.iter().any(|c| {
-                c.action == InstructionActionKind::SwitchController
-                    || c.controller_slot_after != report.main_control_slot
-            }) || report
-                .multi_lane
-                .controller_spans
-                .iter()
-                .any(|span| span.slot != report.main_control_slot))
-        {
-            return None;
+        repeat_block_from(&self.checkpoints[k], k, report, finite_items, sims)
+    }
+}
+
+pub(super) fn needs_repeat_check(scenario: ScenarioMode, report: &TierSolutionReport) -> bool {
+    scenario == ScenarioMode::Sustained
+        && (report.cues.iter().any(|c| {
+            c.action == InstructionActionKind::SwitchController
+                || c.controller_slot_after != report.main_control_slot
+        }) || report
+            .multi_lane
+            .controller_spans
+            .iter()
+            .any(|span| span.slot != report.main_control_slot))
+}
+
+pub(super) fn repeat_block_from(
+    start: &SimStepper<'_>,
+    k: usize,
+    report: &TierSolutionReport,
+    finite_items: bool,
+    sims: &mut u32,
+) -> Option<usize> {
+    if !needs_repeat_check(start.scenario(), report) {
+        return None;
+    }
+    *sims += 1;
+    let mut sim = start.clone();
+    let mut moves = MoveList::default();
+    for (i, inst) in report.program.iter().enumerate().skip(k) {
+        if !sim.step_instruction(i, inst, &mut moves) {
+            return Some(0);
         }
-        *sims += 1;
-        let mut sim = start.clone();
-        let mut moves = MoveList::default();
-        for (i, inst) in report.program.iter().enumerate().skip(k) {
-            if !sim.step_instruction(i, inst, &mut moves) {
+    }
+    let mut cursor = report.program.len();
+    if report.tail_span.is_some() {
+        let last = report.cues.last()?.press_combat_ms;
+        let mut remaining = report.combat_ms.saturating_sub(last + 170);
+        while remaining >= 100 {
+            let chunk = remaining.min(20_000);
+            let wait = ProgramInstruction {
+                slot: report.main_control_slot,
+                operator_id: report.main_control_operator_id.clone(),
+                action: InstructionActionKind::Hold,
+                form_id: None,
+                cue: CueConditionKind::Immediate,
+                cue_value: 0,
+                hold_kind: Some(HoldKind::CustomDuration),
+                hold_ms: Some(chunk as u32),
+                section: SectionKind::BurstPayoff,
+                loop_round: 0,
+            };
+            if !sim.step_instruction(cursor, &wait, &mut moves) {
                 return Some(0);
             }
+            cursor += 1;
+            remaining -= chunk;
         }
-        let mut cursor = report.program.len();
-        if report.tail_span.is_some() {
-            let last = report.cues.last()?.press_combat_ms;
-            let mut remaining = report.combat_ms.saturating_sub(last + 170);
-            while remaining >= 100 {
-                let chunk = remaining.min(20_000);
-                let wait = ProgramInstruction {
-                    slot: report.main_control_slot,
-                    operator_id: report.main_control_operator_id.clone(),
-                    action: InstructionActionKind::Hold,
-                    form_id: None,
-                    cue: CueConditionKind::Immediate,
-                    cue_value: 0,
-                    hold_kind: Some(HoldKind::CustomDuration),
-                    hold_ms: Some(chunk as u32),
-                    section: SectionKind::BurstPayoff,
-                    loop_round: 0,
-                };
-                if !sim.step_instruction(cursor, &wait, &mut moves) {
-                    return Some(0);
-                }
-                cursor += 1;
-                remaining -= chunk;
-            }
-        }
-        for (i, inst) in report.program.iter().enumerate() {
-            if !sim.step_instruction(cursor + i, inst, &mut moves) {
-                // A finite tactical charge can only fund the first cycle.
-                let energy_stop = finite_items
-                    && inst.is_base_ult()
-                    && sim
-                        .squad()
-                        .iter()
-                        .position(|s| s.slot == inst.slot)
-                        .is_some_and(|slot| {
-                            sim.world.effective_energy_milli(slot)
-                                < sim.world.active_slots()[slot].ult_cost_milli
-                        });
-                return (!energy_stop).then_some(i);
-            }
-        }
-        (!sustained_controller_closed(&sim.world)).then_some(cursor.saturating_sub(1))
     }
+    for (i, inst) in report.program.iter().enumerate() {
+        if !sim.step_instruction(cursor + i, inst, &mut moves) {
+            // A finite tactical charge can only fund the first cycle.
+            let energy_stop = finite_items
+                && inst.is_base_ult()
+                && sim
+                    .squad()
+                    .iter()
+                    .position(|s| s.slot == inst.slot)
+                    .is_some_and(|slot| {
+                        sim.world.effective_energy_milli(slot)
+                            < sim.world.active_slots()[slot].ult_cost_milli
+                    });
+            return (!energy_stop).then_some(i);
+        }
+    }
+    (!sustained_controller_closed(&sim.world)).then_some(cursor.saturating_sub(1))
 }

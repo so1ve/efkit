@@ -5,7 +5,10 @@ use crate::api::{
 };
 use crate::engine::scheduler::SimStepper;
 use crate::operators::{FormId, MoveBlock, MoveList};
-use crate::plan::beam::{ActionSpace, allows_burst_ultimate, cast_edge, make_program_instruction};
+use crate::plan::beam::{
+    ActionSpace, allows_burst_ultimate, cast_edge, make_program_instruction,
+    pure_support_wastes_link,
+};
 use rustc_hash::FxHashSet;
 
 use super::eval::{Search, Selection, Trial, segment};
@@ -13,8 +16,42 @@ use super::finalize::{is_clean_report, is_periodic_report};
 
 const WIDTH: usize = 4;
 
+struct Shortlist {
+    main: Vec<Trial>,
+    charge_repairs: Vec<Trial>,
+}
+
+impl Shortlist {
+    fn new() -> Self {
+        Self {
+            main: Vec::new(),
+            charge_repairs: Vec::new(),
+        }
+    }
+
+    fn push_capped(bucket: &mut Vec<Trial>, cap: usize, candidate: Trial) {
+        let i = bucket.partition_point(|t| t.score >= candidate.score);
+        if i < cap {
+            bucket.insert(i, candidate);
+            bucket.truncate(cap);
+        }
+    }
+
+    fn insert(&mut self, candidate: Trial, charge_repair: bool) {
+        if charge_repair {
+            Self::push_capped(&mut self.charge_repairs, 4, candidate);
+        } else {
+            Self::push_capped(&mut self.main, 12, candidate);
+        }
+    }
+
+    fn into_iter(self) -> impl Iterator<Item = Trial> {
+        self.main.into_iter().chain(self.charge_repairs)
+    }
+}
+
 impl Search<'_> {
-    fn consider(&mut self, program: &mut Vec<Inst>, shortlist: &mut Vec<Trial>, best: &Selection) {
+    fn consider(&mut self, program: &mut Vec<Inst>, shortlist: &mut Shortlist, best: &Selection) {
         if program.is_empty() || self.steps_left == 0 {
             return;
         }
@@ -106,11 +143,12 @@ impl Search<'_> {
             return;
         }
         if let Some(candidate) = self.score(cut, program, Some(best)) {
-            let i = shortlist.partition_point(|t| t.score >= candidate.score);
-            if i < 12 {
-                shortlist.insert(i, candidate);
-                shortlist.truncate(12);
-            }
+            let seam = best
+                .report
+                .program
+                .partition_point(|p| p.section != Section::BurstPayoff);
+            let charge_repair = !best.valid && self.focus == 0 && cut < seam;
+            shortlist.insert(candidate, charge_repair);
         }
     }
 
@@ -128,6 +166,13 @@ impl Search<'_> {
                 let Some(raw) = cast_edge(sim, i, mv, section, &self.policies) else {
                     continue;
                 };
+                if section == Section::BurstPayoff
+                    && mv.form == FormId::ULTIMATE
+                    && raw.preferred_policy.is_none()
+                    && pure_support_wastes_link(sim.squad(), i, sim.world.link_stacks, mv.form)
+                {
+                    continue;
+                }
                 let special = raw.preferred_policy.is_some() || mv.form.explicit().is_some();
                 let ult = mv.form == FormId::ULTIMATE;
                 if ult
@@ -176,7 +221,7 @@ impl Search<'_> {
         edges
     }
 
-    fn insert_unlocked(&mut self, best: &Selection, shortlist: &mut Vec<Trial>) {
+    fn insert_unlocked(&mut self, best: &Selection, shortlist: &mut Shortlist) {
         let p = &best.report.program;
         let seam = p.partition_point(|p| p.section != Section::BurstPayoff);
         for i in (self.focus..=p.len()).rev() {
@@ -247,7 +292,7 @@ impl Search<'_> {
         }
     }
 
-    fn delete_step(&mut self, best: &Selection, shortlist: &mut Vec<Trial>) {
+    fn delete_step(&mut self, best: &Selection, shortlist: &mut Shortlist) {
         let p = &best.report.program;
         // Removing only the setup or only its combos can leave the other
         // half blocked. Offer the whole suffix before trying single edits.
@@ -268,13 +313,26 @@ impl Search<'_> {
             self.consider(&mut trial, shortlist, best);
         }
         for i in (self.focus..p.len()).rev() {
+            // Deleting only a derived continuation leaves its start unpaired, while
+            // deleting only the start blocks the continuation. Try removing the pair.
+            if let Some((key, false)) = self.tape.steps.get(i).and_then(|s| s.policy)
+                && let Some(open) = self.tape.steps[..i]
+                    .iter()
+                    .rposition(|s| s.policy.is_some_and(|(k, _)| k == key))
+                && self.tape.steps[open].policy == Some((key, true))
+            {
+                let mut trial = p.clone();
+                trial.remove(i);
+                trial.remove(open);
+                self.consider(&mut trial, shortlist, best);
+            }
             let mut trial = p.clone();
             trial.remove(i);
             self.consider(&mut trial, shortlist, best);
         }
     }
 
-    fn swap_or_relocate(&mut self, best: &Selection, shortlist: &mut Vec<Trial>) {
+    fn swap_or_relocate(&mut self, best: &Selection, shortlist: &mut Shortlist) {
         let p = &best.report.program;
         let seam = p.partition_point(|p| p.section != Section::BurstPayoff);
         for i in (self.focus..p.len()).rev() {
@@ -323,7 +381,7 @@ impl Search<'_> {
         }
     }
 
-    fn refine_wait(&mut self, best: &Selection, shortlist: &mut Vec<Trial>) {
+    fn refine_wait(&mut self, best: &Selection, shortlist: &mut Shortlist) {
         let p = &best.report.program;
         for (i, inst) in p.iter().enumerate().skip(self.focus).rev() {
             let sim = &self.tape.checkpoints[i];
@@ -355,7 +413,7 @@ impl Search<'_> {
         }
     }
 
-    fn destroy_and_repair(&mut self, best: &Selection, shortlist: &mut Vec<Trial>) {
+    fn destroy_and_repair(&mut self, best: &Selection, shortlist: &mut Shortlist) {
         let p = &best.report.program;
         let n = p.len();
         let seam = p.partition_point(|p| p.section != Section::BurstPayoff);
@@ -487,20 +545,30 @@ impl Search<'_> {
             changed = false;
             let order = if repair_first {
                 [
-                    Self::destroy_and_repair as fn(&mut Self, &Selection, &mut Vec<Trial>),
+                    Self::destroy_and_repair as fn(&mut Self, &Selection, &mut Shortlist),
                     Self::delete_step,
                     Self::swap_or_relocate,
                     Self::insert_unlocked,
                     Self::refine_wait,
                 ]
             } else if self.eq.tier == TierKey::Standard {
-                [
-                    Self::delete_step as fn(&mut Self, &Selection, &mut Vec<Trial>),
-                    Self::swap_or_relocate,
-                    Self::insert_unlocked,
-                    Self::destroy_and_repair,
-                    Self::refine_wait,
-                ]
+                if !is_clean_report(&best.report) {
+                    [
+                        Self::swap_or_relocate as fn(&mut Self, &Selection, &mut Shortlist),
+                        Self::delete_step,
+                        Self::insert_unlocked,
+                        Self::destroy_and_repair,
+                        Self::refine_wait,
+                    ]
+                } else {
+                    [
+                        Self::delete_step as fn(&mut Self, &Selection, &mut Shortlist),
+                        Self::swap_or_relocate,
+                        Self::insert_unlocked,
+                        Self::destroy_and_repair,
+                        Self::refine_wait,
+                    ]
+                }
             } else {
                 [
                     Self::insert_unlocked,
@@ -514,12 +582,12 @@ impl Search<'_> {
                 if self.steps_left == 0 {
                     break;
                 }
-                let mut shortlist = Vec::new();
+                let mut shortlist = Shortlist::new();
                 if let Some(mut p) = alternative.take() {
                     self.consider(&mut p, &mut shortlist, &best);
                 }
                 neighborhood(self, &best, &mut shortlist);
-                for trial in shortlist {
+                for trial in shortlist.into_iter() {
                     let cut = trial.cut;
                     let candidate = self.select(trial);
                     let rank = |s: &Selection| {
@@ -534,7 +602,8 @@ impl Search<'_> {
                     }
                 }
             }
-            if best.report.program.len() < 20
+            if !best.valid
+                || best.report.program.len() < 20
                 || self.eq.ctx.req.scenario != ScenarioMode::Sustained
                     && self.eq.tier == TierKey::Standard
                 || self.eq.tier == TierKey::Standard

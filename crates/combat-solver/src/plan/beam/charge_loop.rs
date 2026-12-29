@@ -84,7 +84,8 @@ fn charge_state_dedup_key(stepper: &SimStepper<'_>) -> u64 {
     stepper.world.target.primary.inflict_elem.hash(&mut h);
     stepper.world.target.primary.inflict_stacks.hash(&mut h);
     stepper.world.target.break_stacks.hash(&mut h);
-    stepper.world.combo_precedence.after_bits().hash(&mut h);
+    // Do not split narrow charge-beam layers on combo_precedence orderings;
+    // conflict checks still enforce consistency and burst checkpoints/dominance preserve order.
     for f in &stepper.world.active_fields {
         if f.expires_combat_ms > now_ms {
             f.key.hash(&mut h);

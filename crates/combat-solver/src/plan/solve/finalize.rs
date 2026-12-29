@@ -10,6 +10,7 @@ use crate::report::trace::{TierReportInput, build_tier_solution_report};
 use super::context::SolveContext;
 pub(super) const EASY_DPS_FLOOR: f64 = 0.85;
 pub(super) const EASY_PERIODIC_DPS_FLOOR: f64 = 0.72;
+pub(super) const EASY_PRESS_COST: f64 = 0.002;
 pub(super) const ALL_TIERS: [TierKey; 3] = [TierKey::Easy, TierKey::Standard, TierKey::Limit];
 
 #[derive(Clone, Debug, PartialEq, Eq, Hash)]
@@ -285,9 +286,11 @@ pub(super) fn tier_objective_score(
         score *= 0.70;
     }
     let req_margin = tier.safety_margin_ms() as u32;
-    if let Some(slack) = report.tightest_slack_ms.filter(|&ms| ms < req_margin) {
+    if req_margin > 0
+        && let Some(slack) = report.tightest_slack_ms.filter(|&ms| ms < req_margin)
+    {
         let shortfall = (req_margin - slack) as f64;
-        score *= 1.0 - (shortfall / 25_000.0).min(0.04);
+        score *= 1.0 - 0.02 * (shortfall / f64::from(req_margin));
     }
     let dropped_warns = report
         .cues
@@ -399,7 +402,7 @@ pub(super) fn tier_objective_score(
             if counters_attack(report) {
                 score *= 1.10;
             }
-            score *= 1.0 / (1.0 + 0.004 * f64::from(report.button_press_count));
+            score *= 1.0 / (1.0 + EASY_PRESS_COST * f64::from(report.button_press_count));
         }
         TierKey::Standard => {
             score -= (report.button_press_count as f64) * 18.0;

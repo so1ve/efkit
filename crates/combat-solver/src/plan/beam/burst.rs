@@ -19,8 +19,9 @@ use super::state::{
     cast_edge, charge_borrow_cost_damage, compute_charge_profile_bucket, copy_stepper,
     enumerate_legal_edges, has_unclosed_energy_locked_followup, impact_states,
     make_program_instruction, preferred_controller_switch_targets, preferred_steps_bonus,
-    prune_pareto_trajectories, squad_opening_setup_priorities, squad_supports_plunge,
-    sustained_controller_closed, used_in_burst,
+    prune_pareto_trajectories, pure_support_wastes_link, should_defer_support_derived_ult,
+    squad_opening_setup_priorities, squad_supports_plunge, sustained_controller_closed,
+    used_in_burst,
 };
 
 #[derive(Clone, Copy, Debug)]
@@ -401,7 +402,7 @@ fn collect_burst_candidates<'a>(
     if let Some(first) = node.pv_tail.first() {
         edges.push(first.clone());
     }
-    for (i, slot) in st.squad().iter().enumerate() {
+    for i in 0..st.squad().len() {
         enumerate_legal_edges(
             st,
             i,
@@ -419,6 +420,23 @@ fn collect_burst_candidates<'a>(
                 .once_policy
                 .is_some_and(|key| used_in_burst(&node.steps, key))
                 || edges.first().is_some_and(|a| a.same_move(&step))
+            {
+                continue;
+            }
+            if mv.is_derived_ult()
+                && should_defer_support_derived_ult(
+                    st,
+                    i,
+                    w.forced_controller
+                        .filter(|&(_, until)| until > w.clock.combat_ms)
+                        .map(|(fc, _)| fc),
+                    false,
+                )
+            {
+                continue;
+            }
+            if step.preferred_policy.is_none()
+                && pure_support_wastes_link(st.squad(), i, w.link_stacks, mv.form)
             {
                 continue;
             }
@@ -472,13 +490,6 @@ fn collect_burst_candidates<'a>(
                     && mv.form == FormId::BATTLE
                     && ctx.beam.scenario == ScenarioMode::Sustained
                     && w.active_stance_until_ms(i, st.squad()).is_none()
-                {
-                    continue;
-                }
-                if mv.form == FormId::BATTLE
-                    && slot.role == ResolvedRole::PureSupport
-                    && w.link_stacks > 0
-                    && step.preferred_policy.is_none()
                 {
                     continue;
                 }

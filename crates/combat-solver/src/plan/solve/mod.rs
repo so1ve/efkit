@@ -30,6 +30,8 @@ use self::loadout_opt::LoadoutScore;
 #[derive(Clone)]
 struct ScreenedCandidate {
     clean: bool,
+    repeatable: bool,
+    is_primary_ctrl: bool,
     rank_val: f64,
     hyp_idx: usize,
     ctrl_slot: u8,
@@ -37,12 +39,22 @@ struct ScreenedCandidate {
 }
 
 impl ScreenedCandidate {
-    fn same_charge_loop(&self, other: &Self) -> bool {
-        let charge = |p: &&ProgramInstruction| p.section == crate::api::SectionKind::ChargeLoop;
+    fn is_ready(&self) -> bool {
+        self.clean && self.repeatable
+    }
+
+    fn has_pre_burst(&self) -> bool {
         self.program
             .iter()
-            .filter(charge)
-            .eq(other.program.iter().filter(charge))
+            .any(|p| p.section != crate::api::SectionKind::BurstPayoff)
+    }
+
+    fn same_pre_burst(&self, other: &Self) -> bool {
+        let pre_burst = |p: &&ProgramInstruction| p.section != crate::api::SectionKind::BurstPayoff;
+        self.program
+            .iter()
+            .filter(pre_burst)
+            .eq(other.program.iter().filter(pre_burst))
     }
 
     fn program_key(&self) -> ProgSigKey {
@@ -60,7 +72,17 @@ struct BeamBranch {
     easy: Vec<SynthesizedProgram>,
 }
 
-type FastScreenCache = FxHashMap<ProgSigKey, (Vec<ProgramInstruction>, f64, bool, bool)>;
+struct FastScreenEntry {
+    program: Vec<ProgramInstruction>,
+    score: f64,
+    clean: bool,
+    repeatable: bool,
+    countered: bool,
+    charge_repeat_count: u8,
+    has_tail_variation: bool,
+}
+
+type FastScreenCache = FxHashMap<ProgSigKey, FastScreenEntry>;
 struct TierSearch<'a> {
     beams: &'a BeamCandidates,
     sims_evaluated: u32,
@@ -285,12 +307,17 @@ impl TierSearch<'_> {
         let outcomes = par_map(&jobs, |job| eval_fast_screen(ctx, job));
         for out in outcomes {
             self.sims_evaluated += out.sims;
-            self.fast_screen_cache.entry(out.skey).or_insert((
-                out.program,
-                out.score,
-                out.clean,
-                out.countered,
-            ));
+            self.fast_screen_cache
+                .entry(out.skey)
+                .or_insert(FastScreenEntry {
+                    program: out.program,
+                    score: out.score,
+                    clean: out.clean,
+                    repeatable: out.repeatable,
+                    countered: out.countered,
+                    charge_repeat_count: out.charge_repeat_count,
+                    has_tail_variation: out.has_tail_variation,
+                });
         }
     }
 
@@ -306,12 +333,13 @@ impl TierSearch<'_> {
             for &ctrl_slot in &prep.ctrl_candidates {
                 for cand in self.beams.candidates_for(ctx, tier, hyp_idx, ctrl_slot) {
                     let skey = ProgSigKey::new(hyp_idx, ctrl_slot, cand.program.clone());
-                    let Some((ad_prog, ad_dps, clean, countered)) =
-                        self.fast_screen_cache.get(&skey)
-                    else {
+                    let Some(entry) = self.fast_screen_cache.get(&skey) else {
                         continue;
                     };
-                    let ad_dps = *ad_dps;
+                    let ad_prog = &entry.program;
+                    let ad_dps = entry.score;
+                    let clean = &entry.clean;
+                    let countered = &entry.countered;
                     let explicit_sub_ults = req
                         .squad
                         .iter()
@@ -353,8 +381,8 @@ impl TierSearch<'_> {
                                     .count();
                                 finalize::easy_sustained_tier_multiplier(
                                     ad_prog,
-                                    cand.charge_repeat_count,
-                                    cand.has_tail_variation,
+                                    entry.charge_repeat_count,
+                                    entry.has_tail_variation,
                                     ctrl_is_pure_support_uncountered,
                                     uncast_sub,
                                 )
@@ -368,6 +396,9 @@ impl TierSearch<'_> {
                     };
                     global_screened.push(ScreenedCandidate {
                         clean: *clean,
+                        repeatable: entry.repeatable,
+                        is_primary_ctrl: prep.seed_squad[ctrl_slot as usize].role
+                            == ResolvedRole::PrimaryCore,
                         rank_val,
                         hyp_idx,
                         ctrl_slot,
@@ -377,67 +408,118 @@ impl TierSearch<'_> {
             }
         }
         global_screened.sort_by(|a, b| b.rank_val.total_cmp(&a.rank_val));
-        // Compare the strongest primary-controlled route with other controllers.
-        if let Some(i) = global_screened.iter().position(|entry| {
-            ctx.prepared_hyps[entry.hyp_idx].seed_squad[entry.ctrl_slot as usize].role
-                == ResolvedRole::PrimaryCore
-        }) && i >= 2
-            && global_screened[i].rank_val >= global_screened[0].rank_val * 0.90
-        {
-            global_screened[1..=i].rotate_right(1);
-        }
+        let mut seen = FxHashSet::default();
+        global_screened.retain(|c| seen.insert(c.program_key()));
         global_screened
     }
 
+    /// Select up to `limit` finalists from the deduplicated `rank_val`-sorted
+    /// screening table:
+    /// 1. Slot 0 is always the top-ranked screened route.
+    /// 2. Standard and Easy keep at least one clean & repeatable anchor when
+    ///    available, preferring a distinct pre-burst prefix so a failing loop
+    ///    never consumes all finalist slots.
+    /// 3. Remaining slots balance controller competition (PrimaryCore within 10%,
+    ///    Standard Sustained alternate controller within 15%) and pre-burst
+    ///    prefix diversity.
     fn finalists(&self, ctx: &SolveContext<'_>, tier: TierKey) -> Vec<ScreenedCandidate> {
-        let mut ranked = self.rank_screened_for_tier(ctx, tier);
-        let mut seen = FxHashSet::default();
-        ranked.retain(|c| seen.insert(c.program_key()));
-        // Reserve one place for a different charge loop or stance when the
-        // first two routes only differ in the burst.
-        if ranked.len() > 2 {
-            let top = &ranked[0];
-            let need_clean = !top.clean && !ranked[1].clean;
-            let same = top.same_charge_loop(&ranked[1]);
-            if let Some(i) = ranked.iter().enumerate().skip(2).find_map(|(i, c)| {
-                (c.clean && (need_clean || (same && !top.same_charge_loop(c)))).then_some(i)
-            }) {
-                ranked.swap(2, i);
+        let ranked = self.rank_screened_for_tier(ctx, tier);
+        if ranked.is_empty() {
+            return Vec::new();
+        }
+        let limit = if tier == TierKey::Limit
+            || tier == TierKey::Standard && ctx.req.gear_scope == GearScope::LockedOnly
+        {
+            2
+        } else {
+            3
+        }
+        .min(ranked.len());
+
+        let mut chosen: Vec<usize> = Vec::with_capacity(limit);
+        chosen.push(0);
+        let top = &ranked[0];
+
+        let find_next = |chosen: &[usize], pred: &dyn Fn(&ScreenedCandidate) -> bool| {
+            ranked
+                .iter()
+                .enumerate()
+                .position(|(i, c)| !chosen.contains(&i) && pred(c))
+        };
+        let distinct_loop = |chosen: &[usize], c: &ScreenedCandidate| {
+            chosen
+                .iter()
+                .all(|&j| !ranked[j].has_pre_burst() || !ranked[j].same_pre_burst(c))
+        };
+        let find_ready_anchor = |chosen: &[usize]| {
+            find_next(chosen, &|c| c.is_ready() && distinct_loop(chosen, c))
+                .or_else(|| find_next(chosen, &ScreenedCandidate::is_ready))
+        };
+
+        // Slot 1: preserve controller competition (PrimaryCore within 10%,
+        // Standard Sustained alternate controller within 15%), guarantee a
+        // ready anchor for Standard LockedOnly (`limit == 2`) when slot 0 is
+        // not ready, or take the runner-up `ranked[1]`.
+        if chosen.len() < limit {
+            let need_slot1_ready = limit == 2 && tier == TierKey::Standard && !top.is_ready();
+            let slot1 = if need_slot1_ready {
+                find_ready_anchor(&chosen)
+            } else if !top.is_primary_ctrl {
+                find_next(&chosen, &|c| {
+                    c.is_primary_ctrl && c.rank_val >= top.rank_val * 0.90
+                })
+            } else {
+                None
+            }
+            .or_else(|| {
+                (tier == TierKey::Standard
+                    && ctx.req.scenario == ScenarioMode::Sustained
+                    && !need_slot1_ready)
+                    .then(|| {
+                        find_next(&chosen, &|c| {
+                            c.ctrl_slot != top.ctrl_slot && c.rank_val >= top.rank_val * 0.85
+                        })
+                    })
+                    .flatten()
+            })
+            .or_else(|| find_next(&chosen, &|_| true));
+            if let Some(idx) = slot1 {
+                chosen.push(idx);
             }
         }
-        if tier == TierKey::Easy
-            && ranked.len() > 3
-            && ranked[0].same_charge_loop(&ranked[1])
-            && !ranked[0].clean
-            && let Some(i) = (3..ranked.len()).find(|&i| {
-                !ranked[i].same_charge_loop(&ranked[0])
-                    && ranked[i].ctrl_slot == ranked[0].ctrl_slot
-            })
-        {
-            ranked.swap(1, i);
-        }
-        if tier == TierKey::Standard
-            && ctx.req.scenario == ScenarioMode::Sustained
-            && ranked.len() > 2
-        {
-            let alternate = ranked
-                .iter()
-                .position(|c| {
-                    c.ctrl_slot != ranked[0].ctrl_slot && c.rank_val >= 0.85 * ranked[0].rank_val
-                })
-                .unwrap_or(2);
-            ranked.swap(1, alternate);
-        }
-        ranked.truncate(
-            if tier == TierKey::Limit
-                || tier == TierKey::Standard && ctx.req.gear_scope == GearScope::LockedOnly
-            {
-                2
+
+        // Slot 2 (`limit == 3`): clean repeatable anchor if neither top-2 is ready;
+        // otherwise diversify when Slots 0-1 share a pre-burst prefix, or when
+        // top is already PrimaryCore and the next candidate duplicates an already-
+        // chosen pre-burst prefix.
+        if chosen.len() < limit {
+            let need_ready = !chosen.iter().any(|&i| ranked[i].is_ready());
+            let default_next = find_next(&chosen, &|_| true);
+            let duplicates_loop = top.has_pre_burst()
+                && (chosen
+                    .get(1)
+                    .is_some_and(|&j| top.same_pre_burst(&ranked[j]))
+                    || (top.is_primary_ctrl
+                        && default_next.is_some_and(|idx| !distinct_loop(&chosen, &ranked[idx]))));
+            let slot2 = if need_ready {
+                find_ready_anchor(&chosen)
+            } else if duplicates_loop {
+                find_next(&chosen, &|c| c.is_ready() && distinct_loop(&chosen, c))
+                    .or_else(|| find_next(&chosen, &|c| distinct_loop(&chosen, c)))
             } else {
-                3
-            },
-        );
-        ranked
+                default_next
+            }
+            .or(default_next);
+            if let Some(idx) = slot2 {
+                chosen.push(idx);
+            }
+        }
+
+        chosen.into_iter().map(|i| ranked[i].clone()).collect()
+    }
+
+    fn has_finalists(&self, ctx: &SolveContext<'_>, tier: TierKey) -> bool {
+        !self.rank_screened_for_tier(ctx, tier).is_empty()
     }
 }
 
@@ -627,7 +709,7 @@ fn solve_tiers(
     }
     if ALL_TIERS
         .iter()
-        .any(|&tier| search.finalists(ctx, tier).is_empty())
+        .any(|&tier| !search.has_finalists(ctx, tier))
     {
         search.ensure_fast_screen_for_tier(ctx, TierKey::Standard, true);
     }
@@ -650,7 +732,6 @@ fn solve_tiers(
             .into_iter()
             .map(|out| out.winner)
             .max_by(|a, b| eval::rank(a).partial_cmp(&eval::rank(b)).unwrap());
-
         (best, cost)
     });
     let mut winners = Vec::new();
@@ -663,42 +744,11 @@ fn solve_tiers(
     if winners.len() != ALL_TIERS.len() {
         return Vec::new();
     }
-    let easy = winners[0].clone();
     let refined = par_map(&winners, |w| {
         let mut winner = w.clone();
         let mut cost = 0;
         if w.report.tier != TierKey::Easy {
-            for other in &winners {
-                if other.report.tier == w.report.tier
-                    || !other.valid
-                    || w.ctrl_slot != other.ctrl_slot
-                {
-                    continue;
-                }
-                let other_metric = ctx.req.scenario.report_primary_metric(&other.report);
-                if winner.valid
-                    && other.report.charge_repeat_count < winner.report.charge_repeat_count
-                    && other_metric <= 1.03 * ctx.req.scenario.report_primary_metric(&winner.report)
-                {
-                    continue;
-                }
-                if other_metric <= ctx.req.scenario.report_primary_metric(&winner.report)
-                    && !(w.report.tier == TierKey::Limit
-                        && other.report.tier == TierKey::Easy
-                        && other_metric >= 0.98 * winner.report.elapsed_dps)
-                {
-                    continue;
-                }
-                if let Some(adapted) = eval::retier(ctx, other, w.report.tier, &mut cost)
-                    && (eval::rank(&adapted) > eval::rank(&winner)
-                        || (w.report.tier == TierKey::Limit
-                            && other.report.tier == TierKey::Easy
-                            && finalize::is_periodic_report(&other.report)
-                            && winner.report.has_tail_variation))
-                {
-                    winner = adapted;
-                }
-            }
+            adopt_stronger_same_controller(ctx, &winners, &mut winner, &mut cost);
         }
         eval::finish_loadout(ctx, &mut winner, &mut cost);
         (winner, cost)
@@ -707,82 +757,147 @@ fn solve_tiers(
         *place = w;
         *sims += cost;
     }
-    let metric = |w: &WinningNative| ctx.req.scenario.report_primary_metric(&w.report);
-    let clean = |w: &WinningNative| w.valid && is_clean_report(&w.report);
-    // A stricter tier may reuse a clean, simpler solution directly. When going
-    // the other way, recheck the destination's coverage and reserve thresholds.
-    for i in (0..2).rev() {
-        let current = &winners[i];
-        let better = &winners[i + 1];
-        let periodic = finalize::is_periodic_report(&current.report);
-        let different_controller = current.ctrl_slot != better.ctrl_slot;
-        let more_presses = current.report.button_press_count > better.report.button_press_count + 2;
-        let floor = if i == 1
-            && different_controller
-            && periodic
-            && better.report.has_tail_variation
-            && ctx.req.gear_scope == GearScope::LockedOnly
+    reconcile_tiers(ctx, &mut winners, sims);
+    winners
+}
+
+fn is_valid_clean(w: &WinningNative) -> bool {
+    w.valid && is_clean_report(&w.report)
+}
+
+/// Before final polish, let Standard/Limit adopt a higher-DPS peer on the same
+/// controller without discarding a distinct longer-cycle candidate (which the
+/// peer is not polishing and which `reconcile_tiers` will still compare after
+/// polish).
+fn adopt_stronger_same_controller(
+    ctx: &SolveContext<'_>,
+    all: &[WinningNative],
+    winner: &mut WinningNative,
+    cost: &mut u32,
+) {
+    let tier = winner.report.tier;
+    for other in all {
+        if other.report.tier == tier || !other.valid || other.ctrl_slot != winner.ctrl_slot {
+            continue;
+        }
+        if tier == TierKey::Limit
+            && winner.valid
+            && other.report.charge_repeat_count < winner.report.charge_repeat_count
         {
-            0.90
-        } else if i == 1
-            || !periodic
-            || more_presses
-                && current.report.charge_repeat_count > better.report.charge_repeat_count
-            || !better.report.has_tail_variation
-                && better.report.charge_repeat_count >= current.report.charge_repeat_count
-                && better.report.program.first().map(|p| p.section)
-                    == current.report.program.first().map(|p| p.section)
+            continue;
+        }
+        let cur_metric = ctx.req.scenario.report_primary_metric(&winner.report);
+        let other_metric = ctx.req.scenario.report_primary_metric(&other.report);
+        if other_metric <= cur_metric {
+            continue;
+        }
+        if let Some(adapted) = eval::retier(ctx, other, tier, cost)
+            && eval::rank(&adapted) > eval::rank(winner)
         {
-            1.0
-        } else if !more_presses && (different_controller || better.report.has_tail_variation) {
-            finalize::EASY_PERIODIC_DPS_FLOOR
-        } else if different_controller {
-            0.8
-        } else {
-            finalize::EASY_DPS_FLOOR
-        };
-        if clean(better)
-            && (i != 0
-                || !periodic
-                || current
-                    .report
-                    .cues
-                    .first()
-                    .is_none_or(|c| c.press_elapsed_ms > 0)
-                || better
-                    .report
-                    .cues
-                    .first()
-                    .is_some_and(|c| c.press_elapsed_ms == 0))
-            && (!finalize::counters_attack(&current.report)
-                || finalize::counters_attack(&better.report))
-            && (!clean(current) || metric(current) < metric(better) * floor)
-            && let Some(adapted) = eval::retier(ctx, better, ALL_TIERS[i], sims)
-            && (!clean(current)
-                || metric(&adapted) > metric(current)
-                    && (ctx.req.scenario == ScenarioMode::Sustained
-                        || eval::rank(&adapted) > eval::rank(current)))
-        {
-            winners[i] = adapted;
+            *winner = adapted;
         }
     }
-    if easy.valid
-        && finalize::is_periodic_report(&easy.report)
-        && (winners[0].report.has_tail_variation
-            || winners[0].report.button_press_count > winners[1].report.button_press_count)
-        && easy.report.button_press_count <= winners[1].report.button_press_count
-        && easy.report.elapsed_dps
-            >= winners[1].report.elapsed_dps * finalize::EASY_PERIODIC_DPS_FLOOR
-    {
-        winners[0] = easy;
+}
+
+fn easy_adoption_floor(easy: &WinningNative, std: &WinningNative) -> f64 {
+    if !finalize::is_periodic_report(&easy.report) {
+        return 1.0;
     }
+    let same_opener = easy.report.program.first().map(|p| p.section)
+        == std.report.program.first().map(|p| p.section);
+    let std_is_periodic = finalize::is_periodic_report(&std.report);
+    let std_is_simpler_periodic =
+        std_is_periodic && std.report.button_press_count <= easy.report.button_press_count;
+    let std_is_equally_simple = !std.report.has_tail_variation
+        && std.report.charge_repeat_count >= easy.report.charge_repeat_count
+        && same_opener;
+    let easy_has_extra_presses = easy.report.button_press_count > std.report.button_press_count + 2;
+    if std_is_simpler_periodic
+        || std_is_equally_simple
+        || (easy_has_extra_presses
+            && easy.report.charge_repeat_count > std.report.charge_repeat_count)
+    {
+        1.0
+    } else if (!easy_has_extra_presses
+        || easy.report.charge_repeat_count < std.report.charge_repeat_count)
+        && (std.report.has_tail_variation
+            || (easy.ctrl_slot != std.ctrl_slot
+                && easy.report.button_press_count <= std.report.button_press_count))
+    {
+        finalize::EASY_PERIODIC_DPS_FLOOR
+    } else {
+        finalize::EASY_DPS_FLOOR
+    }
+}
+
+fn reconcile_tiers(ctx: &SolveContext<'_>, winners: &mut [WinningNative], sims: &mut u32) {
+    let metric = |w: &WinningNative| ctx.req.scenario.report_primary_metric(&w.report);
+
+    // 1. Standard adopts Limit when Limit retiers cleanly at higher DPS,
+    //    unless Standard already holds a clean periodic alternative in LockedOnly.
+    if is_valid_clean(&winners[2]) {
+        let std_cur = &winners[1];
+        let lim = &winners[2];
+        let preserve_locked_periodic = is_valid_clean(std_cur)
+            && ctx.req.gear_scope == GearScope::LockedOnly
+            && std_cur.ctrl_slot != lim.ctrl_slot
+            && finalize::is_periodic_report(&std_cur.report)
+            && lim.report.has_tail_variation;
+        let floor = if preserve_locked_periodic { 0.90 } else { 1.0 };
+        let keeps_counter =
+            !finalize::counters_attack(&std_cur.report) || finalize::counters_attack(&lim.report);
+        if keeps_counter
+            && (!is_valid_clean(std_cur) || metric(std_cur) < metric(lim) * floor)
+            && let Some(adapted) = eval::retier(ctx, lim, TierKey::Standard, sims)
+            && (!is_valid_clean(std_cur)
+                || (metric(&adapted) > metric(std_cur)
+                    && (ctx.req.scenario == ScenarioMode::Sustained
+                        || eval::rank(&adapted) > eval::rank(std_cur))))
+        {
+            winners[1] = adapted;
+        }
+    }
+
+    // 2. Easy adopts Standard when Easy is invalid or falls below its simplicity floor.
+    if is_valid_clean(&winners[1]) {
+        let easy = &winners[0];
+        let std_win = &winners[1];
+        let periodic = finalize::is_periodic_report(&easy.report);
+        let preserves_immediate_start = !is_valid_clean(easy)
+            || !periodic
+            || easy
+                .report
+                .cues
+                .first()
+                .is_none_or(|c| c.press_elapsed_ms > 0)
+            || std_win
+                .report
+                .cues
+                .first()
+                .is_some_and(|c| c.press_elapsed_ms == 0);
+        let keeps_counter =
+            !finalize::counters_attack(&easy.report) || finalize::counters_attack(&std_win.report);
+        let floor = easy_adoption_floor(easy, std_win);
+        if preserves_immediate_start
+            && keeps_counter
+            && (!is_valid_clean(easy) || metric(easy) < metric(std_win) * floor)
+            && let Some(adapted) = eval::retier(ctx, std_win, TierKey::Easy, sims)
+            && (!is_valid_clean(easy)
+                || (metric(&adapted) > metric(easy)
+                    && (ctx.req.scenario == ScenarioMode::Sustained
+                        || eval::rank(&adapted) > eval::rank(easy))))
+        {
+            winners[0] = adapted;
+        }
+    }
+
+    // 3. Upward monotonicity: a looser tier always inherits a stricter clean winner.
     for i in 1..3 {
-        if clean(&winners[i - 1])
-            && (!clean(&winners[i]) || metric(&winners[i - 1]) > metric(&winners[i]))
+        if is_valid_clean(&winners[i - 1])
+            && (!is_valid_clean(&winners[i]) || metric(&winners[i - 1]) > metric(&winners[i]))
         {
             winners[i] = winners[i - 1].clone();
             winners[i].report.tier = ALL_TIERS[i];
         }
     }
-    winners
 }

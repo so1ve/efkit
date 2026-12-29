@@ -1593,6 +1593,7 @@ impl<'a> SimStepper<'a> {
             list.items.push(plunge_move(&self.world, slot_idx));
         }
         apply_world_move_blocks(&self.world, &self.ctx, slot_idx, list);
+        self.ctx.squad[slot_idx].filter_forms(list);
     }
 
     pub fn finish(self, executed_mask: Vec<bool>) -> SimulationResult {
