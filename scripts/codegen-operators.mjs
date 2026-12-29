@@ -88,7 +88,7 @@ const operators = orderedIds.map((id, index) => {
     slug,
     pascal: toPascalCase(slug),
     name: c.name,
-    enName: ident.enName || s.enName || slug,
+    enName: s.enName || slug,
     portrait: s.portrait,
     rarity: Number(c.rarity),
     element: String(c.element),

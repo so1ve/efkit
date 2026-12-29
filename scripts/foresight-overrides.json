@@ -1,0 +1,11 @@
+{
+  "$comment": "Temporary fallbacks for announced foresight entries missing from official TableCfg. Official TableCfg always takes precedence; sync-data.py reports stale entries when official data arrives.",
+  "gemTags": {
+    "consume": {
+      "name": "不息"
+    }
+  },
+  "items": {},
+  "operators": {},
+  "weapons": {}
+}

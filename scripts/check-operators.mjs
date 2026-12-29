@@ -22,9 +22,17 @@ import { execFileSync } from "node:child_process";
 import fs from "node:fs";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
+import { parseArgs } from "node:util";
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 const ROOT = path.resolve(__dirname, "..");
+const { values } = parseArgs({
+  options: {
+    "data-only": { type: "boolean", default: false },
+  },
+  strict: true,
+});
+const dataOnly = values["data-only"];
 
 const errors = [];
 function fail(msg) {
@@ -132,6 +140,113 @@ for (const wid of essenceWpnIds) {
   if (!metaWpnIds.has(wid)) {
     fail(`essence-catalog.json references unknown weapon ${wid}`);
   }
+}
+
+// Verify combat-ui.json stays slim (excludes solver-only tables)
+if ("battleConst" in combatUi) fail("combat-ui.json must not contain battleConst");
+for (const [cid, op] of Object.entries(combatUi.operators)) {
+  if ("baseCurves" in op) fail(`combat-ui.json operator ${cid} must not contain baseCurves`);
+  if ("potentials" in op) fail(`combat-ui.json operator ${cid} must not contain potentials`);
+  if ("talents" in op) fail(`combat-ui.json operator ${cid} must not contain talents`);
+  for (const [skName, sk] of Object.entries(op.skills || {})) {
+    if ("subSkills" in sk) fail(`combat-ui.json ${cid}.${skName} must not contain subSkills`);
+  }
+}
+for (const [wid, w] of Object.entries(combatUi.weapons)) {
+  if ("baseAtk" in w) fail(`combat-ui.json weapon ${wid} must not contain baseAtk`);
+}
+for (const [sid, s] of Object.entries(combatUi.suits || {})) {
+  if ("bb" in s) fail(`combat-ui.json suit ${sid} must not contain bb`);
+}
+for (const en of combatUi.enemies || []) {
+  if ("hpByLevel" in en) fail(`combat-ui.json enemy ${en.id} must not contain hpByLevel`);
+}
+
+// Verify foresight entries remain disjoint from live catalogs and have valid assets/refs
+const fsPlannerOps = planner.foresight?.operators || {};
+const fsPlannerWpns = planner.foresight?.weapons || {};
+const fsEssenceWpns = essence.foresightWeapons || {};
+
+for (const [cid, fop] of Object.entries(fsPlannerOps)) {
+  if (identityIds.has(cid)) {
+    fail(`planner-catalog.json foresight operator ${cid} overlaps live operator`);
+  }
+  const portraitRel = fop?.portrait ? fop.portrait.replace(/^\//, "") : "";
+  if (!portraitRel || !fs.existsSync(path.join(ROOT, "src/lib/assets", portraitRel))) {
+    fail(`Missing foresight portrait asset for ${cid}: ${fop?.portrait}`);
+  }
+  for (const st of Object.values(fop?.stages || {})) {
+    for (const [iid] of st?.items || []) {
+      if (!Object.hasOwn(planner.items, iid)) {
+        fail(`Foresight operator ${cid} references unknown planner item ${iid}`);
+      }
+    }
+  }
+}
+
+for (const [wid, fwpn] of Object.entries(fsPlannerWpns)) {
+  if (metaWpnIds.has(wid)) {
+    fail(`planner-catalog.json foresight weapon ${wid} overlaps live weapon`);
+  }
+  const iconRel = fwpn?.icon ? fwpn.icon.replace(/^\//, "") : "";
+  if (!iconRel || !fs.existsSync(path.join(ROOT, "src/lib/assets", iconRel))) {
+    fail(`Missing foresight weapon icon asset for ${wid}: ${fwpn?.icon}`);
+  }
+  for (const st of Object.values(fwpn?.stages || {})) {
+    for (const [iid] of st?.items || []) {
+      if (!Object.hasOwn(planner.items, iid)) {
+        fail(`Foresight weapon ${wid} references unknown planner item ${iid}`);
+      }
+    }
+  }
+}
+
+for (const [wid, few] of Object.entries(fsEssenceWpns)) {
+  if (metaWpnIds.has(wid)) {
+    fail(`essence-catalog.json foresight weapon ${wid} overlaps live weapon`);
+  }
+  const iconRel = few?.icon ? few.icon.replace(/^\//, "") : "";
+  if (!iconRel || !fs.existsSync(path.join(ROOT, "src/lib/assets", iconRel))) {
+    fail(`Missing foresight essence weapon icon asset for ${wid}: ${few?.icon}`);
+  }
+  for (const tid of few?.terms || []) {
+    if (!Object.hasOwn(essence.terms, tid)) {
+      fail(`Foresight essence weapon ${wid} references unknown term ${tid}`);
+    }
+  }
+  if (few?.farmable && (few.terms || []).length !== 3) {
+    fail(`Farmable foresight essence weapon ${wid} must have 3 resolved terms`);
+  }
+  if (few?.farmable && (few.terms || []).some((tid) => essence.terms[tid]?.unreleased)) {
+    fail(`Farmable foresight essence weapon ${wid} must not reference unreleased terms`);
+  }
+}
+
+if (dataOnly) {
+  const dataFiles = [
+    "src/lib/data/ship-data.json",
+    "crates/dijiang-solver/data/dijiang-solver.json",
+    "src/lib/data/weapons-meta.json",
+    "src/lib/data/planner-catalog.json",
+    "src/lib/data/essence-catalog.json",
+    "crates/combat-solver/data/combat-solver.json",
+    "src/lib/data/combat-ui.json",
+    "src/lib/data/atlas-details.json",
+  ];
+  for (const rel of dataFiles) {
+    if (fs.readFileSync(path.join(ROOT, rel), "utf8").includes("\u00b7")) {
+      fail(`${rel} contains forbidden middle-dot character (U+00B7)`);
+    }
+  }
+  if (errors.length > 0) {
+    console.error(`Data consistency check FAILED (${errors.length} issue(s)):`);
+    for (const e of errors) console.error(`  - ${e}`);
+    process.exit(1);
+  }
+  console.log(
+    `Data consistency check PASSED: 36 operators (+${Object.keys(fsPlannerOps).length} foresight), 35 dijiang ops, 87 weapons (${essenceWpnIds.size} essence, +${Object.keys(fsEssenceWpns).length} foresight), 0 U+00B7.`,
+  );
+  process.exit(0);
 }
 
 // 3. Check operators/*.rs match exact 36 slugs

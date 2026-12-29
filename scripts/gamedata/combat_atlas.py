@@ -1,70 +1,24 @@
-#!/usr/bin/env python3
 """
-Sync official Arknights: Endfield (TableCfg) combat & atlas data into three
-non-overlapping consumer artifacts:
+Export combat & atlas split catalogs from AkeDataSource:
   1. crates/combat-solver/data/combat-solver.json  (pure numeric/rule tables embedded in Rust)
-  2. src/lib/data/combat-ui.json            (lightweight /combat UI metadata)
-  3. src/lib/data/atlas-details.json        (lightweight /operators/[[slug]] Atlas metadata)
+  2. src/lib/data/combat-ui.json                   (lightweight /combat UI metadata)
+  3. src/lib/data/atlas-details.json               (lightweight /operators/[[slug]] Atlas metadata)
 """
-import concurrent.futures
+from __future__ import annotations
+
 import math
 import re
 
-from _tablecfg import (
+from .akedata import (
     ATLAS_DETAILS_JSON,
     COMBAT_SOLVER_JSON,
     COMBAT_UI_JSON,
-    ITEM_ICON_BASE,
-    ROOT,
-    TABLE_VERSION,
-    build_operator_identities,
-    download_png,
-    load_table,
-    load_weapons_meta,
-    make_translator,
+    EQUIPS_IMG_DIR,
+    ITEMS_IMG_DIR,
+    SKILLS_IMG_DIR,
+    AkeDataSource,
     write_json_clean,
 )
-
-SKILLS_IMG_DIR = ROOT / "src" / "lib" / "assets" / "images" / "skills"
-EQUIPS_IMG_DIR = ROOT / "src" / "lib" / "assets" / "images" / "equips"
-ITEMS_IMG_DIR = ROOT / "src" / "lib" / "assets" / "images" / "items"
-SKILL_ICON_BASE = "https://data.akedata.wiki/public/images/assets/beyond/dynamicassets/gameplay/ui/sprites/skillicon"
-EQUIP_ICON_BASES = (
-    "https://data.akedata.wiki/public/images/assets/beyond/dynamicassets/gameplay/ui/sprites/itemicon",
-    ITEM_ICON_BASE,
-)
-EQUIP_PART_ICON_BASES = (
-    "https://data.akedata.wiki/public/images/assets/beyond/dynamicassets/gameplay/ui/sprites/equip",
-    "https://raw.githubusercontent.com/555me/EndfieldAssets/main/assets/beyond/dynamicassets/gameplay/ui/sprites/equip",
-)
-
-
-def download_skill_png(icon_id: str) -> bool:
-    return download_png(
-        icon_id, SKILLS_IMG_DIR / f"{icon_id}.png", (SKILL_ICON_BASE,), user_agent="efkit-combat-sync"
-    )
-
-
-def download_equip_png(icon_id: str) -> bool:
-    return download_png(
-        icon_id, EQUIPS_IMG_DIR / f"{icon_id}.png", EQUIP_ICON_BASES, user_agent="efkit-combat-sync"
-    )
-
-
-def download_equip_part_png(icon_id: str) -> bool:
-    return download_png(
-        icon_id,
-        EQUIPS_IMG_DIR / f"{icon_id}.png",
-        EQUIP_PART_ICON_BASES,
-        user_agent="efkit-combat-sync",
-    )
-
-
-def download_item_png(icon_id: str) -> bool:
-    return download_png(
-        icon_id, ITEMS_IMG_DIR / f"{icon_id}.png", EQUIP_ICON_BASES, user_agent="efkit-combat-sync"
-    )
-
 
 POTION_OFFENSIVE_BUFFS = {
     "buff_common_atk_buff_potion_1": "atkPct",
@@ -78,8 +32,68 @@ POTION_OFFENSIVE_BUFFS = {
 }
 POTION_CATEGORY_ORDER = ("atk", "dmg", "crit", "charge", "cdr", "attrs")
 
+ATTR_TYPE_KEY = {
+    39: "str",
+    40: "agi",
+    41: "wisd",
+    42: "will",
+}
 
-def potion_category(stats: dict[str, float]) -> str:
+POTENTIAL_ATTR_KEY = {
+    1: "MaxHp",
+    3: "Def",
+    9: "CriticalRate",
+    17: "NormalAttackDamageIncrease",
+    29: "HealOutputIncrease",
+    32: "NormalSkillDamageIncrease",
+    39: "Str",
+    40: "Agi",
+    41: "Wisd",
+    42: "Will",
+    50: "PhysicalDamageIncrease",
+    51: "FireDamageIncrease",
+    52: "PulseDamageIncrease",
+    53: "CrystDamageIncrease",
+    54: "NaturalDamageIncrease",
+    87: "PhysicalAndSpellInflictionEnhance",
+}
+
+CURATED_ENEMY_IDS = (
+    "eny_0051_rodin",
+    "eny_0125_fdcentur",
+    "eny_0045_agtrinit",
+    "eny_0052_palesent",
+    "eny_0081_ruanyi",
+    "eny_0079_nefarp2",
+    "eny_0134_jsspsi",
+    "eny_0124_kltdcap",
+    "eny_0160_mushro",
+    "eny_0104_hsrogue2",
+)
+
+ELEM_RES_LABEL = (
+    ("Physical", "物理"),
+    ("Fire", "灼热"),
+    ("Pulse", "电磁"),
+    ("Cryst", "寒冷"),
+    ("Natural", "自然"),
+)
+
+
+def _format_elite_res_note(res_map: dict[str, int]) -> str:
+    notes: list[str] = []
+    for key, label in ELEM_RES_LABEL:
+        val = res_map.get(key, 0)
+        if val < 0:
+            notes.append(f"{label}{val}弱点")
+        elif val >= 50:
+            notes.append(f"{label}{val}高抗")
+        elif val >= 35:
+            notes.append(f"{label}{val}抗")
+    return " / ".join(notes)
+
+
+def _potion_category(stats: dict[str, float]) -> str:
     if stats["comboCdMult"] < 1.0:
         return "cdr"
     if stats["ultChargeEff"] > 0:
@@ -95,7 +109,7 @@ def potion_category(stats: dict[str, float]) -> str:
     return "crit"
 
 
-def compile_consumables(equip_items, use_items, items, tr):
+def _compile_consumables(equip_items, use_items, items, tr):
     def buff_value(buff):
         return next(float(bb["value"]) for bb in buff["blackboard"] if bb["key"] == "value")
 
@@ -139,9 +153,14 @@ def compile_consumables(equip_items, use_items, items, tr):
             "recoverTimeSec": mechanics["recoverTimeMs"] / 1000,
         }
         tactical.append((mechanics, ui))
-    tactical.sort(key=lambda pair: (
-        pair[1]["isTeam"], -pair[1]["energyRatio"], -pair[1]["rarity"], pair[1]["id"]
-    ))
+    tactical.sort(
+        key=lambda pair: (
+            pair[1]["isTeam"],
+            -pair[1]["energyRatio"],
+            -pair[1]["rarity"],
+            pair[1]["id"],
+        )
+    )
 
     potions = []
     for ur in use_items.values():
@@ -169,49 +188,28 @@ def compile_consumables(equip_items, use_items, items, tr):
             continue
         item_id = ur["itemId"]
         stats = {field: round(value, 6) for field, value in stats.items()}
-        potions.append((
-            {"id": item_id, **stats},
-            {
-                **item_ui(item_id),
-                "category": potion_category(stats),
-                "durationSec": float(ur["duration"]),
-                **stats,
-            },
-        ))
-    potions.sort(key=lambda pair: (
-        POTION_CATEGORY_ORDER.index(pair[1]["category"]), -pair[1]["rarity"], pair[1]["id"]
-    ))
+        potions.append(
+            (
+                {"id": item_id, **stats},
+                {
+                    **item_ui(item_id),
+                    "category": _potion_category(stats),
+                    "durationSec": float(ur["duration"]),
+                    **stats,
+                },
+            )
+        )
+    potions.sort(
+        key=lambda pair: (
+            POTION_CATEGORY_ORDER.index(pair[1]["category"]),
+            -pair[1]["rarity"],
+            pair[1]["id"],
+        )
+    )
     return tactical, potions
 
 
-ATTR_TYPE_KEY = {
-    39: "str",
-    40: "agi",
-    41: "wisd",
-    42: "will",
-}
-
-POTENTIAL_ATTR_KEY = {
-    1: "MaxHp",
-    3: "Def",
-    9: "CriticalRate",
-    17: "NormalAttackDamageIncrease",
-    29: "HealOutputIncrease",
-    32: "NormalSkillDamageIncrease",
-    39: "Str",
-    40: "Agi",
-    41: "Wisd",
-    42: "Will",
-    50: "PhysicalDamageIncrease",
-    51: "FireDamageIncrease",
-    52: "PulseDamageIncrease",
-    53: "CrystDamageIncrease",
-    54: "NaturalDamageIncrease",
-    87: "PhysicalAndSpellInflictionEnhance",
-}
-
-
-def clean_rich_text(text: str) -> str:
+def _clean_rich_text(text: str) -> str:
     if not text:
         return ""
     text = re.sub(r"/\*.*?\*/", "", text, flags=re.S)
@@ -221,7 +219,7 @@ def clean_rich_text(text: str) -> str:
     return re.sub(r"\n{3,}", "\n\n", text).strip()
 
 
-def extract_tags(text: str) -> list[str]:
+def _extract_tags(text: str) -> list[str]:
     if not text:
         return []
     seen = []
@@ -231,7 +229,7 @@ def extract_tags(text: str) -> list[str]:
     return seen
 
 
-def bb_to_dict(bb_list) -> dict[str, float]:
+def _bb_to_dict(bb_list) -> dict[str, float]:
     out = {}
     for item in bb_list or []:
         key = (item.get("key") or "").strip()
@@ -246,7 +244,7 @@ def bb_to_dict(bb_list) -> dict[str, float]:
 _BB_TOKEN_RE = re.compile(r"\s*(?:(\d+(?:\.\d+)?)|([A-Za-z_][A-Za-z0-9_]*)|([+\-*/()]))")
 
 
-def eval_bb_expr(expr: str, bb: dict[str, float]) -> float | None:
+def _eval_bb_expr(expr: str, bb: dict[str, float]) -> float | None:
     s = expr.strip()
     if not s:
         return None
@@ -321,9 +319,7 @@ def eval_bb_expr(expr: str, bb: dict[str, float]) -> float | None:
             return float(tok)
         if kind == "ID":
             idx += 1
-            if tok in bb:
-                return bb[tok]
-            return bb_ci.get(tok.lower())
+            return bb[tok] if tok in bb else bb_ci.get(tok.lower())
         if kind == "OP" and tok == "(":
             idx += 1
             inner = parse_add()
@@ -337,8 +333,8 @@ def eval_bb_expr(expr: str, bb: dict[str, float]) -> float | None:
     return res if idx == len(tokens) else None
 
 
-def interpolate_desc(raw_desc: str, bb: dict[str, float]) -> str:
-    txt = clean_rich_text(raw_desc)
+def _interpolate_desc(raw_desc: str, bb: dict[str, float]) -> str:
+    txt = _clean_rich_text(raw_desc)
     if not txt or not bb:
         return txt
 
@@ -347,7 +343,7 @@ def interpolate_desc(raw_desc: str, bb: dict[str, float]) -> str:
         parts = expr.split(":")
         key_expr = parts[0].strip()
         fmt = parts[1].strip() if len(parts) > 1 else ""
-        val = eval_bb_expr(key_expr, bb)
+        val = _eval_bb_expr(key_expr, bb)
         if val is None:
             return match.group(0)
         if "%" in fmt:
@@ -362,19 +358,17 @@ def interpolate_desc(raw_desc: str, bb: dict[str, float]) -> str:
     return re.sub(r"\{([^{}]+)\}", repl, txt)
 
 
-def rust_round_nonneg(val: float) -> int:
-    """Match Rust f64::round() (half away from zero) for non-negative base stats."""
+def _rust_round_nonneg(val: float) -> int:
     return int(math.floor(val + 0.5))
 
 
-def compute_milestone_stats(
+def _compute_milestone_stats(
     curves: dict[str, list[float]],
     attr_bonuses: list[int],
     main_attr: str,
     level: int,
     elite: int,
 ) -> dict[str, int]:
-    """Match Rust crates/combat-solver/src/build/panel/stats.rs SlotPreGearBase::from_slot."""
     idx = max(0, min(89, level - 1))
     main_bonus = sum(attr_bonuses[: max(0, min(4, elite))])
     attrs = {
@@ -385,8 +379,8 @@ def compute_milestone_stats(
     }
     attrs[main_attr] += main_bonus
     return {
-        "hp": rust_round_nonneg(curves["hp"][idx]),
-        "atk": rust_round_nonneg(curves["atk"][idx]),
+        "hp": _rust_round_nonneg(curves["hp"][idx]),
+        "atk": _rust_round_nonneg(curves["atk"][idx]),
         "str": math.floor(attrs["str"]),
         "agi": math.floor(attrs["agi"]),
         "wisd": math.floor(attrs["wisd"]),
@@ -394,45 +388,69 @@ def compute_milestone_stats(
     }
 
 
-def main():
-    zh = load_table("I18nTextTable_CN")
-    battle_const = load_table("BattleConst")
-    global_const = load_table("GlobalConst")
-    char_tbl = load_table("CharacterTable")
-    growth_tbl = load_table("CharGrowthTable")
-    cpt_tbl = load_table("CharacterPotentialTable")
-    spt = load_table("SkillPatchTable")
-    pte = load_table("PotentialTalentEffectTable")
-    wpn_basic = load_table("WeaponBasicTable")
-    wpn_curve = load_table("WeaponUpgradeTemplateTable")
-    equip_tbl = load_table("EquipTable")
-    suit_tbl = load_table("EquipSuitTable")
-    item_tbl = load_table("ItemTable")
-    equip_item_tbl = load_table("EquipItemTable")
-    use_item_tbl = load_table("UseItemTable")
-    enemy_attr = load_table("EnemyAttributeTemplateTable")
+def _read_li_attr(arow: dict, attr_type: int, default: float) -> float:
+    for x in arow.get("levelIndependentAttributes", {}).get("attrs", []):
+        if x.get("attrType") == attr_type:
+            return float(x.get("attrValue", default))
+    return default
 
-    weapons_meta = load_weapons_meta()
+
+def export_combat_atlas(source: AkeDataSource) -> None:
+    source.prefetch(
+        "I18nTextTable_CN",
+        "BattleConst",
+        "GlobalConst",
+        "CharacterTable",
+        "CharGrowthTable",
+        "CharacterPotentialTable",
+        "SkillPatchTable",
+        "PotentialTalentEffectTable",
+        "WeaponBasicTable",
+        "WeaponUpgradeTemplateTable",
+        "EquipTable",
+        "EquipSuitTable",
+        "ItemTable",
+        "EquipItemTable",
+        "UseItemTable",
+        "EnemyAttributeTemplateTable",
+        "EnemyTemplateDisplayInfoTable",
+    )
+    battle_const = source.table("BattleConst")
+    global_const = source.table("GlobalConst")
+    char_tbl = source.table("CharacterTable")
+    growth_tbl = source.table("CharGrowthTable")
+    cpt_tbl = source.table("CharacterPotentialTable")
+    spt = source.table("SkillPatchTable")
+    pte = source.table("PotentialTalentEffectTable")
+    wpn_basic = source.table("WeaponBasicTable")
+    wpn_curve = source.table("WeaponUpgradeTemplateTable")
+    equip_tbl = source.table("EquipTable")
+    suit_tbl = source.table("EquipSuitTable")
+    item_tbl = source.table("ItemTable")
+    equip_item_tbl = source.table("EquipItemTable")
+    use_item_tbl = source.table("UseItemTable")
+    enemy_attr = source.table("EnemyAttributeTemplateTable")
+    enemy_display = source.table("EnemyTemplateDisplayInfoTable")
+
+    weapons_meta = source.weapons_meta
     weapons_meta_map = weapons_meta["weapons"]
     op_weapons_meta = weapons_meta["operatorWeapons"]
+    tr = source.tr_zh
 
-    tr = make_translator(zh)
-    identities = build_operator_identities(char_tbl, zh)
-    tactical_items, prebattle_potions = compile_consumables(
+    tactical_items, prebattle_potions = _compile_consumables(
         equip_item_tbl, use_item_tbl, item_tbl, tr
     )
-    item_icon_ids = {
-        item_tbl[ui["id"]]["iconId"]
-        for _, ui in tactical_items + prebattle_potions
-    }
+    for _, ui in tactical_items + prebattle_potions:
+        icon_id = item_tbl[ui["id"]]["iconId"]
+        source.queue_sprite("itemicon", icon_id, ITEMS_IMG_DIR / f"{icon_id}.png")
 
-    # 1. Operators (all 36 canonical operators)
+    # 1. Operators (36 live canonical operators)
     solver_operators = {}
     ui_operators = {}
     atlas_operators = {}
-    skill_icon_ids: set[str] = {"icon_attackskillbig_down"}
+    source.queue_sprite("skillicon", "icon_attackskillbig_down", SKILLS_IMG_DIR / "icon_attackskillbig_down.png")
 
-    for cid, ident in identities.items():
+    for cid, ident in source.identities.items():
         crow = char_tbl[cid]
         grow = growth_tbl[cid]
         wpn_prefs = op_weapons_meta.get(cid, {})
@@ -447,7 +465,6 @@ def main():
                 for sid in gv.get("skillIdList", []):
                     skill_slot_by_id[sid.lower()] = slot_key
 
-        # Build Lv.1..90 stat arrays
         by_lv = {}
         for entry in crow.get("attributes", []):
             amap = {
@@ -479,7 +496,6 @@ def main():
             "will": will_arr,
         }
 
-        # Attribute nodes (+MainStat by breakStage 1..4) & Talents
         attr_bonuses = [0, 0, 0, 0]
         solver_talents_by_slot: dict[int, list[dict]] = {}
         atlas_talents_by_slot: dict[int, list[dict]] = {}
@@ -496,13 +512,12 @@ def main():
                 t_idx = int(pinfo.get("index", 0))
                 t_lv = int(pinfo.get("level", 1))
                 t_bs = int(pinfo.get("breakStage", 0))
-                te_id = pinfo.get("talentEffectId", "")
-                te_row = pte.get(te_id, {})
+                te_row = pte.get(pinfo.get("talentEffectId", ""), {})
                 t_desc_raw = tr(te_row.get("desc", {}))
                 t_bb = {}
                 for dl in te_row.get("dataList", []):
-                    t_bb.update(bb_to_dict(dl.get("attachBuff", {}).get("blackboard")))
-                    t_bb.update(bb_to_dict(dl.get("attachSkill", {}).get("blackboard")))
+                    t_bb.update(_bb_to_dict(dl.get("attachBuff", {}).get("blackboard")))
+                    t_bb.update(_bb_to_dict(dl.get("attachSkill", {}).get("blackboard")))
                     smod = dl.get("skillBbModifier") or {}
                     if smod.get("bbKey") and isinstance(smod.get("floatValue"), (int, float)):
                         t_bb[smod["bbKey"]] = round(float(smod["floatValue"]), 5)
@@ -510,18 +525,14 @@ def main():
                     if pmod.get("paramType") and isinstance(pmod.get("paramValue"), (int, float)):
                         t_bb[f"param_{pmod['paramType']}"] = round(float(pmod["paramValue"]), 5)
                 solver_talents_by_slot.setdefault(t_idx, []).append(
-                    {
-                        "level": t_lv,
-                        "breakStage": t_bs,
-                        "bb": t_bb,
-                    }
+                    {"level": t_lv, "breakStage": t_bs, "bb": t_bb}
                 )
                 atlas_talents_by_slot.setdefault(t_idx, []).append(
                     {
                         "name": tr(pinfo.get("name", {})),
                         "level": t_lv,
                         "breakStage": t_bs,
-                        "desc": interpolate_desc(t_desc_raw, t_bb),
+                        "desc": _interpolate_desc(t_desc_raw, t_bb),
                     }
                 )
 
@@ -534,12 +545,10 @@ def main():
             for idx in sorted(atlas_talents_by_slot.keys())
         ]
 
-        # 4 Combat Skill Groups
         solver_skills = {}
         ui_skills = {}
         atlas_skills = {}
-
-        for gk, gv in grow.get("skillGroupMap", {}).items():
+        for gv in grow.get("skillGroupMap", {}).values():
             gtype = int(gv.get("skillGroupType", -1))
             slot_key = {0: "attack", 1: "battle", 2: "ultimate", 3: "combo"}.get(gtype)
             if not slot_key:
@@ -553,10 +562,7 @@ def main():
                 c2_name = tr(gv.get("conditionName2"))
                 c2_desc = tr(gv.get("conditionPostDesc2"))
                 raw_desc = f"【{c1_name}】{c1_desc}\n【{c2_name}】{c2_desc}"
-                dual_forms_raw = (
-                    (c1_name, c1_desc),
-                    (c2_name, c2_desc),
-                )
+                dual_forms_raw = ((c1_name, c1_desc), (c2_name, c2_desc))
 
             sids = gv.get("skillIdList", [])
             if cid == "chr_9000_endmin":
@@ -571,7 +577,7 @@ def main():
             merged_bb_max = {}
             group_icon_id = (gv.get("icon") or "").strip()
             if group_icon_id:
-                skill_icon_ids.add(group_icon_id)
+                source.queue_sprite("skillicon", group_icon_id, SKILLS_IMG_DIR / f"{group_icon_id}.png")
 
             for s_idx, sid in enumerate(sids):
                 bundles = spt.get(sid, {}).get("SkillPatchDataBundle", [])
@@ -583,7 +589,7 @@ def main():
                 if len(sub_icon_id) <= 3:
                     sub_icon_id = ""
                 if sub_icon_id:
-                    skill_icon_ids.add(sub_icon_id)
+                    source.queue_sprite("skillicon", sub_icon_id, SKILLS_IMG_DIR / f"{sub_icon_id}.png")
                     if not group_icon_id:
                         group_icon_id = sub_icon_id
                 ctype = int(b_first.get("costType", 0))
@@ -603,17 +609,17 @@ def main():
                 sub_desc_order: list[str] = []
                 for lv_i in range(12):
                     b_lv = bundles[min(lv_i, len(bundles) - 1)]
-                    d_lv = bb_to_dict(b_lv.get("blackboard"))
+                    d_lv = _bb_to_dict(b_lv.get("blackboard"))
                     lv_bbs.append(d_lv)
                     lv_cds.append(round(float(b_lv.get("coolDown", 0.0)), 2))
                     for sd_item in b_lv.get("subDescDataList") or []:
-                        sd_lbl = clean_rich_text(tr(sd_item.get("name", {})))
+                        sd_lbl = _clean_rich_text(tr(sd_item.get("name", {})))
                         if not sd_lbl:
                             continue
                         if sd_lbl not in sub_desc_by_lbl:
                             sub_desc_by_lbl[sd_lbl] = [""] * 12
                             sub_desc_order.append(sd_lbl)
-                        sub_desc_by_lbl[sd_lbl][lv_i] = clean_rich_text(
+                        sub_desc_by_lbl[sd_lbl][lv_i] = _clean_rich_text(
                             str(sd_item.get("desc") or "")
                         )
                 merged_bb_max.update(lv_bbs[-1])
@@ -621,10 +627,12 @@ def main():
                 sub_descs = []
                 for sd_lbl in sub_desc_order:
                     sd_vals = sub_desc_by_lbl[sd_lbl]
-                    if all(v == sd_vals[0] for v in sd_vals):
-                        sub_descs.append({"label": sd_lbl, "values": [sd_vals[0]]})
-                    else:
-                        sub_descs.append({"label": sd_lbl, "values": sd_vals})
+                    sub_descs.append(
+                        {
+                            "label": sd_lbl,
+                            "values": [sd_vals[0]] if all(v == sd_vals[0] for v in sd_vals) else sd_vals,
+                        }
+                    )
 
                 solver_subs.append(
                     {
@@ -644,7 +652,7 @@ def main():
                         }
                     )
 
-            interp_full_desc = interpolate_desc(raw_desc, merged_bb_max)
+            interp_full_desc = _interpolate_desc(raw_desc, merged_bb_max)
             combo_trigger_hint = (
                 interp_full_desc.split("\n")[0].strip()
                 if slot_key == "combo" and interp_full_desc
@@ -657,7 +665,7 @@ def main():
                 ui_dual_forms = []
                 atlas_dual_forms = []
                 for c_nm, c_d in dual_forms_raw:
-                    c_interp = interpolate_desc(c_d, merged_bb_max)
+                    c_interp = _interpolate_desc(c_d, merged_bb_max)
                     c_first = c_interp.split("\n")[0].strip() if c_interp else ""
                     ui_df: dict = {"name": c_nm}
                     if slot_key == "combo" and "发动" in c_first:
@@ -667,7 +675,7 @@ def main():
 
             sk_name = tr(gv.get("name"))
             sk_icon = f"/images/skills/{group_icon_id}.png" if group_icon_id else ""
-            sk_tags = extract_tags(raw_desc)
+            sk_tags = _extract_tags(raw_desc)
 
             solver_skills[slot_key] = {
                 "name": sk_name,
@@ -678,10 +686,7 @@ def main():
                 "subSkills": solver_subs,
             }
 
-            ui_sk: dict = {
-                "name": sk_name,
-                "icon": sk_icon,
-            }
+            ui_sk: dict = {"name": sk_name, "icon": sk_icon}
             if slot_key == "battle" and sk_tags:
                 ui_sk["tags"] = sk_tags
             if slot_key == "battle" and primary_sp_cost > 0:
@@ -709,19 +714,16 @@ def main():
                 atlas_sk["dualForms"] = atlas_dual_forms
             atlas_skills[slot_key] = atlas_sk
 
-        # Potentials P1..P5
         solver_potentials = []
         atlas_potentials = []
-        cpt_row = cpt_tbl.get(cid, {})
         for p_bundle in sorted(
-            cpt_row.get("potentialUnlockBundle", []),
+            cpt_tbl.get(cid, {}).get("potentialUnlockBundle", []),
             key=lambda x: int(x.get("level", 0)),
         ):
             p_lv = int(p_bundle.get("level", 0))
             if not (1 <= p_lv <= 5):
                 continue
-            pe_id = p_bundle.get("potentialEffectId", "")
-            pe_row = pte.get(pe_id, {})
+            pe_row = pte.get(p_bundle.get("potentialEffectId", ""), {})
             p_desc_raw = tr(pe_row.get("desc", {}))
             p_interp_bb = {}
             attr_mods = []
@@ -730,8 +732,8 @@ def main():
             combo_cd_delta = 0.0
 
             for dl in pe_row.get("dataList", []):
-                p_interp_bb.update(bb_to_dict(dl.get("attachBuff", {}).get("blackboard")))
-                p_interp_bb.update(bb_to_dict(dl.get("attachSkill", {}).get("blackboard")))
+                p_interp_bb.update(_bb_to_dict(dl.get("attachBuff", {}).get("blackboard")))
+                p_interp_bb.update(_bb_to_dict(dl.get("attachSkill", {}).get("blackboard")))
                 am = dl.get("attrModifier") or {}
                 at = int(am.get("attrType", 0))
                 av = float(am.get("attrValue", 0.0))
@@ -790,7 +792,7 @@ def main():
                 {
                     "level": p_lv,
                     "name": p_name,
-                    "desc": interpolate_desc(p_desc_raw, p_interp_bb),
+                    "desc": _interpolate_desc(p_desc_raw, p_interp_bb),
                     **extra_flags,
                 }
             )
@@ -816,7 +818,6 @@ def main():
             "talents": solver_talents,
             "potentials": solver_potentials,
         }
-
         ui_operators[cid] = {
             "element": ident["element"],
             "mainAttr": main_attr,
@@ -827,25 +828,23 @@ def main():
             "defaultWeaponId": def_weapon,
             "skills": ui_skills,
         }
-
         atlas_operators[cid] = {
             "mainAttr": main_attr,
             "subAttr": sub_attr,
             "milestones": {
-                "lv1E0": compute_milestone_stats(base_curves, attr_bonuses, main_attr, 1, 0),
-                "lv80E3": compute_milestone_stats(base_curves, attr_bonuses, main_attr, 80, 3),
-                "lv90E4": compute_milestone_stats(base_curves, attr_bonuses, main_attr, 90, 4),
+                "lv1E0": _compute_milestone_stats(base_curves, attr_bonuses, main_attr, 1, 0),
+                "lv80E3": _compute_milestone_stats(base_curves, attr_bonuses, main_attr, 80, 3),
+                "lv90E4": _compute_milestone_stats(base_curves, attr_bonuses, main_attr, 90, 4),
             },
             "skills": atlas_skills,
             "talents": atlas_talents,
             "potentials": atlas_potentials,
         }
 
-    # 2. Weapons (all 87 weapons in weapons-meta.json)
+    # 2. Weapons (87 live weapons)
     solver_weapons = {}
     ui_weapons = {}
     atlas_weapons = {}
-
     for wid in sorted(weapons_meta_map.keys()):
         w_meta = weapons_meta_map[wid]
         wb = wpn_basic.get(wid)
@@ -863,33 +862,22 @@ def main():
             bundles = spt.get(sk_id, {}).get("SkillPatchDataBundle", [])
             if not bundles:
                 continue
-            b0 = bundles[0]
-            b_max = bundles[-1]
-            ranks = [bb_to_dict(b.get("blackboard")) for b in bundles]
+            b0, b_max = bundles[0], bundles[-1]
+            ranks = [_bb_to_dict(b.get("blackboard")) for b in bundles]
             sk_name = tr(b_max.get("skillName") or b0.get("skillName"))
             raw_d = tr(b_max.get("description") or b0.get("description"))
-            clean_raw_d = clean_rich_text(raw_d)
 
-            solver_w_skills.append(
-                {
-                    "id": sk_id,
-                    "name": sk_name,
-                    "ranks": ranks,
-                }
-            )
+            solver_w_skills.append({"id": sk_id, "name": sk_name, "ranks": ranks})
             ui_w_skills.append(
                 {
                     "id": sk_id,
                     "name": sk_name,
-                    "rawDesc": clean_raw_d,
+                    "rawDesc": _clean_rich_text(raw_d),
                     "ranks": ranks,
                 }
             )
             atlas_w_skills_at_base.append(
-                {
-                    "name": sk_name,
-                    "desc": interpolate_desc(raw_d, ranks[0] if ranks else {}),
-                }
+                {"name": sk_name, "desc": _interpolate_desc(raw_d, ranks[0] if ranks else {})}
             )
 
         solver_weapons[wid] = {
@@ -900,13 +888,8 @@ def main():
             "baseAtk": atk_by_lv,
             "skills": solver_w_skills,
         }
-        ui_weapons[wid] = {
-            "skills": ui_w_skills,
-        }
-        atlas_weapons[wid] = {
-            "atkAt90": atk_by_lv[89],
-            "skillsAtBase": atlas_w_skills_at_base,
-        }
+        ui_weapons[wid] = {"skills": ui_w_skills}
+        atlas_weapons[wid] = {"atkAt90": atk_by_lv[89], "skillsAtBase": atlas_w_skills_at_base}
 
     # 3. Equipment 3-Piece Suits & T4 Gold Equipment Items
     solver_suits = {}
@@ -916,29 +899,22 @@ def main():
         if not lst:
             continue
         e0 = lst[0]
-        sk_id = e0["skillID"]
-        bundles = spt.get(sk_id, {}).get("SkillPatchDataBundle", [])
+        bundles = spt.get(e0["skillID"], {}).get("SkillPatchDataBundle", [])
         b0 = bundles[0] if bundles else {}
-        bb = bb_to_dict(b0.get("blackboard"))
+        bb = _bb_to_dict(b0.get("blackboard"))
         raw_d = tr(b0.get("description"))
         sname = tr(e0.get("suitName"))
         ecount = int(e0.get("equipCnt", 3))
-        solver_suits[sid] = {
-            "id": sid,
-            "name": sname,
-            "equipCount": ecount,
-            "bb": bb,
-        }
+        solver_suits[sid] = {"id": sid, "name": sname, "equipCount": ecount, "bb": bb}
         ui_suits[sid] = {
             "id": sid,
             "name": sname,
             "equipCount": ecount,
-            "desc": interpolate_desc(raw_d, bb),
+            "desc": _interpolate_desc(raw_d, bb),
         }
 
     solver_t4_equips = []
     ui_t4_equips = []
-    equip_icon_ids: set[str] = set()
     suit_repr_icon: dict[str, tuple[int, str]] = {}
     for eid, erow in sorted(equip_tbl.items()):
         if "_t4_" not in eid:
@@ -947,7 +923,7 @@ def main():
         nm = tr(irow.get("name", {}))
         if not nm:
             continue
-        part = int(erow.get("partType", 0))  # 0=护甲, 1=护手, 2=配件
+        part = int(erow.get("partType", 0))
         suit_id = erow.get("suitID", "")
         base_mod = erow.get("displayBaseAttrModifier") or {}
         base_def = (
@@ -958,7 +934,7 @@ def main():
         icon_id = (irow.get("iconId") or eid).strip()
         icon_path = f"/images/equips/{icon_id}.png" if icon_id else ""
         if icon_id:
-            equip_icon_ids.add(icon_id)
+            source.queue_sprite("itemicon", icon_id, EQUIPS_IMG_DIR / f"{icon_id}.png")
         mods = []
         for m in erow.get("displayAttrModifiers", []):
             p_attr = m.get("packAttrType", "")
@@ -1008,42 +984,19 @@ def main():
             )
             sdata["icon"] = f"/images/equips/{first_eq}.png" if first_eq else ""
             if first_eq:
-                equip_icon_ids.add(first_eq)
+                source.queue_sprite("itemicon", first_eq, EQUIPS_IMG_DIR / f"{first_eq}.png")
+
+    for part_icon in ("icon_equip_part_1", "icon_equip_part_2", "icon_equip_part_3"):
+        source.queue_sprite("equip", part_icon, EQUIPS_IMG_DIR / f"{part_icon}.png")
 
     # 4. Benchmark Targets & Official Bosses/Elites
-    target_specs = [
-        ("eny_0051_rodin", "“碾骨之拳”罗丹", "boss"),
-        ("eny_0125_fdcentur", "阿莱克琉斯，千夫长", "boss"),
-        ("eny_0045_agtrinit", "三位一体", "boss"),
-        ("eny_0052_palesent", "白垩界卫", "boss"),
-        ("eny_0081_ruanyi", "阮一", "boss"),
-        ("eny_0079_nefarp2", "聂菲斯，“征服者”", "boss"),
-        ("eny_0134_jsspsi", "祀", "boss"),
-        ("eny_0124_kltdcap", "蚀影应龙队长（电磁35抗）", "elite"),
-        ("eny_0160_mushro", "碾菇破城者（灼热-20弱点 / 自然35抗）", "elite"),
-        ("eny_0104_hsrogue2", "断云叟（物理60高抗）", "elite"),
-    ]
-
     rodin_lda = enemy_attr["eny_0051_rodin"]["levelDependentAttributes"]
     dummy_hp = [
         int(round(next((x["attrValue"] for x in rodin_lda[i]["attrs"] if x["attrType"] == 1), 10000)))
         for i in range(90)
     ]
-
-    def read_li_attr(arow: dict, attr_type: int, default: float) -> float:
-        for x in arow.get("levelIndependentAttributes", {}).get("attrs", []):
-            if x.get("attrType") == attr_type:
-                return float(x.get("attrValue", default))
-        return default
-
-    dummy_poise = int(round(read_li_attr(enemy_attr["eny_0051_rodin"], 20, 280.0)))
-    dummy_res = {
-        "Physical": 0,
-        "Fire": 0,
-        "Pulse": 0,
-        "Cryst": 0,
-        "Natural": 0,
-    }
+    dummy_poise = int(round(_read_li_attr(enemy_attr["eny_0051_rodin"], 20, 280.0)))
+    dummy_res = {"Physical": 0, "Fire": 0, "Pulse": 0, "Cryst": 0, "Natural": 0}
     solver_enemies = [
         {
             "id": "dummy_standard",
@@ -1067,10 +1020,15 @@ def main():
         }
     ]
 
-    for tid, label, tier in target_specs:
+    for tid in CURATED_ENEMY_IDS:
         arow = enemy_attr.get(tid)
         if not arow:
             continue
+        dinfo = enemy_display.get(tid)
+        if not dinfo:
+            raise KeyError(f"Enemy {tid} missing in EnemyTemplateDisplayInfoTable")
+        base_name = tr(dinfo.get("name", {})) or tid
+        tier = "boss" if int(dinfo.get("displayType", 0)) == 2 else "elite"
         lda = arow.get("levelDependentAttributes", [])
         hp_curve = []
         def_val = 100
@@ -1080,7 +1038,7 @@ def main():
             hp_curve.append(int(round(amap.get(1, 10000))))
             if i == 89 and 3 in amap:
                 def_val = int(round(amap[3]))
-        poise_val = int(round(read_li_attr(arow, 20, 280.0)))
+        poise_val = int(round(_read_li_attr(arow, 20, 280.0)))
         break_atb = int(round(float(arow.get("breakingAttackedAtbObtain", 50.0))))
         res_map = {
             "Physical": int(round(float(arow.get("physicalResistance", 0.0)))),
@@ -1089,6 +1047,8 @@ def main():
             "Cryst": int(round(float(arow.get("crystResistance", 0.0)))),
             "Natural": int(round(float(arow.get("naturalResistance", 0.0)))),
         }
+        res_note = _format_elite_res_note(res_map) if tier == "elite" else ""
+        label = f"{base_name}（{res_note}）" if res_note else base_name
         solver_enemies.append(
             {
                 "id": tid,
@@ -1097,8 +1057,8 @@ def main():
                 "poise": poise_val,
                 "breakAtb": break_atb,
                 "poiseKnots": [round(p, 6) for p in arow["poiseKnotPctList"]],
-                "staggerSeconds": read_li_attr(arow, 21, 8.0),
-                "finisherScale": read_li_attr(arow, 27, 1.0),
+                "staggerSeconds": _read_li_attr(arow, 21, 8.0),
+                "finisherScale": _read_li_attr(arow, 27, 1.0),
                 "res": res_map,
                 "hpByLevel": hp_curve,
             }
@@ -1115,15 +1075,8 @@ def main():
             }
         )
 
-    part_icon_ids = ["icon_equip_part_1", "icon_equip_part_2", "icon_equip_part_3"]
-    with concurrent.futures.ThreadPoolExecutor(max_workers=16) as pool:
-        list(pool.map(download_skill_png, sorted(skill_icon_ids)))
-        list(pool.map(download_equip_png, sorted(equip_icon_ids)))
-        list(pool.map(download_equip_part_png, part_icon_ids))
-        list(pool.map(download_item_png, sorted(item_icon_ids)))
-
     solver_out = {
-        "version": TABLE_VERSION,
+        "version": source.version,
         "battleConst": {
             "atkRateOfMain": round(float(battle_const["atkRateOfMain"]), 6),
             "atkRateOfSub": round(float(battle_const["atkRateOfSub"]), 6),
@@ -1142,7 +1095,7 @@ def main():
         "prebattlePotions": [mechanics for mechanics, _ in prebattle_potions],
     }
     ui_out = {
-        "version": TABLE_VERSION,
+        "version": source.version,
         "operators": ui_operators,
         "weapons": ui_weapons,
         "suits": ui_suits,
@@ -1152,7 +1105,7 @@ def main():
         "prebattlePotions": [ui for _, ui in prebattle_potions],
     }
     atlas_out = {
-        "version": TABLE_VERSION,
+        "version": source.version,
         "operators": atlas_operators,
         "weapons": atlas_weapons,
     }
@@ -1160,7 +1113,6 @@ def main():
     write_json_clean(COMBAT_SOLVER_JSON, solver_out)
     write_json_clean(COMBAT_UI_JSON, ui_out)
     write_json_clean(ATLAS_DETAILS_JSON, atlas_out)
-
     print(
         f"Synced combat split: "
         f"combat-solver.json ({COMBAT_SOLVER_JSON.stat().st_size / 1024:.1f} KB), "
@@ -1169,7 +1121,3 @@ def main():
         f"{len(solver_operators)} ops, {len(solver_weapons)} wpns, "
         f"{len(solver_suits)} suits, {len(solver_t4_equips)} T4 equips, {len(solver_enemies)} enemies."
     )
-
-
-if __name__ == "__main__":
-    main()
