@@ -2,7 +2,6 @@
   import { replaceState } from "$app/navigation";
   import { page } from "$app/state";
   import { onMount } from "svelte";
-  import { toast } from "svelte-sonner";
   import type { Snapshot } from "./$types";
   import {
     ensureShipCatalog,
@@ -25,6 +24,7 @@
     sanitizeProfileEntry,
     type ProfileRosterMap,
   } from "#lib/domains/roster/profile";
+  import { toastWithUndo } from "#lib/stores/history.svelte";
   import { rosterStore } from "#lib/stores/roster.svelte";
   import { useCatalogGate } from "#lib/utils/catalog-gate.svelte";
   import { WEAPON_TYPE_LABEL } from "#lib/utils/format";
@@ -156,10 +156,8 @@
         { shipOperator: getShipCatalogOperator(hit.id) },
       );
     }
-    rosterStore.replaceRoster(next, undefined, { recordHistory: true });
-    toast.success(`已通过截图识别写入 ${updates.length} 名干员`, {
-      action: { label: "撤销", onClick: () => rosterStore.undo() },
-    });
+    const txId = rosterStore.replaceRoster(next, undefined, "截图识别写入干员名册");
+    toastWithUndo(`已通过截图识别写入 ${updates.length} 名干员`, txId, "success");
   }
 </script>
 

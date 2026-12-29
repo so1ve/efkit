@@ -1,4 +1,3 @@
-import { flushSync } from "svelte";
 import { describe, expect, it, vi } from "vitest";
 import { buildEfkitArchive } from "#lib/domains/archive";
 import { createDefaultCombatState } from "#lib/domains/combat/state";
@@ -42,8 +41,8 @@ vi.mock("#lib/domains/dijiang/dijiang.worker?worker", () => ({
   },
 }));
 
-describe("archive persistence rollback, SecurityError fallback, and tour selectors", () => {
-  it("A-P0-1: rolls back all 6 stores atomically when localStorage throws QuotaExceededError on import", async () => {
+describe("archive persistence rollback, atomic history undo/redo, SecurityError fallback, and tour selectors", () => {
+  it("A-P0-1: rolls back all 6 stores atomically when localStorage throws QuotaExceededError on import without polluting appHistory", async () => {
     vi.resetModules();
     const backing = new Map<string, string>();
     let failInventoryWrite = false;
@@ -75,6 +74,7 @@ describe("archive persistence rollback, SecurityError fallback, and tour selecto
     });
 
     const { importArchiveFile } = await import("#lib/stores/archive-actions");
+    const { appHistory } = await import("#lib/stores/history.svelte");
     const { inventoryStore } = await import("#lib/stores/inventory.svelte");
     const { plannerStore } = await import("#lib/stores/planner.svelte");
     const { rosterStore } = await import("#lib/stores/roster.svelte");
@@ -93,7 +93,14 @@ describe("archive persistence rollback, SecurityError fallback, and tour selecto
     combatStore.replaceState(
       createDefaultCombatState(projectProfileToCombatRoster(baseRoster, baseWeapons)),
     );
-    flushSync();
+    appHistory.clear();
+
+    // Create 1 prior undoable edit + 1 redoable edit to verify failed import leaves history completely untouched
+    inventoryStore.setCount("item_expcard_stage1_high", 3);
+    inventoryStore.setCount("item_weapon_expcard_high", 2);
+    appHistory.undo();
+    expect(appHistory.undoCount).toBe(1);
+    expect(appHistory.redoCount).toBe(1);
 
     const nextRoster = createDefaultProfileRoster("fresh");
     const nextWeapons = createDefaultWeaponProgressMap("fresh");
@@ -112,16 +119,130 @@ describe("archive persistence rollback, SecurityError fallback, and tour selecto
       type: "application/json",
     });
     const ok = await importArchiveFile(file);
-    flushSync();
 
-    // Import MUST return false and roll back ALL stores + localStorage!
+    // Import MUST return false, roll back ALL stores + localStorage, AND leave appHistory clean!
     expect(ok).toBe(false);
+    expect(appHistory.undoCount).toBe(1);
+    expect(appHistory.redoCount).toBe(1);
     expect(inventoryStore.getCount("item_gold")).toBe(42.5);
+    expect(inventoryStore.getCount("item_expcard_stage1_high")).toBe(3);
     expect(plannerStore.state.dailySanity).toBe(200);
     expect(dijiangStore.config.assist).toBe(false);
     expect(rosterStore.roster[OPERATOR_ID.laevatain].owned).toBe(true);
+    expect(essenceStore.selectedWeaponIds).toEqual(["wpn_sword_0006"]);
     expect(JSON.parse(backing.get("efkit:planner")!).dailySanity).toBe(200);
     expect(JSON.parse(backing.get("efkit:inventory")!).item_gold).toBe(42.5);
+  });
+
+  it("commits full-archive import as ONE atomic undoable appHistory transaction with toastWithUndo support", async () => {
+    vi.resetModules();
+    const backing = new Map<string, string>();
+    const localStorage: Storage = {
+      get length() {
+        return backing.size;
+      },
+      clear: () => backing.clear(),
+      getItem: (key) => backing.get(key) ?? null,
+      key: (idx) => [...backing.keys()][idx] ?? null,
+      removeItem: (key) => {
+        backing.delete(key);
+      },
+      setItem: (key, val) => {
+        backing.set(key, val);
+      },
+    };
+
+    vi.stubGlobal("window", {
+      localStorage,
+      addEventListener: vi.fn(),
+      removeEventListener: vi.fn(),
+    });
+
+    const { toast } = await import("svelte-sonner");
+    vi.mocked(toast.success).mockClear();
+
+    const { importArchiveFile } = await import("#lib/stores/archive-actions");
+    const { appHistory } = await import("#lib/stores/history.svelte");
+    const { inventoryStore } = await import("#lib/stores/inventory.svelte");
+    const { plannerStore } = await import("#lib/stores/planner.svelte");
+    const { rosterStore } = await import("#lib/stores/roster.svelte");
+    const { dijiangStore } = await import("#lib/stores/dijiang.svelte");
+    const { essenceStore } = await import("#lib/stores/essence.svelte");
+    const { combatStore } = await import("#lib/stores/combat.svelte");
+
+    const baseRoster = createDefaultProfileRoster("maxed");
+    const baseWeapons = createDefaultWeaponProgressMap("maxed");
+    rosterStore.replaceRoster(baseRoster, baseWeapons);
+    inventoryStore.replaceAll({ item_gold: 42.5 });
+    plannerStore.replaceState({ ...defaultPlannerState(), dailySanity: 200 });
+    dijiangStore.updateConfig({ ...defaultDijiangConfig(), assist: false });
+    essenceStore.replaceState(defaultEssenceState(["wpn_sword_0006"]));
+    combatStore.replaceState(
+      createDefaultCombatState(projectProfileToCombatRoster(baseRoster, baseWeapons)),
+    );
+    appHistory.clear();
+
+    const nextRoster = createDefaultProfileRoster("fresh");
+    const nextWeapons = createDefaultWeaponProgressMap("fresh");
+    const incomingArchive = buildEfkitArchive({
+      roster: nextRoster,
+      weapons: nextWeapons,
+      inventory: { item_gold: 88 },
+      dijiang: { ...defaultDijiangConfig(), assist: true },
+      planner: { ...defaultPlannerState(), dailySanity: 320 },
+      essence: defaultEssenceState(["wpn_lance_0017"]),
+      combat: {
+        ...createDefaultCombatState(projectProfileToCombatRoster(nextRoster, nextWeapons)),
+        timedSeconds: 90,
+      },
+    });
+
+    const ok = await importArchiveFile(
+      new File([JSON.stringify(incomingArchive)], "efkit-profile.json", {
+        type: "application/json",
+      }),
+    );
+
+    expect(ok).toBe(true);
+    expect(appHistory.undoCount).toBe(1);
+    expect(rosterStore.roster[OPERATOR_ID.laevatain].owned).toBe(false);
+    expect(rosterStore.ownedWeaponCount).toBe(0);
+    expect(inventoryStore.getCount("item_gold")).toBe(88);
+    expect(dijiangStore.config.assist).toBe(true);
+    expect(plannerStore.state.dailySanity).toBe(320);
+    expect(essenceStore.selectedWeaponIds).toEqual(["wpn_lance_0017"]);
+    expect(combatStore.state.timedSeconds).toBe(90);
+
+    // Toast offers one-click undo wired to the committed TxId
+    expect(toast.success).toHaveBeenCalledTimes(1);
+    const [toastMsg, toastOpts] = vi.mocked(toast.success).mock.calls[0] as [
+      string,
+      { action?: { label: string; onClick: () => void } },
+    ];
+    expect(toastMsg).not.toContain("\u00b7");
+    expect(toastOpts?.action?.label).toBe("撤销");
+
+    // Clicking the toast Undo action reverts all 6 stores atomically in 1 step
+    toastOpts!.action!.onClick();
+    expect(appHistory.undoCount).toBe(0);
+    expect(appHistory.redoCount).toBe(1);
+    expect(rosterStore.roster[OPERATOR_ID.laevatain].owned).toBe(true);
+    expect(rosterStore.ownedWeaponCount).toBeGreaterThan(0);
+    expect(inventoryStore.getCount("item_gold")).toBe(42.5);
+    expect(dijiangStore.config.assist).toBe(false);
+    expect(plannerStore.state.dailySanity).toBe(200);
+    expect(essenceStore.selectedWeaponIds).toEqual(["wpn_sword_0006"]);
+    expect(combatStore.state.timedSeconds).not.toBe(90);
+
+    // Redo re-applies the full import atomically across all 6 stores
+    appHistory.redo();
+    expect(rosterStore.roster[OPERATOR_ID.laevatain].owned).toBe(false);
+    expect(rosterStore.ownedWeaponCount).toBe(0);
+    expect(inventoryStore.getCount("item_gold")).toBe(88);
+    expect(dijiangStore.config.assist).toBe(true);
+    expect(plannerStore.state.dailySanity).toBe(320);
+    expect(essenceStore.selectedWeaponIds).toEqual(["wpn_lance_0017"]);
+    expect(combatStore.state.timedSeconds).toBe(90);
   });
 
   it("A-P0-1: degrades gracefully to reactive in-memory fallback when localStorage throws SecurityError", async () => {
@@ -157,7 +278,6 @@ describe("archive persistence rollback, SecurityError fallback, and tour selecto
     // Mutations continue working in memory without throwing
     inventoryStore.setCount("item_gold", 12.5);
     rosterStore.updateEntry(OPERATOR_ID.laevatain, { level: 85 });
-    flushSync();
 
     expect(inventoryStore.getCount("item_gold")).toBe(12.5);
     expect(rosterStore.roster[OPERATOR_ID.laevatain].level).toBe(85);
@@ -265,6 +385,7 @@ describe("archive persistence rollback, SecurityError fallback, and tour selecto
       });
 
       const { importArchiveFile } = await import("#lib/stores/archive-actions");
+      const { appHistory } = await import("#lib/stores/history.svelte");
       const { inventoryStore } = await import("#lib/stores/inventory.svelte");
       const { dijiangStore } = await import("#lib/stores/dijiang.svelte");
       const { combatStore } = await import("#lib/stores/combat.svelte");
@@ -281,7 +402,7 @@ describe("archive persistence rollback, SecurityError fallback, and tour selecto
       plannerStore.replaceState({ ...defaultPlannerState(), dailySanity: 180 });
       essenceStore.replaceState(defaultEssenceState(["wpn_sword_0006"]));
       combatStore.replaceState(createDefaultCombatState(baseCombatRoster));
-      flushSync();
+      appHistory.clear();
 
       const incoming = buildEfkitArchive({
         roster: createDefaultProfileRoster("fresh"),
@@ -297,9 +418,9 @@ describe("archive persistence rollback, SecurityError fallback, and tour selecto
       const ok = await importArchiveFile(
         new File([JSON.stringify(incoming)], "archive.json", { type: "application/json" }),
       );
-      flushSync();
 
       expect(ok).toBe(false);
+      expect(appHistory.undoCount).toBe(0);
       expect(inventoryStore.getCount("item_gold")).toBe(15);
       expect(dijiangStore.config.assist).toBe(false);
       expect(dijiangStore.lastPersistError).toBeNull();

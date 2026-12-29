@@ -1,6 +1,5 @@
 <script lang="ts">
   import { Check, Crosshair } from "@lucide/svelte";
-  import { toast } from "svelte-sonner";
   import ItemIconBox from "#lib/components/game/ItemIconBox.svelte";
   import WeaponEssenceBar from "#lib/components/game/WeaponEssenceBar.svelte";
   import type { OperatorAtlasEntry } from "#lib/domains/atlas";
@@ -11,6 +10,7 @@
   import { atlasText as t } from "#lib/i18n/operator-atlas";
   import { essenceFocusHref, weaponHref } from "#lib/routes";
   import { essenceStore } from "#lib/stores/essence.svelte";
+  import { toastWithUndo } from "#lib/stores/history.svelte";
   import { rosterStore } from "#lib/stores/roster.svelte";
   import { getWeaponPicture } from "#lib/utils/assets/weapons";
   import { BREAK_LABELS, rarityColorVar } from "#lib/utils/format";
@@ -32,11 +32,12 @@
 
   function equipForOperator(weaponId: string, weaponName: string, graduated: boolean) {
     if (!operatorId) return;
-    if (!rosterEntry?.owned) {
-      rosterStore.updateEntry(operatorId, { owned: true });
-    }
-    rosterStore.equipWeapon(operatorId, weaponId, { graduated });
-    toast.success(`已为「${OPERATOR_META[operatorId].name}」装备「${weaponName}」`);
+    const txId = rosterStore.equipWeapon(operatorId, weaponId, { graduated });
+    toastWithUndo(
+      `已为「${OPERATOR_META[operatorId].name}」装备「${weaponName}」`,
+      txId,
+      "success",
+    );
   }
 </script>
 

@@ -1,4 +1,3 @@
-import { toast } from "svelte-sonner";
 import {
   defaultEssenceState,
   getEssenceCatalog,
@@ -8,12 +7,12 @@ import {
   sanitizeEssenceState,
   type EssencePlannerState,
 } from "#lib/domains/essence/catalog";
-import { snapshotClone } from "#lib/utils/snapshot.svelte";
-import { createPersistedSlice } from "#lib/utils/storage";
+import { createReversibleSlice } from "#lib/utils/history.svelte";
+import { appHistory, toastWithUndo, type TxId } from "./history.svelte";
 import { rosterStore } from "./roster.svelte";
 
 class EssenceStore {
-  private readonly persisted = createPersistedSlice<EssencePlannerState>({
+  private readonly slice = createReversibleSlice<EssencePlannerState>(appHistory, {
     key: "efkit:essence",
     label: "基质刷取",
     fallback: () => defaultEssenceState(),
@@ -21,45 +20,40 @@ class EssenceStore {
   });
 
   readonly pendingCount = $derived.by(() => {
-    const grad = new Set(this.persisted.current.graduatedWeaponIds);
+    const grad = new Set(this.slice.current.graduatedWeaponIds);
     let count = 0;
-    for (const id of this.persisted.current.selectedWeaponIds) {
+    for (const id of this.slice.current.selectedWeaponIds) {
       if (!grad.has(id)) count++;
     }
     return count;
   });
 
   get isMemoryFallback(): boolean {
-    return this.persisted.isMemoryFallback;
+    return this.slice.isMemoryFallback;
   }
 
   get lastPersistError(): unknown {
-    return this.persisted.lastPersistError;
+    return this.slice.lastPersistError;
   }
 
   clearLastPersistError(): void {
-    this.persisted.clearLastPersistError();
+    this.slice.clearLastPersistError();
   }
 
   get state(): EssencePlannerState {
-    return this.persisted.current;
+    return this.slice.current;
   }
 
   get selectedWeaponIds(): readonly string[] {
-    return this.persisted.current.selectedWeaponIds;
+    return this.slice.current.selectedWeaponIds;
   }
 
   get graduatedWeaponIds(): readonly string[] {
-    return this.persisted.current.graduatedWeaponIds;
+    return this.slice.current.graduatedWeaponIds;
   }
 
   get mode(): "engrave" | "raw" {
-    return this.persisted.current.mode;
-  }
-
-  private mutate(updater: (prev: EssencePlannerState) => EssencePlannerState): void {
-    const prev = snapshotClone(this.persisted.current);
-    this.persisted.current = sanitizeEssenceState(updater(prev));
+    return this.slice.current.mode;
   }
 
   private weaponLabel(weaponId: string): string {
@@ -71,132 +65,181 @@ class EssenceStore {
 
   reconcileWithCatalog(): void {
     if (!isEssenceCatalogLoaded()) return;
-    const prev = snapshotClone(this.persisted.current);
-    const clean = sanitizeEssenceState(prev);
-    const sameSelected =
-      clean.selectedWeaponIds.length === prev.selectedWeaponIds.length &&
-      clean.selectedWeaponIds.every((id, i) => id === prev.selectedWeaponIds[i]);
-    const sameGraduated =
-      clean.graduatedWeaponIds.length === prev.graduatedWeaponIds.length &&
-      clean.graduatedWeaponIds.every((id, i) => id === prev.graduatedWeaponIds[i]);
-    if (!sameSelected || !sameGraduated) {
-      this.persisted.current = clean;
-    }
+    this.slice.setSilent((draft) => sanitizeEssenceState(draft));
   }
 
   ensureInitialized(fallbackCandidates: readonly string[]): void {
     this.reconcileWithCatalog();
-    if (this.persisted.current.initialized) return;
+    if (this.slice.current.initialized) return;
     const seed = defaultEssenceState(fallbackCandidates).selectedWeaponIds;
-    this.mutate((prev) => ({
-      ...prev,
+    this.slice.setSilent((draft) => ({
+      ...draft,
       selectedWeaponIds: seed,
       initialized: true,
     }));
   }
 
-  setMode(mode: "engrave" | "raw"): void {
-    this.mutate((prev) => ({ ...prev, mode }));
+  setMode(mode: "engrave" | "raw"): TxId | null {
+    return this.slice.update((draft) => ({ ...draft, mode }), {
+      label: mode === "engrave" ? "切换基质刻写模式" : "切换基质原生模式",
+    });
   }
 
-  setGraduated(weaponId: string, graduated: boolean, syncRoster = false): void {
+  setGraduated(
+    weaponId: string,
+    graduated: boolean,
+    syncRoster = true,
+  ): TxId | null {
     const weapon = isEssenceCatalogLoaded()
       ? getEssenceWeapon(getEssenceCatalog(), weaponId)
       : undefined;
     if (isEssenceCatalogLoaded() && !weapon) {
-      return;
+      return null;
     }
-    const wasGrad = this.persisted.current.graduatedWeaponIds.includes(weaponId);
-    if (wasGrad !== graduated) {
-      this.mutate((prev) => ({
-        ...prev,
-        graduatedWeaponIds: graduated
-          ? [...prev.graduatedWeaponIds, weaponId]
-          : prev.graduatedWeaponIds.filter((id) => id !== weaponId),
-      }));
-    }
-    if (syncRoster && !weapon?.foresight) {
-      rosterStore.setWeaponEssenceGraduation(weaponId, graduated);
-    }
-  }
-
-  toggleGraduated(weaponId: string): boolean {
-    if (isEssenceCatalogLoaded() && !hasEssenceWeapon(getEssenceCatalog(), weaponId)) {
-      return false;
-    }
-    const nextGrad = !this.persisted.current.graduatedWeaponIds.includes(weaponId);
-    this.setGraduated(weaponId, nextGrad, true);
     const label = this.weaponLabel(weaponId);
-    toast.success(nextGrad ? `已将「${label}」标为基质已毕业` : `已取消「${label}」基质毕业标记`);
-    return nextGrad;
-  }
+    const txLabel = graduated
+      ? `标记「${label}」基质已毕业`
+      : `取消「${label}」基质毕业标记`;
 
-  ensureSelected(weaponId: string): void {
-    if (isEssenceCatalogLoaded() && !hasEssenceWeapon(getEssenceCatalog(), weaponId)) return;
-    if (this.persisted.current.initialized && this.persisted.current.selectedWeaponIds.includes(weaponId)) {
-      return;
-    }
-    this.mutate((prev) => {
-      const base = prev.initialized ? prev.selectedWeaponIds : [];
-      const next = base.includes(weaponId) ? base : [weaponId, ...base];
-      return {
-        ...prev,
-        selectedWeaponIds: next,
-        initialized: true,
-      };
+    return appHistory.transaction({ label: txLabel }, () => {
+      const wasGrad = this.slice.current.graduatedWeaponIds.includes(weaponId);
+      if (wasGrad !== graduated) {
+        this.slice.update(
+          (draft) => ({
+            ...draft,
+            graduatedWeaponIds: graduated
+              ? [...draft.graduatedWeaponIds, weaponId]
+              : draft.graduatedWeaponIds.filter((id) => id !== weaponId),
+          }),
+          { label: txLabel },
+        );
+      }
+      if (syncRoster && !weapon?.foresight) {
+        rosterStore.setWeaponEssenceGraduation(weaponId, graduated);
+      }
     });
   }
 
-  toggleSelected(weaponId: string): boolean {
+  toggleGraduated(weaponId: string): TxId | null {
     if (isEssenceCatalogLoaded() && !hasEssenceWeapon(getEssenceCatalog(), weaponId)) {
-      return false;
+      return null;
+    }
+    const nextGrad = !this.slice.current.graduatedWeaponIds.includes(weaponId);
+    const txId = this.setGraduated(weaponId, nextGrad, true);
+    const label = this.weaponLabel(weaponId);
+    toastWithUndo(
+      nextGrad ? `已将「${label}」标为基质已毕业` : `已取消「${label}」基质毕业标记`,
+      txId,
+      "success",
+    );
+    return txId;
+  }
+
+  ensureSelected(weaponId: string): TxId | null {
+    if (isEssenceCatalogLoaded() && !hasEssenceWeapon(getEssenceCatalog(), weaponId)) {
+      return null;
+    }
+    if (
+      this.slice.current.initialized &&
+      this.slice.current.selectedWeaponIds.includes(weaponId)
+    ) {
+      return null;
+    }
+    const label = this.weaponLabel(weaponId);
+    return this.slice.update(
+      (draft) => {
+        const base = draft.initialized ? draft.selectedWeaponIds : [];
+        const next = base.includes(weaponId) ? base : [weaponId, ...base];
+        return {
+          ...draft,
+          selectedWeaponIds: next,
+          initialized: true,
+        };
+      },
+      { label: `将「${label}」并入基质刷取` },
+    );
+  }
+
+  toggleSelected(weaponId: string): TxId | null {
+    if (isEssenceCatalogLoaded() && !hasEssenceWeapon(getEssenceCatalog(), weaponId)) {
+      return null;
     }
     const wasInList =
-      this.persisted.current.initialized &&
-      this.persisted.current.selectedWeaponIds.includes(weaponId);
-    this.mutate((prev) => {
-      const base = prev.initialized ? prev.selectedWeaponIds : [];
-      return {
-        ...prev,
-        selectedWeaponIds: wasInList
-          ? base.filter((id) => id !== weaponId)
-          : [weaponId, ...base.filter((id) => id !== weaponId)],
-        initialized: true,
-      };
-    });
+      this.slice.current.initialized &&
+      this.slice.current.selectedWeaponIds.includes(weaponId);
     const label = this.weaponLabel(weaponId);
-    toast.info(wasInList ? `已将「${label}」移出基质刷取` : `已将「${label}」并入基质刷取`);
-    return !wasInList;
+    const txId = this.slice.update(
+      (draft) => {
+        const base = draft.initialized ? draft.selectedWeaponIds : [];
+        return {
+          ...draft,
+          selectedWeaponIds: wasInList
+            ? base.filter((id) => id !== weaponId)
+            : [weaponId, ...base.filter((id) => id !== weaponId)],
+          initialized: true,
+        };
+      },
+      {
+        label: wasInList
+          ? `将「${label}」移出基质刷取`
+          : `将「${label}」并入基质刷取`,
+      },
+    );
+    if (txId !== null) {
+      toastWithUndo(
+        wasInList ? `已将「${label}」移出基质刷取` : `已将「${label}」并入基质刷取`,
+        txId,
+        "info",
+      );
+    }
+    return txId;
   }
 
-  mergeWeapons(weaponIds: readonly string[]): number {
-    const base = this.persisted.current.initialized
-      ? this.persisted.current.selectedWeaponIds
+  mergeWeapons(weaponIds: readonly string[]): TxId | null {
+    const base = this.slice.current.initialized
+      ? this.slice.current.selectedWeaponIds
       : [];
     const catalog = isEssenceCatalogLoaded() ? getEssenceCatalog() : null;
     const missing = [...new Set(weaponIds)].filter(
       (id) => (!catalog || hasEssenceWeapon(catalog, id)) && !base.includes(id),
     );
-    if (missing.length === 0) return 0;
-    this.mutate((prev) => ({
-      ...prev,
-      selectedWeaponIds: [...missing, ...(prev.initialized ? prev.selectedWeaponIds : [])],
-      initialized: true,
-    }));
-    toast.success(`已将 ${missing.length} 把武器并入基质刷取清单`);
-    return missing.length;
+    if (missing.length === 0) return null;
+    const txId = this.slice.update(
+      (draft) => ({
+        ...draft,
+        selectedWeaponIds: [
+          ...missing,
+          ...(draft.initialized ? draft.selectedWeaponIds : []),
+        ],
+        initialized: true,
+      }),
+      { label: `并入 ${missing.length} 把武器到基质刷取` },
+    );
+    if (txId !== null) {
+      toastWithUndo(`已将 ${missing.length} 把武器并入基质刷取清单`, txId, "success");
+    }
+    return txId;
   }
 
-  reorderSelected(nextIds: string[]): void {
-    this.mutate((prev) => ({ ...prev, selectedWeaponIds: nextIds, initialized: true }));
+  reorderSelected(nextIds: string[]): TxId | null {
+    return this.slice.update(
+      (draft) => ({ ...draft, selectedWeaponIds: nextIds, initialized: true }),
+      { label: "调整基质刷取顺序" },
+    );
   }
 
-  clearSelected(): void {
-    this.mutate((prev) => ({ ...prev, selectedWeaponIds: [], initialized: true }));
+  clearSelected(): TxId | null {
+    return this.slice.update(
+      (draft) => ({ ...draft, selectedWeaponIds: [], initialized: true }),
+      { label: "清空基质刷取清单" },
+    );
   }
 
-  replaceState(next: EssencePlannerState): void {
-    this.persisted.current = sanitizeEssenceState(next);
+  replaceState(
+    next: EssencePlannerState,
+    label = "替换基质刷取配置",
+  ): TxId | null {
+    return this.slice.update(next, { label });
   }
 }
 

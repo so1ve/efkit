@@ -1,6 +1,5 @@
 <script lang="ts">
   import { ExternalLink, Plus, RotateCcw, Sparkles, X } from "@lucide/svelte";
-  import { toast } from "svelte-sonner";
   import EquipLoadoutGrid from "#lib/components/game/EquipLoadoutGrid.svelte";
   import ItemIconBox from "#lib/components/game/ItemIconBox.svelte";
   import OperatorAvatar from "#lib/components/game/OperatorAvatar.svelte";
@@ -25,16 +24,15 @@
   import { getBestSpotForSingleWeapon } from "#lib/domains/essence/route";
   import { OPERATOR_META } from "#lib/domains/operators/operators.gen";
   import {
-    isWeaponEssenceFlawless,
     maxSkillForElite,
     type EquipForgeLevel,
   } from "#lib/domains/operators/progression";
   import { getPlannerCatalog } from "#lib/domains/planner/catalog";
   import type { OperatorProfileEntry } from "#lib/domains/roster/profile";
-  import { weaponSkillCountFor } from "#lib/domains/roster/weapons";
   import { ATTR_KEY_LABELS } from "#lib/i18n/combat-core";
   import { operatorBuildHref, weaponHref } from "#lib/routes";
   import { essenceStore } from "#lib/stores/essence.svelte";
+  import { toastWithUndo } from "#lib/stores/history.svelte";
   import { rosterStore } from "#lib/stores/roster.svelte";
   import { getWeaponPicture } from "#lib/utils/assets/weapons";
   import { BREAK_LABELS, ELITE_LABELS } from "#lib/utils/format";
@@ -101,13 +99,7 @@
 
   function handleWeaponRanksChange(ranks: [number, number, number]) {
     if (!equippedWeaponId) return;
-    rosterStore.updateWeaponProgress(equippedWeaponId, { ranks });
-    const skillCount = weaponSkillCountFor(equippedWeaponId);
-    essenceStore.setGraduated(
-      equippedWeaponId,
-      isWeaponEssenceFlawless(ranks, skillCount),
-      false,
-    );
+    rosterStore.setWeaponRanks(equippedWeaponId, ranks);
   }
 
   function handleSelectSuit(suitId: string | null) {
@@ -131,10 +123,8 @@
   }
 
   function handleMaxBuild() {
-    rosterStore.maxOperatorBuild(op.id, catOp);
-    toast.success(`已将「${op.name}」与当前武器设为满级满专三`, {
-      action: { label: "撤销", onClick: () => rosterStore.undo() },
-    });
+    const txId = rosterStore.maxOperatorBuild(op.id, catOp);
+    toastWithUndo(`已将「${op.name}」与当前武器设为满级满专三`, txId, "success");
   }
 </script>
 

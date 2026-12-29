@@ -19,6 +19,7 @@
   import { Toaster } from "svelte-sonner";
   import { resolveRouteId } from "#lib/routes";
   import ProgressBar from "#lib/components/ui/ProgressBar.svelte";
+  import { setActiveHistoryRoute } from "#lib/stores/history.svelte";
   import { syncHubStore } from "#lib/stores/sync-hub.svelte";
   import BrandMark from "./_layout/BrandMark.svelte";
   import DesktopHeader from "./_layout/DesktopHeader.svelte";
@@ -28,6 +29,10 @@
   let { children }: { children: Snippet } = $props();
 
   const activeRoute = $derived(resolveRouteId(page.route.id || page.url.pathname));
+  $effect(() => {
+    setActiveHistoryRoute(activeRoute);
+    return () => setActiveHistoryRoute(null);
+  });
   let revealing = $state(
     typeof document !== "undefined" && document.getElementById("ef-boot") !== null,
   );
@@ -95,11 +100,21 @@
 </script>
 
 <ModeWatcher />
-<Toaster richColors position="top-right" />
+<Toaster
+  richColors
+  position="bottom-right"
+  class="ef-toaster"
+  offset={{ bottom: "1rem", right: "1rem" }}
+  mobileOffset={{
+    bottom: "calc(4.25rem + env(safe-area-inset-bottom))",
+    right: "0.75rem",
+    left: "0.75rem",
+  }}
+/>
 <ProgressBar fixedTop active={Boolean(navigating.to)} label="页面加载中" />
 <GlobalShortcuts {activeRoute} />
 
-<Tooltip.Provider>
+<Tooltip.Provider delayDuration={200} skipDelayDuration={300}>
   <div class={["app-shell", revealing && "is-revealing"]}>
     <DesktopHeader {activeRoute} />
 
@@ -152,6 +167,11 @@
   }
   .app-shell.is-revealing {
     animation: app-shell-reveal 0.28s cubic-bezier(0.22, 1, 0.36, 1) 0.08s backwards;
+  }
+  @media (max-width: 767px) {
+    :global(.ef-toaster[data-sonner-toaster][data-y-position="bottom"]) {
+      bottom: calc(4.25rem + env(safe-area-inset-bottom));
+    }
   }
   @media (min-width: 768px) { .app-shell { padding-bottom: 0; } }
   .app-main {

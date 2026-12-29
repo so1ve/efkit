@@ -11,12 +11,14 @@ import type {
   SlotGearChoice,
   SlotLoadoutInput,
 } from "../api.gen";
+import * as combatCatalog from "../catalog";
+import { getActiveT4Suits } from "../catalog";
 import { computeCombatPanelsSync } from "../client";
 import type { SolveCombatOptions } from "../combat-worker-client";
-import { getActiveT4Suits } from "../catalog";
 import { pickRecommendedEquipSetForSuit, resolveSquadLoadout } from "../loadout";
 import { buildTheorycraftMarkdown } from "../../../../routes/combat/sheets/markdown-export";
 import { OPERATOR_ID } from "#lib/domains/operators/operators.gen";
+import { appHistory } from "#lib/stores/history.svelte";
 import {
   computeCombatTablesSync,
   makeSyntheticSolution,
@@ -193,6 +195,7 @@ function defaultWorkerImpls() {
 
 describe("CombatStore audit regression suite", () => {
   beforeEach(() => {
+    appHistory.clear();
     vi.clearAllMocks();
     defaultWorkerImpls();
   });
@@ -201,7 +204,6 @@ describe("CombatStore audit regression suite", () => {
     const store = await loadStore();
     store.replaceState(stateForPreset("cryst_si_last_rite"));
     await store.syncCompute();
-    flushSync();
 
     workerMocks.computeCombatTablesAsync.mockResolvedValue({
       ok: false,
@@ -403,7 +405,7 @@ describe("CombatStore audit regression suite", () => {
     expect(store.state.customProgram?.map((i) => i.operatorId)).toEqual([s2.operatorId]);
   });
 
-  it("F-P1-5: cross-tab localStorage updates bump revision and invalidate stale replay/tables", async () => {
+  it("F-P1-5: cross-tab localStorage updates bump revision, clear history, and invalidate stale replay/tables synchronously", async () => {
     const store = await loadStore();
     const state = stateForPreset("cryst_si_last_rite");
     state.customProgram = [
@@ -411,10 +413,9 @@ describe("CombatStore audit regression suite", () => {
       { slot: 1, operatorId: state.squad[1].operatorId, action: "battle", cue: "on_ready", cueValue: 0, section: "charge_loop", loopRound: 1 },
     ];
     store.replaceState(state);
-    flushSync();
     await store.syncCompute();
     await store.loadTablesForSlot(0);
-    flushSync();
+    expect(appHistory.canUndo).toBe(true);
 
     const revBefore = store.revision;
     const sigBefore = store.stateSignature;
@@ -425,7 +426,6 @@ describe("CombatStore audit regression suite", () => {
     externalNext.target.level = 65;
     externalNext.customProgram = [externalNext.customProgram![0]];
     dispatchCrossTabStorage("efkit:combat", JSON.stringify(externalNext));
-    flushSync();
 
     expect(store.state.target.level).toBe(65);
     expect(store.state.customProgram).toHaveLength(1);
@@ -433,6 +433,7 @@ describe("CombatStore audit regression suite", () => {
     expect(store.stateSignature).not.toBe(sigBefore);
     expect(store.customReplay).toBeNull();
     expect(store.activeTablesResponse).toBeNull();
+    expect(appHistory.canUndo).toBe(false);
   });
 
   it("F-P1-6: setGearScope('locked_only') materializes displayed recommended gear while preserving manual locks and consumables", async () => {
@@ -589,7 +590,103 @@ describe("CombatStore audit regression suite", () => {
     expect(replayReq.benchmarkProgram).toBeUndefined();
   });
 
-  it("syncSlotFromRoster keeps roster mode intact and saveSlotToRoster writes back full build + essence graduation", async () => {
+  it("ensureLoaded hydration and runAutoSolve activeTier auto-downgrade are silent and preserve undo/redo stacks", async () => {
+    const store = await loadStore();
+    const baseState = stateForPreset("cryst_si_last_rite");
+
+    // 1. Cold-boot catalog hydration via ensureLoaded() must repair invalid IDs silently
+    const loadedSpy = vi
+      .spyOn(combatCatalog, "isCombatCatalogLoaded")
+      .mockReturnValue(false);
+    try {
+      const stale = structuredClone(baseState);
+      stale.squad[0].weaponOverride = "legacy_deleted_weapon";
+      store.replaceState(stale);
+      appHistory.clear();
+
+      store.patchTarget({ level: 85 });
+      store.patchTarget({ def: 200 });
+      appHistory.undo();
+      expect(store.state.squad[0].weaponOverride).toBe("legacy_deleted_weapon");
+      expect(appHistory.undoCount).toBe(1);
+      expect(appHistory.redoCount).toBe(1);
+    } finally {
+      loadedSpy.mockRestore();
+    }
+
+    const revBeforeHydrate = store.revision;
+    await store.ensureLoaded();
+    expect(store.state.squad[0].weaponOverride).toBeNull();
+    expect(appHistory.undoCount).toBe(1);
+    expect(appHistory.redoCount).toBe(1);
+    expect(store.revision).toBe(revBeforeHydrate);
+
+    // 2. runAutoSolve() automatic activeTier downgrade must NOT push history or clear redo
+    store.replaceState(baseState);
+    appHistory.clear();
+    store.setActiveTier("limit");
+    store.patchTarget({ level: 80 });
+    appHistory.undo();
+    expect(store.state.activeTier).toBe("limit");
+    expect(appHistory.undoCount).toBe(1);
+    expect(appHistory.redoCount).toBe(1);
+
+    workerMocks.solveCombatAsync.mockImplementationOnce(async (req) => {
+      const full = makeSyntheticSolveResponse(req);
+      return {
+        ...full,
+        tiers: full.tiers.filter((t) => t.tier !== "limit"),
+      };
+    });
+
+    const revBeforeDowngrade = store.revision;
+    await store.runAutoSolve();
+    expect(store.state.activeTier).toBe("standard");
+    expect(store.solveResponse?.ok).toBe(true);
+    expect(appHistory.undoCount).toBe(1);
+    expect(appHistory.redoCount).toBe(1);
+    expect(store.revision).toBe(revBeforeDowngrade);
+  });
+
+  it("coalesces rapid custom step holdMs edits and bumps revision on undo/redo", async () => {
+    const store = await loadStore();
+    const state = stateForPreset("cryst_si_last_rite");
+    state.customProgram = [
+      {
+        slot: 0,
+        operatorId: state.squad[0].operatorId,
+        action: "hold",
+        cue: "immediate",
+        cueValue: 0,
+        holdKind: "custom_duration",
+        holdMs: 1500,
+        section: "charge_loop",
+        loopRound: 1,
+      },
+    ];
+    store.replaceState(state);
+    await store.runCustomReplay();
+    appHistory.clear();
+
+    store.editCustomProgram({ type: "patch", programIndex: 0, patch: { holdMs: 2000 } });
+    await store.runCustomReplay();
+    store.editCustomProgram({ type: "patch", programIndex: 0, patch: { holdMs: 2500 } });
+
+    expect(appHistory.undoCount).toBe(1);
+    expect(store.state.customProgram?.[0]?.holdMs).toBe(2500);
+
+    const revBeforeUndo = store.revision;
+    appHistory.undo();
+    expect(store.state.customProgram?.[0]?.holdMs).toBe(1500);
+    expect(store.revision).toBe(revBeforeUndo + 1);
+
+    const revBeforeRedo = store.revision;
+    appHistory.redo();
+    expect(store.state.customProgram?.[0]?.holdMs).toBe(2500);
+    expect(store.revision).toBe(revBeforeRedo + 1);
+  });
+
+  it("syncSlotFromRoster keeps roster mode intact and saveSlotToRoster is atomically undoable via appHistory", async () => {
     const store = await loadStore();
     const { rosterStore } = await import("#lib/stores/roster.svelte");
     const { essenceStore } = await import("#lib/stores/essence.svelte");
@@ -610,21 +707,27 @@ describe("CombatStore audit regression suite", () => {
       level: 85,
       ranks: [9, 9, 5],
     });
+    essenceStore.setGraduated("wpn_claym_0008", false, false);
 
     store.replaceState({ ...state, progressionSource: "roster" });
     store.setSlotWeaponOverride(0, "wpn_claym_0004");
-    flushSync();
+    appHistory.clear();
 
-    // syncSlotFromRoster clears overrides while STAYING in "roster" mode!
-    expect(store.syncSlotFromRoster(0)).toBe(true);
-    flushSync();
+    // syncSlotFromRoster clears overrides while STAYING in "roster" mode and is undoable
+    const syncTx = store.syncSlotFromRoster(0);
+    expect(syncTx).not.toBeNull();
     expect(store.state.progressionSource).toBe("roster");
     expect(store.state.squad[0].weaponOverride).toBeNull();
     expect(store.resolvedSquad[0].weaponId).toBe("wpn_claym_0008");
     expect(store.resolvedSquad[0].potential).toBe(2);
     expect(store.resolvedSquad[0].weaponRanks).toEqual([9, 9, 5]);
 
-    // Edit slot in custom mode and saveSlotToRoster -> writes back to rosterStore + essenceStore
+    appHistory.undo();
+    expect(store.state.squad[0].weaponOverride).toBe("wpn_claym_0004");
+    appHistory.redo();
+    expect(store.state.squad[0].weaponOverride).toBeNull();
+
+    // Edit slot in custom mode and saveSlotToRoster -> writes back to rosterStore + essenceStore in 1 atomic transaction
     store.updateSlot(
       0,
       {
@@ -636,10 +739,28 @@ describe("CombatStore audit regression suite", () => {
       },
       true,
     );
-    flushSync();
-    expect(store.saveSlotToRoster(0)).toBe(true);
-    flushSync();
+    const undoBeforeSave = appHistory.undoCount;
+    const saveTx = store.saveSlotToRoster(0);
+    expect(saveTx).not.toBeNull();
+    expect(appHistory.undoCount).toBe(undoBeforeSave + 1);
 
+    expect(rosterStore.roster[opId].potential).toBe(4);
+    expect(rosterStore.roster[opId].equipForge).toBe(3);
+    expect(rosterStore.weapons["wpn_claym_0008"]?.level).toBe(90);
+    expect(rosterStore.weapons["wpn_claym_0008"]?.ranks).toEqual([9, 9, 7]);
+    expect(essenceStore.graduatedWeaponIds).toContain("wpn_claym_0008");
+
+    // One single appHistory.undo() atomically reverts roster, weapon progress, AND essence graduation!
+    appHistory.undo();
+    expect(appHistory.undoCount).toBe(undoBeforeSave);
+    expect(rosterStore.roster[opId].potential).toBe(2);
+    expect(rosterStore.roster[opId].equipForge).toBe(2);
+    expect(rosterStore.weapons["wpn_claym_0008"]?.level).toBe(85);
+    expect(rosterStore.weapons["wpn_claym_0008"]?.ranks).toEqual([9, 9, 5]);
+    expect(essenceStore.graduatedWeaponIds).not.toContain("wpn_claym_0008");
+
+    // Redo atomically re-applies all three
+    appHistory.redo();
     expect(rosterStore.roster[opId].potential).toBe(4);
     expect(rosterStore.roster[opId].equipForge).toBe(3);
     expect(rosterStore.weapons["wpn_claym_0008"]?.level).toBe(90);

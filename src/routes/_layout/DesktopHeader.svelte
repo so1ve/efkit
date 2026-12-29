@@ -1,4 +1,5 @@
 <script lang="ts">
+  import { mergeProps } from "bits-ui";
   import { mode, toggleMode } from "mode-watcher";
   import {
     Compass,
@@ -19,11 +20,18 @@
     type ToolRouteId,
   } from "#lib/routes";
   import ResponsivePopover from "#lib/components/ui/ResponsivePopover.svelte";
+  import Tooltip from "#lib/components/ui/Tooltip.svelte";
+  import {
+    appHistory,
+    getRouteLabel,
+    performRedo,
+    performUndo,
+    type HistoryEntryInfo,
+  } from "#lib/stores/history.svelte";
   import { plannerStore } from "#lib/stores/planner.svelte";
   import { rosterStore } from "#lib/stores/roster.svelte";
   import { syncHubStore } from "#lib/stores/sync-hub.svelte";
   import { uiPrefs } from "#lib/stores/ui-prefs.svelte";
-  import { getActiveUndoDomain } from "#lib/stores/undo";
   import { startOnboardingTour } from "#lib/tour";
   import BrandMark from "./BrandMark.svelte";
 
@@ -35,15 +43,43 @@
   let { activeRoute }: { activeRoute: AppRouteId } = $props();
 
   let mobileMoreOpen = $state(false);
+  let undoTipOpen = $state(false);
+  let redoTipOpen = $state(false);
 
   const isDark = $derived(mode.current === "dark");
   const activeTool = $derived<ToolRouteId | null>(
     activeRoute === "home" ? null : activeRoute,
   );
-  const activeHistory = $derived(getActiveUndoDomain(activeRoute));
   const tourSeenForActive = $derived(
     activeTool ? uiPrefs.hasSeenTour(activeTool) : true,
   );
+
+  function formatHistoryTip(
+    action: "撤销" | "重做",
+    entry: HistoryEntryInfo | null,
+    shortcut: string,
+  ): string {
+    if (!entry) return `${action}（${shortcut}）`;
+    const crossRoute =
+      entry.route && entry.route !== activeRoute
+        ? (getRouteLabel(entry.route) ?? entry.route)
+        : null;
+    if (crossRoute) {
+      return `${action}（${crossRoute}）：${entry.label}（${shortcut}）`;
+    }
+    return `${action}：${entry.label}（${shortcut}）`;
+  }
+
+  const undoTip = $derived(formatHistoryTip("撤销", appHistory.undoEntry, "Ctrl+Z"));
+  const redoTip = $derived(formatHistoryTip("重做", appHistory.redoEntry, "Ctrl+Shift+Z"));
+
+  $effect(() => {
+    if (!appHistory.canUndo) undoTipOpen = false;
+  });
+
+  $effect(() => {
+    if (!appHistory.canRedo) redoTipOpen = false;
+  });
 
   function navBadge(id: ToolRouteId): number | null {
     if (id === "planner") {
@@ -105,29 +141,49 @@
     </nav>
 
     <div class="top-actions">
-      {#if activeHistory}
+      {#if activeTool}
         <div role="group" aria-label="撤销与重做" class="undo-group">
-          <button
-            type="button"
-            class="undo-btn"
-            disabled={!activeHistory.canUndo}
-            title="撤销当前页面修改 (Ctrl+Z)"
-            aria-label="撤销"
-            onclick={() => activeHistory.undo()}
+          <Tooltip
+            bind:open={undoTipOpen}
+            text={undoTip}
+            side="bottom"
+            disabled={!appHistory.canUndo}
           >
-            <Undo2 size={14} />
-            <span class="hide-xs">撤销</span>
-          </button>
-          <button
-            type="button"
-            class="undo-btn undo-btn--icon"
-            disabled={!activeHistory.canRedo}
-            title="重做当前页面修改 (Ctrl+Shift+Z)"
-            aria-label="重做"
-            onclick={() => activeHistory.redo()}
+            {#snippet child({ props })}
+              <button
+                {...mergeProps(props, {
+                  onclick: () => performUndo(activeRoute),
+                })}
+                type="button"
+                class="undo-btn"
+                disabled={!appHistory.canUndo}
+                aria-label={appHistory.canUndo ? undoTip : "撤销"}
+              >
+                <Undo2 size={14} />
+                <span class="hide-xs">撤销</span>
+              </button>
+            {/snippet}
+          </Tooltip>
+          <Tooltip
+            bind:open={redoTipOpen}
+            text={redoTip}
+            side="bottom"
+            disabled={!appHistory.canRedo}
           >
-            <Redo2 size={14} />
-          </button>
+            {#snippet child({ props })}
+              <button
+                {...mergeProps(props, {
+                  onclick: () => performRedo(activeRoute),
+                })}
+                type="button"
+                class="undo-btn undo-btn--icon"
+                disabled={!appHistory.canRedo}
+                aria-label={appHistory.canRedo ? redoTip : "重做"}
+              >
+                <Redo2 size={14} />
+              </button>
+            {/snippet}
+          </Tooltip>
         </div>
       {/if}
 
@@ -317,18 +373,22 @@
     .top-guide { padding-inline: 0.375rem; }
   }
   .undo-group {
-    display: inline-flex; height: 2rem; overflow: hidden;
+    display: inline-flex; height: 2rem;
     border-radius: var(--radius-md); border: 1px solid var(--border); background: var(--surface);
   }
   .undo-btn {
+    position: relative;
     display: inline-flex; align-items: center; justify-content: center; gap: 0.25rem;
     height: 100%; padding: 0 0.5rem; border: 0; background: transparent;
     color: var(--ink-secondary); font-size: 0.75rem; font-weight: 500;
     transition: background-color var(--motion-fast) ease, color var(--motion-fast) ease;
   }
+  .undo-btn:first-child { border-radius: calc(var(--radius-md) - 1px) 0 0 calc(var(--radius-md) - 1px); }
+  .undo-btn:last-child { border-radius: 0 calc(var(--radius-md) - 1px) calc(var(--radius-md) - 1px) 0; }
   .undo-btn + .undo-btn { border-left: 1px solid var(--border); }
   .undo-btn--icon { width: 2rem; padding: 0; }
   .undo-btn:hover:not(:disabled) { background: var(--surface-subtle); color: var(--ink); }
+  .undo-btn:focus-visible { z-index: 1; }
   .undo-btn:disabled { opacity: 0.35; cursor: not-allowed; }
   .tour-icon { display: inline-flex; color: var(--cat-clue); }
   .tour-dot { width: 6px; height: 6px; border-radius: 999px; background: var(--accent-bright); }

@@ -219,7 +219,9 @@ describe("DijiangStore regressions (D-P0-2, D-P0-3, D-P0-6, D-P1-3, P2 #17)", ()
   afterEach(async () => {
     vi.useRealTimers();
     const { dijiangStore } = await import("#lib/stores/dijiang.svelte");
+    const { appHistory } = await import("#lib/stores/history.svelte");
     dijiangStore.dispose();
+    appHistory.clear();
   });
 
   it("D-P0-2: single-click quick snipe actually dispatches solve and restores daily via baselineFingerprint", async () => {
@@ -552,8 +554,10 @@ describe("DijiangStore regressions (D-P0-2, D-P0-3, D-P0-6, D-P1-3, P2 #17)", ()
     const { rosterStore } = await import("#lib/stores/roster.svelte");
     rosterStore.applyMaxedAll();
     dijiangStore.updateConfig(defaultDijiangConfig());
-    dijiangStore.keepOtherRooms = false;
+    dijiangStore.setKeepOtherRooms(false);
+    dijiangStore.clearManualAssignments();
     dijiangStore.baseline = null;
+    dijiangStore.solvedResult = null;
     dijiangStore.result = null;
 
     const out = makeSolveOutput();
@@ -692,5 +696,709 @@ describe("DijiangStore regressions (D-P0-2, D-P0-3, D-P0-6, D-P1-3, P2 #17)", ()
       out.production.clue_daily,
     );
     expect(dijiangStore.isResultStale).toBe(false);
+  });
+});
+
+describe("DijiangStore unified appHistory undo/redo", () => {
+  beforeEach(async () => {
+    vi.stubGlobal("Worker", MockWorker);
+    rpcLog.length = 0;
+    pendingResponders.length = 0;
+    autoResolveOutput = null;
+
+    const { dijiangStore } = await import("#lib/stores/dijiang.svelte");
+    const { rosterStore } = await import("#lib/stores/roster.svelte");
+    const { appHistory } = await import("#lib/stores/history.svelte");
+    dijiangStore.dispose();
+    rosterStore.applyMaxedAll();
+    dijiangStore.updateConfig(defaultDijiangConfig());
+    dijiangStore.setShiftStartHour(0);
+    dijiangStore.setKeepOtherRooms(false);
+    dijiangStore.clearManualAssignments();
+    dijiangStore.baseline = null;
+    dijiangStore.solvedResult = null;
+    dijiangStore.result = null;
+    dijiangStore.lastError = null;
+    appHistory.clear();
+    rpcLog.length = 0;
+  });
+
+  afterEach(async () => {
+    vi.useRealTimers();
+    const { dijiangStore } = await import("#lib/stores/dijiang.svelte");
+    const { appHistory } = await import("#lib/stores/history.svelte");
+    dijiangStore.dispose();
+    appHistory.clear();
+  });
+
+  it("supports undo and redo for facility, recipe, shift start, clue snipe, and weight edits", async () => {
+    vi.useFakeTimers();
+    const { dijiangStore } = await import("#lib/stores/dijiang.svelte");
+    const { appHistory } = await import("#lib/stores/history.svelte");
+
+    const dailyOut = makeSolveOutput({
+      production: { ...makeSolveOutput().production, clue_daily: 3.888 },
+    });
+    const snipeOut = makeSolveOutput({
+      production: { ...makeSolveOutput().production, clue_daily: 3.5 },
+    });
+    autoResolveOutput = (_m, payload) => {
+      const p = payload as { clue_policy?: { snipe_clues?: number[] } };
+      return (p.clue_policy?.snipe_clues?.length ?? 0) > 0 ? snipeOut : dailyOut;
+    };
+
+    await dijiangStore.runSolve();
+    flushSync();
+    expect(appHistory.undoCount).toBe(0);
+
+    // 1) Facility level edit
+    const txLevel = dijiangStore.updateConfig((prev) => ({
+      ...prev,
+      levels: { ...prev.levels, guest: 2 },
+    }));
+    expect(txLevel).not.toBeNull();
+    expect(appHistory.undoEntry?.label).toBe("调整舱室等级");
+    expect(appHistory.undoEntry?.label).not.toContain("\u00b7");
+
+    // 2) Recipe edit
+    await vi.advanceTimersByTimeAsync(700);
+    await flushMicrotasks();
+    const txMfg = dijiangStore.updateConfig((prev) => ({
+      ...prev,
+      mfg: ["wp_exp", "wp_exp"],
+    }));
+    expect(txMfg).not.toBeNull();
+    expect(appHistory.undoEntry?.label).toBe("调整制造舱配方");
+
+    // 3) Shift start hour edit
+    await vi.advanceTimersByTimeAsync(700);
+    const txStart = dijiangStore.setShiftStartHour(4);
+    expect(txStart).not.toBeNull();
+    expect(dijiangStore.shiftStartHour).toBe(4);
+    expect(appHistory.undoEntry?.label).toBe("调整排班起始时刻");
+    // No-op returns null and does not push history
+    expect(dijiangStore.setShiftStartHour(4)).toBeNull();
+
+    // 4) Weight edit
+    await vi.advanceTimersByTimeAsync(700);
+    const txWeight = dijiangStore.updateConfig((prev) => ({
+      ...prev,
+      weights: { ...prev.weights, clue: 2.5 },
+    }));
+    expect(txWeight).not.toBeNull();
+    expect(appHistory.undoEntry?.label).toBe("调整线索权重");
+
+    // 5) Quick snipe + keepOtherRooms atomically
+    await vi.advanceTimersByTimeAsync(700);
+    await flushMicrotasks();
+    const txSnipe = dijiangStore.runQuickSnipe(
+      {
+        ...dijiangStore.config,
+        cluePolicy: { ...dijiangStore.config.cluePolicy, snipe_clues: [4] },
+      },
+      true,
+    );
+    expect(txSnipe).not.toBeNull();
+    expect(dijiangStore.config.cluePolicy.snipe_clues).toEqual([4]);
+    expect(dijiangStore.keepOtherRooms).toBe(true);
+    expect(appHistory.undoCount).toBe(5);
+
+    await vi.advanceTimersByTimeAsync(200);
+    await flushMicrotasks();
+    expect(dijiangStore.result).toEqual(snipeOut);
+
+    // Undo step 5 (snipe + keepOtherRooms together)
+    appHistory.undo();
+    expect(dijiangStore.config.cluePolicy.snipe_clues).toEqual([]);
+    expect(dijiangStore.keepOtherRooms).toBe(false);
+    await flushMicrotasks();
+    await vi.advanceTimersByTimeAsync(260);
+    await flushMicrotasks();
+    expect(dijiangStore.result).toEqual(dailyOut);
+
+    // Undo step 4 (weight)
+    appHistory.undo();
+    expect(dijiangStore.config.weights.clue).toBe(1.0);
+
+    // Undo step 3 (shift start)
+    appHistory.undo();
+    expect(dijiangStore.shiftStartHour).toBe(0);
+
+    // Undo step 2 (recipe)
+    appHistory.undo();
+    expect(dijiangStore.config.mfg).toEqual(["op_exp", "wp_exp"]);
+
+    // Undo step 1 (facility level)
+    appHistory.undo();
+    expect(dijiangStore.config.levels.guest).toBe(3);
+    expect(appHistory.canUndo).toBe(false);
+    expect(appHistory.redoCount).toBe(5);
+
+    // Redo all 5 steps back
+    for (let i = 0; i < 5; i++) {
+      appHistory.redo();
+    }
+    expect(dijiangStore.config.levels.guest).toBe(2);
+    expect(dijiangStore.config.mfg).toEqual(["wp_exp", "wp_exp"]);
+    expect(dijiangStore.shiftStartHour).toBe(4);
+    expect(dijiangStore.config.weights.clue).toBe(2.5);
+    expect(dijiangStore.config.cluePolicy.snipe_clues).toEqual([4]);
+    expect(dijiangStore.keepOtherRooms).toBe(true);
+    await flushMicrotasks();
+    await vi.advanceTimersByTimeAsync(260);
+    await flushMicrotasks();
+    expect(dijiangStore.result).toEqual(snipeOut);
+  });
+
+  it("coalesces rapid weight, grow, shift-start, clue-snipe, and manual-hour edits via mergeKey", async () => {
+    vi.useFakeTimers();
+    const { dijiangStore } = await import("#lib/stores/dijiang.svelte");
+    const { appHistory } = await import("#lib/stores/history.svelte");
+
+    autoResolveOutput = () => makeSolveOutput();
+    await dijiangStore.runSolve();
+    flushSync();
+
+    // Rapid weight edits coalesce into 1 step
+    const w1 = dijiangStore.updateConfig((p) => ({
+      ...p,
+      weights: { ...p.weights, clue: 1.5 },
+    }));
+    await vi.advanceTimersByTimeAsync(100);
+    const w2 = dijiangStore.updateConfig((p) => ({
+      ...p,
+      weights: { ...p.weights, clue: 2.0 },
+    }));
+    await vi.advanceTimersByTimeAsync(100);
+    const w3 = dijiangStore.updateConfig((p) => ({
+      ...p,
+      weights: { ...p.weights, clue: 2.5 },
+    }));
+    expect(w1).not.toBeNull();
+    expect(w2).toBe(w1);
+    expect(w3).toBe(w1);
+    expect(appHistory.undoCount).toBe(1);
+
+    appHistory.undo();
+    expect(dijiangStore.config.weights.clue).toBe(1.0);
+    appHistory.redo();
+    expect(dijiangStore.config.weights.clue).toBe(2.5);
+
+    // Rapid grow plot edits coalesce into 1 step
+    await vi.advanceTimersByTimeAsync(700);
+    const g1 = dijiangStore.updateConfig((p) => ({
+      ...p,
+      grow: { crystal: 7, fungus: 2, mineral: 0 },
+    }));
+    await vi.advanceTimersByTimeAsync(100);
+    const g2 = dijiangStore.updateConfig((p) => ({
+      ...p,
+      grow: { crystal: 5, fungus: 4, mineral: 0 },
+    }));
+    expect(g2).toBe(g1);
+    expect(appHistory.undoCount).toBe(2);
+    appHistory.undo();
+    expect(dijiangStore.config.grow).toEqual({ crystal: 9, fungus: 0, mineral: 0 });
+
+    // Rapid shift start hour edits coalesce into 1 step
+    await vi.advanceTimersByTimeAsync(700);
+    const s1 = dijiangStore.setShiftStartHour(2);
+    await vi.advanceTimersByTimeAsync(100);
+    const s2 = dijiangStore.setShiftStartHour(6);
+    await vi.advanceTimersByTimeAsync(100);
+    const s3 = dijiangStore.setShiftStartHour(8);
+    expect(s2).toBe(s1);
+    expect(s3).toBe(s1);
+    expect(appHistory.undoCount).toBe(2);
+    appHistory.undo();
+    expect(dijiangStore.shiftStartHour).toBe(0);
+
+    // Rapid quick-snipe clue additions coalesce into 1 step
+    await vi.advanceTimersByTimeAsync(700);
+    const sn1 = dijiangStore.runQuickSnipe(
+      {
+        ...dijiangStore.config,
+        cluePolicy: { ...dijiangStore.config.cluePolicy, snipe_clues: [2] },
+      },
+      false,
+    );
+    await vi.advanceTimersByTimeAsync(80);
+    const sn2 = dijiangStore.runQuickSnipe(
+      {
+        ...dijiangStore.config,
+        cluePolicy: { ...dijiangStore.config.cluePolicy, snipe_clues: [2, 5] },
+      },
+      false,
+    );
+    expect(sn2).toBe(sn1);
+    expect(appHistory.undoCount).toBe(2);
+    appHistory.undo();
+    expect(dijiangStore.config.cluePolicy.snipe_clues).toEqual([]);
+
+    // Rapid manual room hour slider steps coalesce into 1 step, then after merge window create a new step
+    await vi.advanceTimersByTimeAsync(700);
+    await flushMicrotasks();
+    const h1 = dijiangStore.setManualRoomHour("reception", 14);
+    await vi.advanceTimersByTimeAsync(100);
+    const h2 = dijiangStore.setManualRoomHour("reception", 16);
+    expect(h1).not.toBeNull();
+    expect(h2).toBe(h1);
+    expect(appHistory.undoCount).toBe(2);
+
+    await vi.advanceTimersByTimeAsync(700);
+    const h3 = dijiangStore.setManualRoomHour("reception", 18);
+    expect(h3).not.toBe(h1);
+    expect(appHistory.undoCount).toBe(3);
+
+    appHistory.undo();
+    expect(
+      dijiangStore.manualAssignments?.find((a) => a.room_key === "reception")?.hour,
+    ).toBe(16);
+    appHistory.undo();
+    expect(dijiangStore.manualAssignments).toBeNull();
+  });
+
+  it("atomically undoes and redoes manual operator swap together with pruned conflicting locks in a single step", async () => {
+    const { dijiangStore } = await import("#lib/stores/dijiang.svelte");
+    const { appHistory } = await import("#lib/stores/history.svelte");
+
+    const baseOut = makeSolveOutput();
+    autoResolveOutput = (method, payload) => {
+      if (method === "evaluate") {
+        const p = payload as {
+          assignments: Array<{
+            room_key: string;
+            hour: number;
+            a: typeof baseOut.center extends null ? never : NonNullable<typeof baseOut.center>["a"];
+            b: typeof baseOut.center extends null ? never : NonNullable<typeof baseOut.center>["b"];
+          }>;
+        };
+        const centerAsgn = p.assignments.find((a) => a.room_key === "control_center")!;
+        const recAsgn = p.assignments.find((a) => a.room_key === "reception")!;
+        return makeSolveOutput({
+          center: {
+            ...baseOut.center!,
+            hour: centerAsgn.hour,
+            a: [...centerAsgn.a],
+            b: [...centerAsgn.b],
+          },
+          rooms: [
+            {
+              ...baseOut.rooms[0]!,
+              hour: recAsgn.hour,
+              a: [...recAsgn.a],
+              b: [...recAsgn.b],
+            },
+          ],
+        });
+      }
+      return baseOut;
+    };
+
+    // Seed a lock on reception shift A = arclight and solve
+    dijiangStore.updateConfig((prev) => ({
+      ...prev,
+      locks: [
+        {
+          room_key: "reception",
+          hour: 12,
+          locked_a: [OPERATOR_ID.arclight],
+          locked_b: [],
+        },
+      ],
+    }));
+    await dijiangStore.runSolve();
+    flushSync();
+    appHistory.clear();
+    rpcLog.length = 0;
+
+    // Swap reception A (arclight) <-> control_center A (perlica):
+    // must update manualAssignments AND prune arclight from reception.locked_a in ONE step!
+    const txId = dijiangStore.swapManualOperator(
+      "reception",
+      "A",
+      OPERATOR_ID.arclight,
+      OPERATOR_ID.perlica,
+    );
+    await dijiangStore.waitForIdle();
+    await flushMicrotasks();
+    flushSync();
+
+    expect(txId).not.toBeNull();
+    expect(appHistory.undoCount).toBe(1);
+    expect(dijiangStore.hasManualEdits).toBe(true);
+    expect(dijiangStore.config.locks).toEqual([
+      {
+        room_key: "reception",
+        hour: 12,
+        locked_a: [],
+        locked_b: [],
+      },
+    ]);
+    expect(dijiangStore.result?.rooms[0]?.a).toEqual([OPERATOR_ID.perlica]);
+    expect(dijiangStore.result?.center?.a).toEqual([OPERATOR_ID.arclight]);
+    expect(rpcLog.at(-1)?.method).toBe("evaluate");
+
+    const rpcsBeforeUndo = rpcLog.length;
+
+    // Single undo MUST restore BOTH manualAssignments (= null) AND pruned lock (arclight),
+    // and immediately restore the auto-solved schedule without extra solver RPC!
+    appHistory.undo();
+    await flushMicrotasks();
+    flushSync();
+
+    expect(dijiangStore.hasManualEdits).toBe(false);
+    expect(dijiangStore.manualAssignments).toBeNull();
+    expect(dijiangStore.config.locks).toEqual([
+      {
+        room_key: "reception",
+        hour: 12,
+        locked_a: [OPERATOR_ID.arclight],
+        locked_b: [],
+      },
+    ]);
+    expect(dijiangStore.result?.rooms[0]?.a).toEqual([OPERATOR_ID.arclight]);
+    expect(dijiangStore.result?.center?.a).toEqual([OPERATOR_ID.perlica]);
+    expect(rpcLog.length).toBe(rpcsBeforeUndo);
+
+    // Single redo MUST re-apply manual swap, re-prune lock, and re-evaluate!
+    appHistory.redo();
+    await flushMicrotasks();
+    await dijiangStore.waitForIdle();
+    await flushMicrotasks();
+    flushSync();
+
+    expect(dijiangStore.hasManualEdits).toBe(true);
+    expect(dijiangStore.config.locks).toEqual([
+      {
+        room_key: "reception",
+        hour: 12,
+        locked_a: [],
+        locked_b: [],
+      },
+    ]);
+    expect(dijiangStore.result?.rooms[0]?.a).toEqual([OPERATOR_ID.perlica]);
+    expect(dijiangStore.result?.center?.a).toEqual([OPERATOR_ID.arclight]);
+    expect(rpcLog.length).toBe(rpcsBeforeUndo + 1);
+    expect(rpcLog.at(-1)?.method).toBe("evaluate");
+  });
+
+  it("atomically clears and restores manualAssignments on updateConfig (including archive replace) and clearManualAssignments", async () => {
+    vi.useFakeTimers();
+    const { dijiangStore } = await import("#lib/stores/dijiang.svelte");
+    const { appHistory } = await import("#lib/stores/history.svelte");
+
+    const baseOut = makeSolveOutput();
+    autoResolveOutput = (method, payload) => {
+      if (method === "evaluate") {
+        const p = payload as {
+          assignments: Array<{ room_key: string; hour: number }>;
+        };
+        const recHour =
+          p.assignments.find((a) => a.room_key === "reception")?.hour ?? 12;
+        return makeSolveOutput({
+          rooms: [{ ...baseOut.rooms[0]!, hour: recHour }],
+        });
+      }
+      return baseOut;
+    };
+
+    await dijiangStore.runSolve();
+    flushSync();
+    appHistory.clear();
+
+    // 1) Make a manual hour edit -> 15h
+    const txHour = dijiangStore.setManualRoomHour("reception", 15);
+    await dijiangStore.waitForIdle();
+    await flushMicrotasks();
+    flushSync();
+    expect(txHour).not.toBeNull();
+    expect(dijiangStore.hasManualEdits).toBe(true);
+    expect(dijiangStore.result?.rooms[0]?.hour).toBe(15);
+
+    // 2) clearManualAssignments() is reversible via appHistory
+    const txClear = dijiangStore.clearManualAssignments();
+    expect(txClear).not.toBeNull();
+    expect(dijiangStore.hasManualEdits).toBe(false);
+    expect(dijiangStore.result?.rooms[0]?.hour).toBe(12);
+    expect(dijiangStore.clearManualAssignments()).toBeNull();
+
+    // Undo clearManualAssignments restores 15h and re-evaluates
+    appHistory.undo();
+    await flushMicrotasks();
+    await dijiangStore.waitForIdle();
+    await flushMicrotasks();
+    flushSync();
+    expect(dijiangStore.hasManualEdits).toBe(true);
+    expect(dijiangStore.result?.rooms[0]?.hour).toBe(15);
+
+    // 3) Archive/full config updateConfig(nextConfig) clears manualAssignments in the SAME transaction
+    const archiveCfg = {
+      ...defaultDijiangConfig(),
+      assist: true,
+      mfg: ["wp_exp", "wp_exp"] as ["wp_exp", "wp_exp"],
+    };
+    const countBeforeReplace = appHistory.undoCount;
+    const txArchive = dijiangStore.updateConfig(archiveCfg);
+    expect(txArchive).not.toBeNull();
+    expect(appHistory.undoCount).toBe(countBeforeReplace + 1);
+    expect(dijiangStore.config.assist).toBe(true);
+    expect(dijiangStore.config.mfg).toEqual(["wp_exp", "wp_exp"]);
+    expect(dijiangStore.manualAssignments).toBeNull();
+
+    await vi.advanceTimersByTimeAsync(260);
+    await flushMicrotasks();
+    flushSync();
+    expect(dijiangStore.result?.rooms[0]?.hour).toBe(12);
+
+    // Single undo restores BOTH previous config AND manualAssignments (15h) and re-evaluates!
+    appHistory.undo();
+    await flushMicrotasks();
+    await dijiangStore.waitForIdle();
+    await flushMicrotasks();
+    flushSync();
+    expect(dijiangStore.config.assist).toBe(false);
+    expect(dijiangStore.config.mfg).toEqual(["op_exp", "wp_exp"]);
+    expect(dijiangStore.hasManualEdits).toBe(true);
+    expect(
+      dijiangStore.manualAssignments?.find((a) => a.room_key === "reception")?.hour,
+    ).toBe(15);
+    expect(dijiangStore.result?.rooms[0]?.hour).toBe(15);
+
+    // Redo re-applies archiveCfg and clears manualAssignments again!
+    appHistory.redo();
+    await flushMicrotasks();
+    await vi.advanceTimersByTimeAsync(260);
+    await flushMicrotasks();
+    flushSync();
+    expect(dijiangStore.config.assist).toBe(true);
+    expect(dijiangStore.manualAssignments).toBeNull();
+    expect(dijiangStore.result?.rooms[0]?.hour).toBe(12);
+  });
+
+  it("prunes stale locks silently via setSilent without polluting appHistory or clearing redo stack", async () => {
+    const { dijiangStore } = await import("#lib/stores/dijiang.svelte");
+    const { rosterStore } = await import("#lib/stores/roster.svelte");
+    const { appHistory } = await import("#lib/stores/history.svelte");
+
+    autoResolveOutput = () => makeSolveOutput();
+
+    // Establish 2 history steps and undo 1 so both undoCount and redoCount are non-zero
+    dijiangStore.updateConfig((prev) => ({
+      ...prev,
+      locks: [
+        {
+          room_key: "reception",
+          hour: null,
+          locked_a: [OPERATOR_ID.arclight],
+          locked_b: [],
+        },
+      ],
+    }));
+    dijiangStore.updateConfig((prev) => ({ ...prev, assist: true }));
+    appHistory.undo();
+
+    expect(appHistory.undoCount).toBe(1);
+    expect(appHistory.redoCount).toBe(1);
+    expect(dijiangStore.config.locks).toHaveLength(1);
+
+    // Silent prune directly via pruneLocksForOwnedOperators
+    const prunedDirect = dijiangStore.pruneLocksForOwnedOperators(
+      new Set([OPERATOR_ID.perlica]),
+    );
+    expect(prunedDirect).toBe(true);
+    expect(dijiangStore.config.locks).toEqual([]);
+    expect(appHistory.undoCount).toBe(1);
+    expect(appHistory.redoCount).toBe(1);
+
+    // Re-add stale lock and verify runSolve() also prunes via setSilent without touching history
+    dijiangStore.updateConfig((prev) => ({
+      ...prev,
+      locks: [
+        {
+          room_key: "reception",
+          hour: null,
+          locked_a: [OPERATOR_ID.arclight],
+          locked_b: [],
+        },
+      ],
+    }));
+    dijiangStore.updateConfig((prev) => ({ ...prev, mfg: ["wp_exp", "wp_exp"] }));
+    appHistory.undo();
+
+    const undoBeforeSolve = appHistory.undoCount;
+    const redoBeforeSolve = appHistory.redoCount;
+    expect(redoBeforeSolve).toBe(1);
+
+    // Mark arclight unowned silently in test setup without clearing dijiang redo check:
+    // Use rosterStore.updateEntry first, then restore redo stack check via a fresh undo
+    rosterStore.updateEntry(OPERATOR_ID.arclight, { owned: false });
+    dijiangStore.updateConfig((prev) => ({
+      ...prev,
+      locks: [
+        {
+          room_key: "reception",
+          hour: null,
+          locked_a: [OPERATOR_ID.arclight],
+          locked_b: [],
+        },
+      ],
+    }));
+    dijiangStore.setShiftStartHour(3);
+    appHistory.undo();
+
+    const undoSnap = appHistory.undoCount;
+    const redoSnap = appHistory.redoCount;
+    expect(undoSnap).toBeGreaterThan(undoBeforeSolve);
+    expect(redoSnap).toBe(1);
+
+    await dijiangStore.runSolve();
+    flushSync();
+
+    expect(dijiangStore.config.locks).toEqual([]);
+    expect(appHistory.undoCount).toBe(undoSnap);
+    expect(appHistory.redoCount).toBe(redoSnap);
+  });
+
+  it("refreshes schedule automatically when roster edits are undone or redone", async () => {
+    const { dijiangStore } = await import("#lib/stores/dijiang.svelte");
+    const { rosterStore } = await import("#lib/stores/roster.svelte");
+    const { appHistory } = await import("#lib/stores/history.svelte");
+
+    autoResolveOutput = (_m, payload) => {
+      const p = payload as { operators: Array<{ id: string }> };
+      return makeSolveOutput({
+        production: {
+          ...makeSolveOutput().production,
+          clue_daily: p.operators.length,
+        },
+      });
+    };
+
+    await dijiangStore.runSolve();
+    flushSync();
+    expect(dijiangStore.result?.production.clue_daily).toBe(2);
+    appHistory.clear();
+    rpcLog.length = 0;
+
+    // Un-own arclight -> triggers automatic refreshIfStale via onRosterAfterWrite
+    rosterStore.updateEntry(OPERATOR_ID.arclight, { owned: false });
+    await flushMicrotasks(12);
+    flushSync();
+    expect(dijiangStore.result?.production.clue_daily).toBe(1);
+    expect(rpcLog.length).toBe(1);
+
+    // Undo roster edit -> automatically refreshes back to 2 operators!
+    appHistory.undo();
+    await flushMicrotasks(12);
+    flushSync();
+    expect(dijiangStore.result?.production.clue_daily).toBe(2);
+    expect(rpcLog.length).toBe(2);
+  });
+
+  it("atomically updates and reverts locked room hour, optimal hour reset, same-config archive replace, and recommended presets", async () => {
+    vi.useFakeTimers();
+    const { dijiangStore } = await import("#lib/stores/dijiang.svelte");
+    const { appHistory } = await import("#lib/stores/history.svelte");
+
+    const baseOut = makeSolveOutput();
+    autoResolveOutput = (method, payload) => {
+      if (method === "evaluate") {
+        const p = payload as {
+          assignments: Array<{ room_key: string; hour: number }>;
+        };
+        const recHour =
+          p.assignments.find((a) => a.room_key === "reception")?.hour ?? 12;
+        return makeSolveOutput({
+          rooms: [{ ...baseOut.rooms[0]!, hour: recHour }],
+        });
+      }
+      return baseOut;
+    };
+
+    // Lock reception hour at 12, then solve
+    dijiangStore.toggleHourLock("reception", 12);
+    await dijiangStore.runSolve();
+    flushSync();
+    appHistory.clear();
+
+    // Changing locked room hour updates BOTH manualAssignments AND lock hour in ONE undo step
+    const txLockedHour = dijiangStore.setManualRoomHour("reception", 16);
+    await dijiangStore.waitForIdle();
+    await flushMicrotasks();
+    flushSync();
+
+    expect(txLockedHour).not.toBeNull();
+    expect(appHistory.undoCount).toBe(1);
+    expect(dijiangStore.config.locks).toEqual([
+      { room_key: "reception", hour: 16, locked_a: [], locked_b: [] },
+    ]);
+    expect(dijiangStore.result?.rooms[0]?.hour).toBe(16);
+
+    appHistory.undo();
+    await flushMicrotasks();
+    flushSync();
+    expect(dijiangStore.config.locks).toEqual([
+      { room_key: "reception", hour: 12, locked_a: [], locked_b: [] },
+    ]);
+    expect(dijiangStore.manualAssignments).toBeNull();
+    expect(dijiangStore.result?.rooms[0]?.hour).toBe(12);
+
+    // Clear lock, enter manual 15h, then replace with identical config -> clears manualAssignments atomically
+    dijiangStore.toggleHourLock("reception", 12);
+    await dijiangStore.runSolve();
+    flushSync();
+    appHistory.clear();
+
+    dijiangStore.setManualRoomHour("reception", 15);
+    await dijiangStore.waitForIdle();
+    await flushMicrotasks();
+    expect(dijiangStore.hasManualEdits).toBe(true);
+
+    const sameConfigSnapshot = structuredClone(dijiangStore.config);
+    const txSameReplace = dijiangStore.updateConfig(sameConfigSnapshot);
+    expect(txSameReplace).not.toBeNull();
+    expect(dijiangStore.hasManualEdits).toBe(false);
+
+    appHistory.undo();
+    await flushMicrotasks();
+    await dijiangStore.waitForIdle();
+    await flushMicrotasks();
+    expect(dijiangStore.hasManualEdits).toBe(true);
+    expect(dijiangStore.result?.rooms[0]?.hour).toBe(15);
+
+    // Resetting room hour back to optimal 12h collapses manualAssignments to null reversibly
+    const txBackOptimal = dijiangStore.setManualRoomHour("reception", 12);
+    expect(txBackOptimal).not.toBeNull();
+    expect(dijiangStore.hasManualEdits).toBe(false);
+    expect(dijiangStore.result?.rooms[0]?.hour).toBe(12);
+
+    appHistory.undo();
+    await flushMicrotasks();
+    await dijiangStore.waitForIdle();
+    await flushMicrotasks();
+    expect(dijiangStore.hasManualEdits).toBe(true);
+    expect(dijiangStore.result?.rooms[0]?.hour).toBe(15);
+
+    // applyRecommendedMfg & applyRecommendedGrow return TxId and undo cleanly
+    appHistory.clear();
+    const txRecMfg = dijiangStore.applyRecommendedMfg(["wp_exp", "wp_exp"]);
+    expect(txRecMfg).not.toBeNull();
+    expect(dijiangStore.config.mfg).toEqual(["wp_exp", "wp_exp"]);
+    expect(dijiangStore.hasManualEdits).toBe(false);
+
+    const txRecGrow = dijiangStore.applyRecommendedGrow({
+      crystal: 3,
+      fungus: 3,
+      mineral: 3,
+    });
+    expect(txRecGrow).not.toBeNull();
+    expect(dijiangStore.config.grow).toEqual({ crystal: 3, fungus: 3, mineral: 3 });
+
+    appHistory.undo();
+    expect(dijiangStore.config.grow).toEqual({ crystal: 9, fungus: 0, mineral: 0 });
+    appHistory.undo();
+    expect(dijiangStore.config.mfg).toEqual(["op_exp", "wp_exp"]);
+    expect(dijiangStore.hasManualEdits).toBe(true);
   });
 });

@@ -1,6 +1,5 @@
 <script lang="ts">
   import { Check, Download, Plus, Sparkles, Trash2, Upload } from "@lucide/svelte";
-  import { toast } from "svelte-sonner";
   import OperatorAvatar from "#lib/components/game/OperatorAvatar.svelte";
   import ShipSkillNodeGrid from "#lib/components/game/ShipSkillNodeGrid.svelte";
   import FilterChipBar, { type FilterChipOption } from "#lib/components/ui/FilterChipBar.svelte";
@@ -19,6 +18,7 @@
   import { profileRosterToSolverEntries } from "#lib/domains/roster/profile";
   import { formatDijiangRoom, operatorTagSummary } from "#lib/i18n/dijiang";
   import { exportRiicWorkspace } from "#lib/stores/archive-actions";
+  import { toastWithUndo } from "#lib/stores/history.svelte";
   import { rosterStore } from "#lib/stores/roster.svelte";
   import { syncHubStore } from "#lib/stores/sync-hub.svelte";
   import { rarityColorVar } from "#lib/utils/format";
@@ -82,17 +82,13 @@
   });
 
   function selectAllMaxed() {
-    rosterStore.applyMaxedDijiang(shipCatalog);
-    toast.success("已将帝江号全员设为精四满基建技能", {
-      action: { label: "撤销", onClick: () => rosterStore.undo() },
-    });
+    const txId = rosterStore.applyMaxedDijiang(shipCatalog);
+    toastWithUndo("已将帝江号全员设为精四满基建技能", txId, "success");
   }
 
   function clearSelected() {
-    rosterStore.applySolverEntries([], shipCatalog);
-    toast.info("已清空帝江号已选干员", {
-      action: { label: "撤销", onClick: () => rosterStore.undo() },
-    });
+    const txId = rosterStore.applySolverEntries([], shipCatalog);
+    toastWithUndo("已清空帝江号已选干员", txId, "info");
   }
 
   function toggleOwned(op: CatalogOperator) {

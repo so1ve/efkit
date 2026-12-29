@@ -1,6 +1,5 @@
 <script lang="ts">
   import { Check, ExternalLink, Plus, RotateCcw, Sparkles, X } from "@lucide/svelte";
-  import { toast } from "svelte-sonner";
   import ItemIconBox from "#lib/components/game/ItemIconBox.svelte";
   import OperatorAvatar from "#lib/components/game/OperatorAvatar.svelte";
   import StageLevelControl from "#lib/components/game/StageLevelControl.svelte";
@@ -15,11 +14,10 @@
     OPERATOR_META,
     type OperatorId,
   } from "#lib/domains/operators/operators.gen";
-  import { isWeaponEssenceFlawless } from "#lib/domains/operators/progression";
-  import { weaponSkillCountFor } from "#lib/domains/roster/weapons";
   import { getWeaponMeta } from "#lib/domains/weapons/catalog";
   import { operatorAtlasHref, operatorBuildHref } from "#lib/routes";
   import { essenceStore } from "#lib/stores/essence.svelte";
+  import { toastWithUndo } from "#lib/stores/history.svelte";
   import { rosterStore } from "#lib/stores/roster.svelte";
   import { getWeaponPicture } from "#lib/utils/assets/weapons";
   import { BREAK_LABELS, ELITE_LABELS, rarityColorVar, WEAPON_TYPE_LABEL } from "#lib/utils/format";
@@ -84,24 +82,17 @@
 
   function handleRanksChange(ranks: [number, number, number]) {
     if (!weapon) return;
-    rosterStore.updateWeaponProgress(weapon.id, { ranks });
-    essenceStore.setGraduated(
-      weapon.id,
-      isWeaponEssenceFlawless(ranks, weaponSkillCountFor(weapon.id)),
-      false,
-    );
+    rosterStore.setWeaponRanks(weapon.id, ranks);
   }
 
   function handleMaxWeapon() {
     if (!weapon) return;
-    rosterStore.updateWeaponProgress(weapon.id, {
+    const txId = rosterStore.updateWeaponProgress(weapon.id, {
       owned: true,
       breakStage: 4,
       level: 90,
     });
-    toast.success(`已将「${weapon.name}」设为突4 Lv.90`, {
-      action: { label: "撤销", onClick: () => rosterStore.undo() },
-    });
+    toastWithUndo(`已将「${weapon.name}」设为突4 Lv.90`, txId, "success");
   }
 
   function handleToggleEquip(opId: OperatorId) {

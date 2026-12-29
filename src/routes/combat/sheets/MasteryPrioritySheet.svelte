@@ -1,5 +1,4 @@
 <script lang="ts">
-  import { toast } from "svelte-sonner";
   import OperatorAvatar from "#lib/components/game/OperatorAvatar.svelte";
   import type {
     OperatorMasteryPriorityReport,
@@ -23,6 +22,7 @@
   import type { ResolvedSlotLoadout } from "#lib/domains/combat/types";
   import { OPERATOR_META } from "#lib/domains/operators/operators.gen";
   import { combatStore } from "#lib/stores/combat.svelte";
+  import { toastWithUndo } from "#lib/stores/history.svelte";
   import { getSkillPicture } from "#lib/utils/assets/skills";
   import SkillIconRing from "../SkillIconRing.svelte";
   import MasterySkillRow from "./MasterySkillRow.svelte";
@@ -83,8 +83,12 @@
     if (!focusSlot) return;
     const next: [number, number, number, number] = [...focusSlot.skillLevels];
     next[SKILL_SLOT_INDEX[sk.skillSlot]] = 12;
-    combatStore.updateSlot(activeSlotIdx, { skillLevels: next }, true);
-    toast.success(`已将「${OPERATOR_META[focusSlot.operatorId].name}」${SKILL_SLOT_LABELS[sk.skillSlot]}升至专三`);
+    const txId = combatStore.updateSlot(activeSlotIdx, { skillLevels: next }, true);
+    toastWithUndo(
+      `已将「${OPERATOR_META[focusSlot.operatorId].name}」${SKILL_SLOT_LABELS[sk.skillSlot]}升至专三`,
+      txId,
+      "success",
+    );
   }
 </script>
 

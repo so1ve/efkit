@@ -36,6 +36,7 @@ export interface PersistedSliceOptions<T> {
   fallback: () => T;
   sanitize: (raw: unknown) => T;
   warnOnUnavailable?: boolean;
+  onExternalChange?: (next: T) => void;
 }
 
 export interface PersistedSlice<T> {
@@ -298,14 +299,82 @@ export function createPersistedSlice<T>(
   });
 
   if (storage.window) {
+    const onExternalChange = options.onExternalChange;
+    const persistedStorageListeners = new Set<EventListenerOrEventListenerObject>();
+
+    const persistedWindow = onExternalChange
+      ? new Proxy(storage.window, {
+          get(target, prop) {
+            if (prop === "addEventListener") {
+              return (
+                type: string,
+                listener: EventListenerOrEventListenerObject,
+                opts?: boolean | AddEventListenerOptions,
+              ) => {
+                if (type === "storage") {
+                  persistedStorageListeners.add(listener);
+                  return;
+                }
+                target.addEventListener(type, listener, opts);
+              };
+            }
+            if (prop === "removeEventListener") {
+              return (
+                type: string,
+                listener: EventListenerOrEventListenerObject,
+                opts?: boolean | AddEventListenerOptions,
+              ) => {
+                if (type === "storage") {
+                  persistedStorageListeners.delete(listener);
+                  return;
+                }
+                target.removeEventListener(type, listener, opts);
+              };
+            }
+            return Reflect.get(target, prop, target);
+          },
+        })
+      : storage.window;
+
     const persisted = new PersistedState<T>(options.key, initialValue, {
-      window: storage.window,
+      window: persistedWindow,
       serializer: createMemoizedJsonSerializer<T>({
         label: options.label,
         fallback: options.fallback,
         sanitize: options.sanitize,
       }),
     });
+
+    if (onExternalChange) {
+      const handleStorage = (rawEvent: Event) => {
+        if (storage.state.memoryFallback) return;
+        const event = rawEvent as StorageEvent;
+        if (event.key !== null && event.key !== options.key) return;
+        if (event.storageArea != null) {
+          let realStorage: Storage | undefined;
+          try {
+            realStorage = globalThis.window?.localStorage;
+          } catch {
+            return;
+          }
+          if (
+            event.storageArea !== realStorage &&
+            event.storageArea !== storage.window?.localStorage
+          ) {
+            return;
+          }
+        }
+        for (const listener of [...persistedStorageListeners]) {
+          if (typeof listener === "function") {
+            listener.call(persistedWindow, event);
+          } else {
+            listener.handleEvent(event);
+          }
+        }
+        onExternalChange(persisted.current);
+      };
+      storage.window.addEventListener("storage", handleStorage);
+    }
 
     return {
       get current(): T {

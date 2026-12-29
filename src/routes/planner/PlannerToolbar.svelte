@@ -1,12 +1,12 @@
 <script lang="ts">
   import { Check, LayoutGrid, Plus, RotateCcw, Swords } from "@lucide/svelte";
-  import { toast } from "svelte-sonner";
   import { getForesightOperators } from "#lib/domains/planner/catalog";
   import type { GoalPresetId } from "#lib/domains/planner/constants";
   import { defaultPlannerState } from "#lib/domains/planner/goal";
   import type { OperatorId } from "#lib/domains/operators/operators.gen";
   import { combatStore } from "#lib/stores/combat.svelte";
   import { dijiangStore } from "#lib/stores/dijiang.svelte";
+  import { toastWithUndo } from "#lib/stores/history.svelte";
   import { plannerStore } from "#lib/stores/planner.svelte";
   import { rosterStore } from "#lib/stores/roster.svelte";
   import OperatorPicker from "#lib/components/game/OperatorPicker.svelte";
@@ -50,21 +50,21 @@
 
   function resetToSample() {
     const cur = plannerStore.state;
-    plannerStore.replaceState(
+    const txId = plannerStore.replaceState(
       {
         ...defaultPlannerState(),
         dailySanity: cur.dailySanity,
         includeBaseOutput: cur.includeBaseOutput,
       },
-      { recordHistory: true },
+      "恢复示例养成规划队列",
     );
-    toast.info("已恢复示例养成规划队列");
+    toastWithUndo("已恢复示例养成规划队列", txId, "info");
   }
 
   function clearQueue() {
     const count = plannerStore.goals.length + plannerStore.foresightGoals.length;
-    plannerStore.clearAllGoals();
-    toast.info(`已清空 ${count} 个干员养成目标`);
+    const txId = plannerStore.clearAllGoals();
+    toastWithUndo(`已清空 ${count} 个干员养成目标`, txId, "info");
   }
 
   function handleBaseToggle(checked: boolean) {

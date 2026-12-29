@@ -1,8 +1,7 @@
 import { sanitizeInventoryMap } from "#lib/domains/inventory";
-import { snapshotClone } from "#lib/utils/snapshot.svelte";
-import { createPersistedSlice } from "#lib/utils/storage";
-
-const HISTORY_CAPACITY = 40;
+import { getPlannerCatalog, isPlannerCatalogLoaded } from "#lib/domains/planner/catalog";
+import { createReversibleSlice } from "#lib/utils/history.svelte";
+import { appHistory, type TxId } from "./history.svelte";
 
 function normalizeInventoryCount(itemId: string, rawCount: number): number {
   if (!Number.isFinite(rawCount) || rawCount <= 0) return 0;
@@ -11,107 +10,87 @@ function normalizeInventoryCount(itemId: string, rawCount: number): number {
     : Math.max(0, Math.round(rawCount));
 }
 
+function itemLabelFor(itemId: string): string | null {
+  if (!isPlannerCatalogLoaded()) return null;
+  return getPlannerCatalog().items[itemId]?.name ?? null;
+}
+
 class InventoryStore {
-  private readonly persisted = createPersistedSlice<Record<string, number>>({
+  private readonly slice = createReversibleSlice<Record<string, number>>(appHistory, {
     key: "efkit:inventory",
     label: "材料仓库",
     fallback: () => ({}),
     sanitize: sanitizeInventoryMap,
   });
 
-  private undoStack = $state.raw<Record<string, number>[]>([]);
-  private redoStack = $state.raw<Record<string, number>[]>([]);
-
-  readonly trackedCount = $derived(Object.keys(this.persisted.current).length);
+  readonly trackedCount = $derived(Object.keys(this.slice.current).length);
 
   get isMemoryFallback(): boolean {
-    return this.persisted.isMemoryFallback;
+    return this.slice.isMemoryFallback;
   }
 
   get lastPersistError(): unknown {
-    return this.persisted.lastPersistError;
+    return this.slice.lastPersistError;
   }
 
   clearLastPersistError(): void {
-    this.persisted.clearLastPersistError();
+    this.slice.clearLastPersistError();
   }
 
   get items(): Record<string, number> {
-    return this.persisted.current;
-  }
-
-  get canUndo(): boolean {
-    return this.undoStack.length > 0;
-  }
-
-  get canRedo(): boolean {
-    return this.redoStack.length > 0;
-  }
-
-  private pushUndo(): void {
-    const snap = snapshotClone(this.persisted.current);
-    const next = [...this.undoStack, snap];
-    this.undoStack =
-      next.length > HISTORY_CAPACITY ? next.slice(next.length - HISTORY_CAPACITY) : next;
-    this.redoStack = [];
-  }
-
-  undo(): void {
-    if (this.undoStack.length === 0) return;
-    const prev = this.undoStack[this.undoStack.length - 1];
-    this.undoStack = this.undoStack.slice(0, -1);
-    this.redoStack = [...this.redoStack, snapshotClone(this.persisted.current)];
-    this.persisted.current = sanitizeInventoryMap(prev);
-  }
-
-  redo(): void {
-    if (this.redoStack.length === 0) return;
-    const next = this.redoStack[this.redoStack.length - 1];
-    this.redoStack = this.redoStack.slice(0, -1);
-    this.undoStack = [...this.undoStack, snapshotClone(this.persisted.current)];
-    this.persisted.current = sanitizeInventoryMap(next);
+    return this.slice.current;
   }
 
   getCount(itemId: string): number {
-    return this.persisted.current[itemId] ?? 0;
+    return this.slice.current[itemId] ?? 0;
   }
 
-  setCount(itemId: string, rawCount: number): void {
+  setCount(itemId: string, rawCount: number): TxId | null {
     const count = normalizeInventoryCount(itemId, rawCount);
-    const prev = this.persisted.current[itemId] ?? 0;
-    if (count === prev) return;
-    this.pushUndo();
-    const cur = { ...snapshotClone(this.persisted.current) };
-    if (count <= 0) {
-      delete cur[itemId];
-    } else {
-      cur[itemId] = count;
-    }
-    this.persisted.current = cur;
+    const prev = this.slice.current[itemId] ?? 0;
+    if (count === prev) return null;
+    const itemName = itemLabelFor(itemId);
+    const label = itemName ? `调整「${itemName}」库存` : "调整材料库存";
+    return this.slice.update(
+      (draft) => {
+        if (count <= 0) {
+          delete draft[itemId];
+        } else {
+          draft[itemId] = count;
+        }
+        return draft;
+      },
+      {
+        label,
+        mergeKey: `inventory:${itemId}`,
+      },
+    );
   }
 
-  patchCounts(updates: Readonly<Record<string, number>>, recordHistory = true): void {
-    if (recordHistory) this.pushUndo();
-    const cur = { ...snapshotClone(this.persisted.current) };
-    for (const [itemId, rawCount] of Object.entries(updates)) {
-      const count = normalizeInventoryCount(itemId, rawCount);
-      if (count <= 0) {
-        delete cur[itemId];
-      } else {
-        cur[itemId] = count;
-      }
-    }
-    this.persisted.current = cur;
+  patchCounts(
+    updates: Readonly<Record<string, number>>,
+    label = "更新材料库存",
+  ): TxId | null {
+    return this.slice.update(
+      (draft) => {
+        for (const [itemId, rawCount] of Object.entries(updates)) {
+          const count = normalizeInventoryCount(itemId, rawCount);
+          if (count <= 0) {
+            delete draft[itemId];
+          } else {
+            draft[itemId] = count;
+          }
+        }
+        return draft;
+      },
+      { label },
+    );
   }
 
-  replaceAll(next: Record<string, number>, recordHistory = false): void {
-    if (recordHistory) {
-      this.pushUndo();
-    } else {
-      this.undoStack = [];
-      this.redoStack = [];
-    }
-    this.persisted.current = sanitizeInventoryMap(next);
+  replaceAll(next: Record<string, number>, label?: string): TxId | null {
+    const resolvedLabel =
+      label ?? (Object.keys(next).length === 0 ? "清空材料库存" : "替换材料库存");
+    return this.slice.update(next, { label: resolvedLabel });
   }
 }
 

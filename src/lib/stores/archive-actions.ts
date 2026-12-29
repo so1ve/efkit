@@ -25,11 +25,13 @@ import {
 import { ensurePlannerCatalog } from "#lib/domains/planner/catalog";
 import { ensureWeaponsMeta } from "#lib/domains/weapons/catalog";
 import { downloadJson, pickJsonFile } from "#lib/utils/file";
+import { jsonValuesEqual } from "#lib/utils/json-equal";
 import { snapshotClone } from "#lib/utils/snapshot.svelte";
 import { isRealLocalStorageAvailable } from "#lib/utils/storage";
 import { combatStore } from "./combat.svelte";
 import { dijiangStore } from "./dijiang.svelte";
 import { essenceStore } from "./essence.svelte";
+import { appHistory, toastWithUndo, type TxId } from "./history.svelte";
 import { inventoryStore } from "./inventory.svelte";
 import { plannerStore } from "./planner.svelte";
 import { rosterStore } from "./roster.svelte";
@@ -80,30 +82,6 @@ function applySnapshotToStores(snapshot: EfkitArchiveSnapshot): void {
   combatStore.replaceState(snapshot.combat);
 }
 
-function jsonValuesEqual(a: unknown, b: unknown): boolean {
-  if (Object.is(a, b)) return true;
-  if (typeof a !== typeof b || a === null || b === null) return false;
-  if (Array.isArray(a) || Array.isArray(b)) {
-    if (!Array.isArray(a) || !Array.isArray(b) || a.length !== b.length) return false;
-    for (let i = 0; i < a.length; i++) {
-      if (!jsonValuesEqual(a[i], b[i])) return false;
-    }
-    return true;
-  }
-  if (typeof a === "object" && typeof b === "object") {
-    const recA = a as Record<string, unknown>;
-    const recB = b as Record<string, unknown>;
-    const keysA = Object.keys(recA).filter((k) => recA[k] !== undefined);
-    const keysB = Object.keys(recB).filter((k) => recB[k] !== undefined);
-    if (keysA.length !== keysB.length) return false;
-    for (const k of keysA) {
-      if (!Object.hasOwn(recB, k) || !jsonValuesEqual(recA[k], recB[k])) return false;
-    }
-    return true;
-  }
-  return false;
-}
-
 function captureRawStorage(storage: Storage): Record<string, string | null> {
   const out: Record<string, string | null> = {};
   for (const key of ARCHIVE_STORAGE_KEYS) {
@@ -134,7 +112,7 @@ function restoreRawStorage(
 export function commitSnapshotAtomically(
   snapshot: EfkitArchiveSnapshot,
   summary: string,
-  prevSnapshot = captureCurrentSnapshot(),
+  _prevSnapshot?: EfkitArchiveSnapshot,
 ): boolean {
   const storageAvailable = isRealLocalStorageAvailable();
   const realStorage = storageAvailable ? globalThis.window.localStorage : null;
@@ -142,58 +120,60 @@ export function commitSnapshotAtomically(
 
   clearAllLastPersistErrors();
 
+  let txId: TxId | null = null;
   try {
-    applySnapshotToStores(snapshot);
+    txId = appHistory.transaction({ label: summary }, () => {
+      applySnapshotToStores(snapshot);
 
-    if (realStorage) {
-      let storeWriteErr: unknown = null;
-      for (const store of PERSISTED_STORES) {
-        if (store.lastPersistError) {
-          storeWriteErr = store.lastPersistError;
-          break;
-        }
-      }
-      if (storeWriteErr) {
-        throw storeWriteErr;
-      }
-
-      const expectedEntries: Array<
-        [string, unknown, { readonly isMemoryFallback: boolean }]
-      > = [
-        ["efkit:roster", snapshot.roster, rosterStore],
-        ["efkit:weapons", snapshot.weapons, rosterStore],
-        ["efkit:inventory", snapshot.inventory, inventoryStore],
-        ["efkit:dijiang", snapshot.dijiang, dijiangStore],
-        ["efkit:planner", snapshot.planner, plannerStore],
-        ["efkit:essence", snapshot.essence, essenceStore],
-        ["efkit:combat", snapshot.combat, combatStore],
-      ];
-
-      for (const [key, expected, store] of expectedEntries) {
-        if (store.isMemoryFallback) continue;
-        const raw = realStorage.getItem(key);
-        let persisted = false;
-        if (raw !== null) {
-          try {
-            persisted = jsonValuesEqual(JSON.parse(raw), expected);
-          } catch {
-            persisted = false;
+      if (realStorage) {
+        let storeWriteErr: unknown = null;
+        for (const store of PERSISTED_STORES) {
+          if (store.lastPersistError) {
+            storeWriteErr = store.lastPersistError;
+            break;
           }
         }
-        if (!persisted) {
-          realStorage.setItem(key, JSON.stringify(expected));
-          const recheck = realStorage.getItem(key);
-          if (recheck === null || !jsonValuesEqual(JSON.parse(recheck), expected)) {
-            throw new Error(`本地存储写入校验失败（${key}）`);
+        if (storeWriteErr) {
+          throw storeWriteErr;
+        }
+
+        const expectedEntries: Array<
+          [string, unknown, { readonly isMemoryFallback: boolean }]
+        > = [
+          ["efkit:roster", snapshot.roster, rosterStore],
+          ["efkit:weapons", snapshot.weapons, rosterStore],
+          ["efkit:inventory", snapshot.inventory, inventoryStore],
+          ["efkit:dijiang", snapshot.dijiang, dijiangStore],
+          ["efkit:planner", snapshot.planner, plannerStore],
+          ["efkit:essence", snapshot.essence, essenceStore],
+          ["efkit:combat", snapshot.combat, combatStore],
+        ];
+
+        for (const [key, expected, store] of expectedEntries) {
+          if (store.isMemoryFallback) continue;
+          const raw = realStorage.getItem(key);
+          let persisted = false;
+          if (raw !== null) {
+            try {
+              persisted = jsonValuesEqual(JSON.parse(raw), expected);
+            } catch {
+              persisted = false;
+            }
+          }
+          if (!persisted) {
+            realStorage.setItem(key, JSON.stringify(expected));
+            const recheck = realStorage.getItem(key);
+            if (recheck === null || !jsonValuesEqual(JSON.parse(recheck), expected)) {
+              throw new Error(`本地存储写入校验失败（${key}）`);
+            }
           }
         }
       }
-    }
+    });
   } catch (persistErr) {
     if (realStorage && prevRaw) {
       restoreRawStorage(realStorage, prevRaw);
     }
-    applySnapshotToStores(prevSnapshot);
     clearAllLastPersistErrors();
     const isQuota =
       persistErr instanceof Error &&
@@ -210,9 +190,13 @@ export function commitSnapshotAtomically(
     typeof window !== "undefined" &&
     (!storageAvailable || PERSISTED_STORES.some((store) => store.isMemoryFallback))
   ) {
-    toast.warning(`${summary}（本地存储不可用，当前仅保存在内存中）`);
+    toastWithUndo(
+      `${summary}（本地存储不可用，当前仅保存在内存中）`,
+      txId,
+      "warning",
+    );
   } else {
-    toast.success(summary);
+    toastWithUndo(summary, txId, "success");
   }
   return true;
 }

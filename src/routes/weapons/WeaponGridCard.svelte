@@ -11,7 +11,6 @@
   import {
     decomposeWeaponRanks,
     formatPotentialLabel,
-    isWeaponEssenceFlawless,
     weaponRanksForPotential,
   } from "#lib/domains/operators/progression";
   import { weaponSkillCountFor } from "#lib/domains/roster/weapons";
@@ -52,12 +51,7 @@
 
   function handlePotentialChange(pot: number) {
     const nextRanks = weaponRanksForPotential(pot, progress.ranks, skillCount);
-    rosterStore.updateWeaponProgress(weapon.id, { ranks: nextRanks });
-    essenceStore.setGraduated(
-      weapon.id,
-      isWeaponEssenceFlawless(nextRanks, skillCount),
-      false,
-    );
+    rosterStore.setWeaponRanks(weapon.id, nextRanks);
   }
 </script>
 

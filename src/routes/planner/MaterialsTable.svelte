@@ -1,12 +1,12 @@
 <script lang="ts">
   import { CheckCircle2 } from "@lucide/svelte";
-  import { toast } from "svelte-sonner";
   import EnemyAvatar from "#lib/components/game/EnemyAvatar.svelte";
   import { matchBossIdsInText } from "#lib/components/game/enemy-avatar";
   import ItemIconBox from "#lib/components/game/ItemIconBox.svelte";
   import InventoryQuickFillButton from "#lib/components/game/InventoryQuickFillButton.svelte";
   import UnitNumberInput from "#lib/components/ui/UnitNumberInput.svelte";
   import type { MaterialRequirementRow } from "#lib/domains/planner/summary";
+  import { toastWithUndo } from "#lib/stores/history.svelte";
   import { inventoryStore } from "#lib/stores/inventory.svelte";
   import { usePlannerUi } from "./context";
 
@@ -92,10 +92,8 @@
   }
 
   function clearInventory() {
-    inventoryStore.replaceAll({}, true);
-    toast.info("已清空材料仓库库存", {
-      action: { label: "撤销", onClick: () => inventoryStore.undo() },
-    });
+    const txId = inventoryStore.replaceAll({}, "清空材料仓库库存");
+    toastWithUndo("已清空材料仓库库存", txId, "info");
   }
 </script>
 

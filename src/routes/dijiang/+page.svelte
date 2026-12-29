@@ -2,7 +2,6 @@
   import { Activity, Clock, Loader2, PieChart, Table2, Users } from "@lucide/svelte";
   import { watch } from "runed";
   import { untrack } from "svelte";
-  import { toast } from "svelte-sonner";
   import ProgressBar from "#lib/components/ui/ProgressBar.svelte";
   import ResponsiveModal from "#lib/components/ui/ResponsiveModal.svelte";
   import SelectMenu, { type SelectOption } from "#lib/components/ui/SelectMenu.svelte";
@@ -12,10 +11,6 @@
     getShipCatalog,
     isShipCatalogLoaded,
   } from "#lib/domains/dijiang/catalog";
-  import {
-    areRoomLocksEqual,
-    filterLocksByOwnedOperators,
-  } from "#lib/domains/dijiang/config";
   import { formatClockHour } from "#lib/domains/dijiang/shift-time";
   import type {
     CluePolicy,
@@ -32,6 +27,7 @@
   import { profileRosterToSolverEntries } from "#lib/domains/roster/profile";
   import { formatDijiangRoom } from "#lib/i18n/dijiang";
   import { dijiangStore } from "#lib/stores/dijiang.svelte";
+  import { toastWithUndo } from "#lib/stores/history.svelte";
   import { plannerStore } from "#lib/stores/planner.svelte";
   import { rosterStore } from "#lib/stores/roster.svelte";
   import { viewport } from "#lib/stores/viewport.svelte";
@@ -45,13 +41,6 @@
   import MoodTimelineView from "./MoodTimelineView.svelte";
   import QuickTweakBar from "./QuickTweakBar.svelte";
   import RosterDrawer from "./RosterDrawer.svelte";
-  import {
-    buildManualAssignments,
-    pruneLocksForAssignments,
-    swapOperatorInAssignments,
-    toggleHourLockInList,
-    toggleOperatorLockInList,
-  } from "./schedule-actions";
   import ScheduleBoard from "./ScheduleBoard.svelte";
 
   type DijiangTab = "schedule" | "mood" | "clues";
@@ -154,70 +143,29 @@
 
   $effect(() => {
     if (!gate.ready) return;
-    const pruned = filterLocksByOwnedOperators(config.locks, ownedSet);
-    if (!areRoomLocksEqual(config.locks, pruned)) {
-      dijiangStore.updateConfig((prev) => ({
-        ...prev,
-        locks: filterLocksByOwnedOperators(prev.locks, ownedSet),
-      }));
-    }
+    dijiangStore.pruneLocksForOwnedOperators(ownedSet);
   });
 
   function toggleOpLock(roomKey: RoomKey, shift: "A" | "B", operatorId: OperatorId) {
-    const currentAssignments = buildManualAssignments(result);
-    dijiangStore.updateConfig((prev) => ({
-      ...prev,
-      locks: toggleOperatorLockInList(
-        prev.locks,
-        roomKey,
-        shift,
-        operatorId,
-        currentAssignments,
-      ),
-    }));
+    dijiangStore.toggleOperatorLock(roomKey, shift, operatorId);
   }
 
   function toggleHourLock(roomKey: RoomKey, hour: number) {
-    dijiangStore.updateConfig((prev) => ({
-      ...prev,
-      locks: toggleHourLockInList(prev.locks, roomKey, hour),
-    }));
+    dijiangStore.toggleHourLock(roomKey, hour);
   }
 
   function handleChangeHour(roomKey: RoomKey, nextHour: number): Promise<void> | void {
-    const existingLock = config.locks.find((l) => l.room_key === roomKey);
-    if (existingLock?.hour != null && existingLock.hour !== nextHour) {
-      dijiangStore.updateConfig((prev) => ({
-        ...prev,
-        locks: prev.locks.map((l) =>
-          l.room_key === roomKey ? { ...l, hour: nextHour } : l,
-        ),
-      }));
-    }
-    const assignments = buildManualAssignments(result).map((a) =>
-      a.room_key === roomKey ? { ...a, hour: nextHour } : a,
-    );
-    if (assignments.length) return dijiangStore.runManualEvaluate(assignments);
+    const txId = dijiangStore.setManualRoomHour(roomKey, nextHour);
+    if (txId !== null) return dijiangStore.waitForIdle();
   }
 
-  function handleSwapOperator(roomKey: RoomKey, shift: "A" | "B", oldOperatorId: OperatorId, newOperatorId: OperatorId) {
-    const next = swapOperatorInAssignments(
-      buildManualAssignments(result),
-      roomKey,
-      shift,
-      oldOperatorId,
-      newOperatorId,
-    );
-    if (next) {
-      const prunedLocks = pruneLocksForAssignments(config.locks, next);
-      if (!areRoomLocksEqual(config.locks, prunedLocks)) {
-        dijiangStore.updateConfig((prev) => ({
-          ...prev,
-          locks: pruneLocksForAssignments(prev.locks, next),
-        }));
-      }
-      void dijiangStore.runManualEvaluate(next);
-    }
+  function handleSwapOperator(
+    roomKey: RoomKey,
+    shift: "A" | "B",
+    oldOperatorId: OperatorId,
+    newOperatorId: OperatorId,
+  ) {
+    dijiangStore.swapManualOperator(roomKey, shift, oldOperatorId, newOperatorId);
   }
 
   function applySnipePatch(patch: Partial<CluePolicy>, nextKeep = dijiangStore.keepOtherRooms) {
@@ -235,22 +183,20 @@
   }
 
   function handleChangePolicy(next: CluePolicy) {
-    const nextCfg = dijiangStore.updateConfig((prev) => ({ ...prev, cluePolicy: next }));
-    void dijiangStore.runSolve(nextCfg);
+    const txId = dijiangStore.updateConfig((prev) => ({ ...prev, cluePolicy: next }));
+    if (txId !== null) {
+      void dijiangStore.runSolve();
+    }
   }
 
   function handleMaxedAll() {
-    rosterStore.applyMaxedDijiang(shipCatalog);
-    toast.success("已将帝江号全员设为精四满基建技能", {
-      action: {
-        label: "撤销",
-        onClick: () => {
-          rosterStore.undo();
-          void dijiangStore.runSolve();
-        },
-      },
-    });
-    void dijiangStore.runSolve();
+    const txId = rosterStore.applyMaxedDijiang(shipCatalog);
+    toastWithUndo("已将帝江号全员设为精四满基建技能", txId, "success");
+    if (dijiangStore.result === null) {
+      void dijiangStore.runSolve();
+    } else {
+      void dijiangStore.refreshIfStale();
+    }
   }
 
   setDijiangUiContext({

@@ -1,7 +1,6 @@
 <script lang="ts">
   import { snapshotClone } from "#lib/utils/snapshot.svelte";
   import { Copy, FileWarning } from "@lucide/svelte";
-  import { toast } from "svelte-sonner";
   import SquadLineupStrip from "#lib/components/game/SquadLineupStrip.svelte";
   import ResponsiveModal from "#lib/components/ui/ResponsiveModal.svelte";
   import Switch from "#lib/components/ui/Switch.svelte";
@@ -21,6 +20,7 @@
   import type { CombatPlannerState } from "#lib/domains/combat/types";
   import { OPERATOR_META } from "#lib/domains/operators/operators.gen";
   import { combatStore } from "#lib/stores/combat.svelte";
+  import { toastWithUndo } from "#lib/stores/history.svelte";
   import { useClipboardCopy } from "#lib/utils/clipboard.svelte";
 
   let {
@@ -114,14 +114,17 @@
       detectedMainControl: parsed.detectedMainControl,
     });
 
-    combatStore.replaceState({
-      ...prev,
-      scenario: nextScenario,
-      pinnedMainControl: nextPinned,
-      squad: nextSquad,
-      customProgram: reindexedProgram,
-    });
-    toast.success(`已导入 ${reindexedProgram.length} 步排轴`);
+    const txId = combatStore.replaceState(
+      {
+        ...prev,
+        scenario: nextScenario,
+        pinnedMainControl: nextPinned,
+        squad: nextSquad,
+        customProgram: reindexedProgram,
+      },
+      "导入排轴",
+    );
+    toastWithUndo(`已导入 ${reindexedProgram.length} 步排轴`, txId, "success");
     onImported?.();
     closeModal();
   }

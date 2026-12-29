@@ -1,5 +1,4 @@
 import { browser } from "$app/env";
-import { StateHistory, watch } from "runed";
 import { toast } from "svelte-sonner";
 import type {
   CombatReplayResponse,
@@ -108,17 +107,214 @@ import {
 } from "#lib/domains/operators/progression";
 import { weaponSkillCountFor } from "#lib/domains/roster/weapons";
 import { CONSTRAINT_LABELS } from "#lib/i18n/combat-consumables";
-import { formatCombatError } from "#lib/i18n/combat-core";
+import {
+  DERIVED_POLICY_MODE_LABELS,
+  ELEM_LABELS,
+  formatCombatError,
+  GEAR_SCOPE_LABELS,
+  PROGRESSION_SOURCE_LABELS,
+  ROLE_INTENT_LABELS,
+  SCENARIO_LABELS,
+  TIER_LABELS,
+} from "#lib/i18n/combat-core";
+import {
+  createReversibleSlice,
+  type TransactionMeta,
+  type TxId,
+  type WriteReason,
+} from "#lib/utils/history.svelte";
 import { mapTuple4 } from "#lib/utils/math";
 import { snapshotClone } from "#lib/utils/snapshot.svelte";
-import { createPersistedSlice } from "#lib/utils/storage";
 import { registerWasmHotReload } from "#lib/wasm-hmr";
 import { Slot0ProbeController } from "./combat-slot0-probe.svelte";
 import { CombatTablesController } from "./combat-tables.svelte";
 import { essenceStore } from "./essence.svelte";
+import { appHistory, toastWithUndo } from "./history.svelte";
 import { rosterStore } from "./roster.svelte";
 
 export type { CustomProgramEdit };
+
+const AUTO_CONSUMABLES_SCOPE_LABELS: Record<AutoConsumablesScopeMode, string> = {
+  all: "开启全队自动配药",
+  tactical: "开启全队战术物品自动推荐",
+  potion: "开启全队战前料理自动推荐",
+  off: "关闭全队自动配药",
+};
+
+const EXTRA_STAT_KEYS = new Set<keyof SlotUserInput>([
+  "extraAtkPct",
+  "extraElemDmg",
+  "extraCritRate",
+  "extraCritDmg",
+  "extraUltCharge",
+  "extraArtsIntensity",
+]);
+
+function describeTargetPatchMeta(
+  prevTarget: EnemyTargetConfig,
+  patch: Partial<Omit<EnemyTargetConfig, "conditions">> & {
+    conditions?: Partial<SceneConditions>;
+  },
+): TransactionMeta {
+  const keys = Object.keys(patch).filter(
+    (k) => patch[k as keyof typeof patch] !== undefined,
+  );
+  if (keys.length === 1) {
+    const key = keys[0];
+    if (key === "level") {
+      return { label: "调整目标等级", mergeKey: "combat:target:level" };
+    }
+    if (key === "def") {
+      return { label: "调整目标防御", mergeKey: "combat:target:def" };
+    }
+    if (key === "poise") {
+      return { label: "调整目标失衡值", mergeKey: "combat:target:poise" };
+    }
+    if (key === "targetCount") {
+      return { label: `调整目标数量（${patch.targetCount}）` };
+    }
+    if (key === "res" && patch.res) {
+      const changedElems = (
+        Object.keys(patch.res) as Array<keyof EnemyTargetConfig["res"]>
+      ).filter((el) => patch.res![el] !== prevTarget.res[el]);
+      if (changedElems.length === 1) {
+        const el = changedElems[0]!;
+        return {
+          label: `调整${ELEM_LABELS[el]}抗性`,
+          mergeKey: `combat:target:res:${el}`,
+        };
+      }
+      return { label: "调整目标抗性" };
+    }
+    if (key === "conditions" && patch.conditions) {
+      const condKeys = Object.keys(patch.conditions).filter(
+        (k) => patch.conditions![k as keyof SceneConditions] !== undefined,
+      );
+      if (condKeys.length === 1 && condKeys[0] === "pickupFootworkMs") {
+        return {
+          label: "调整走位拾取耗时",
+          mergeKey: "combat:target:pickupFootworkMs",
+        };
+      }
+      return { label: "调整场景条件" };
+    }
+  }
+  if (keys.includes("res") && keys.includes("def") && keys.includes("poise")) {
+    return { label: "恢复目标原生抗性" };
+  }
+  return { label: "调整靶场目标参数" };
+}
+
+function describeSlotPatchMeta(
+  slotIndex: number,
+  opName: string,
+  patch: Partial<SlotUserInput>,
+): TransactionMeta {
+  const keys = (Object.keys(patch) as Array<keyof SlotUserInput>).filter(
+    (k) => patch[k] !== undefined,
+  );
+  if (keys.length === 1) {
+    const key = keys[0]!;
+    if (EXTRA_STAT_KEYS.has(key)) {
+      return {
+        label: `调整${opName}额外面板`,
+        mergeKey: `combat:slot:${slotIndex}:${key}`,
+      };
+    }
+    if (key === "weaponLevel") {
+      return {
+        label: `调整${opName}武器等级`,
+        mergeKey: `combat:slot:${slotIndex}:weaponLevel`,
+      };
+    }
+    if (key === "weaponRanks") {
+      return {
+        label: `调整${opName}武器词条`,
+        mergeKey: `combat:slot:${slotIndex}:weaponRanks`,
+      };
+    }
+    if (key === "skillLevels") {
+      return {
+        label: `调整${opName}技能等级`,
+        mergeKey: `combat:slot:${slotIndex}:skillLevels`,
+      };
+    }
+    if (key === "level") {
+      return {
+        label: `调整${opName}等级`,
+        mergeKey: `combat:slot:${slotIndex}:level`,
+      };
+    }
+    if (key === "potential") {
+      return { label: `调整${opName}潜能` };
+    }
+    if (key === "equipForge") {
+      return { label: `调整${opName}装备精锻` };
+    }
+    if (key === "weaponOverride") {
+      return {
+        label: patch.weaponOverride ? `指定${opName}武器` : `解锁${opName}武器`,
+      };
+    }
+    if (key === "roleIntent") {
+      return { label: `调整${opName}定位` };
+    }
+  }
+  if (keys.length > 0 && keys.every((k) => EXTRA_STAT_KEYS.has(k))) {
+    return { label: `调整${opName}额外面板` };
+  }
+  if (
+    keys.includes("level") &&
+    keys.every((k) => k === "level" || k === "elite" || k === "skillLevels")
+  ) {
+    return {
+      label: `调整${opName}等级`,
+      mergeKey: `combat:slot:${slotIndex}:level`,
+    };
+  }
+  if (
+    keys.length > 0 &&
+    keys.every((k) => k === "suitOverride" || k === "equipOverrides")
+  ) {
+    return { label: `调整${opName}金装` };
+  }
+  return { label: `调整${opName}配置` };
+}
+
+function describeCustomProgramEditMeta(edit: CustomProgramEdit): TransactionMeta {
+  switch (edit.type) {
+    case "insert":
+      return { label: "插入排轴步骤" };
+    case "drop":
+      return {
+        label: edit.payload.mode === "new" ? "拖入排轴步骤" : "调整排轴步骤顺序",
+      };
+    case "move":
+      return { label: "调整排轴步骤顺序" };
+    case "duplicate":
+      return { label: "复制排轴步骤" };
+    case "delete":
+      return { label: "删除排轴步骤" };
+    case "patch": {
+      const keys = Object.keys(edit.patch).filter(
+        (k) => edit.patch[k as keyof ProgramInstruction] !== undefined,
+      );
+      if (keys.length === 1 && keys[0] === "holdMs") {
+        return {
+          label: "调整步骤等待时长",
+          mergeKey: `combat:step:${edit.programIndex}:holdMs`,
+        };
+      }
+      if (keys.length === 1 && keys[0] === "cueValue") {
+        return {
+          label: "调整步骤施放条件",
+          mergeKey: `combat:step:${edit.programIndex}:cueValue`,
+        };
+      }
+      return { label: "调整排轴步骤参数" };
+    }
+  }
+}
 
 export interface CombatSlotConsumablesView {
   readonly tacticalItem: CombatTacticalItem | undefined;
@@ -141,24 +337,8 @@ export interface CombatSlotSnapshot {
 }
 
 class CombatStore {
-  private readonly slice = createPersistedSlice<CombatPlannerState>({
-    key: "efkit:combat",
-    label: "战斗排轴配置",
-    initial: createDefaultCombatState(),
-    fallback: () =>
-      createDefaultCombatState(rosterStore.toCombatRoster(essenceStore.graduatedWeaponIds)),
-    sanitize: (raw) =>
-      sanitizeCombatState(raw, rosterStore.toCombatRoster(essenceStore.graduatedWeaponIds)),
-  });
-
-  readonly combatRoster = $derived(
-    rosterStore.toCombatRoster(essenceStore.graduatedWeaponIds),
-  );
-
   private readonly slot0Probe = new Slot0ProbeController();
   private readonly tables = new CombatTablesController();
-  private history: StateHistory<CombatPlannerState> | null = null;
-  private disposeHistoryRoot: (() => void) | null = null;
 
   // Async WASM worker outputs (strictly one-way: NEVER written back to persisted state!)
   catalogReady = $state(false);
@@ -173,28 +353,17 @@ class CombatStore {
     response: CombatSolveResponse;
   } | null>(null);
 
-  private readonly currentSolveSignature = $derived.by(() => {
-    void this.catalogReady;
-    if (!isCombatCatalogLoaded()) return "";
-    const state = this.slice.current;
-    return solveContextSignature(state, buildCombatSolveRequest(state, this.combatRoster));
-  });
-
-  readonly solveResponse = $derived.by(() => {
-    if (!this.lastSolve || this.lastSolve.wasmGeneration !== this.wasmGeneration) return null;
-    return this.lastSolve.signature === this.currentSolveSignature ? this.lastSolve.response : null;
-  });
-
   panelsResponse = $state<ComputePanelsResponse | null>(null);
   customReplay = $state<CombatReplayResponse | null>(null);
   private customReplayProgramKey = $state<string | null>(null);
 
   /**
    * Stores one-way optimized gear (along with solved main control and roles) for custom programs
-   * WITHOUT mutating user input state. Invalidated when `customGearRevision` advances.
+   * WITHOUT mutating user input state. Invalidated when `customGearRevision` or `currentSolveSignature` advances.
    */
   private customOptimizedGear = $state<{
     revision: number;
+    solveSignature: string;
     loadout: SlotGearChoice[];
     mainControlOperatorId: OperatorId | null;
     resolvedRoles: SlotRoleReport[];
@@ -206,29 +375,34 @@ class CombatStore {
   private customOptimizeDispatchSeq = 0;
   private panelsDispatchSeq = 0;
   private replayDispatchSeq = 0;
-  private lastObservedStateSignature = "";
 
-  constructor() {
-    if (!browser) return;
-    this.disposeHistoryRoot = $effect.root(() => {
-      this.history = new StateHistory<CombatPlannerState>(
-        () => snapshotClone(this.slice.current),
-        (restored) => this.replaceState(restored),
-        { capacity: 40 },
-      );
-      this.lastObservedStateSignature = this.stateSignature;
-      watch(
-        () => this.stateSignature,
-        (sig) => {
-          if (sig !== this.lastObservedStateSignature) {
-            this.lastObservedStateSignature = sig;
-            this.invalidateForExternalSync();
-          }
-        },
-        { lazy: true },
-      );
-    });
-  }
+  private readonly slice = createReversibleSlice<CombatPlannerState>(appHistory, {
+    key: "efkit:combat",
+    label: "战斗排轴配置",
+    defaultLabel: "修改战斗排轴",
+    initial: createDefaultCombatState(),
+    fallback: () =>
+      createDefaultCombatState(rosterStore.toCombatRoster(essenceStore.graduatedWeaponIds)),
+    sanitize: (raw) =>
+      sanitizeCombatState(raw, rosterStore.toCombatRoster(essenceStore.graduatedWeaponIds)),
+    onAfterWrite: (next, prev, reason) => this.handleSliceWrite(next, prev, reason),
+  });
+
+  readonly combatRoster = $derived(
+    rosterStore.toCombatRoster(essenceStore.graduatedWeaponIds),
+  );
+
+  private readonly currentSolveSignature = $derived.by(() => {
+    void this.catalogReady;
+    if (!isCombatCatalogLoaded()) return "";
+    const state = this.slice.current;
+    return solveContextSignature(state, buildCombatSolveRequest(state, this.combatRoster));
+  });
+
+  readonly solveResponse = $derived.by(() => {
+    if (!this.lastSolve || this.lastSolve.wasmGeneration !== this.wasmGeneration) return null;
+    return this.lastSolve.signature === this.currentSolveSignature ? this.lastSolve.response : null;
+  });
 
   private computeStateSignature(state: CombatPlannerState): string {
     const rosterSlice =
@@ -291,14 +465,6 @@ class CombatStore {
 
   set tablesFocusSlot(slot: number) {
     this.tables.focusSlot = slot;
-  }
-
-  get canUndo(): boolean {
-    return this.history?.canUndo ?? false;
-  }
-
-  get canRedo(): boolean {
-    return this.history?.canRedo ?? false;
   }
 
   readonly isCustom = $derived(this.slice.current.customProgram !== null);
@@ -366,7 +532,8 @@ class CombatStore {
   private readonly activeCustomOptimizedGear = $derived(
     this.isCustom &&
       this.customOptimizedGear &&
-      this.customOptimizedGear.revision === this.customGearRevision
+      this.customOptimizedGear.revision === this.customGearRevision &&
+      this.customOptimizedGear.solveSignature === this.currentSolveSignature
       ? this.customOptimizedGear
       : null,
   );
@@ -593,7 +760,7 @@ class CombatStore {
     this.inputRevision += 1;
   }
 
-  private bumpInputRevision(invalidateCustomGear: boolean): void {
+  private bumpInputRevision(): void {
     this.inputRevision += 1;
     this.replayDispatchSeq += 1;
     this.isReplaying = false;
@@ -607,65 +774,51 @@ class CombatStore {
       this.customReplay = null;
       this.customReplayProgramKey = null;
     }
-    if (invalidateCustomGear || !this.isCustom) {
-      this.customOptimizeDispatchSeq += 1;
-      this.isOptimizingCustomGear = false;
-    }
-    if (invalidateCustomGear) {
-      this.customGearRevision += 1;
-      this.customOptimizedGear = null;
-    }
+    this.customOptimizeDispatchSeq += 1;
+    this.isOptimizingCustomGear = false;
+    this.customGearRevision += 1;
+    this.customOptimizedGear = null;
   }
 
-  private mutate(
-    updater: (prev: CombatPlannerState) => CombatPlannerState,
-    invalidateCustomGear = true,
+  private handleSliceWrite(
+    next: CombatPlannerState,
+    prev: CombatPlannerState,
+    reason: WriteReason,
   ): void {
-    const prev = snapshotClone(this.slice.current);
-    this.setInputState(updater(prev), invalidateCustomGear);
-  }
-
-  private setInputState(state: CombatPlannerState, invalidateCustomGear: boolean): void {
-    const next = sanitizeCombatState(state, this.combatRoster);
-    if (haveConsumablesChanged(this.state.squad, next.squad)) {
+    if (reason === "external") {
+      this.invalidateForExternalSync();
+      return;
+    }
+    if (haveConsumablesChanged(prev.squad, next.squad)) {
       this.panelsDispatchSeq += 1;
       this.panelsResponse = null;
       this.customReplay = null;
       this.customReplayProgramKey = null;
     }
-    this.slice.current = next;
-    this.lastObservedStateSignature = this.computeStateSignature(next);
-    this.bumpInputRevision(invalidateCustomGear);
+    if (reason === "silent") {
+      return;
+    }
+    this.bumpInputRevision();
+  }
+
+  private mutate(
+    updater: (prev: CombatPlannerState) => CombatPlannerState,
+    meta: TransactionMeta,
+  ): TxId | null {
+    return this.slice.update(updater, meta);
   }
 
   async ensureLoaded(): Promise<void> {
     await Promise.all([ensureCombatCatalog(), ensureCombatPresets()]);
-    if (browser) {
-      const cur = snapshotClone(this.slice.current);
-      const hydrated = hydrateCombatStateWithCatalog(cur, this.combatRoster);
-      if (hydrated !== cur) {
-        this.slice.current = hydrated;
-        this.lastObservedStateSignature = this.computeStateSignature(hydrated);
-      }
-    }
+    this.slice.setSilent((cur) => hydrateCombatStateWithCatalog(cur, this.combatRoster));
     this.catalogReady = true;
     if (browser) {
       warmCombatWorker();
     }
   }
 
-  undo(): void {
-    if (!this.canUndo) return;
-    this.history?.undo();
-  }
-
-  redo(): void {
-    if (!this.canRedo) return;
-    this.history?.redo();
-  }
-
-  replaceState(next: CombatPlannerState): void {
-    this.setInputState(next, true);
+  replaceState(next: CombatPlannerState, label = "替换战斗排轴配置"): TxId | null {
+    return this.slice.update(next, { label });
   }
 
   // --- Computation triggers (100% off main thread via birpc workers) ---
@@ -719,16 +872,17 @@ class CombatStore {
     await this.runAutoSolve();
   }
 
-  applySlot0Recommendation(): void {
+  applySlot0Recommendation(): TxId | null {
     const rec = this.slot0Recommendation;
-    if (!rec) return;
+    if (!rec) return null;
     const targetEval = this.slot0Probe.findEvaluation(
       this.wasmGeneration,
       rec.recommendedSlotIndex,
       rec.recommendedOperatorId,
     );
-    if (!targetEval) return;
-    this.swapSlots(0, rec.recommendedSlotIndex);
+    if (!targetEval) return null;
+    const recName = OPERATOR_META[rec.recommendedOperatorId].name;
+    const txId = this.swapSlots(0, rec.recommendedSlotIndex, `将${recName}换至01号位`);
     if (targetEval.response.ok) {
       const cur = this.slice.current;
       const expectedSig = solveContextSignature(
@@ -743,6 +897,7 @@ class CombatStore {
         };
       }
     }
+    return txId;
   }
 
   async runAutoSolve(): Promise<void> {
@@ -770,9 +925,7 @@ class CombatStore {
         !tiers.some((t) => t.tier === this.slice.current.activeTier)
       ) {
         const fallback = tiers.find((t) => t.tier === "standard")?.tier ?? tiers[0].tier;
-        const nextState = { ...this.slice.current, activeTier: fallback };
-        this.slice.current = nextState;
-        this.lastObservedStateSignature = this.computeStateSignature(nextState);
+        this.slice.setSilent((state) => ({ ...state, activeTier: fallback }));
       }
       if (response.ok) {
         this.triggerSlot0Probe();
@@ -838,6 +991,7 @@ class CombatStore {
 
     const optSeq = ++this.customOptimizeDispatchSeq;
     const revAtStart = this.customGearRevision;
+    const solveSigAtStart = this.currentSolveSignature;
     const gen = this.wasmGeneration;
     const cur = snapshotClone(this.slice.current);
     const req = buildCombatSolveRequest(cur, this.combatRoster, {
@@ -846,6 +1000,7 @@ class CombatStore {
     const isStale = () =>
       optSeq !== this.customOptimizeDispatchSeq ||
       revAtStart !== this.customGearRevision ||
+      solveSigAtStart !== this.currentSolveSignature ||
       !this.isCustom ||
       gen !== this.wasmGeneration;
 
@@ -860,6 +1015,7 @@ class CombatStore {
       }
       this.customOptimizedGear = {
         revision: revAtStart,
+        solveSignature: solveSigAtStart,
         loadout: pinned.squadLoadout,
         mainControlOperatorId: resolveOperatorId(pinned.mainControlOperatorId) ?? null,
         resolvedRoles: pinned.resolvedRoles,
@@ -889,25 +1045,28 @@ class CombatStore {
 
   // --- High-level User Mutations ---
 
-  selectPreset(presetOrId: CombatSquadPreset | string): void {
+  selectPreset(presetOrId: CombatSquadPreset | string): TxId | null {
     const preset =
       typeof presetOrId === "string" ? getCombatPresetById(presetOrId) : presetOrId;
-    if (!preset) return;
-    this.mutate((prev) => ({
-      ...prev,
-      presetId: preset.id,
-      pinnedMainControl: null,
-      squad: preset.buildSquad(
-        prev.progressionSource === "roster" ? this.combatRoster : undefined,
-      ),
-      derivedPolicies: {},
-      customProgram: null,
-    }));
+    if (!preset) return null;
+    return this.mutate(
+      (prev) => ({
+        ...prev,
+        presetId: preset.id,
+        pinnedMainControl: null,
+        squad: preset.buildSquad(
+          prev.progressionSource === "roster" ? this.combatRoster : undefined,
+        ),
+        derivedPolicies: {},
+        customProgram: null,
+      }),
+      { label: `切换预设「${preset.name}」` },
+    );
   }
 
-  selectPresetForOperator(operatorId: OperatorId): void {
+  selectPresetForOperator(operatorId: OperatorId): TxId | null {
     if (this.slice.current.squad.some((s) => s.operatorId === operatorId)) {
-      return;
+      return null;
     }
     const candidates = getCombatPresets()
       .filter((p) => p.members.some((m) => m.operatorId === operatorId))
@@ -919,180 +1078,270 @@ class CombatStore {
         return 0;
       });
     if (candidates[0]) {
-      this.selectPreset(candidates[0]);
+      return this.selectPreset(candidates[0]);
     }
+    return null;
   }
 
-  setActiveTier(tier: TierKey): void {
-    this.mutate((prev) => ({ ...prev, activeTier: tier, customProgram: null }), false);
+  setActiveTier(tier: TierKey): TxId | null {
+    return this.mutate(
+      (prev) => ({ ...prev, activeTier: tier, customProgram: null }),
+      { label: `切换排轴档位（${TIER_LABELS[tier]}）` },
+    );
   }
 
-  setScenario(scenario: ScenarioMode): void {
-    this.mutate((prev) => ({ ...prev, scenario }));
-  }
-
-  setHotBurstSeconds(hotBurstSeconds: number): void {
-    this.mutate((prev) => ({ ...prev, hotBurstSeconds }));
-  }
-
-  setTimedSeconds(timedSeconds: number): void {
-    this.mutate((prev) => ({ ...prev, timedSeconds }));
-  }
-
-  setProgressionSource(source: ProgressionSource): void {
-    this.mutate((prev) => {
-      if (source === "custom") {
-        const materialized = applyProgressionSourceToSquad(
-          prev.squad,
-          prev.progressionSource,
-          this.combatRoster,
-          { materializeRosterWeapon: true },
-        );
-        return { ...prev, progressionSource: "custom", squad: materialized };
-      }
-      return { ...prev, progressionSource: source };
+  setScenario(scenario: ScenarioMode): TxId | null {
+    return this.mutate((prev) => ({ ...prev, scenario }), {
+      label: `切换场景（${SCENARIO_LABELS[scenario]}）`,
     });
   }
 
-  setGearScope(gearScope: GearScope): void {
-    if (gearScope === this.slice.current.gearScope) return;
+  setHotBurstSeconds(hotBurstSeconds: number): TxId | null {
+    return this.mutate((prev) => ({ ...prev, hotBurstSeconds }), {
+      label: "调整满能爆发时长",
+      mergeKey: "combat:hotBurstSeconds",
+    });
+  }
+
+  setTimedSeconds(timedSeconds: number): TxId | null {
+    return this.mutate((prev) => ({ ...prev, timedSeconds }), {
+      label: "调整限时挑战时长",
+      mergeKey: "combat:timedSeconds",
+    });
+  }
+
+  setProgressionSource(source: ProgressionSource): TxId | null {
+    return this.mutate(
+      (prev) => {
+        if (source === "custom") {
+          const materialized = applyProgressionSourceToSquad(
+            prev.squad,
+            prev.progressionSource,
+            this.combatRoster,
+            { materializeRosterWeapon: true },
+          );
+          return { ...prev, progressionSource: "custom", squad: materialized };
+        }
+        return { ...prev, progressionSource: source };
+      },
+      { label: `切换练度来源（${PROGRESSION_SOURCE_LABELS[source]}）` },
+    );
+  }
+
+  setGearScope(gearScope: GearScope): TxId | null {
+    if (gearScope === this.slice.current.gearScope) return null;
     const hasSolverLoadout = this.activeSolverLoadout !== null;
     const resolved = snapshotClone(this.resolvedSquad);
-    this.mutate((prev) =>
-      transitionGearScope(prev, gearScope, resolved, hasSolverLoadout),
+    return this.mutate(
+      (prev) => transitionGearScope(prev, gearScope, resolved, hasSolverLoadout),
+      { label: `切换配装范围（${GEAR_SCOPE_LABELS[gearScope]}）` },
     );
   }
 
   setSquadAutoConsumablesScope(
     mode: AutoConsumablesScopeMode,
     tacticalEligible?: readonly boolean[],
-  ): void {
-    this.mutate((prev) => applyAutoConsumablesScope(prev, mode, tacticalEligible));
+  ): TxId | null {
+    return this.mutate(
+      (prev) => applyAutoConsumablesScope(prev, mode, tacticalEligible),
+      { label: AUTO_CONSUMABLES_SCOPE_LABELS[mode] },
+    );
   }
 
-  toggleSquadAutoConsumables(tacticalEligible?: readonly boolean[]): void {
-    this.setSquadAutoConsumablesScope(
+  toggleSquadAutoConsumables(tacticalEligible?: readonly boolean[]): TxId | null {
+    return this.setSquadAutoConsumablesScope(
       this.hasAutoConsumables ? "off" : "all",
       tacticalEligible,
     );
   }
 
-  setSlotConsumablesAuto(slotIndex: number, auto: boolean, includeTactical = true): void {
-    if (slotIndex < 0 || slotIndex >= 4) return;
+  setSlotConsumablesAuto(
+    slotIndex: number,
+    auto: boolean,
+    includeTactical = true,
+  ): TxId | null {
+    if (slotIndex < 0 || slotIndex >= 4) return null;
+    const opName = OPERATOR_META[this.slice.current.squad[slotIndex].operatorId].name;
+    const meta: TransactionMeta = {
+      label: auto ? `开启${opName}自动配药` : `关闭${opName}自动配药`,
+    };
     if (auto) {
-      this.updateSlot(slotIndex, {
-        ...(includeTactical ? { tacticalItemId: null, tacticalItemAuto: true } : {}),
-        prebattlePotionId: null,
-        prebattlePotionAuto: true,
-      });
-    } else {
-      this.updateSlot(slotIndex, {
+      return this.updateSlot(
+        slotIndex,
+        {
+          ...(includeTactical ? { tacticalItemId: null, tacticalItemAuto: true } : {}),
+          prebattlePotionId: null,
+          prebattlePotionAuto: true,
+        },
+        false,
+        meta,
+      );
+    }
+    return this.updateSlot(
+      slotIndex,
+      {
         tacticalItemAuto: false,
         prebattlePotionAuto: false,
-      });
-    }
+      },
+      false,
+      meta,
+    );
   }
 
-  setPinnedMainControl(operatorId: OperatorId | null): void {
-    this.mutate((prev) => ({ ...prev, pinnedMainControl: operatorId }));
+  setPinnedMainControl(operatorId: OperatorId | null): TxId | null {
+    return this.mutate((prev) => ({ ...prev, pinnedMainControl: operatorId }), {
+      label: operatorId ? `锁定主控（${OPERATOR_META[operatorId].name}）` : "解除主控锁定",
+    });
   }
 
-  setEnemy(enemyId: string): void {
-    this.mutate((prev) => ({
-      ...prev,
-      target: resolveTargetForEnemy(enemyId, prev.target),
-    }));
+  setEnemy(enemyId: string): TxId | null {
+    const enemyName = isCombatCatalogLoaded()
+      ? getCombatCatalog().enemies.find((e) => e.id === enemyId)?.name
+      : undefined;
+    return this.mutate(
+      (prev) => ({
+        ...prev,
+        target: resolveTargetForEnemy(enemyId, prev.target),
+      }),
+      { label: enemyName ? `切换靶场目标（${enemyName}）` : "切换靶场目标" },
+    );
   }
 
   patchTarget(
     patch: Partial<Omit<EnemyTargetConfig, "conditions">> & {
       conditions?: Partial<SceneConditions>;
     },
-  ): void {
-    this.mutate((prev) => ({
-      ...prev,
-      target: {
-        ...prev.target,
-        ...patch,
-        conditions: { ...prev.target.conditions, ...patch.conditions },
-      },
-    }));
+  ): TxId | null {
+    const meta = describeTargetPatchMeta(this.slice.current.target, patch);
+    return this.mutate(
+      (prev) => ({
+        ...prev,
+        target: {
+          ...prev.target,
+          ...patch,
+          conditions: { ...prev.target.conditions, ...patch.conditions },
+        },
+      }),
+      meta,
+    );
   }
 
-  setDerivedPolicy(key: string, mode: DerivedMovePolicyMode): void {
-    this.mutate((prev) => {
-      const next = { ...prev.derivedPolicies };
-      if (mode === "auto") delete next[key];
-      else next[key] = mode;
-      return { ...prev, derivedPolicies: next };
-    });
+  setDerivedPolicy(key: string, mode: DerivedMovePolicyMode): TxId | null {
+    return this.mutate(
+      (prev) => {
+        const next = { ...prev.derivedPolicies };
+        if (mode === "auto") delete next[key];
+        else next[key] = mode;
+        return { ...prev, derivedPolicies: next };
+      },
+      { label: `调整派生策略（${DERIVED_POLICY_MODE_LABELS[mode]}）` },
+    );
   }
 
   updateSlot(
     slotIndex: number,
     patch: Partial<SlotUserInput>,
     switchToCustomProgression = false,
-  ): void {
-    if (slotIndex < 0 || slotIndex >= 4) return;
-    this.mutate((prev) => {
-      const baseSquad = switchToCustomProgression
-        ? applyProgressionSourceToSquad(
-            prev.squad,
-            prev.progressionSource,
-            this.combatRoster,
-            { materializeRosterWeapon: true },
-          )
-        : prev.squad;
-      return {
-        ...prev,
-        ...(switchToCustomProgression ? { progressionSource: "custom" as const } : {}),
-        squad: mapTuple4(baseSquad, (s, idx) => (idx === slotIndex ? { ...s, ...patch } : s)),
-      };
-    });
+    meta?: TransactionMeta,
+  ): TxId | null {
+    if (slotIndex < 0 || slotIndex >= 4) return null;
+    const opName = OPERATOR_META[this.slice.current.squad[slotIndex].operatorId].name;
+    const resolvedMeta = meta ?? describeSlotPatchMeta(slotIndex, opName, patch);
+    return this.mutate(
+      (prev) => {
+        const baseSquad = switchToCustomProgression
+          ? applyProgressionSourceToSquad(
+              prev.squad,
+              prev.progressionSource,
+              this.combatRoster,
+              { materializeRosterWeapon: true },
+            )
+          : prev.squad;
+        return {
+          ...prev,
+          ...(switchToCustomProgression ? { progressionSource: "custom" as const } : {}),
+          squad: mapTuple4(baseSquad, (s, idx) => (idx === slotIndex ? { ...s, ...patch } : s)),
+        };
+      },
+      resolvedMeta,
+    );
   }
 
-  applyPrebattlePotionToSquad(prebattlePotionId: string | null): void {
+  applyPrebattlePotionToSquad(prebattlePotionId: string | null): TxId | null {
     if (
       this.state.squad.every(
         (slot) => slot.prebattlePotionId === prebattlePotionId && !slot.prebattlePotionAuto,
       )
     ) {
-      return;
+      return null;
     }
-    this.mutate((prev) => applyPrebattlePotionToAllSlots(prev, prebattlePotionId));
+    return this.mutate(
+      (prev) => applyPrebattlePotionToAllSlots(prev, prebattlePotionId),
+      { label: prebattlePotionId ? "全队同步战前料理" : "清除全队战前料理" },
+    );
   }
 
-  setSlotTacticalItem(slotIndex: number, tacticalItemId: string | null, auto = false): void {
-    this.updateSlot(slotIndex, {
-      tacticalItemId: auto ? null : tacticalItemId,
-      tacticalItemAuto: auto,
-    });
+  setSlotTacticalItem(
+    slotIndex: number,
+    tacticalItemId: string | null,
+    auto = false,
+  ): TxId | null {
+    if (slotIndex < 0 || slotIndex >= 4) return null;
+    const opName = OPERATOR_META[this.slice.current.squad[slotIndex].operatorId].name;
+    return this.updateSlot(
+      slotIndex,
+      {
+        tacticalItemId: auto ? null : tacticalItemId,
+        tacticalItemAuto: auto,
+      },
+      false,
+      {
+        label: auto
+          ? `开启${opName}战术物品自动推荐`
+          : tacticalItemId
+            ? `指定${opName}战术物品`
+            : `卸下${opName}战术物品`,
+      },
+    );
   }
 
   setSlotPrebattlePotion(
     slotIndex: number,
     prebattlePotionId: string | null,
     auto = false,
-  ): void {
-    this.updateSlot(slotIndex, {
-      prebattlePotionId: auto ? null : prebattlePotionId,
-      prebattlePotionAuto: auto,
-    });
+  ): TxId | null {
+    if (slotIndex < 0 || slotIndex >= 4) return null;
+    const opName = OPERATOR_META[this.slice.current.squad[slotIndex].operatorId].name;
+    return this.updateSlot(
+      slotIndex,
+      {
+        prebattlePotionId: auto ? null : prebattlePotionId,
+        prebattlePotionAuto: auto,
+      },
+      false,
+      {
+        label: auto
+          ? `开启${opName}战前料理自动推荐`
+          : prebattlePotionId
+            ? `指定${opName}战前料理`
+            : `清除${opName}战前料理`,
+      },
+    );
   }
 
-  clearAutoConsumables(): void {
-    if (!this.hasAutoConsumables) return;
-    this.setSquadAutoConsumablesScope("off");
+  clearAutoConsumables(): TxId | null {
+    if (!this.hasAutoConsumables) return null;
+    return this.setSquadAutoConsumablesScope("off");
   }
 
-  clearManualConsumables(): void {
+  clearManualConsumables(): TxId | null {
     if (this.state.squad.every((slot) => !slot.tacticalItemId && !slot.prebattlePotionId)) {
-      return;
+      return null;
     }
-    this.mutate(clearManualConsumablesInState);
+    return this.mutate(clearManualConsumablesInState, { label: "清除手动指定药品" });
   }
 
-  clearAllConsumables(): void {
+  clearAllConsumables(): TxId | null {
     if (
       this.state.squad.every(
         (slot) =>
@@ -1102,40 +1351,43 @@ class CombatStore {
           !slot.prebattlePotionAuto,
       )
     ) {
-      return;
+      return null;
     }
-    this.mutate(clearAllConsumablesInState);
+    return this.mutate(clearAllConsumablesInState, { label: "清除全队消耗品" });
   }
 
-  replaceSlotOperator(slotIndex: number, operatorId: OperatorId): void {
-    if (slotIndex < 0 || slotIndex >= 4) return;
+  replaceSlotOperator(slotIndex: number, operatorId: OperatorId): TxId | null {
+    if (slotIndex < 0 || slotIndex >= 4) return null;
     const existingIdx = this.slice.current.squad.findIndex(
       (s) => s.operatorId === operatorId,
     );
-    if (existingIdx === slotIndex) return;
+    if (existingIdx === slotIndex) return null;
     if (existingIdx !== -1) {
-      this.swapSlots(slotIndex, existingIdx);
-      return;
+      return this.swapSlots(slotIndex, existingIdx);
     }
-    this.mutate((prev) => {
-      const roleIntent = prev.squad[slotIndex].roleIntent;
-      const replacement = createSlotUserInput(operatorId, {
-        rosterEntry:
-          prev.progressionSource === "roster" || prev.progressionSource === "custom"
-            ? this.combatRoster[operatorId]
-            : undefined,
-        roleIntent,
-      });
-      return {
-        ...prev,
-        presetId: "custom",
-        squad: mapTuple4(prev.squad, (s, idx) => (idx === slotIndex ? replacement : s)),
-        customProgram: null,
-      };
-    });
+    const nextOpName = OPERATOR_META[operatorId].name;
+    return this.mutate(
+      (prev) => {
+        const roleIntent = prev.squad[slotIndex].roleIntent;
+        const replacement = createSlotUserInput(operatorId, {
+          rosterEntry:
+            prev.progressionSource === "roster" || prev.progressionSource === "custom"
+              ? this.combatRoster[operatorId]
+              : undefined,
+          roleIntent,
+        });
+        return {
+          ...prev,
+          presetId: "custom",
+          squad: mapTuple4(prev.squad, (s, idx) => (idx === slotIndex ? replacement : s)),
+          customProgram: null,
+        };
+      },
+      { label: `更换0${slotIndex + 1}号位为${nextOpName}` },
+    );
   }
 
-  swapSlots(fromIndex: number, toIndex: number): void {
+  swapSlots(fromIndex: number, toIndex: number, label?: string): TxId | null {
     if (
       fromIndex === toIndex ||
       fromIndex < 0 ||
@@ -1143,90 +1395,128 @@ class CombatStore {
       toIndex < 0 ||
       toIndex >= 4
     ) {
-      return;
+      return null;
     }
-    this.mutate((prev) => ({
-      ...prev,
-      squad: mapTuple4(prev.squad, (s, idx) =>
-        idx === fromIndex ? prev.squad[toIndex] : idx === toIndex ? prev.squad[fromIndex] : s,
-      ),
-    }));
+    const fromName = OPERATOR_META[this.slice.current.squad[fromIndex].operatorId].name;
+    const toName = OPERATOR_META[this.slice.current.squad[toIndex].operatorId].name;
+    return this.mutate(
+      (prev) => ({
+        ...prev,
+        squad: mapTuple4(prev.squad, (s, idx) =>
+          idx === fromIndex ? prev.squad[toIndex] : idx === toIndex ? prev.squad[fromIndex] : s,
+        ),
+      }),
+      { label: label ?? `交换${fromName}与${toName}站位` },
+    );
   }
 
-  setSlotWeaponOverride(slotIndex: number, weaponId: string | null): void {
-    this.updateSlot(slotIndex, { weaponOverride: weaponId });
+  setSlotWeaponOverride(slotIndex: number, weaponId: string | null): TxId | null {
+    if (slotIndex < 0 || slotIndex >= 4) return null;
+    const opName = OPERATOR_META[this.slice.current.squad[slotIndex].operatorId].name;
+    return this.updateSlot(slotIndex, { weaponOverride: weaponId }, false, {
+      label: weaponId ? `指定${opName}武器` : `解锁${opName}武器`,
+    });
   }
 
   setSlotSuitOverride(
     slotIndex: number,
     suitId: string | null,
     applyRecommendedPieces = false,
-  ): void {
-    if (slotIndex < 0 || slotIndex >= 4) return;
+  ): TxId | null {
+    if (slotIndex < 0 || slotIndex >= 4) return null;
+    const opName = OPERATOR_META[this.slice.current.squad[slotIndex].operatorId].name;
     if (suitId === null) {
-      this.updateSlot(slotIndex, {
-        suitOverride: null,
-        equipOverrides: [null, null, null, null],
-      });
-      return;
+      return this.updateSlot(
+        slotIndex,
+        {
+          suitOverride: null,
+          equipOverrides: [null, null, null, null],
+        },
+        false,
+        { label: `解锁${opName}金装` },
+      );
     }
     if (applyRecommendedPieces) {
       const slot = this.workingSquad[slotIndex];
       const pieces = pickRecommendedEquipSetForSuit(slot, suitId);
-      this.updateSlot(slotIndex, {
-        suitOverride: null,
-        equipOverrides: [pieces[0], pieces[1], pieces[2], pieces[3]],
-      });
-      return;
+      return this.updateSlot(
+        slotIndex,
+        {
+          suitOverride: null,
+          equipOverrides: [pieces[0], pieces[1], pieces[2], pieces[3]],
+        },
+        false,
+        { label: `指定${opName}套装部件` },
+      );
     }
-    this.updateSlot(slotIndex, {
-      suitOverride: suitId,
-      equipOverrides: [null, null, null, null],
-    });
+    return this.updateSlot(
+      slotIndex,
+      {
+        suitOverride: suitId,
+        equipOverrides: [null, null, null, null],
+      },
+      false,
+      { label: `指定${opName}套装` },
+    );
   }
 
   setSlotEquipOverride(
     slotIndex: number,
     equipSlot: 0 | 1 | 2 | 3,
     equipId: string | null,
-  ): void {
-    if (slotIndex < 0 || slotIndex >= 4) return;
+  ): TxId | null {
+    if (slotIndex < 0 || slotIndex >= 4) return null;
     const prev = this.slice.current.squad[slotIndex];
+    const opName = OPERATOR_META[prev.operatorId].name;
     const nextOverrides: [string | null, string | null, string | null, string | null] = [
       ...prev.equipOverrides,
     ];
     nextOverrides[equipSlot] = equipId;
-    this.updateSlot(slotIndex, {
-      equipOverrides: nextOverrides,
-      suitOverride: equipId ? null : prev.suitOverride,
+    return this.updateSlot(
+      slotIndex,
+      {
+        equipOverrides: nextOverrides,
+        suitOverride: equipId ? null : prev.suitOverride,
+      },
+      false,
+      { label: equipId ? `指定${opName}金装部件` : `解锁${opName}金装部件` },
+    );
+  }
+
+  setSlotRoleIntent(slotIndex: number, roleIntent: RoleIntent): TxId | null {
+    if (slotIndex < 0 || slotIndex >= 4) return null;
+    const opName = OPERATOR_META[this.slice.current.squad[slotIndex].operatorId].name;
+    return this.updateSlot(slotIndex, { roleIntent }, false, {
+      label: `调整${opName}定位（${ROLE_INTENT_LABELS[roleIntent]}）`,
     });
   }
 
-  setSlotRoleIntent(slotIndex: number, roleIntent: RoleIntent): void {
-    this.updateSlot(slotIndex, { roleIntent });
-  }
-
-  syncSlotFromRoster(slotIndex: number): boolean {
-    if (slotIndex < 0 || slotIndex >= 4) return false;
+  syncSlotFromRoster(slotIndex: number): TxId | null {
+    if (slotIndex < 0 || slotIndex >= 4) return null;
     const slot = this.slice.current.squad[slotIndex];
     const entry = this.combatRoster[slot.operatorId];
     const opName = OPERATOR_META[slot.operatorId].name;
     if (!entry?.owned) {
       toast.info(`「${opName}」在干员名册中尚未标记为已持有`);
-      return false;
+      return null;
     }
     if (this.slice.current.progressionSource === "roster") {
-      this.updateSlot(slotIndex, {
-        weaponOverride: null,
-        suitOverride: null,
-        equipOverrides: [null, null, null, null],
-      });
-      toast.success(`已将「${opName}」重置为名册当前练度与配装`);
-      return true;
+      const txId = this.updateSlot(
+        slotIndex,
+        {
+          weaponOverride: null,
+          suitOverride: null,
+          equipOverrides: [null, null, null, null],
+        },
+        false,
+        { label: `重置${opName}为名册配装` },
+      );
+      toastWithUndo(`已将「${opName}」重置为名册当前练度与配装`, txId, "success");
+      return txId;
     }
     const validWpn = resolveValidRosterWeaponId(slot.operatorId, entry);
     const validEquips = resolveValidRosterEquipIds(entry);
-    this.updateSlot(
+    const txId = this.updateSlot(
       slotIndex,
       {
         elite: entry.elite,
@@ -1240,92 +1530,117 @@ class CombatStore {
         ...(validEquips ? { suitOverride: null, equipOverrides: validEquips } : {}),
       },
       this.slice.current.progressionSource !== "custom",
+      { label: `从名册同步${opName}` },
     );
-    toast.success(`已同步「${opName}」的名册练度与配装`);
-    return true;
+    toastWithUndo(`已同步「${opName}」的名册练度与配装`, txId, "success");
+    return txId;
   }
 
-  saveSlotToRoster(slotIndex: number): boolean {
-    if (slotIndex < 0 || slotIndex >= 4) return false;
+  saveSlotToRoster(slotIndex: number): TxId | null {
+    if (slotIndex < 0 || slotIndex >= 4) return null;
     const resolved = this.resolvedSquad[slotIndex];
     const opName = OPERATOR_META[resolved.operatorId].name;
     const hasAllEquips = resolved.equipIds.every((id) => Boolean(id));
-    rosterStore.saveFromCombatSlot(resolved.operatorId, {
-      elite: resolved.elite,
-      level: resolved.level,
-      potential: clampPotential(resolved.potential, 0),
-      skillLevels: resolved.skillLevels,
-      weaponId: resolved.weaponId,
-      weaponLevel: resolved.weaponLevel,
-      weaponRanks: clampWeaponRanks(resolved.weaponRanks, [9, 9, 4]),
-      ...(hasAllEquips ? { equipIds: resolved.equipIds } : {}),
-      equipForge: clampEquipForge(resolved.equipForge, 3),
+    const txId = appHistory.transaction(
+      { label: `保存${opName}配装到名册` },
+      () => {
+        rosterStore.saveFromCombatSlot(resolved.operatorId, {
+          elite: resolved.elite,
+          level: resolved.level,
+          potential: clampPotential(resolved.potential, 0),
+          skillLevels: resolved.skillLevels,
+          weaponId: resolved.weaponId,
+          weaponLevel: resolved.weaponLevel,
+          weaponRanks: clampWeaponRanks(resolved.weaponRanks, [9, 9, 4]),
+          ...(hasAllEquips ? { equipIds: resolved.equipIds } : {}),
+          equipForge: clampEquipForge(resolved.equipForge, 3),
+        });
+        if (resolved.weaponId) {
+          const skillCount = weaponSkillCountFor(resolved.weaponId);
+          const flawless = isWeaponEssenceFlawless(resolved.weaponRanks, skillCount);
+          essenceStore.setGraduated(resolved.weaponId, flawless, false);
+        }
+      },
+    );
+    toastWithUndo(`已将「${opName}」当前练度与配装保存到干员名册`, txId, "success");
+    return txId;
+  }
+
+  clearSlotOverrides(slotIndex: number): TxId | null {
+    if (slotIndex < 0 || slotIndex >= 4) return null;
+    const opName = OPERATOR_META[this.slice.current.squad[slotIndex].operatorId].name;
+    return this.mutate(
+      (prev) => ({
+        ...prev,
+        squad: mapTuple4(prev.squad, (s, idx) =>
+          idx === slotIndex ? clearAllSlotOverrides(s, prev.gearScope) : s,
+        ),
+      }),
+      { label: `解锁${opName}约束` },
+    );
+  }
+
+  clearPinnedMainControl(): TxId | null {
+    return this.setPinnedMainControl(null);
+  }
+
+  clearRoleIntents(): TxId | null {
+    return this.mutate(
+      (prev) => ({
+        ...prev,
+        squad: mapTuple4(prev.squad, (slot) => ({ ...slot, roleIntent: "auto" })),
+      }),
+      { label: "解除定位锁定" },
+    );
+  }
+
+  clearWeaponOverrides(): TxId | null {
+    return this.mutate(
+      (prev) => ({
+        ...prev,
+        squad: mapTuple4(prev.squad, (slot) => ({ ...slot, weaponOverride: null })),
+      }),
+      { label: "解除武器锁定" },
+    );
+  }
+
+  clearEquipOverrides(): TxId | null {
+    return this.mutate(
+      (prev) => ({
+        ...prev,
+        squad: mapTuple4(prev.squad, (slot) => ({
+          ...slot,
+          suitOverride: null,
+          equipOverrides: [null, null, null, null],
+        })),
+      }),
+      { label: "解除金装锁定" },
+    );
+  }
+
+  clearDerivedPolicies(): TxId | null {
+    return this.mutate((prev) => ({ ...prev, derivedPolicies: {} }), {
+      label: "清除高级约束",
     });
-    if (resolved.weaponId) {
-      const skillCount = weaponSkillCountFor(resolved.weaponId);
-      const flawless = isWeaponEssenceFlawless(resolved.weaponRanks, skillCount);
-      essenceStore.setGraduated(resolved.weaponId, flawless, false);
-    }
-    toast.success(`已将「${opName}」当前练度与配装保存到干员名册`);
-    return true;
   }
 
-  clearSlotOverrides(slotIndex: number): void {
-    if (slotIndex < 0 || slotIndex >= 4) return;
-    this.mutate((prev) => ({
-      ...prev,
-      squad: mapTuple4(prev.squad, (s, idx) =>
-        idx === slotIndex ? clearAllSlotOverrides(s, prev.gearScope) : s,
-      ),
-    }));
+  clearAllConstraints(): TxId | null {
+    return this.mutate(resetCombatOverridesToAuto, { label: "解除全部排轴约束" });
   }
 
-  clearPinnedMainControl(): void {
-    this.setPinnedMainControl(null);
-  }
-
-  clearRoleIntents(): void {
-    this.mutate((prev) => ({
-      ...prev,
-      squad: mapTuple4(prev.squad, (slot) => ({ ...slot, roleIntent: "auto" })),
-    }));
-  }
-
-  clearWeaponOverrides(): void {
-    this.mutate((prev) => ({
-      ...prev,
-      squad: mapTuple4(prev.squad, (slot) => ({ ...slot, weaponOverride: null })),
-    }));
-  }
-
-  clearEquipOverrides(): void {
-    this.mutate((prev) => ({
-      ...prev,
-      squad: mapTuple4(prev.squad, (slot) => ({
-        ...slot,
-        suitOverride: null,
-        equipOverrides: [null, null, null, null],
-      })),
-    }));
-  }
-
-  clearDerivedPolicies(): void {
-    this.mutate((prev) => ({ ...prev, derivedPolicies: {} }));
-  }
-
-  clearAllConstraints(): void {
-    this.mutate(resetCombatOverridesToAuto);
-  }
-
-  lockCurrentLoadoutIntoOverrides(): void {
+  lockCurrentLoadoutIntoOverrides(): TxId | null {
     const resolved = snapshotClone(this.resolvedSquad);
-    this.mutate((prev) => ({
-      ...prev,
-      squad: mapTuple4(prev.squad, (slot, idx) =>
-        lockResolvedIntoUserInput(slot, resolved[idx], prev.gearScope),
-      ),
-    }));
-    toast.success(CONSTRAINT_LABELS.loadoutLocked);
+    const txId = this.mutate(
+      (prev) => ({
+        ...prev,
+        squad: mapTuple4(prev.squad, (slot, idx) =>
+          lockResolvedIntoUserInput(slot, resolved[idx], prev.gearScope),
+        ),
+      }),
+      { label: "锁定当前推荐配装" },
+    );
+    toastWithUndo(CONSTRAINT_LABELS.loadoutLocked, txId, "success");
+    return txId;
   }
 
   // --- Custom Program Editing ---
@@ -1337,16 +1652,23 @@ class CombatStore {
     return snapshotClone(auto);
   }
 
-  setCustomProgram(program: ProgramInstruction[] | null): void {
-    this.mutate((prev) => ({
-      ...prev,
-      customProgram: program ? [...program] : null,
-    }));
+  setCustomProgram(
+    program: ProgramInstruction[] | null,
+    meta?: TransactionMeta,
+  ): TxId | null {
+    return this.mutate(
+      (prev) => ({
+        ...prev,
+        customProgram: program ? [...program] : null,
+      }),
+      meta ?? { label: program === null ? "恢复自动排轴" : "修改自定义排轴" },
+    );
   }
 
-  exitCustomProgram(): void {
-    this.setCustomProgram(null);
-    toast.info("已恢复自动求解排轴");
+  exitCustomProgram(): TxId | null {
+    const txId = this.setCustomProgram(null, { label: "恢复自动排轴" });
+    toastWithUndo("已恢复自动求解排轴", txId, "info");
+    return txId;
   }
 
   editCustomProgram(edit: CustomProgramEdit): number | null {
@@ -1366,7 +1688,7 @@ class CombatStore {
     if (!res) {
       return edit.type === "delete" ? edit.prevSelected : null;
     }
-    this.setCustomProgram(res.program);
+    this.setCustomProgram(res.program, describeCustomProgramEditMeta(edit));
     return res.nextSelectedIndex;
   }
 
@@ -1374,37 +1696,45 @@ class CombatStore {
     slotIndex: number,
     weaponId: string,
     weaponRanks?: [number, number, number],
-  ): void {
+  ): TxId | null {
+    if (slotIndex < 0 || slotIndex >= 4) return null;
     const w = getCombatCatalog().weapons[weaponId];
-    if (!w) return;
+    if (!w) return null;
+    const opName = OPERATOR_META[this.workingSquad[slotIndex].operatorId].name;
     const verb =
       this.slice.current.gearScope === "weapons_and_equips" ? "锁定" : "更换";
-    this.updateSlot(
+    const txId = this.updateSlot(
       slotIndex,
       {
         weaponOverride: weaponId,
         ...(weaponRanks ? { weaponRanks } : {}),
       },
       Boolean(weaponRanks),
+      { label: `为${opName}${verb}武器「${w.name}」` },
     );
-    toast.success(
-      `已为 ${OPERATOR_META[this.workingSquad[slotIndex].operatorId].name} ${verb}武器「${w.name}」`,
-    );
+    toastWithUndo(`已为 ${opName} ${verb}武器「${w.name}」`, txId, "success");
+    return txId;
   }
 
   applyTableEquips(
     slotIndex: number,
     equipIds: [string, string, string, string],
     label: string,
-  ): void {
+  ): TxId | null {
+    if (slotIndex < 0 || slotIndex >= 4) return null;
+    const opName = OPERATOR_META[this.workingSquad[slotIndex].operatorId].name;
     const verb = this.slice.current.gearScope === "locked_only" ? "更换" : "锁定";
-    this.updateSlot(slotIndex, {
-      suitOverride: null,
-      equipOverrides: [...equipIds],
-    });
-    toast.success(
-      `已为 ${OPERATOR_META[this.workingSquad[slotIndex].operatorId].name} ${verb}金装「${label}」`,
+    const txId = this.updateSlot(
+      slotIndex,
+      {
+        suitOverride: null,
+        equipOverrides: [...equipIds],
+      },
+      false,
+      { label: `为${opName}${verb}金装「${label}」` },
     );
+    toastWithUndo(`已为 ${opName} ${verb}金装「${label}」`, txId, "success");
+    return txId;
   }
 
   handleWasmHotReload(version: number): void {
@@ -1434,9 +1764,6 @@ class CombatStore {
   }
 
   dispose(): void {
-    this.disposeHistoryRoot?.();
-    this.disposeHistoryRoot = null;
-    this.history = null;
     this.slot0Probe.cancel();
     this.tables.invalidate();
   }

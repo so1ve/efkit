@@ -1,11 +1,13 @@
-import { flushSync } from "svelte";
-import { expect, it, vi } from "vitest";
+import { beforeEach, expect, it, vi } from "vitest";
+import { appHistory } from "#lib/stores/history.svelte";
 import { computeCombatPanelsSync } from "../client";
 import { resolveSquadLoadout } from "../loadout";
 import { createDefaultCombatState } from "../state";
 import { computeCombatTablesSync, replayCombatSync } from "./test-helpers";
 
-vi.mock("$app/env", () => ({ browser: true }));
+const envMock = vi.hoisted(() => ({ browser: false }));
+
+vi.mock("$app/env", () => envMock);
 vi.mock("#lib/domains/combat/combat-worker-client", () => ({
   computeCombatPanelsAsync: vi.fn(async (squad) => computeCombatPanelsSync(squad)),
   computeCombatTablesAsync: vi.fn(async (req) => computeCombatTablesSync(req)),
@@ -14,33 +16,57 @@ vi.mock("#lib/domains/combat/combat-worker-client", () => ({
   invalidateCombatWorkerForWasm: vi.fn(),
   warmCombatWorker: vi.fn(),
 }));
-vi.mock("svelte-sonner", () => ({ toast: {} }));
+vi.mock("svelte-sonner", () => ({
+  toast: {
+    success: vi.fn(),
+    info: vi.fn(),
+    warning: vi.fn(),
+    error: vi.fn(),
+  },
+}));
 
 const tacticalItemId = "item_dog_1_slimeml_1_1";
 const potionId = "item_agrange_1_erhound_1_sp_1_1";
 
-it("syncs or clears consumables across the squad in one state edit", async () => {
+beforeEach(() => {
+  envMock.browser = false;
+  appHistory.clear();
+  vi.clearAllMocks();
+});
+
+it("syncs or clears consumables across the squad in one synchronous undoable edit in pure Node", async () => {
+  expect(typeof window).toBe("undefined");
+  expect(envMock.browser).toBe(false);
+
   const { combatStore } = await import("#lib/stores/combat.svelte");
   const state = createDefaultCombatState();
   state.squad[0].tacticalItemId = tacticalItemId;
   state.squad[0].extraAtkPct = 5;
   combatStore.replaceState(state);
-  flushSync();
+  appHistory.clear();
 
   const beforeSync = combatStore.revision;
-  combatStore.applyPrebattlePotionToSquad(potionId);
-  flushSync();
+  const syncTx = combatStore.applyPrebattlePotionToSquad(potionId);
+  expect(syncTx).not.toBeNull();
+  expect(appHistory.canUndo).toBe(true);
+  expect(appHistory.undoCount).toBe(1);
   expect(combatStore.revision).toBe(beforeSync + 1);
   expect(combatStore.state.squad.map((slot) => slot.prebattlePotionId)).toEqual(Array(4).fill(potionId));
   expect(combatStore.state.squad.every((slot) => !slot.prebattlePotionAuto)).toBe(true);
   expect(combatStore.state.squad[0].tacticalItemId).toBe(tacticalItemId);
 
-  combatStore.undo();
-  flushSync();
+  const revBeforeUndo = combatStore.revision;
+  expect(appHistory.undo()).not.toBeNull();
   expect(combatStore.state).toEqual(state);
-  combatStore.redo();
-  flushSync();
+  expect(combatStore.revision).toBe(revBeforeUndo + 1);
+  expect(appHistory.canUndo).toBe(false);
+  expect(appHistory.canRedo).toBe(true);
+
+  const revBeforeRedo = combatStore.revision;
+  expect(appHistory.redo()).not.toBeNull();
   expect(combatStore.state.squad.map((slot) => slot.prebattlePotionId)).toEqual(Array(4).fill(potionId));
+  expect(combatStore.revision).toBe(revBeforeRedo + 1);
+  expect(appHistory.canRedo).toBe(false);
 
   combatStore.setSquadAutoConsumablesScope("all");
   combatStore.applyPrebattlePotionToSquad(null);
@@ -51,7 +77,8 @@ it("syncs or clears consumables across the squad in one state edit", async () =>
 
   combatStore.applyPrebattlePotionToSquad(potionId);
   const beforeClear = combatStore.revision;
-  combatStore.clearAllConsumables();
+  const clearTx = combatStore.clearAllConsumables();
+  expect(clearTx).not.toBeNull();
   expect(combatStore.revision).toBe(beforeClear + 1);
   for (const slot of combatStore.state.squad) {
     expect(slot).toMatchObject({ tacticalItemId: null, prebattlePotionId: null, tacticalItemAuto: false, prebattlePotionAuto: false });
@@ -148,29 +175,105 @@ it.each<Action>([
       }
     },
   },
-])("$name changes only its intended state and supports undo and redo", async ({ apply, expected }) => {
+])("$name changes only its intended state and supports synchronous undo and redo", async ({ apply, expected }) => {
   const { combatStore } = await import("#lib/stores/combat.svelte");
   combatStore.replaceState(constrainedState());
-  flushSync();
+  appHistory.clear();
   const before = JSON.parse(JSON.stringify(combatStore.state));
   const after = structuredClone(before);
   expected(after);
 
   apply(combatStore);
-  flushSync();
   expect(combatStore.state).toEqual(after);
-  combatStore.undo();
-  flushSync();
+  expect(appHistory.canUndo).toBe(true);
+  expect(appHistory.undoCount).toBe(1);
+
+  appHistory.undo();
   expect(combatStore.state).toEqual(before);
-  combatStore.redo();
-  flushSync();
+  expect(appHistory.canUndo).toBe(false);
+  expect(appHistory.canRedo).toBe(true);
+
+  appHistory.redo();
   expect(combatStore.state).toEqual(after);
+  expect(appHistory.canUndo).toBe(true);
+  expect(appHistory.canRedo).toBe(false);
 });
 
-it("supports per-slot auto toggling and invalidates resolved outputs without resurrecting cleared items", async () => {
+it("coalesces rapid continuous numeric edits and ignores no-op mutations in pure Node", async () => {
   const { combatStore } = await import("#lib/stores/combat.svelte");
   const state = createDefaultCombatState();
   combatStore.replaceState(state);
+  appHistory.clear();
+
+  // Rapid target level adjustments coalesce into 1 history entry
+  const lvTx1 = combatStore.patchTarget({ level: 85 });
+  const lvTx2 = combatStore.patchTarget({ level: 80 });
+  const lvTx3 = combatStore.patchTarget({ level: 75 });
+  expect(lvTx1).not.toBeNull();
+  expect(lvTx2).toBe(lvTx1);
+  expect(lvTx3).toBe(lvTx1);
+  expect(appHistory.undoCount).toBe(1);
+
+  // Rapid single-element resistance adjustments coalesce into 1 entry
+  const resTx1 = combatStore.patchTarget({
+    res: { ...combatStore.state.target.res, Fire: 20 },
+  });
+  const resTx2 = combatStore.patchTarget({
+    res: { ...combatStore.state.target.res, Fire: 35 },
+  });
+  expect(resTx1).not.toBeNull();
+  expect(resTx2).toBe(resTx1);
+  expect(appHistory.undoCount).toBe(2);
+
+  // Rapid hot-burst window duration adjustments coalesce into 1 entry
+  const burstTx1 = combatStore.setHotBurstSeconds(25);
+  const burstTx2 = combatStore.setHotBurstSeconds(30);
+  expect(burstTx1).not.toBeNull();
+  expect(burstTx2).toBe(burstTx1);
+  expect(appHistory.undoCount).toBe(3);
+
+  // Rapid slot extra stat adjustments coalesce into 1 entry
+  const extraTx1 = combatStore.updateSlot(0, { extraAtkPct: 10 });
+  const extraTx2 = combatStore.updateSlot(0, { extraAtkPct: 25 });
+  expect(extraTx1).not.toBeNull();
+  expect(extraTx2).toBe(extraTx1);
+  expect(appHistory.undoCount).toBe(4);
+
+  // Undo once so both undo and redo stacks are non-empty, then test no-ops
+  appHistory.undo();
+  expect(combatStore.state.squad[0].extraAtkPct).toBe(0);
+  expect(appHistory.undoCount).toBe(3);
+  expect(appHistory.redoCount).toBe(1);
+
+  const revBeforeNoop = combatStore.revision;
+  expect(combatStore.patchTarget({ level: 75 })).toBeNull();
+  expect(combatStore.setGearScope(combatStore.state.gearScope)).toBeNull();
+  expect(combatStore.setHotBurstSeconds(30)).toBeNull();
+  expect(combatStore.replaceSlotOperator(0, combatStore.state.squad[0].operatorId)).toBeNull();
+  expect(combatStore.replaceState(structuredClone(combatStore.state))).toBeNull();
+  expect(combatStore.revision).toBe(revBeforeNoop);
+  expect(appHistory.undoCount).toBe(3);
+  expect(appHistory.redoCount).toBe(1);
+
+  // Redo jumps directly back to 25%; subsequent undos jump directly across merged ranges
+  appHistory.redo();
+  expect(combatStore.state.squad[0].extraAtkPct).toBe(25);
+  appHistory.undo();
+  expect(combatStore.state.squad[0].extraAtkPct).toBe(0);
+  appHistory.undo();
+  expect(combatStore.state.hotBurstSeconds).toBe(20);
+  appHistory.undo();
+  expect(combatStore.state.target.res.Fire).toBe(0);
+  appHistory.undo();
+  expect(combatStore.state.target.level).toBe(90);
+  expect(appHistory.canUndo).toBe(false);
+});
+
+it("supports per-slot auto toggling and invalidates resolved outputs on edit and undo without resurrecting cleared items", async () => {
+  const { combatStore } = await import("#lib/stores/combat.svelte");
+  const state = createDefaultCombatState();
+  combatStore.replaceState(state);
+  appHistory.clear();
   expect(combatStore.hasAutoConsumables).toBe(false);
   expect(combatStore.autoConsumableSlotCount).toBe(0);
 
@@ -181,25 +284,45 @@ it("supports per-slot auto toggling and invalidates resolved outputs without res
   expect(combatStore.activeConsumablesBySlot[1]).toMatchObject({ tacticalItemAuto: true, tacticalItemSource: "auto", prebattlePotionAuto: false });
   expect(combatStore.activeConsumablesBySlot[0]).toMatchObject({ tacticalItemAuto: false, prebattlePotionAuto: false });
 
-  // Equip manual item on slot 0, verify invalidation when switching to auto
+  // Equip manual item on slot 0, verify invalidation when switching to auto and on undo
   combatStore.setSlotTacticalItem(0, tacticalItemId, false);
   combatStore.catalogReady = true;
   combatStore.setCustomProgram([
     { slot: 0, operatorId: combatStore.state.squad[0].operatorId, action: "battle", cue: "on_ready", cueValue: 0, section: "charge_loop", loopRound: 1 },
   ]);
-  await combatStore.syncCompute();
-  await combatStore.loadTablesForSlot(0);
-  expect(combatStore.panelsResponse).not.toBeNull();
-  expect(combatStore.tablesResponse).not.toBeNull();
-  expect(combatStore.customReplay).not.toBeNull();
-  combatStore.setSlotTacticalItem(0, null, true);
-  expect(combatStore.panelsResponse).toBeNull();
-  expect(combatStore.tablesResponse).toBeNull();
-  expect(combatStore.customReplay).toBeNull();
-  expect(combatStore.state.squad[0]).toMatchObject({ tacticalItemId: null, tacticalItemAuto: true });
 
-  // Disabling auto does NOT resurrect the old manual tacticalItemId
-  combatStore.clearAutoConsumables();
-  expect(combatStore.hasAutoConsumables).toBe(false);
-  expect(combatStore.state.squad[0]).toMatchObject({ tacticalItemId: null, tacticalItemAuto: false });
+  envMock.browser = true;
+  try {
+    await combatStore.syncCompute();
+    await combatStore.loadTablesForSlot(0);
+    expect(combatStore.panelsResponse).not.toBeNull();
+    expect(combatStore.tablesResponse).not.toBeNull();
+    expect(combatStore.customReplay).not.toBeNull();
+
+    combatStore.setSlotTacticalItem(0, null, true);
+    expect(combatStore.panelsResponse).toBeNull();
+    expect(combatStore.tablesResponse).toBeNull();
+    expect(combatStore.customReplay).toBeNull();
+    expect(combatStore.state.squad[0]).toMatchObject({ tacticalItemId: null, tacticalItemAuto: true });
+
+    // Recompute under auto consumables, then verify undo also clears consumable caches
+    await combatStore.syncCompute();
+    await combatStore.loadTablesForSlot(0);
+    expect(combatStore.panelsResponse).not.toBeNull();
+    expect(combatStore.customReplay).not.toBeNull();
+
+    appHistory.undo();
+    expect(combatStore.panelsResponse).toBeNull();
+    expect(combatStore.tablesResponse).toBeNull();
+    expect(combatStore.customReplay).toBeNull();
+    expect(combatStore.state.squad[0]).toMatchObject({ tacticalItemId, tacticalItemAuto: false });
+
+    // Redo back to auto, then disabling auto does NOT resurrect the old manual tacticalItemId
+    appHistory.redo();
+    combatStore.clearAutoConsumables();
+    expect(combatStore.hasAutoConsumables).toBe(false);
+    expect(combatStore.state.squad[0]).toMatchObject({ tacticalItemId: null, tacticalItemAuto: false });
+  } finally {
+    envMock.browser = false;
+  }
 });

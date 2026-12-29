@@ -1,5 +1,4 @@
 <script lang="ts">
-  import { toast } from "svelte-sonner";
   import { clampInt } from "#lib/utils/math";
   import type { PotentialLadderRowReport } from "#lib/domains/combat/api.gen";
   import type { ResolvedSlotLoadout, SlotUserInput } from "#lib/domains/combat/types";
@@ -11,6 +10,7 @@
   import { weaponSkillCountFor } from "#lib/domains/roster/weapons";
   import { formatPotentialLadderLabel, formatPotentialLadderNote } from "#lib/i18n/combat-reports";
   import { combatStore } from "#lib/stores/combat.svelte";
+  import { toastWithUndo } from "#lib/stores/history.svelte";
   import { EMPTY_CELL, formatWan } from "#lib/utils/format";
   import DeltaBarCell from "./DeltaBarCell.svelte";
   import type { MetricBasis } from "./TheorycraftToolbar.svelte";
@@ -60,8 +60,16 @@
 
   function applyPotential(p: PotentialLadderRowReport & { rowRanks: [number, number, number] }) {
     const clampedPot = clampInt(p.potential, 0, 5, 0) as SlotUserInput["potential"];
-    combatStore.updateSlot(activeSlotIdx, { potential: clampedPot, weaponRanks: p.rowRanks }, true);
-    toast.success(`已切换 ${OPERATOR_META[focusSlot.operatorId].name} 练度为 ${clampedPot}潜`);
+    const txId = combatStore.updateSlot(
+      activeSlotIdx,
+      { potential: clampedPot, weaponRanks: p.rowRanks },
+      true,
+    );
+    toastWithUndo(
+      `已切换 ${OPERATOR_META[focusSlot.operatorId].name} 练度为 ${clampedPot}潜`,
+      txId,
+      "success",
+    );
   }
 </script>
 

@@ -4,7 +4,6 @@
   import { replaceState } from "$app/navigation";
   import { page } from "$app/state";
   import { onMount } from "svelte";
-  import { toast } from "svelte-sonner";
   import { ArrowRight, Camera, RefreshCw, Trash2 } from "@lucide/svelte";
   import { ensureShipCatalog, isShipCatalogLoaded } from "#lib/domains/dijiang/catalog";
   import {
@@ -13,6 +12,7 @@
     isPlannerCatalogLoaded,
     type CatalogItem,
   } from "#lib/domains/planner/catalog";
+  import { toastWithUndo } from "#lib/stores/history.svelte";
   import { inventoryStore } from "#lib/stores/inventory.svelte";
   import { plannerStore } from "#lib/stores/planner.svelte";
   import { syncHubStore } from "#lib/stores/sync-hub.svelte";
@@ -81,10 +81,8 @@
 
   function handleClearInventory() {
     const prevCount = filledKinds;
-    inventoryStore.replaceAll({}, true);
-    toast.info(`已清空材料仓库（共 ${prevCount} 种材料）`, {
-      action: { label: "撤销", onClick: () => inventoryStore.undo() },
-    });
+    const txId = inventoryStore.replaceAll({}, "清空材料仓库");
+    toastWithUndo(`已清空材料仓库（共 ${prevCount} 种材料）`, txId, "info");
   }
 
   function handleApplyVisionInventory(
@@ -106,12 +104,16 @@
         if (mergeMode === "merge") updated++;
       }
     }
-    inventoryStore.replaceAll(clean, true);
-    toast.success(
+    const txId = inventoryStore.replaceAll(
+      clean,
+      mergeMode === "replace" ? "截图识别写入材料仓库" : "截图识别合并材料仓库",
+    );
+    toastWithUndo(
       mergeMode === "replace"
         ? `已通过截图识别写入 ${Object.keys(clean).length} 种材料`
         : `已通过截图识别合并更新 ${updated} 种材料`,
-      { action: { label: "撤销", onClick: () => inventoryStore.undo() } },
+      txId,
+      "success",
     );
   }
 </script>

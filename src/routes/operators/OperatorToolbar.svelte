@@ -1,6 +1,6 @@
 <script lang="ts">
   import { Camera, Check, RefreshCw, RotateCcw, SlidersHorizontal, Sparkles } from "@lucide/svelte";
-  import { toast } from "svelte-sonner";
+  import { toastWithUndo } from "#lib/stores/history.svelte";
   import { rosterStore } from "#lib/stores/roster.svelte";
   import { syncHubStore } from "#lib/stores/sync-hub.svelte";
 
@@ -19,17 +19,13 @@
   } = $props();
 
   function handleMaxedAll() {
-    rosterStore.applyMaxedAll();
-    toast.success(`已将全部 ${totalCount} 名干员与武器设为 Lv.90 满级满专三`, {
-      action: { label: "撤销", onClick: () => rosterStore.undo() },
-    });
+    const txId = rosterStore.applyMaxedAll();
+    toastWithUndo(`已将全部 ${totalCount} 名干员与武器设为 Lv.90 满级满专三`, txId, "success");
   }
 
   function handleFreshStart() {
-    rosterStore.applyFreshStart();
-    toast.info("已将干员名册重置为初始状态", {
-      action: { label: "撤销", onClick: () => rosterStore.undo() },
-    });
+    const txId = rosterStore.applyFreshStart();
+    toastWithUndo("已将干员名册重置为初始状态", txId, "info");
   }
 </script>
 

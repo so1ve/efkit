@@ -1,10 +1,12 @@
 <script lang="ts">
   import type { AppRouteId } from "#lib/routes";
-  import { getActiveUndoDomain } from "#lib/stores/undo";
+  import {
+    appHistory,
+    performRedo,
+    performUndo,
+  } from "#lib/stores/history.svelte";
 
   let { activeRoute }: { activeRoute: AppRouteId } = $props();
-
-  const activeHistory = $derived(getActiveUndoDomain(activeRoute));
 
   const NON_EDITABLE_INPUT_TYPES = new Set([
     "button",
@@ -30,22 +32,29 @@
   }
 
   function handleKeyDown(e: KeyboardEvent) {
-    if (!activeHistory) return;
-    if (!(e.ctrlKey || e.metaKey) || e.altKey) return;
+    if (activeRoute === "home") return;
+    if (e.isComposing || e.altKey) return;
+    const hasPrimaryMod = e.metaKey || e.ctrlKey;
+    if (!hasPrimaryMod) return;
     const el = e.target as HTMLElement | null;
     if (isEditableTarget(el)) {
       return;
     }
     const key = e.key.toLowerCase();
-    if (key === "z" && !e.shiftKey) {
-      if (activeHistory.canUndo) {
+    const isUndo = hasPrimaryMod && !e.shiftKey && key === "z";
+    const isRedo =
+      (hasPrimaryMod && e.shiftKey && key === "z") ||
+      (e.ctrlKey && !e.metaKey && !e.shiftKey && key === "y");
+
+    if (isUndo) {
+      if (appHistory.canUndo) {
         e.preventDefault();
-        activeHistory.undo();
+        performUndo(activeRoute);
       }
-    } else if ((key === "z" && e.shiftKey) || key === "y") {
-      if (activeHistory.canRedo) {
+    } else if (isRedo) {
+      if (appHistory.canRedo) {
         e.preventDefault();
-        activeHistory.redo();
+        performRedo(activeRoute);
       }
     }
   }

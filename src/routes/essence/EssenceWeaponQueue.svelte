@@ -1,9 +1,9 @@
 <script lang="ts">
   import { Download, Plus, Swords } from "@lucide/svelte";
-  import { toast } from "svelte-sonner";
   import { getEssenceCatalog, getEssenceWeapon, hasEssenceWeapon } from "#lib/domains/essence/catalog";
   import { combatStore } from "#lib/stores/combat.svelte";
   import { essenceStore } from "#lib/stores/essence.svelte";
+  import { toastWithUndo } from "#lib/stores/history.svelte";
   import { plannerStore } from "#lib/stores/planner.svelte";
   import { rosterStore } from "#lib/stores/roster.svelte";
   import { syncHubStore } from "#lib/stores/sync-hub.svelte";
@@ -54,12 +54,10 @@
   );
 
   function clearAll() {
-    const prevIds = [...selectedIds];
-    essenceStore.clearSelected();
+    const count = selectedIds.length;
+    const txId = essenceStore.clearSelected();
     onFocusWeapon(null);
-    toast.info(`已清空 ${prevIds.length} 把待刷基质武器`, {
-      action: { label: "撤销", onClick: () => essenceStore.reorderSelected(prevIds) },
-    });
+    toastWithUndo(`已清空 ${count} 把待刷基质武器`, txId, "info");
   }
 
   function handleDropAt(

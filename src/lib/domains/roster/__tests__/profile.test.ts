@@ -1,4 +1,4 @@
-import { describe, expect, it } from "vitest";
+import { beforeEach, describe, expect, it } from "vitest";
 import { getShipCatalog } from "#lib/domains/dijiang/catalog";
 import {
   ALL_OPERATOR_IDS,
@@ -19,9 +19,14 @@ import {
   sanitizeProfileEntry,
   sanitizeProfileRoster,
 } from "#lib/domains/roster/profile";
-import { rosterStore } from "#lib/stores/roster.svelte";
+import { appHistory, type WriteReason } from "#lib/stores/history.svelte";
+import { onRosterAfterWrite, rosterStore } from "#lib/stores/roster.svelte";
 
 describe("canonical OperatorId profile roster", () => {
+  beforeEach(() => {
+    appHistory.clear();
+  });
+
   it("clamps elite, level, skills, potential, equipForge, and weapon progress consistently", () => {
     const entry = sanitizeProfileEntry({
       id: OPERATOR_ID.endministrator,
@@ -117,7 +122,7 @@ describe("canonical OperatorId profile roster", () => {
     expect(rosterStore.roster[shipOp.id].latestSpaceshipSkillNodes).not.toContain(firstSkill.skillId);
   });
 
-  it("preserves independent weapon progress across switches, supports undo/redo, and scopes applyMaxedDijiang", () => {
+  it("preserves independent weapon progress across switches, supports appHistory undo/redo with after-write notifications, and scopes applyMaxedDijiang", () => {
     const ship = getShipCatalog();
     rosterStore.applyFreshStart();
     rosterStore.updateEntry(OPERATOR_ID.laevatain, {
@@ -142,19 +147,26 @@ describe("canonical OperatorId profile roster", () => {
       ranks: [9, 9, 6],
     });
 
-    rosterStore.applyMaxedDijiang(ship);
-    expect(rosterStore.roster[OPERATOR_ID.laevatain].elite).toBe(4);
-    expect(rosterStore.roster[OPERATOR_ID.laevatain].level).toBe(80);
-    expect(rosterStore.roster[OPERATOR_ID.laevatain].potential).toBe(2);
-    expect(rosterStore.roster[OPERATOR_ID.laevatain].skills).toEqual([6, 8, 6, 8]);
-    expect(rosterStore.roster[OPERATOR_ID.laevatain].weaponId).toBe("wpn_sword_0014");
+    const reasons: WriteReason[] = [];
+    const unsubscribe = onRosterAfterWrite((reason) => reasons.push(reason));
+    try {
+      rosterStore.applyMaxedDijiang(ship);
+      expect(rosterStore.roster[OPERATOR_ID.laevatain].elite).toBe(4);
+      expect(rosterStore.roster[OPERATOR_ID.laevatain].level).toBe(80);
+      expect(rosterStore.roster[OPERATOR_ID.laevatain].potential).toBe(2);
+      expect(rosterStore.roster[OPERATOR_ID.laevatain].skills).toEqual([6, 8, 6, 8]);
+      expect(rosterStore.roster[OPERATOR_ID.laevatain].weaponId).toBe("wpn_sword_0014");
 
-    expect(rosterStore.canUndo).toBe(true);
-    rosterStore.undo();
-    expect(rosterStore.roster[OPERATOR_ID.laevatain].elite).toBe(3);
-    expect(rosterStore.roster[OPERATOR_ID.laevatain].level).toBe(70);
-    rosterStore.redo();
-    expect(rosterStore.roster[OPERATOR_ID.laevatain].elite).toBe(4);
+      expect(appHistory.canUndo).toBe(true);
+      appHistory.undo();
+      expect(rosterStore.roster[OPERATOR_ID.laevatain].elite).toBe(3);
+      expect(rosterStore.roster[OPERATOR_ID.laevatain].level).toBe(70);
+      appHistory.redo();
+      expect(rosterStore.roster[OPERATOR_ID.laevatain].elite).toBe(4);
+      expect(reasons).toEqual(["edit", "undo", "redo"]);
+    } finally {
+      unsubscribe();
+    }
   });
 
   it("manages independent weapon ownership, shared equippedByWeapon, atomic unequip on unown, and weapon-only presets", () => {
@@ -187,8 +199,8 @@ describe("canonical OperatorId profile roster", () => {
     expect(rosterStore.weapons["wpn_sword_0006"]?.breakStage).toBe(3);
 
     // Undo restores unowned, second undo restores owned + both operators equipped
-    rosterStore.undo();
-    rosterStore.undo();
+    appHistory.undo();
+    appHistory.undo();
     expect(rosterStore.isWeaponOwned("wpn_sword_0006")).toBe(true);
     expect(rosterStore.roster[OPERATOR_ID.laevatain].weaponId).toBe("wpn_sword_0006");
     expect(rosterStore.roster[OPERATOR_ID.endministrator].weaponId).toBe("wpn_sword_0006");

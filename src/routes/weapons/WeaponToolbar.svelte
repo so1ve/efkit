@@ -1,6 +1,6 @@
 <script lang="ts">
   import { Check, RefreshCw, RotateCcw, SlidersHorizontal, Sparkles } from "@lucide/svelte";
-  import { toast } from "svelte-sonner";
+  import { toastWithUndo } from "#lib/stores/history.svelte";
   import { rosterStore } from "#lib/stores/roster.svelte";
   import { syncHubStore } from "#lib/stores/sync-hub.svelte";
 
@@ -19,17 +19,13 @@
   } = $props();
 
   function handleMaxAllWeapons() {
-    rosterStore.maxAllWeapons();
-    toast.success("已将专武与已持有武器设为突4 Lv.90 无瑕毕业", {
-      action: { label: "撤销", onClick: () => rosterStore.undo() },
-    });
+    const txId = rosterStore.maxAllWeapons();
+    toastWithUndo("已将专武与已持有武器设为突4 Lv.90 无瑕毕业", txId, "success");
   }
 
   function handleResetWeapons() {
-    rosterStore.resetWeapons();
-    toast.info("已清空武器库持有与干员武器装备", {
-      action: { label: "撤销", onClick: () => rosterStore.undo() },
-    });
+    const txId = rosterStore.resetWeapons();
+    toastWithUndo("已清空武器库持有与干员武器装备", txId, "info");
   }
 </script>
 

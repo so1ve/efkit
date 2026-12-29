@@ -9,6 +9,7 @@ import type { RosterSolverEntry } from "#lib/domains/dijiang/types";
 import {
   ALL_OPERATOR_IDS,
   defaultWeaponForOperator,
+  OPERATOR_META,
   type OperatorId,
 } from "#lib/domains/operators/operators.gen";
 import {
@@ -18,6 +19,7 @@ import {
   clampStageAndLevel,
   clampWeaponRanks,
   ELITE_MIN_LEVEL,
+  isWeaponEssenceFlawless,
   type EquipForgeLevel,
   type OperatorPotential,
 } from "#lib/domains/operators/progression";
@@ -42,19 +44,24 @@ import {
   sanitizeWeaponId,
   sanitizeWeaponProgressEntry,
   sanitizeWeaponProgressMap,
+  weaponSkillCountFor,
   type WeaponProgressEntry,
   type WeaponProgressMap,
 } from "#lib/domains/roster/weapons";
-import { getWeaponsMeta, isWeaponsMetaLoaded } from "#lib/domains/weapons/catalog";
+import {
+  getWeaponMeta,
+  getWeaponsMeta,
+  isWeaponsMetaLoaded,
+} from "#lib/domains/weapons/catalog";
+import { createReversibleSlice } from "#lib/utils/history.svelte";
 import { snapshotClone } from "#lib/utils/snapshot.svelte";
-import { createPersistedSlice } from "#lib/utils/storage";
-
-const HISTORY_CAPACITY = 40;
-
-interface RosterHistorySnapshot {
-  roster: ProfileRosterMap;
-  weapons: WeaponProgressMap;
-}
+import { essenceStore } from "./essence.svelte";
+import {
+  appHistory,
+  type TransactionMeta,
+  type TxId,
+  type WriteReason,
+} from "./history.svelte";
 
 export interface CombatSlotWritebackPayload {
   elite: number;
@@ -68,30 +75,96 @@ export interface CombatSlotWritebackPayload {
   equipForge: EquipForgeLevel;
 }
 
+type RosterAfterWriteListener = (reason: WriteReason) => void;
+
+const rosterAfterWriteListeners = new Set<RosterAfterWriteListener>();
+
+export function onRosterAfterWrite(listener: RosterAfterWriteListener): () => void {
+  rosterAfterWriteListeners.add(listener);
+  return () => {
+    rosterAfterWriteListeners.delete(listener);
+  };
+}
+
+function weaponNameFor(weaponId: string): string {
+  return getWeaponMeta(weaponId)?.name ?? weaponId;
+}
+
+function describeOperatorPatch(
+  id: OperatorId,
+  patch: Partial<OperatorProfileEntry>,
+): TransactionMeta {
+  const name = OPERATOR_META[id].name;
+  const keys = (Object.keys(patch) as (keyof OperatorProfileEntry)[]).filter(
+    (k) => k !== "id",
+  );
+  if (keys.length === 1 && keys[0] === "owned") {
+    return { label: patch.owned ? `标记持有「${name}」` : `取消持有「${name}」` };
+  }
+  if (keys.length > 0 && keys.every((k) => k === "level" || k === "elite")) {
+    return { label: `调整「${name}」等级`, mergeKey: `roster:op:${id}:level` };
+  }
+  if (keys.length === 1 && keys[0] === "skills") {
+    return { label: `调整「${name}」技能等级`, mergeKey: `roster:op:${id}:skills` };
+  }
+  if (keys.length === 1 && keys[0] === "potential") {
+    return { label: `调整「${name}」潜能`, mergeKey: `roster:op:${id}:potential` };
+  }
+  if (keys.length === 1 && keys[0] === "equipForge") {
+    return { label: `调整「${name}」金装精锻`, mergeKey: `roster:op:${id}:equipForge` };
+  }
+  if (keys.length === 1 && keys[0] === "equipIds") {
+    return {
+      label: patch.equipIds ? `调整「${name}」金装配装` : `清除「${name}」金装配装`,
+    };
+  }
+  if (keys.length === 1 && keys[0] === "latestSpaceshipSkillNodes") {
+    return { label: `调整「${name}」基建技能` };
+  }
+  return { label: `更新「${name}」练度` };
+}
+
+function describeWeaponPatch(
+  weaponId: string,
+  patch: Partial<Omit<WeaponProgressEntry, "weaponId">>,
+): TransactionMeta {
+  const name = weaponNameFor(weaponId);
+  const keys = Object.keys(patch) as (keyof Omit<WeaponProgressEntry, "weaponId">)[];
+  if (keys.length > 0 && keys.every((k) => k === "level" || k === "breakStage")) {
+    return { label: `调整「${name}」等级`, mergeKey: `roster:weapon:${weaponId}:level` };
+  }
+  if (keys.length === 1 && keys[0] === "ranks") {
+    return { label: `调整「${name}」词条等级`, mergeKey: `roster:weapon:${weaponId}:ranks` };
+  }
+  return { label: `更新「${name}」练度` };
+}
+
 class RosterStore {
-  private readonly slice = createPersistedSlice<ProfileRosterMap>({
+  private readonly rosterSlice = createReversibleSlice<ProfileRosterMap>(appHistory, {
     key: "efkit:roster",
     label: "干员名册",
     fallback: () => createDefaultProfileRoster("maxed"),
     sanitize: sanitizeProfileRoster,
+    onAfterWrite: (_next, _prev, reason) => {
+      for (const listener of [...rosterAfterWriteListeners]) {
+        listener(reason);
+      }
+    },
   });
 
-  private readonly weaponsSlice = createPersistedSlice<WeaponProgressMap>({
+  private readonly weaponsSlice = createReversibleSlice<WeaponProgressMap>(appHistory, {
     key: "efkit:weapons",
     label: "武器练度",
     fallback: () => createDefaultWeaponProgressMap("maxed"),
     sanitize: sanitizeWeaponProgressMap,
   });
 
-  private undoStack = $state.raw<RosterHistorySnapshot[]>([]);
-  private redoStack = $state.raw<RosterHistorySnapshot[]>([]);
-
   constructor() {
     this.reconcileEquippedWeapons();
   }
 
   private reconcileEquippedWeapons(): void {
-    const roster = this.slice.current;
+    const roster = this.rosterSlice.current;
     const weapons = this.weaponsSlice.current;
     let patch: WeaponProgressMap | null = null;
     for (const id of ALL_OPERATOR_IDS) {
@@ -107,83 +180,34 @@ class RosterStore {
       });
     }
     if (patch) {
-      this.weaponsSlice.current = patch;
+      this.weaponsSlice.setSilent(patch);
     }
   }
 
   get isMemoryFallback(): boolean {
-    return this.slice.isMemoryFallback || this.weaponsSlice.isMemoryFallback;
+    return this.rosterSlice.isMemoryFallback || this.weaponsSlice.isMemoryFallback;
   }
 
   get lastPersistError(): unknown {
-    return this.slice.lastPersistError ?? this.weaponsSlice.lastPersistError;
+    return this.rosterSlice.lastPersistError ?? this.weaponsSlice.lastPersistError;
   }
 
   clearLastPersistError(): void {
-    this.slice.clearLastPersistError();
+    this.rosterSlice.clearLastPersistError();
     this.weaponsSlice.clearLastPersistError();
   }
 
   get roster(): ProfileRosterMap {
-    return this.slice.current;
+    return this.rosterSlice.current;
   }
 
   get weapons(): WeaponProgressMap {
     return this.weaponsSlice.current;
   }
 
-  get canUndo(): boolean {
-    return this.undoStack.length > 0;
-  }
-
-  get canRedo(): boolean {
-    return this.redoStack.length > 0;
-  }
-
-  private pushUndoSnapshot(): void {
-    const snap: RosterHistorySnapshot = {
-      roster: snapshotClone(this.slice.current),
-      weapons: snapshotClone(this.weaponsSlice.current),
-    };
-    const next = [...this.undoStack, snap];
-    this.undoStack =
-      next.length > HISTORY_CAPACITY ? next.slice(next.length - HISTORY_CAPACITY) : next;
-    this.redoStack = [];
-  }
-
-  undo(): void {
-    if (this.undoStack.length === 0) return;
-    const prev = this.undoStack[this.undoStack.length - 1];
-    this.undoStack = this.undoStack.slice(0, -1);
-    this.redoStack = [
-      ...this.redoStack,
-      {
-        roster: snapshotClone(this.slice.current),
-        weapons: snapshotClone(this.weaponsSlice.current),
-      },
-    ];
-    this.slice.current = sanitizeProfileRoster(prev.roster);
-    this.weaponsSlice.current = sanitizeWeaponProgressMap(prev.weapons);
-  }
-
-  redo(): void {
-    if (this.redoStack.length === 0) return;
-    const next = this.redoStack[this.redoStack.length - 1];
-    this.redoStack = this.redoStack.slice(0, -1);
-    this.undoStack = [
-      ...this.undoStack,
-      {
-        roster: snapshotClone(this.slice.current),
-        weapons: snapshotClone(this.weaponsSlice.current),
-      },
-    ];
-    this.slice.current = sanitizeProfileRoster(next.roster);
-    this.weaponsSlice.current = sanitizeWeaponProgressMap(next.weapons);
-  }
-
   readonly ownedCount = $derived.by((): number => {
     let count = 0;
-    const map = this.slice.current;
+    const map = this.rosterSlice.current;
     for (const id of ALL_OPERATOR_IDS) {
       if (map[id]?.owned) count += 1;
     }
@@ -206,7 +230,7 @@ class RosterStore {
 
   readonly equippedByWeapon: ReadonlyMap<string, OperatorId[]> = $derived.by(() => {
     const map = new Map<string, OperatorId[]>();
-    const roster = this.slice.current;
+    const roster = this.rosterSlice.current;
     for (const id of ALL_OPERATOR_IDS) {
       const entry = roster[id];
       if (!entry?.owned || !entry.weaponId) continue;
@@ -224,7 +248,7 @@ class RosterStore {
       seen.add(wid);
       out.push(wid);
     }
-    const map = this.slice.current;
+    const map = this.rosterSlice.current;
     for (const id of ALL_OPERATOR_IDS) {
       const e = map[id];
       if (!e?.owned) continue;
@@ -252,7 +276,7 @@ class RosterStore {
     operatorId: OperatorId,
     graduatedWeaponIds?: readonly string[],
   ): ResolvedOperatorBuild {
-    const entry = this.slice.current[operatorId];
+    const entry = this.rosterSlice.current[operatorId];
     return resolveOperatorBuild(entry, this.weaponsSlice.current, graduatedWeaponIds);
   }
 
@@ -260,221 +284,313 @@ class RosterStore {
     graduatedWeaponIds?: readonly string[],
   ): Record<OperatorId, CombatRosterEntry> {
     return projectProfileToCombatRoster(
-      this.slice.current,
+      this.rosterSlice.current,
       this.weaponsSlice.current,
       graduatedWeaponIds,
     );
   }
 
-  updateEntry(id: OperatorId, patch: Partial<OperatorProfileEntry>): void {
-    this.pushUndoSnapshot();
-    const cur = snapshotClone(this.slice.current);
-    const prev = cur[id];
-    cur[id] = sanitizeProfileEntry({ ...prev, ...patch, id });
-    this.slice.current = cur;
+  updateEntry(id: OperatorId, patch: Partial<OperatorProfileEntry>): TxId | null {
+    return this.rosterSlice.update(
+      (draft) => {
+        draft[id] = sanitizeProfileEntry({ ...draft[id], ...patch, id });
+        return draft;
+      },
+      describeOperatorPatch(id, patch),
+    );
   }
 
   equipWeapon(
     operatorId: OperatorId,
     weaponId: string,
     opts?: { graduated?: boolean },
-  ): void {
+  ): TxId | null {
     const validId = sanitizeWeaponId(weaponId, operatorId);
-    if (!validId) return;
-    this.pushUndoSnapshot();
-    const curRoster = snapshotClone(this.slice.current);
-    const prev = curRoster[operatorId];
-    curRoster[operatorId] = sanitizeProfileEntry({ ...prev, id: operatorId, weaponId: validId });
-    this.slice.current = curRoster;
+    if (!validId) return null;
+    const opName = OPERATOR_META[operatorId].name;
+    const wpnName = weaponNameFor(validId);
 
-    const existingWpn = this.weaponsSlice.current[validId];
-    if (!isWeaponOwned(validId, this.weaponsSlice.current)) {
-      const curWeapons = snapshotClone(this.weaponsSlice.current);
-      curWeapons[validId] = existingWpn
-        ? sanitizeWeaponProgressEntry(validId, { ...existingWpn, owned: true })
-        : resolveWeaponProgress(validId, curWeapons, {
-            owned: true,
-            breakStage: 0,
-            level: 1,
-            graduated: opts?.graduated,
-          });
-      this.weaponsSlice.current = curWeapons;
-    }
+    return appHistory.transaction({ label: `为「${opName}」装备「${wpnName}」` }, () => {
+      this.rosterSlice.update((draft) => {
+        draft[operatorId] = sanitizeProfileEntry({
+          ...draft[operatorId],
+          id: operatorId,
+          owned: true,
+          weaponId: validId,
+        });
+        return draft;
+      });
+
+      if (!isWeaponOwned(validId, this.weaponsSlice.current)) {
+        this.weaponsSlice.update((draft) => {
+          const existingWpn = draft[validId];
+          draft[validId] = existingWpn
+            ? sanitizeWeaponProgressEntry(validId, { ...existingWpn, owned: true })
+            : resolveWeaponProgress(validId, draft, {
+                owned: true,
+                breakStage: 0,
+                level: 1,
+                graduated: opts?.graduated,
+              });
+          return draft;
+        });
+      }
+    });
   }
 
-  unequipWeapon(operatorId: OperatorId): void {
-    const prev = this.slice.current[operatorId];
-    if (!prev?.weaponId) return;
-    this.pushUndoSnapshot();
-    const curRoster = snapshotClone(this.slice.current);
-    curRoster[operatorId] = sanitizeProfileEntry({ ...prev, id: operatorId, weaponId: "" });
-    this.slice.current = curRoster;
+  unequipWeapon(operatorId: OperatorId): TxId | null {
+    const prev = this.rosterSlice.current[operatorId];
+    if (!prev?.weaponId) return null;
+    const opName = OPERATOR_META[operatorId].name;
+    const wpnName = weaponNameFor(prev.weaponId);
+    return this.rosterSlice.update(
+      (draft) => {
+        draft[operatorId] = sanitizeProfileEntry({
+          ...draft[operatorId],
+          id: operatorId,
+          weaponId: "",
+        });
+        return draft;
+      },
+      { label: `卸下「${opName}」装备的「${wpnName}」` },
+    );
   }
 
   setWeaponOwned(
     weaponId: string,
     owned: boolean,
     opts?: { graduated?: boolean },
-  ): void {
+  ): TxId | null {
     const validId = sanitizeWeaponId(weaponId);
-    if (!validId) return;
+    if (!validId) return null;
     const prevEntry = this.weaponsSlice.current[validId];
     const wasOwned = isWeaponOwned(validId, this.weaponsSlice.current);
-    if (wasOwned === owned && (owned || !this.equippedByWeapon.has(validId))) return;
-
-    this.pushUndoSnapshot();
-    const curWeapons = snapshotClone(this.weaponsSlice.current);
-    if (owned) {
-      curWeapons[validId] = prevEntry
-        ? sanitizeWeaponProgressEntry(validId, { ...prevEntry, owned: true })
-        : createDefaultWeaponProgress(validId, "fresh", opts?.graduated);
-      curWeapons[validId] = sanitizeWeaponProgressEntry(validId, {
-        ...curWeapons[validId],
-        owned: true,
-      });
-    } else if (prevEntry) {
-      curWeapons[validId] = sanitizeWeaponProgressEntry(validId, {
-        ...prevEntry,
-        owned: false,
-      });
+    if (wasOwned === owned && (owned || !this.equippedByWeapon.has(validId))) {
+      return null;
     }
-    this.weaponsSlice.current = curWeapons;
 
-    if (!owned) {
-      const curRoster = snapshotClone(this.slice.current);
-      let rosterChanged = false;
-      for (const id of ALL_OPERATOR_IDS) {
-        if (curRoster[id]?.weaponId === validId) {
-          curRoster[id] = sanitizeProfileEntry({ ...curRoster[id], id, weaponId: "" });
-          rosterChanged = true;
+    const wpnName = weaponNameFor(validId);
+    return appHistory.transaction(
+      { label: owned ? `标记持有武器「${wpnName}」` : `取消持有武器「${wpnName}」` },
+      () => {
+        if (owned || prevEntry) {
+          this.weaponsSlice.update((draft) => {
+            const cur = draft[validId];
+            if (owned) {
+              const next = cur
+                ? sanitizeWeaponProgressEntry(validId, { ...cur, owned: true })
+                : createDefaultWeaponProgress(validId, "fresh", opts?.graduated);
+              draft[validId] = sanitizeWeaponProgressEntry(validId, {
+                ...next,
+                owned: true,
+              });
+            } else if (cur) {
+              draft[validId] = sanitizeWeaponProgressEntry(validId, {
+                ...cur,
+                owned: false,
+              });
+            }
+            return draft;
+          });
         }
-      }
-      if (rosterChanged) {
-        this.slice.current = curRoster;
-      }
-    }
+
+        if (!owned) {
+          this.rosterSlice.update((draft) => {
+            for (const id of ALL_OPERATOR_IDS) {
+              if (draft[id]?.weaponId === validId) {
+                draft[id] = sanitizeProfileEntry({ ...draft[id], id, weaponId: "" });
+              }
+            }
+            return draft;
+          });
+        }
+      },
+    );
   }
 
   updateWeaponProgress(
     weaponId: string,
     patch: Partial<Omit<WeaponProgressEntry, "weaponId">>,
     fallback?: { owned?: boolean; breakStage?: number; level?: number; graduated?: boolean },
-  ): void {
+  ): TxId | null {
     const validId = sanitizeWeaponId(weaponId);
-    if (!validId) return;
-    this.pushUndoSnapshot();
-    const curWeapons = snapshotClone(this.weaponsSlice.current);
-    const base = resolveWeaponProgress(validId, curWeapons, fallback);
-    curWeapons[validId] = sanitizeWeaponProgressEntry(validId, {
-      ...base,
-      owned: patch.owned ?? true,
-      ...patch,
-    });
-    this.weaponsSlice.current = curWeapons;
+    if (!validId) return null;
+    return this.weaponsSlice.update(
+      (draft) => {
+        const base = resolveWeaponProgress(validId, draft, fallback);
+        draft[validId] = sanitizeWeaponProgressEntry(validId, {
+          ...base,
+          owned: patch.owned ?? true,
+          ...patch,
+        });
+        return draft;
+      },
+      describeWeaponPatch(validId, patch),
+    );
   }
 
-  setWeaponEssenceGraduation(weaponId: string, graduated: boolean): void {
+  setWeaponRanks(
+    weaponId: string,
+    ranks: readonly [number, number, number],
+    fallback?: { owned?: boolean; breakStage?: number; level?: number; graduated?: boolean },
+  ): TxId | null {
     const validId = sanitizeWeaponId(weaponId);
-    if (!validId) return;
-    const curWeapons = snapshotClone(this.weaponsSlice.current);
-    const existing = curWeapons[validId];
-    if (!existing && !graduated) return;
-    const base = existing ?? createDefaultWeaponProgress(validId, "fresh", graduated);
-    const updated = applyWeaponEssenceGraduation(base, graduated);
-    if (
-      existing &&
-      updated.ranks[0] === existing.ranks[0] &&
-      updated.ranks[1] === existing.ranks[1] &&
-      updated.ranks[2] === existing.ranks[2]
-    ) {
-      return;
-    }
-    curWeapons[validId] = updated;
-    this.weaponsSlice.current = curWeapons;
+    if (!validId) return null;
+    const wpnName = weaponNameFor(validId);
+
+    return appHistory.transaction(
+      {
+        label: `调整「${wpnName}」基质与潜能`,
+        mergeKey: `roster:weapon:${validId}:ranks`,
+      },
+      () => {
+        const base = resolveWeaponProgress(validId, this.weaponsSlice.current, fallback);
+        const sanitized = sanitizeWeaponProgressEntry(validId, {
+          ...base,
+          owned: true,
+          ranks: [ranks[0], ranks[1], ranks[2]],
+        });
+        this.weaponsSlice.update((draft) => {
+          draft[validId] = sanitized;
+          return draft;
+        });
+        const isMaxRanks = isWeaponEssenceFlawless(
+          sanitized.ranks,
+          weaponSkillCountFor(validId),
+        );
+        essenceStore.setGraduated(validId, isMaxRanks, false);
+      },
+    );
+  }
+
+  setWeaponEssenceGraduation(weaponId: string, graduated: boolean): TxId | null {
+    const validId = sanitizeWeaponId(weaponId);
+    if (!validId) return null;
+    const existing = this.weaponsSlice.current[validId];
+    if (!existing && !graduated) return null;
+    const wpnName = weaponNameFor(validId);
+
+    return this.weaponsSlice.update(
+      (draft) => {
+        const cur = draft[validId];
+        if (!cur && !graduated) return draft;
+        const base = cur ?? createDefaultWeaponProgress(validId, "fresh", graduated);
+        const updated = applyWeaponEssenceGraduation(base, graduated);
+        if (
+          cur &&
+          updated.ranks[0] === cur.ranks[0] &&
+          updated.ranks[1] === cur.ranks[1] &&
+          updated.ranks[2] === cur.ranks[2]
+        ) {
+          return draft;
+        }
+        draft[validId] = updated;
+        return draft;
+      },
+      {
+        label: graduated
+          ? `同步「${wpnName}」基质毕业词条`
+          : `取消「${wpnName}」基质毕业词条`,
+      },
+    );
   }
 
   saveFromCombatSlot(
     operatorId: OperatorId,
     payload: CombatSlotWritebackPayload,
-  ): void {
-    this.pushUndoSnapshot();
-    const curRoster = snapshotClone(this.slice.current);
-    const prev = curRoster[operatorId];
-    const { level, stage: elite } = clampStageAndLevel(payload.level, payload.elite, 90, 4);
-    const validWpn = sanitizeWeaponId(payload.weaponId, operatorId);
-    const validEquips = payload.equipIds ? sanitizeEquipIds(payload.equipIds) : prev.equipIds;
-
-    curRoster[operatorId] = sanitizeProfileEntry({
-      ...prev,
-      id: operatorId,
-      owned: true,
-      elite,
-      level,
-      potential: clampPotential(payload.potential, prev.potential),
-      skills: clampSkillsForElite(payload.skillLevels, elite),
-      ...(validWpn ? { weaponId: validWpn } : {}),
-      ...(validEquips ? { equipIds: validEquips } : {}),
-      equipForge: clampEquipForge(payload.equipForge, prev.equipForge),
-    });
-    this.slice.current = curRoster;
-
-    if (validWpn) {
-      const curWeapons = snapshotClone(this.weaponsSlice.current);
-      const prevWpn = curWeapons[validWpn];
-      const wpnLvStage = clampStageAndLevel(
-        payload.weaponLevel,
-        prevWpn?.breakStage,
+  ): TxId | null {
+    const opName = OPERATOR_META[operatorId].name;
+    return appHistory.transaction({ label: `保存「${opName}」排轴练度到名册` }, () => {
+      const validWpn = sanitizeWeaponId(payload.weaponId, operatorId);
+      const { level, stage: elite } = clampStageAndLevel(
+        payload.level,
+        payload.elite,
         90,
+        4,
       );
-      curWeapons[validWpn] = sanitizeWeaponProgressEntry(validWpn, {
-        weaponId: validWpn,
-        owned: true,
-        breakStage: wpnLvStage.stage,
-        level: wpnLvStage.level,
-        ranks: clampWeaponRanks(payload.weaponRanks, prevWpn?.ranks ?? [9, 9, 4]),
+
+      this.rosterSlice.update((draft) => {
+        const prev = draft[operatorId];
+        const validEquips = payload.equipIds
+          ? sanitizeEquipIds(payload.equipIds)
+          : prev.equipIds;
+        draft[operatorId] = sanitizeProfileEntry({
+          ...prev,
+          id: operatorId,
+          owned: true,
+          elite,
+          level,
+          potential: clampPotential(payload.potential, prev.potential),
+          skills: clampSkillsForElite(payload.skillLevels, elite),
+          ...(validWpn ? { weaponId: validWpn } : {}),
+          ...(validEquips ? { equipIds: validEquips } : {}),
+          equipForge: clampEquipForge(payload.equipForge, prev.equipForge),
+        });
+        return draft;
       });
-      this.weaponsSlice.current = curWeapons;
-    }
-  }
 
-  maxOperatorBuild(operatorId: OperatorId, shipOp?: CatalogOperator): void {
-    this.pushUndoSnapshot();
-    const curRoster = snapshotClone(this.slice.current);
-    const prev = curRoster[operatorId];
-    const wid = prev.weaponId || defaultWeaponForOperator(operatorId);
-    const catOp =
-      shipOp ?? (isShipCatalogLoaded() ? getShipCatalogOperator(operatorId) : undefined);
-
-    curRoster[operatorId] = sanitizeProfileEntry({
-      ...prev,
-      id: operatorId,
-      owned: true,
-      elite: 4,
-      level: 90,
-      skills: [12, 12, 12, 12],
-      weaponId: wid,
-      equipForge: 3,
-      ...(catOp ? { latestSpaceshipSkillNodes: maxSkillNodesFor(catOp, 4) } : {}),
+      if (validWpn) {
+        this.weaponsSlice.update((draft) => {
+          const prevWpn = draft[validWpn];
+          const wpnLvStage = clampStageAndLevel(
+            payload.weaponLevel,
+            prevWpn?.breakStage,
+            90,
+          );
+          draft[validWpn] = sanitizeWeaponProgressEntry(validWpn, {
+            weaponId: validWpn,
+            owned: true,
+            breakStage: wpnLvStage.stage,
+            level: wpnLvStage.level,
+            ranks: clampWeaponRanks(payload.weaponRanks, prevWpn?.ranks ?? [9, 9, 4]),
+          });
+          return draft;
+        });
+      }
     });
-    this.slice.current = curRoster;
-
-    if (wid) {
-      const curWeapons = snapshotClone(this.weaponsSlice.current);
-      const prevWpn = curWeapons[wid];
-      curWeapons[wid] = sanitizeWeaponProgressEntry(wid, {
-        weaponId: wid,
-        owned: true,
-        breakStage: 4,
-        level: 90,
-        ranks: prevWpn?.ranks ?? [9, 9, 4],
-      });
-      this.weaponsSlice.current = curWeapons;
-    }
   }
 
-  maxAllWeapons(): void {
-    this.pushUndoSnapshot();
-    const curWeapons = snapshotClone(this.weaponsSlice.current);
+  maxOperatorBuild(operatorId: OperatorId, shipOp?: CatalogOperator): TxId | null {
+    const opName = OPERATOR_META[operatorId].name;
+    return appHistory.transaction({ label: `满配「${opName}」练度与武器` }, () => {
+      const prev = this.rosterSlice.current[operatorId];
+      const wid = prev.weaponId || defaultWeaponForOperator(operatorId);
+      const catOp =
+        shipOp ?? (isShipCatalogLoaded() ? getShipCatalogOperator(operatorId) : undefined);
+
+      this.rosterSlice.update((draft) => {
+        const cur = draft[operatorId];
+        draft[operatorId] = sanitizeProfileEntry({
+          ...cur,
+          id: operatorId,
+          owned: true,
+          elite: 4,
+          level: 90,
+          skills: [12, 12, 12, 12],
+          weaponId: wid,
+          equipForge: 3,
+          ...(catOp ? { latestSpaceshipSkillNodes: maxSkillNodesFor(catOp, 4) } : {}),
+        });
+        return draft;
+      });
+
+      if (wid) {
+        this.weaponsSlice.update((draft) => {
+          const prevWpn = draft[wid];
+          draft[wid] = sanitizeWeaponProgressEntry(wid, {
+            weaponId: wid,
+            owned: true,
+            breakStage: 4,
+            level: 90,
+            ranks: prevWpn?.ranks ?? [9, 9, 4],
+          });
+          return draft;
+        });
+      }
+    });
+  }
+
+  maxAllWeapons(): TxId | null {
     const targetIds = new Set<string>(this.ownedWeaponIds);
     for (const opId of ALL_OPERATOR_IDS) {
       const wid = defaultWeaponForOperator(opId);
@@ -485,46 +601,50 @@ class RosterStore {
         if (w.signatureFor.length > 0) targetIds.add(w.id);
       }
     }
-    for (const wid of targetIds) {
-      const prev = curWeapons[wid];
-      curWeapons[wid] = sanitizeWeaponProgressEntry(wid, {
-        weaponId: wid,
-        owned: true,
-        breakStage: 4,
-        level: 90,
-        ranks: prev?.ranks ?? createDefaultWeaponProgress(wid, "maxed").ranks,
-      });
-    }
-    this.weaponsSlice.current = curWeapons;
+
+    return this.weaponsSlice.update(
+      (draft) => {
+        for (const wid of targetIds) {
+          const prev = draft[wid];
+          draft[wid] = sanitizeWeaponProgressEntry(wid, {
+            weaponId: wid,
+            owned: true,
+            breakStage: 4,
+            level: 90,
+            ranks: prev?.ranks ?? createDefaultWeaponProgress(wid, "maxed").ranks,
+          });
+        }
+        return draft;
+      },
+      { label: "一键满级所有武器" },
+    );
   }
 
-  resetWeapons(): void {
-    this.pushUndoSnapshot();
-    this.weaponsSlice.current = {};
-    const curRoster = snapshotClone(this.slice.current);
-    let rosterChanged = false;
-    for (const id of ALL_OPERATOR_IDS) {
-      if (curRoster[id]?.weaponId) {
-        curRoster[id] = sanitizeProfileEntry({ ...curRoster[id], id, weaponId: "" });
-        rosterChanged = true;
-      }
-    }
-    if (rosterChanged) {
-      this.slice.current = curRoster;
-    }
+  resetWeapons(): TxId | null {
+    return appHistory.transaction({ label: "重置武器库" }, () => {
+      this.weaponsSlice.update({});
+      this.rosterSlice.update((draft) => {
+        for (const id of ALL_OPERATOR_IDS) {
+          if (draft[id]?.weaponId) {
+            draft[id] = sanitizeProfileEntry({ ...draft[id], id, weaponId: "" });
+          }
+        }
+        return draft;
+      });
+    });
   }
 
   toggleShipSkillNode(
     operatorId: OperatorId,
     skillId: string,
     shipOp?: CatalogOperator,
-  ): void {
-    const entry = this.slice.current[operatorId];
+  ): TxId | null {
+    const entry = this.rosterSlice.current[operatorId];
     const catOp =
       shipOp ?? (isShipCatalogLoaded() ? getShipCatalogOperator(operatorId) : undefined);
-    if (!entry || !catOp) return;
+    if (!entry || !catOp) return null;
     const skill = catOp.skills.find((s) => s.skillId === skillId);
-    if (!skill) return;
+    if (!skill) return null;
 
     const current = new Set(
       entry.latestSpaceshipSkillNodes ?? maxSkillNodesFor(catOp, entry.elite),
@@ -538,89 +658,85 @@ class RosterStore {
       current.add(skillId);
     }
     const nextElite = Math.max(entry.elite, skill.unlock);
-    this.updateEntry(operatorId, {
-      elite: nextElite,
-      level: Math.max(entry.level, ELITE_MIN_LEVEL[nextElite]),
-      latestSpaceshipSkillNodes: [...current],
-    });
-  }
-
-  restoreEntry(id: OperatorId, exact: OperatorProfileEntry): void {
-    const cur = snapshotClone(this.slice.current);
-    cur[id] = sanitizeProfileEntry({ ...exact, id });
-    this.slice.current = cur;
-  }
-
-  restoreWeapon(weaponId: string, exact: WeaponProgressEntry | undefined): void {
-    const cur = snapshotClone(this.weaponsSlice.current);
-    if (!exact) {
-      delete cur[weaponId];
-    } else {
-      cur[weaponId] = sanitizeWeaponProgressEntry(weaponId, exact);
-    }
-    this.weaponsSlice.current = cur;
+    const opName = OPERATOR_META[operatorId].name;
+    return this.rosterSlice.update(
+      (draft) => {
+        const cur = draft[operatorId];
+        draft[operatorId] = sanitizeProfileEntry({
+          ...cur,
+          id: operatorId,
+          elite: nextElite,
+          level: Math.max(cur.level, ELITE_MIN_LEVEL[nextElite]),
+          latestSpaceshipSkillNodes: [...current],
+        });
+        return draft;
+      },
+      { label: `切换「${opName}」基建技能` },
+    );
   }
 
   replaceRoster(
     next: ProfileRosterMap,
     nextWeapons?: WeaponProgressMap,
-    opts?: { recordHistory?: boolean },
-  ): void {
-    if (opts?.recordHistory) {
-      this.pushUndoSnapshot();
-    } else {
-      this.undoStack = [];
-      this.redoStack = [];
-    }
-    this.slice.current = sanitizeProfileRoster(next);
-    if (nextWeapons !== undefined) {
-      this.weaponsSlice.current = sanitizeWeaponProgressMap(nextWeapons);
-    }
+    label = "替换干员名册",
+  ): TxId | null {
+    return appHistory.transaction({ label }, () => {
+      this.rosterSlice.update(next);
+      if (nextWeapons !== undefined) {
+        this.weaponsSlice.update(nextWeapons);
+      }
+    });
   }
 
   applySolverEntries(
     entries: readonly RosterSolverEntry[],
     shipCatalog?: readonly CatalogOperator[],
-  ): void {
-    this.pushUndoSnapshot();
-    const cur = snapshotClone(this.slice.current);
-    this.slice.current = mergeSolverEntriesIntoProfile(cur, entries, shipCatalog);
+  ): TxId | null {
+    return this.rosterSlice.update(
+      (draft) => mergeSolverEntriesIntoProfile(draft, entries, shipCatalog),
+      { label: "更新排班名册" },
+    );
   }
 
   /**
    * Dijiang-scoped max: marks all 35 ship-eligible operators owned at E4 with all
    * spaceship skill nodes unlocked WITHOUT overwriting combat skills, potentials, or weapons.
    */
-  applyMaxedDijiang(shipCatalog: readonly CatalogOperator[]): void {
-    this.pushUndoSnapshot();
-    const cur = snapshotClone(this.slice.current);
-    for (const op of shipCatalog) {
-      const prev = cur[op.id];
-      cur[op.id] = sanitizeProfileEntry(
-        {
-          ...prev,
-          id: op.id,
-          owned: true,
-          elite: 4,
-          level: Math.max(prev?.level ?? 80, 80),
-          latestSpaceshipSkillNodes: maxSkillNodesFor(op, 4),
-        },
-        { shipOperator: op },
-      );
-    }
-    this.slice.current = cur;
+  applyMaxedDijiang(shipCatalog: readonly CatalogOperator[]): TxId | null {
+    return this.rosterSlice.update(
+      (draft) => {
+        for (const op of shipCatalog) {
+          const prev = draft[op.id];
+          draft[op.id] = sanitizeProfileEntry(
+            {
+              ...prev,
+              id: op.id,
+              owned: true,
+              elite: 4,
+              level: Math.max(prev?.level ?? 80, 80),
+              latestSpaceshipSkillNodes: maxSkillNodesFor(op, 4),
+            },
+            { shipOperator: op },
+          );
+        }
+        return draft;
+      },
+      { label: "满配帝江号干员" },
+    );
   }
 
-  applyMaxedAll(): void {
-    this.pushUndoSnapshot();
-    this.slice.current = createDefaultProfileRoster("maxed");
-    this.weaponsSlice.current = createDefaultWeaponProgressMap("maxed");
+  applyMaxedAll(): TxId | null {
+    return appHistory.transaction({ label: "全员满级满配" }, () => {
+      this.rosterSlice.update(createDefaultProfileRoster("maxed"));
+      this.weaponsSlice.update(createDefaultWeaponProgressMap("maxed"));
+    });
   }
 
-  applyFreshStart(): void {
-    this.pushUndoSnapshot();
-    this.slice.current = createDefaultProfileRoster("fresh");
-    this.weaponsSlice.current = createDefaultWeaponProgressMap("fresh");
+  applyFreshStart(): TxId | null {
+    return appHistory.transaction({ label: "重置为初始名册" }, () => {
+      this.rosterSlice.update(createDefaultProfileRoster("fresh"));
+      this.weaponsSlice.update(createDefaultWeaponProgressMap("fresh"));
+    });
   }
 }
 
