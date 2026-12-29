@@ -45,7 +45,7 @@ export function buildTourSteps(
           popover: {
             title: "工具与底表自动互通",
             description:
-              "左侧「战斗排轴 / 养成规划 / 基质联刷 / 帝江号排班」是计算工具，右侧「干员 / 材料仓库」是账号底表与资料。底表改一次，各工具自动生效。",
+              "左侧「战斗排轴 / 养成规划 / 基质联刷 / 帝江号排班」是计算工具，右侧「干员 / 武器 / 材料仓库」是账号底表与资料。底表改一次，各工具自动生效。",
             side: "bottom",
             align: "start",
           },
@@ -191,6 +191,30 @@ export function buildTourSteps(
       ];
     }
 
+    case "weapons":
+      return [
+        {
+          element: () => findVisibleElement('[data-tour="weapons-toolbar"]'),
+          popover: {
+            title: "独立管理账号武器库",
+            description:
+              "武器作为独立账号资产维护，可按持有状态、星级、类型与基质毕业状态筛选，点「批量维护」可快速录入突破等级与潜能。",
+            side: "bottom",
+            align: "start",
+          },
+        },
+        {
+          element: () => findVisibleElement('[data-tour="weapons-card"]'),
+          popover: {
+            title: "点击武器查看技能与双向装配",
+            description:
+              "点击任意武器卡片可编辑突破、潜能与基质，并直接给适配干员装备或卸下；修改会实时同步到干员、养成规划、基质联刷与战斗排轴。",
+            side: isCompact ? "top" : "right",
+            align: "start",
+          },
+        },
+      ];
+
     case "combat":
       return [
         {
@@ -314,8 +338,9 @@ export function buildTourSteps(
         {
           element: () => findVisibleElement('[data-tour="generate"]'),
           popover: {
-            title: "第四步：生成最优两班制排班",
-            description: "改完配置或锁定干员位置后，点这里重新求解。",
+            title: "第四步：自动重算与手动重新求解",
+            description:
+              "调整舱室、干员或锁定约束后会自动重算最优两班制排班；手动换人或修改换班时长后，可点这里重新按策略求解。",
             side: "bottom",
             align: "end",
             onPrevClick: () => {

@@ -166,6 +166,40 @@ export function clampGrowAllocation(
   return { crystal, fungus, mineral };
 }
 
+const GROW_ALLOCATION_KEYS: readonly (keyof GrowAllocation)[] = [
+  "crystal",
+  "fungus",
+  "mineral",
+];
+
+/**
+ * Updates one growth plot kind while honoring the edited value first and
+ * trimming the remaining kinds only when the total exceeds `maxPlots`.
+ */
+export function allocateGrowPlot(
+  prev: GrowAllocation,
+  key: keyof GrowAllocation,
+  nextValue: number,
+  maxPlots: number,
+): GrowAllocation {
+  const cap = Math.max(0, Math.floor(maxPlots));
+  const next: GrowAllocation = {
+    crystal: clampInt(prev.crystal, 0, cap, 0),
+    fungus: clampInt(prev.fungus, 0, cap, 0),
+    mineral: clampInt(prev.mineral, 0, cap, 0),
+  };
+  next[key] = clampInt(nextValue, 0, cap, 0);
+  let excess = next.crystal + next.fungus + next.mineral - cap;
+  for (const other of GROW_ALLOCATION_KEYS) {
+    if (excess <= 0) break;
+    if (other === key) continue;
+    const cut = Math.min(next[other], excess);
+    next[other] -= cut;
+    excess -= cut;
+  }
+  return next;
+}
+
 export function sanitizeLocks(
   raw: unknown,
   levels: FacilityLevels = defaultDijiangConfig().levels,

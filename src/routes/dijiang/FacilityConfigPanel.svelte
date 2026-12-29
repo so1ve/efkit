@@ -2,13 +2,21 @@
   import { Users } from "@lucide/svelte";
   import OperatorAvatar from "#lib/components/game/OperatorAvatar.svelte";
   import SegmentedControl from "#lib/components/ui/SegmentedControl.svelte";
+  import UnitNumberInput from "#lib/components/ui/UnitNumberInput.svelte";
   import { getShipCatalog } from "#lib/domains/dijiang/catalog";
-  import type { DijiangConfig, MfgKind } from "#lib/domains/dijiang/types";
+  import {
+    allocateGrowPlot,
+    clampGrowAllocation,
+  } from "#lib/domains/dijiang/config";
+  import type { MfgKind } from "#lib/domains/dijiang/types";
   import { compareOperatorsFeaturedFirst } from "#lib/domains/operators/sort";
-  import { formatDijiangGoal, formatDijiangRoom } from "#lib/i18n/dijiang";
+  import {
+    DIJIANG_GROW_GRADE_LABELS,
+    formatDijiangGoal,
+    formatDijiangRoom,
+  } from "#lib/i18n/dijiang";
   import { dijiangStore } from "#lib/stores/dijiang.svelte";
   import { rosterStore } from "#lib/stores/roster.svelte";
-  import { clamp } from "#lib/utils/math";
   import { useDijiangUi } from "./context";
   import StrategyConfigSection from "./StrategyConfigSection.svelte";
 
@@ -22,7 +30,17 @@
   ] as const;
 
   const GROW_KEYS = ["crystal", "fungus", "mineral"] as const;
-  const CENTER_LV_OPTIONS = [1, 2, 3, 4, 5].map((lv) => ({ value: lv, label: String(lv) }));
+  const GROW_GRADE_BY_LV = [
+    null,
+    DIJIANG_GROW_GRADE_LABELS.purple1,
+    DIJIANG_GROW_GRADE_LABELS.purple2,
+    DIJIANG_GROW_GRADE_LABELS.gold,
+  ] as const;
+  const CENTER_LV_OPTIONS = [1, 2, 3, 4, 5].map((lv) => ({
+    value: lv,
+    label: `${lv}级`,
+    title: `总控中枢 ${lv} 级`,
+  }));
 
   const shipCatalog = getShipCatalog();
   const config = $derived(dijiangStore.config);
@@ -44,33 +62,33 @@
   const guestLvOptions = $derived(
     [0, 1, 2, 3].map((lv) => ({
       value: lv,
-      label: lv === 0 ? "关" : String(lv),
+      label: lv === 0 ? "关" : `${lv}级`,
+      title: lv === 0 ? "未建造 / 不排班" : `会客室 ${lv} 级（${lv} 工位）`,
       disabled: lv > maxGuestLv,
     })),
   );
   const mfgLvOptions = $derived(
     [1, 2, 3].map((lv) => ({
       value: lv,
-      label: String(lv),
+      label: `${lv}级`,
+      title: `制造舱 ${lv} 级（${lv} 工位）`,
       disabled: lv > maxMfgLv,
     })),
   );
   const growLvOptions = $derived(
     [0, 1, 2, 3].map((lv) => ({
       value: lv,
-      label: lv === 0 ? "关" : String(lv),
+      label: lv === 0 ? "关" : `${lv}级`,
+      title:
+        lv === 0
+          ? "未建造 / 不排班"
+          : `培养舱 ${lv} 级：${lv * 3} 格培养位（${GROW_GRADE_BY_LV[lv]}）`,
       disabled: lv > maxGrowLv,
     })),
   );
   const maxPlots = $derived(config.levels.grow * 3);
   const usedPlots = $derived(config.grow.crystal + config.grow.fungus + config.grow.mineral);
-
-  function clampGrow(g: DijiangConfig["grow"], max: number): DijiangConfig["grow"] {
-    const crystal = Math.min(g.crystal, max);
-    const fungus = Math.min(g.fungus, max - crystal);
-    const mineral = Math.min(g.mineral, max - crystal - fungus);
-    return { crystal, fungus, mineral };
-  }
+  const growGradeLabel = $derived(GROW_GRADE_BY_LV[config.levels.grow] ?? null);
 
   function updateCenter(level: number) {
     const mMfg = level >= 4 ? 3 : level >= 2 ? 2 : 1;
@@ -87,7 +105,25 @@
           grow: nextGrowLv,
           guest: Math.min(prev.levels.guest, mGuest),
         },
-        grow: clampGrow(prev.grow, nextGrowLv * 3),
+        grow: clampGrowAllocation(prev.grow, nextGrowLv * 3),
+      };
+    });
+  }
+
+  function updateGrowLevel(level: number) {
+    dijiangStore.updateConfig((prev) => {
+      const nextMax = level * 3;
+      const prevTotal = prev.grow.crystal + prev.grow.fungus + prev.grow.mineral;
+      const nextGrow =
+        level === 0
+          ? { crystal: 0, fungus: 0, mineral: 0 }
+          : prev.levels.grow === 0 && prevTotal === 0
+            ? { crystal: nextMax, fungus: 0, mineral: 0 }
+            : clampGrowAllocation(prev.grow, nextMax);
+      return {
+        ...prev,
+        levels: { ...prev.levels, grow: level },
+        grow: nextGrow,
       };
     });
   }
@@ -116,92 +152,118 @@
     <strong>舱室等级与配方</strong>
     <div class="dj-lv-row">
       <span>{formatDijiangRoom("control_center")}</span>
-      <div class="dj-lv-seg">
-        <SegmentedControl
-          value={config.levels.center}
-          options={CENTER_LV_OPTIONS}
-          ariaLabel="{formatDijiangRoom('control_center')}等级"
-          onchange={updateCenter}
-        />
-      </div>
+      <SegmentedControl
+        size="xs"
+        value={config.levels.center}
+        options={CENTER_LV_OPTIONS}
+        ariaLabel="{formatDijiangRoom('control_center')}等级"
+        onchange={updateCenter}
+      />
     </div>
     <div class="dj-lv-row">
       <span>{formatDijiangRoom("reception")}</span>
-      <div class="dj-lv-seg">
-        <SegmentedControl
-          value={config.levels.guest}
-          options={guestLvOptions}
-          ariaLabel="{formatDijiangRoom('reception')}等级"
-          onchange={(lv) => dijiangStore.updateConfig((p) => ({ ...p, levels: { ...p.levels, guest: lv } }))}
-        />
-      </div>
+      <SegmentedControl
+        size="xs"
+        value={config.levels.guest}
+        options={guestLvOptions}
+        ariaLabel="{formatDijiangRoom('reception')}等级"
+        onchange={(lv) => dijiangStore.updateConfig((p) => ({ ...p, levels: { ...p.levels, guest: lv } }))}
+      />
     </div>
-    <div class="dj-lv-row">
-      <span>制造舱 1/2</span>
-      <div class="dj-lv-pair dj-lv-seg">
+
+    <div class="dj-room-block">
+      <div class="dj-lv-row">
+        <span>{formatDijiangRoom("manufacture1")}</span>
         <SegmentedControl
+          size="xs"
           value={config.levels.mfg1}
           options={mfgLvOptions}
           ariaLabel="{formatDijiangRoom('manufacture1')}等级"
           onchange={(lv) => dijiangStore.updateConfig((p) => ({ ...p, levels: { ...p.levels, mfg1: lv } }))}
         />
+      </div>
+      <SegmentedControl
+        size="xs"
+        fullWidth
+        value={config.mfg[0]}
+        options={MFG_OPTIONS}
+        ariaLabel="{formatDijiangRoom('manufacture1')}配方"
+        onchange={(v) => dijiangStore.updateConfig((p) => ({ ...p, mfg: [v, p.mfg[1]] }))}
+      />
+    </div>
+
+    <div class="dj-room-block">
+      <div class="dj-lv-row">
+        <span>{formatDijiangRoom("manufacture2")}</span>
         <SegmentedControl
+          size="xs"
           value={config.levels.mfg2}
           options={mfgLvOptions}
           ariaLabel="{formatDijiangRoom('manufacture2')}等级"
           onchange={(lv) => dijiangStore.updateConfig((p) => ({ ...p, levels: { ...p.levels, mfg2: lv } }))}
         />
       </div>
+      <SegmentedControl
+        size="xs"
+        fullWidth
+        value={config.mfg[1]}
+        options={MFG_OPTIONS}
+        ariaLabel="{formatDijiangRoom('manufacture2')}配方"
+        onchange={(v) => dijiangStore.updateConfig((p) => ({ ...p, mfg: [p.mfg[0], v] }))}
+      />
     </div>
-    <div class="dj-mfg-row">
-      <SegmentedControl size="sm" fullWidth value={config.mfg[0]} options={MFG_OPTIONS} ariaLabel="{formatDijiangRoom('manufacture1')}配方" onchange={(v) => dijiangStore.updateConfig((p) => ({ ...p, mfg: [v, p.mfg[1]] }))} />
-      <SegmentedControl size="sm" fullWidth value={config.mfg[1]} options={MFG_OPTIONS} ariaLabel="{formatDijiangRoom('manufacture2')}配方" onchange={(v) => dijiangStore.updateConfig((p) => ({ ...p, mfg: [p.mfg[0], v] }))} />
-    </div>
+
     {#if plannerSummary?.recommendedMfg}
       <button type="button" class="ef-btn ef-btn--xs" onclick={() => dijiangStore.applyRecommendedMfg(plannerSummary.recommendedMfg!)}>
-        按养成缺口调制造：{plannerSummary.recommendedMfgLabel}
+        按缺口调制造：{plannerSummary.recommendedMfgLabel}
       </button>
     {/if}
 
-    <div class="dj-lv-row">
-      <span class="tabular-nums">{formatDijiangRoom("growth_chamber")}（{usedPlots}/{maxPlots}）</span>
-      <div class="dj-lv-seg">
+    <div class="dj-room-block">
+      <div class="dj-lv-row">
+        <span>{formatDijiangRoom("growth_chamber")}</span>
         <SegmentedControl
+          size="xs"
           value={config.levels.grow}
           options={growLvOptions}
           ariaLabel="{formatDijiangRoom('growth_chamber')}等级"
-          onchange={(lv) =>
-            dijiangStore.updateConfig((p) => ({
-              ...p,
-              levels: { ...p.levels, grow: lv },
-              grow: clampGrow(p.grow, lv * 3),
-            }))}
+          onchange={updateGrowLevel}
         />
       </div>
+      {#if maxPlots > 0}
+        <div class="dj-grow-head">
+          <span>培养位{#if growGradeLabel}（{growGradeLabel}）{/if}</span>
+          <span class={["dj-plot-stat tabular-nums", usedPlots === 0 && "is-warn"]}>
+            {usedPlots} / {maxPlots} 格{usedPlots === 0 ? "（未种植）" : ""}
+          </span>
+        </div>
+        <div class="dj-grow-grid">
+          {#each GROW_KEYS as k (k)}
+            <div class="dj-grow-box">
+              <span>{formatDijiangGoal(k)}</span>
+              <UnitNumberInput
+                integer
+                commitMode="immediate"
+                min={0}
+                max={maxPlots}
+                surface="raised"
+                value={config.grow[k]}
+                ariaLabel="{formatDijiangGoal(k)}培养位"
+                class="dj-grow-in"
+                onchange={(v) =>
+                  dijiangStore.updateConfig((p) => ({
+                    ...p,
+                    grow: allocateGrowPlot(p.grow, k, v, maxPlots),
+                  }))}
+              />
+            </div>
+          {/each}
+        </div>
+      {/if}
     </div>
-    {#if maxPlots > 0}
-      <div class="dj-grow-grid">
-        {#each GROW_KEYS as k (k)}
-          <label class="dj-grow-box">
-            <span>{formatDijiangGoal(k)}</span>
-            <input
-              type="number"
-              min={0}
-              max={maxPlots}
-              value={config.grow[k]}
-              class="ef-input dj-grow-in tabular-nums"
-              oninput={(e) => {
-                const v = clamp(Number(e.currentTarget.value) || 0, 0, maxPlots);
-                dijiangStore.updateConfig((p) => ({ ...p, grow: clampGrow({ ...p.grow, [k]: v }, maxPlots) }));
-              }}
-            />
-          </label>
-        {/each}
-      </div>
-    {/if}
     {#if plannerSummary?.recommendedGrow}
-      <button type="button" class="ef-btn ef-btn--xs" onclick={() => dijiangStore.applyRecommendedGrow(plannerSummary.recommendedGrow!)}>
-        按养成缺口填配比：{plannerSummary.recommendedGrowLabel}
+      <button type="button" class="ef-btn ef-btn--xs ef-btn--accent" onclick={() => dijiangStore.applyRecommendedGrow(plannerSummary.recommendedGrow!)}>
+        按缺口调培养舱：{plannerSummary.recommendedGrowLabel}
       </button>
     {/if}
   </section>
@@ -221,14 +283,19 @@
   .dj-roster-link:hover { text-decoration: underline; }
   .dj-lv-row { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 0.35rem 0.4rem; }
   .dj-lv-row > span { white-space: nowrap; flex-shrink: 0; }
-  .dj-lv-pair { display: flex; gap: 0.25rem; }
-  .dj-lv-seg :global(.seg-root) { height: 1.55rem; }
-  .dj-lv-seg :global(.seg-item) { min-width: 1.5rem; padding: 0 0.25rem; font-size: 0.6875rem; }
-  .dj-mfg-row { display: grid; grid-template-columns: 1fr 1fr; gap: 0.35rem; }
-  .dj-mfg-row :global(.seg-root) { min-width: 0; overflow: hidden; }
-  .dj-mfg-row :global(.seg-root .seg-item) { min-width: 0; padding: 0 0.25rem; font-size: 0.6875rem; }
+  .dj-room-block {
+    display: flex; flex-direction: column; gap: 0.35rem;
+    padding-top: 0.45rem; border-top: 1px solid var(--border-subtle);
+  }
+  .dj-grow-head {
+    display: flex; align-items: center; justify-content: space-between; gap: 0.4rem;
+    font-size: 0.6875rem; color: var(--ink-muted);
+  }
+  .dj-plot-stat { font-weight: 600; color: var(--ink-secondary); }
+  .dj-plot-stat.is-warn { color: var(--warn); }
   .dj-grow-grid { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 0.35rem; }
   .dj-grow-box { display: flex; flex-direction: column; gap: 2px; font-size: 0.65rem; color: var(--ink-muted); }
-  .dj-grow-in { width: 100%; text-align: right; font-weight: 600; }
+  :global(.dj-grow-in) { width: 100%; }
+  :global(.dj-grow-in .uni-input) { flex: 1; width: 100%; }
   .dj-muted { font-size: 0.6875rem; color: var(--ink-muted); }
 </style>

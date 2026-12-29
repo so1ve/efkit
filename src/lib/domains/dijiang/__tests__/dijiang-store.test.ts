@@ -1,5 +1,6 @@
 import { flushSync } from "svelte";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { defaultDijiangConfig } from "#lib/domains/dijiang/config";
 import type { DijiangSolveOutput } from "#lib/domains/dijiang/types";
 import { OPERATOR_ID } from "#lib/domains/operators/operators.gen";
 
@@ -536,5 +537,153 @@ describe("DijiangStore regressions (D-P0-2, D-P0-3, D-P0-6, D-P1-3, P2 #17)", ()
       hour: 12,
       locked_a: [OPERATOR_ID.arclight],
     });
+  });
+
+  it("scheduleAutoSolve batches rapid edits, respects quick-snipe & manual evaluate, and avoids looping on error", async () => {
+    vi.useFakeTimers();
+    const { dijiangStore } = await import("#lib/stores/dijiang.svelte");
+    const { rosterStore } = await import("#lib/stores/roster.svelte");
+    rosterStore.applyMaxedAll();
+    dijiangStore.updateConfig(defaultDijiangConfig());
+    dijiangStore.keepOtherRooms = false;
+    dijiangStore.baseline = null;
+    dijiangStore.result = null;
+
+    const out = makeSolveOutput();
+    autoResolveOutput = () => out;
+    await dijiangStore.runSolve();
+    flushSync();
+    expect(rpcLog.length).toBe(1);
+
+    // Rapid config edits collapse into a single debounced solve
+    dijiangStore.updateConfig((cur) => ({ ...cur, assist: !cur.assist }));
+    dijiangStore.scheduleAutoSolve();
+    dijiangStore.updateConfig((cur) => ({ ...cur, mfg: ["wp_exp", "wp_exp"] }));
+    dijiangStore.scheduleAutoSolve();
+    expect(dijiangStore.pendingAutoSolve).toBe(true);
+    expect(rpcLog.length).toBe(1);
+
+    await vi.advanceTimersByTimeAsync(260);
+    await flushMicrotasks();
+    flushSync();
+    expect(rpcLog.length).toBe(2);
+    expect(dijiangStore.pendingAutoSolve).toBe(false);
+    expect(dijiangStore.isResultStale).toBe(false);
+
+    // Manual evaluate invoked right after pruning a lock must not be clobbered by scheduleAutoSolve
+    dijiangStore.updateConfig((cur) => ({
+      ...cur,
+      locks: [
+        {
+          room_key: "reception",
+          hour: null,
+          locked_a: [OPERATOR_ID.arclight],
+          locked_b: [],
+        },
+      ],
+    }));
+    const evalPromise = dijiangStore.runManualEvaluate([
+      {
+        room_key: "control_center",
+        hour: 12,
+        a: [OPERATOR_ID.perlica],
+        b: [OPERATOR_ID.arclight],
+        assist: null,
+      },
+    ]);
+    dijiangStore.scheduleAutoSolve();
+    await evalPromise;
+    await vi.advanceTimersByTimeAsync(300);
+    await flushMicrotasks();
+    flushSync();
+    expect(rpcLog.length).toBe(3);
+    expect(rpcLog.at(-1)?.method).toBe("evaluate");
+
+    // Calling scheduleAutoSolve while quick-snipe is already scheduled must not duplicate or clobber it
+    dijiangStore.runQuickSnipe(
+      {
+        ...dijiangStore.config,
+        cluePolicy: { ...dijiangStore.config.cluePolicy, snipe_clues: [4] },
+      },
+      true,
+    );
+    dijiangStore.scheduleAutoSolve();
+    await vi.advanceTimersByTimeAsync(260);
+    await flushMicrotasks();
+    flushSync();
+    expect(rpcLog.length).toBe(4);
+
+    // Clear snipe before testing failed solve non-looping behavior
+    dijiangStore.runQuickSnipe(
+      {
+        ...dijiangStore.config,
+        cluePolicy: { ...dijiangStore.config.cluePolicy, snipe_clues: [] },
+      },
+      false,
+    );
+    await vi.advanceTimersByTimeAsync(260);
+    await flushMicrotasks();
+    const countBeforeFailure = rpcLog.length;
+
+    // Failed solve records failedFingerprint so repeated scheduleAutoSolve does not loop, until next edit
+    autoResolveOutput = () => makeSolveOutput({ ok: false, error: { code: "no_feasible_schedule" } });
+    dijiangStore.updateConfig((cur) => ({ ...cur, assist: !cur.assist }));
+    dijiangStore.scheduleAutoSolve();
+    await vi.advanceTimersByTimeAsync(260);
+    await flushMicrotasks();
+    flushSync();
+    expect(rpcLog.length).toBe(countBeforeFailure + 1);
+
+    dijiangStore.scheduleAutoSolve();
+    await vi.advanceTimersByTimeAsync(300);
+    await flushMicrotasks();
+    expect(rpcLog.length).toBe(countBeforeFailure + 1);
+
+    // Reverting to the already-valid config clears lastError without redundant RPC
+    dijiangStore.updateConfig((cur) => ({ ...cur, assist: !cur.assist }));
+    dijiangStore.scheduleAutoSolve();
+    flushSync();
+    expect(dijiangStore.lastError).toBeNull();
+    expect(rpcLog.length).toBe(countBeforeFailure + 1);
+
+    // Editing to a brand-new config automatically retries
+    autoResolveOutput = () => out;
+    dijiangStore.updateConfig((cur) => ({ ...cur, mfg: ["op_exp", "op_exp"] }));
+    dijiangStore.scheduleAutoSolve();
+    await vi.advanceTimersByTimeAsync(260);
+    await flushMicrotasks();
+    flushSync();
+    expect(rpcLog.length).toBe(countBeforeFailure + 2);
+    expect(dijiangStore.lastError).toBeNull();
+
+    // Toggling a setting ON, starting an in-flight solve, then reverting OFF before completion
+    // MUST immediately terminate the obsolete worker and keep the settled result fresh (not stale).
+    autoResolveOutput = null;
+    pendingResponders.length = 0;
+    const prevAssist = dijiangStore.config.assist;
+    dijiangStore.updateConfig((cur) => ({ ...cur, assist: !prevAssist }));
+    dijiangStore.scheduleAutoSolve();
+    await vi.advanceTimersByTimeAsync(260);
+    await flushMicrotasks();
+    expect(dijiangStore.solving).toBe(true);
+    const inFlightWorker = rpcLog.at(-1)!.worker;
+    const staleResponder = pendingResponders.at(-1)!;
+
+    // Revert back to prevAssist while the assist=!prevAssist solve is still in flight
+    dijiangStore.updateConfig((cur) => ({ ...cur, assist: prevAssist }));
+    dijiangStore.scheduleAutoSolve();
+    flushSync();
+    expect(inFlightWorker.terminated).toBe(true);
+    expect(dijiangStore.solving).toBe(false);
+    expect(dijiangStore.isResultStale).toBe(false);
+
+    // Even if the obsolete responder fired late, it cannot overwrite the settled result
+    staleResponder(makeSolveOutput({ production: { ...out.production, clue_daily: 9.999 } }));
+    await flushMicrotasks();
+    flushSync();
+    expect((dijiangStore.result as DijiangSolveOutput | null)?.production.clue_daily).toBe(
+      out.production.clue_daily,
+    );
+    expect(dijiangStore.isResultStale).toBe(false);
   });
 });

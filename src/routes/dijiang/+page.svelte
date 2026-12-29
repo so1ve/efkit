@@ -1,5 +1,6 @@
 <script lang="ts">
-  import { Activity, PieChart, Table2 } from "@lucide/svelte";
+  import { Activity, Loader2, PieChart, Table2, Users } from "@lucide/svelte";
+  import { watch } from "runed";
   import { onMount } from "svelte";
   import { toast } from "svelte-sonner";
   import ResponsiveModal from "#lib/components/ui/ResponsiveModal.svelte";
@@ -70,6 +71,14 @@
     }
   });
 
+  watch(
+    () => dijiangStore.currentFingerprint,
+    () => {
+      dijiangStore.scheduleAutoSolve();
+    },
+    { lazy: true },
+  );
+
   $effect(() =>
     registerTourHooks("dijiang", {
       setMobileConfigOpen: (open) => {
@@ -87,6 +96,7 @@
   const result = $derived(dijiangStore.result);
   const baseline = $derived(dijiangStore.baseline);
   const solving = $derived(dijiangStore.solving);
+  const busy = $derived(dijiangStore.busy);
 
   const solverEntries = $derived(profileRosterToSolverEntries(rosterStore.roster, shipCatalog));
   const ownedSet = $derived(new Set(solverEntries.map((o) => o.id)));
@@ -226,6 +236,7 @@
       selectedCurveRoom = rk;
       activeTab = "mood";
     },
+    changeCluePolicy: handleChangePolicy,
     maxedAll: handleMaxedAll,
   });
 </script>
@@ -253,7 +264,6 @@
       keepOtherRooms={dijiangStore.keepOtherRooms}
       {baseline}
       current={result}
-      {solving}
       onToggleSnipeClue={toggleSnipeClue}
       onClearSnipe={() => applySnipePatch({ snipe_clues: [] })}
       onChangeSnipeMode={(mode: ClueSnipeMode) => applySnipePatch({ snipe_mode: mode })}
@@ -269,22 +279,44 @@
     />
 
     {#if !result || !result.center}
-      <div class="ef-empty">{solving ? "正在求解最优两班制排班..." : "点击右上角「生成排班」开始计算。"}</div>
-    {:else if activeTab === "schedule"}
-      <ScheduleBoard center={result.center} rooms={result.rooms} />
-    {:else if activeTab === "mood"}
-      <MoodTimelineView
-        center={result.center}
-        rooms={result.rooms}
-        selectedRoomKey={selectedCurveRoom}
-        onSelectRoomKey={(k) => (selectedCurveRoom = k)}
-      />
+      {#if solving}
+        <div class="ef-empty dj-loading-empty" role="status" aria-live="polite">
+          <Loader2 size={16} class="ef-spin" />
+          <span>正在求解最优两班制排班...</span>
+        </div>
+      {:else if solverEntries.length === 0}
+        <div class="ef-empty">
+          <span>尚未选择可用干员，请先勾选已持有干员后再生成排班。</span>
+          <button
+            type="button"
+            class="ef-btn ef-btn--sm ef-btn--primary"
+            onclick={() => (rosterOpen = true)}
+          >
+            <Users size={13} /><span>选择可用干员</span>
+          </button>
+        </div>
+      {:else}
+        <div class="ef-empty">暂无排班结果，点击「生成排班」开始计算。</div>
+      {/if}
     {:else}
-      <ClueDistributionPanel
-        distribution={result.clue_distribution}
-        policy={config.cluePolicy}
-        onChangePolicy={handleChangePolicy}
-      />
+      <div class={[busy && "ef-stale"]} aria-busy={busy}>
+        {#if activeTab === "schedule"}
+          <ScheduleBoard center={result.center} rooms={result.rooms} />
+        {:else if activeTab === "mood"}
+          <MoodTimelineView
+            center={result.center}
+            rooms={result.rooms}
+            selectedRoomKey={selectedCurveRoom}
+            onSelectRoomKey={(k) => (selectedCurveRoom = k)}
+          />
+        {:else}
+          <ClueDistributionPanel
+            distribution={result.clue_distribution}
+            policy={config.cluePolicy}
+            onChangePolicy={handleChangePolicy}
+          />
+        {/if}
+      </div>
     {/if}
   </div>
 </div>
@@ -296,4 +328,5 @@
   @media (min-width: 1024px) { .dj-layout { grid-template-columns: 280px minmax(0, 1fr); gap: 1.25rem; } }
   .dj-sidebar { overflow: hidden; }
   .dj-main { display: flex; flex-direction: column; gap: 0.875rem; min-width: 0; }
+  .dj-loading-empty { flex-direction: row; }
 </style>

@@ -2,6 +2,7 @@ import { describe, expect, it } from "vitest";
 import { sampleMoodCurveAt } from "#lib/domains/dijiang/mood";
 import { parseRiicWebImport } from "#lib/domains/dijiang/riic-import";
 import {
+  allocateGrowPlot,
   defaultDijiangConfig,
   filterLocksByOwnedOperators,
   hasDuplicateRoomLocks,
@@ -352,5 +353,23 @@ describe("dijiang config sanitization, RIIC import & mood sampling", () => {
       },
     ]);
     expect(filterLocksByOwnedOperators(afterLockNew, new Set())).toEqual([]);
+  });
+
+  it("allocateGrowPlot honors edited plot count first and trims other kinds only when over budget", () => {
+    expect(
+      allocateGrowPlot({ crystal: 9, fungus: 0, mineral: 0 }, "mineral", 3, 9),
+    ).toEqual({ crystal: 6, fungus: 0, mineral: 3 });
+
+    expect(
+      allocateGrowPlot({ crystal: 6, fungus: 0, mineral: 3 }, "fungus", 4, 9),
+    ).toEqual({ crystal: 2, fungus: 4, mineral: 3 });
+
+    expect(
+      allocateGrowPlot({ crystal: 0, fungus: 0, mineral: 3 }, "crystal", 3, 9),
+    ).toEqual({ crystal: 3, fungus: 0, mineral: 3 });
+
+    expect(
+      allocateGrowPlot({ crystal: 2, fungus: 4, mineral: 3 }, "mineral", 12, 9),
+    ).toEqual({ crystal: 0, fungus: 0, mineral: 9 });
   });
 });

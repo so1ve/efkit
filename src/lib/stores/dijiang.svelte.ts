@@ -1,5 +1,4 @@
 import { browser } from "$app/env";
-import { useDebounce } from "runed";
 import { toast } from "svelte-sonner";
 import { ensureShipCatalog } from "#lib/domains/dijiang/catalog";
 import { OPERATOR_ID } from "#lib/domains/operators/operators.gen";
@@ -44,6 +43,7 @@ import { registerWasmHotReload } from "#lib/wasm-hmr";
 import { rosterStore } from "./roster.svelte";
 
 const SNIPE_DEBOUNCE_MS = 120;
+const AUTO_SOLVE_DEBOUNCE_MS = 220;
 
 function buildKeepOtherLocks(base: DijiangSolveOutput | null): RoomLock[] {
   if (!base?.center) return [];
@@ -97,26 +97,34 @@ class DijiangStore {
   baseline = $state<DijiangSolveOutput | null>(null);
   keepOtherRooms = $state(false);
   solving = $state(false);
+  evaluating = $state(false);
   lastError = $state<string | null>(null);
   private resultFingerprint = $state<string | null>(null);
   private baselineFingerprint = $state<string | null>(null);
+  private scheduledFingerprint = $state<string | null>(null);
+  private failedFingerprint = $state<string | null>(null);
 
   private reqSeq = 0;
   private inFlightFingerprint: string | null = null;
-  private readonly scheduleSnipeSolve = useDebounce(
-    (cfg: DijiangConfig, locksToUse?: RoomLock[]) =>
-      this.runSolve(cfg, locksToUse),
-    SNIPE_DEBOUNCE_MS,
-  );
+  private pendingTimer: ReturnType<typeof setTimeout> | null = null;
 
   constructor() {
     setDijiangWorkerErrorHandler((msg) => {
       this.reqSeq += 1;
       this.solving = false;
+      this.evaluating = false;
       this.inFlightFingerprint = null;
       this.lastError = msg;
       toast.error(msg);
     });
+  }
+
+  get busy(): boolean {
+    return this.solving || this.evaluating;
+  }
+
+  get pendingAutoSolve(): boolean {
+    return this.scheduledFingerprint !== null;
   }
 
   get isMemoryFallback(): boolean {
@@ -186,15 +194,57 @@ class DijiangStore {
     return next;
   }
 
-  private cancelSnipeTimer(): void {
-    if (this.scheduleSnipeSolve.pending) {
-      void this.scheduleSnipeSolve.cancel();
+  private cancelPendingSolves(): void {
+    if (this.pendingTimer !== null) {
+      clearTimeout(this.pendingTimer);
+      this.pendingTimer = null;
     }
+    this.scheduledFingerprint = null;
+  }
+
+  private scheduleSolveAfter(
+    delayMs: number,
+    fp: string,
+    task: () => Promise<void>,
+  ): void {
+    this.cancelPendingSolves();
+    this.scheduledFingerprint = fp;
+    this.pendingTimer = setTimeout(() => {
+      this.pendingTimer = null;
+      this.scheduledFingerprint = null;
+      void task();
+    }, delayMs);
+  }
+
+  /**
+   * Schedules a debounced automatic re-solve when config or roster changes on the
+   * Dijiang page. Immediately cancels obsolete in-flight workers when the user
+   * edits away or reverts back to the already-solved fingerprint, and safely
+   * deduplicates against in-flight evaluations, quick-snipe runs, and errors.
+   */
+  scheduleAutoSolve(): void {
+    if (!browser || typeof Worker === "undefined") return;
+    const fp = this.currentFingerprint;
+    if (this.inFlightFingerprint === fp) return;
+    if (this.scheduledFingerprint === fp) return;
+    if (this.inFlightFingerprint !== null) {
+      this.reqSeq += 1;
+      this.terminateWorker("排班配置已变更，已取消过期计算");
+    }
+    if (this.result !== null && this.resultFingerprint === fp) {
+      this.cancelPendingSolves();
+      this.lastError = null;
+      this.failedFingerprint = null;
+      return;
+    }
+    if (this.failedFingerprint === fp) return;
+    this.scheduleSolveAfter(AUTO_SOLVE_DEBOUNCE_MS, fp, () => this.runSolve());
   }
 
   private terminateWorker(reason = "排班计算线程已释放"): void {
     disposeDijiangWorker(reason);
     this.solving = false;
+    this.evaluating = false;
     this.inFlightFingerprint = null;
   }
 
@@ -216,12 +266,18 @@ class DijiangStore {
     explicitCfg?: DijiangConfig,
     overrideLocks?: RoomLock[],
   ): Promise<void> {
-    this.cancelSnipeTimer();
-    const shipCatalog = await ensureShipCatalog();
+    this.cancelPendingSolves();
+    const seq = ++this.reqSeq;
     const cfg = explicitCfg
       ? snapshotClone(explicitCfg)
       : snapshotClone(this.slice.current);
     const roster = snapshotClone(rosterStore.roster);
+    const initialFp = computeDijiangFingerprint(cfg, roster);
+    this.inFlightFingerprint = initialFp;
+    this.failedFingerprint = null;
+
+    const shipCatalog = await ensureShipCatalog();
+    if (seq !== this.reqSeq) return;
     const solverEntries = profileRosterToSolverEntries(roster, shipCatalog);
     const ownedSet = new Set(solverEntries.map((entry) => entry.id));
     cfg.locks = filterLocksByOwnedOperators(cfg.locks, ownedSet);
@@ -231,6 +287,8 @@ class DijiangStore {
         locks: cfg.locks,
       });
     }
+    const fp = computeDijiangFingerprint(cfg, roster);
+    this.inFlightFingerprint = fp;
     const ops: OperatorRosterInput[] = solverEntries.map((entry) => ({
       id: entry.id,
       owned: true,
@@ -245,21 +303,27 @@ class DijiangStore {
         this.reqSeq += 1;
         this.terminateWorker();
       }
+      this.inFlightFingerprint = null;
+      this.failedFingerprint = fp;
+      this.result = null;
+      this.resultFingerprint = null;
       this.lastError = "当前可用干员为空，请先在干员名册勾选已持有干员";
       toast.warning(this.lastError);
       return;
     }
 
-    if (!browser || typeof Worker === "undefined") return;
+    if (!browser || typeof Worker === "undefined") {
+      this.inFlightFingerprint = null;
+      return;
+    }
 
-    const seq = ++this.reqSeq;
-    const fp = computeDijiangFingerprint(cfg, roster);
     const dailyCfg: DijiangConfig = {
       ...cfg,
       cluePolicy: { ...cfg.cluePolicy, snipe_clues: [] },
     };
     const dailyFp = computeDijiangFingerprint(dailyCfg, roster);
     this.solving = true;
+    this.evaluating = false;
     this.inFlightFingerprint = fp;
     this.lastError = null;
 
@@ -317,6 +381,7 @@ class DijiangStore {
       const output = await solveDijiangAsync(payload);
       if (seq !== this.reqSeq) return;
       if (!output.ok) {
+        this.failedFingerprint = fp;
         this.lastError = output.error
           ? formatDijiangError(output.error)
           : "未找到可行排班方案";
@@ -325,12 +390,14 @@ class DijiangStore {
       }
       this.result = output;
       this.resultFingerprint = fp;
+      this.failedFingerprint = null;
       if (isDailyBaseline && output.verified) {
         this.baseline = output;
         this.baselineFingerprint = fp;
       }
     } catch (err) {
       if (seq !== this.reqSeq) return;
+      this.failedFingerprint = fp;
       this.lastError = err instanceof Error ? err.message : "排班计算失败";
       toast.error(this.lastError);
     } finally {
@@ -342,11 +409,16 @@ class DijiangStore {
   }
 
   async runManualEvaluate(assignments: ManualRoomAssignment[]): Promise<void> {
-    this.cancelSnipeTimer();
+    this.cancelPendingSolves();
+    const seq = ++this.reqSeq;
     const plainAssignments = snapshotClone(assignments);
-    const shipCatalog = await ensureShipCatalog();
     const cfg = snapshotClone(this.slice.current);
     const roster = snapshotClone(rosterStore.roster);
+    this.inFlightFingerprint = computeDijiangFingerprint(cfg, roster);
+    this.failedFingerprint = null;
+
+    const shipCatalog = await ensureShipCatalog();
+    if (seq !== this.reqSeq) return;
     const solverEntries = profileRosterToSolverEntries(roster, shipCatalog);
     const ownedSet = new Set(solverEntries.map((entry) => entry.id));
     cfg.locks = filterLocksByOwnedOperators(cfg.locks, ownedSet);
@@ -356,6 +428,8 @@ class DijiangStore {
         locks: cfg.locks,
       });
     }
+    const fp = computeDijiangFingerprint(cfg, roster);
+    this.inFlightFingerprint = fp;
     const ops: OperatorRosterInput[] = solverEntries.map((entry) => ({
       id: entry.id,
       owned: true,
@@ -365,11 +439,13 @@ class DijiangStore {
         : {}),
     }));
 
-    if (!browser || typeof Worker === "undefined") return;
+    if (!browser || typeof Worker === "undefined") {
+      this.inFlightFingerprint = null;
+      return;
+    }
 
-    const seq = ++this.reqSeq;
-    const fp = computeDijiangFingerprint(cfg, roster);
     this.solving = false;
+    this.evaluating = true;
     this.inFlightFingerprint = fp;
     this.lastError = null;
 
@@ -387,6 +463,7 @@ class DijiangStore {
       const output = await evaluateDijiangAsync(payload);
       if (seq !== this.reqSeq) return;
       if (!output.ok) {
+        this.failedFingerprint = fp;
         this.lastError = output.error
           ? formatDijiangError(output.error)
           : "手动排班方案不合法";
@@ -395,13 +472,15 @@ class DijiangStore {
       }
       this.result = output;
       this.resultFingerprint = fp;
+      this.failedFingerprint = null;
     } catch (err) {
       if (seq !== this.reqSeq) return;
+      this.failedFingerprint = fp;
       this.lastError = err instanceof Error ? err.message : "实时评估失败";
       toast.error(this.lastError);
     } finally {
       if (seq === this.reqSeq) {
-        this.solving = false;
+        this.evaluating = false;
         this.inFlightFingerprint = null;
       }
     }
@@ -423,14 +502,15 @@ class DijiangStore {
 
     const snapshotCfg = this.updateConfig(nextCfg);
     this.keepOtherRooms = nextKeep;
-    this.cancelSnipeTimer();
+    this.cancelPendingSolves();
+    this.failedFingerprint = null;
 
+    const targetFp = computeDijiangFingerprint(snapshotCfg, rosterStore.roster);
     if (snapshotCfg.cluePolicy.snipe_clues.length === 0) {
       if (isDijiangWorkerBusy()) {
         this.reqSeq += 1;
         this.terminateWorker();
       }
-      const targetFp = computeDijiangFingerprint(snapshotCfg, rosterStore.roster);
       if (
         this.baseline &&
         this.baseline.ok &&
@@ -459,9 +539,9 @@ class DijiangStore {
     );
     const locksToUse =
       nextKeep && hasValidDailyBaseline ? buildKeepOtherLocks(this.baseline) : undefined;
-    void this.scheduleSnipeSolve(snapshotCfg, locksToUse).catch(() => {
-      // Cancelled debounce rejection is expected when superseded by another edit.
-    });
+    this.scheduleSolveAfter(SNIPE_DEBOUNCE_MS, targetFp, () =>
+      this.runSolve(snapshotCfg, locksToUse),
+    );
   }
 
   applyRecommendedMfg(nextMfg: [MfgKind, MfgKind]): void {
@@ -491,13 +571,14 @@ class DijiangStore {
 
   handleWasmHotReload(): void {
     if (!browser) return;
-    const shouldRecompute = this.result !== null || this.solving;
-    this.cancelSnipeTimer();
+    const shouldRecompute = this.result !== null || this.busy;
+    this.cancelPendingSolves();
     this.reqSeq += 1;
     this.terminateWorker("WASM 模块已热更新");
     this.baseline = null;
     this.baselineFingerprint = null;
     this.resultFingerprint = null;
+    this.failedFingerprint = null;
 
     if (!shouldRecompute) return;
     toast.info("WASM 已热更新，正在重算", { id: "wasm-hmr", duration: 1800 });
@@ -505,7 +586,7 @@ class DijiangStore {
   }
 
   dispose(): void {
-    this.cancelSnipeTimer();
+    this.cancelPendingSolves();
     this.reqSeq += 1;
     this.terminateWorker();
   }
