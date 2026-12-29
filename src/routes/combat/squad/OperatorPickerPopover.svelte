@@ -27,6 +27,7 @@
   <OperatorPicker
     selectedId={operatorId}
     title="切换干员（当前: {currentOp?.name ?? ''}）"
+    showRosterStatus
     {onSelect}
   >
     {#snippet trigger({ props })}

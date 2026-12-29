@@ -8,7 +8,7 @@
   import type { ResolvedSlotLoadout } from "#lib/domains/combat/types";
   import { ATTR_KEY_LABELS } from "#lib/i18n/combat-core";
   import { combatStore } from "#lib/stores/combat.svelte";
-  import SuitLoadoutPicker from "./SuitLoadoutPicker.svelte";
+  import SuitLoadoutPicker from "#lib/components/game/SuitLoadoutPicker.svelte";
   import WeaponPotentialControl from "./WeaponPotentialControl.svelte";
 
   let {

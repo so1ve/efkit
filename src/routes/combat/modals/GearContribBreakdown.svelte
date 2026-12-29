@@ -11,7 +11,11 @@
     type CombatCatalogOperator,
     type CombatT4Equip,
   } from "#lib/domains/combat/catalog";
-  import { decomposeWeaponRanks, formatWeaponPotentialLabel } from "#lib/domains/combat/loadout";
+  import {
+    decomposeWeaponRanks,
+    formatWeaponPotentialLabel,
+  } from "#lib/domains/operators/progression";
+  import { weaponSkillCountFor } from "#lib/domains/roster/weapons";
   import type { ResolvedSlotLoadout } from "#lib/domains/combat/types";
   import { ATTR_KEY_LABELS } from "#lib/i18n/combat-core";
   import { formatGearStatLabel } from "#lib/i18n/combat-hit-keys";
@@ -22,7 +26,7 @@
 
   const SLOT_TITLES = ["护甲", "护手", "配件 1", "配件 2"] as const;
   const SLOT_PARTS = [0, 1, 2, 2] as const;
-  const WPN_TAGS = ["基础词条", "附加词条", "特性技能"] as const;
+  const WPN_TAGS = ["基础属性", "附加属性", "技能属性"] as const;
 
   let {
     op,
@@ -41,7 +45,10 @@
   const mainLabel = $derived(ATTR_KEY_LABELS[op.mainAttr]);
   const subLabel = $derived(ATTR_KEY_LABELS[op.subAttr]);
   const weapon = $derived(getCombatCatalog().weapons[resolved.weaponId]);
-  const weaponPot = $derived(decomposeWeaponRanks(resolved.weaponRanks));
+  const weaponSkillCount = $derived(
+    weapon ? weapon.skills.length : weaponSkillCountFor(resolved.weaponId),
+  );
+  const weaponPot = $derived(decomposeWeaponRanks(resolved.weaponRanks, weaponSkillCount));
 
   function fmtAgg(val: number, isPercent: boolean): string {
     if (isPercent) return `+${(val * 100).toFixed(1)}%`;
@@ -177,7 +184,7 @@
         <EnhancedImg picture={getWeaponPicture(weapon.icon)} alt={weapon.name} class="gcb-wpn-ic" />
         <div>
           <strong>{weapon.name} <span style:color={rarityColorVar(weapon.rarity)}>{weapon.rarity}★</span></strong>
-          <small>Lv.{resolved.weaponLevel} / {formatWeaponPotentialLabel(weaponPot.potential)} / 词条 {resolved.weaponRanks.join(" / ")}</small>
+          <small>Lv.{resolved.weaponLevel} / {formatWeaponPotentialLabel(weaponPot.potential)} / 词条 {resolved.weaponRanks.slice(0, weaponSkillCount).join(" / ")}</small>
         </div>
       </div>
       <div class="gcb-wpn-atk tabular-nums">
@@ -190,7 +197,7 @@
         {const rank = $derived(clampInt(resolved.weaponRanks[sIdx], 1, Math.max(1, sk.ranks.length), 4))}
         <div class="gcb-wpn-sk">
           <div class="gcb-wpn-sk-top">
-            <span><em class="ef-badge">{WPN_TAGS[sIdx] ?? `词条${sIdx + 1}`}</em> {sk.name}</span>
+            <span><em class="ef-badge">{sIdx + 1 === weapon.skills.length ? "技能属性" : (WPN_TAGS[sIdx] ?? `词条${sIdx + 1}`)}</em> {sk.name}</span>
             <strong class="font-display-num">Lv.{rank}</strong>
           </div>
           <p>{interpolateGameDesc(sk.rawDesc, sk.ranks[rank - 1])}</p>

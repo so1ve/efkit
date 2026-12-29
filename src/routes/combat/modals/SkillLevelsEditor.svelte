@@ -4,6 +4,7 @@
   import type { OperatorMasteryPriorityReport } from "#lib/domains/combat/api.gen";
   import { getCombatOperator } from "#lib/domains/combat/catalog";
   import { OPERATOR_META } from "#lib/domains/operators/operators.gen";
+  import { maxSkillForElite } from "#lib/domains/operators/progression";
   import { MASTERY_TIER_SHORT_LABELS } from "#lib/i18n/combat-core";
   import { formatMasteryExpression } from "#lib/i18n/combat-reports";
   import { combatStore } from "#lib/stores/combat.svelte";
@@ -26,6 +27,7 @@
 
   const resolved = $derived(combatStore.resolvedSquad[slotIndex]);
   const op = $derived(getCombatOperator(resolved.operatorId));
+  const maxSk = $derived(maxSkillForElite(resolved.elite));
 
   function setSkillLevel(idx: number, lv: number) {
     const next: [number, number, number, number] = [...resolved.skillLevels];
@@ -51,13 +53,18 @@
       <button
         type="button"
         class="ef-btn ef-btn--xs"
-        onclick={() => combatStore.updateSlot(slotIndex, { skillLevels: [9, 9, 9, 9] }, true)}
+        disabled={maxSk < 9}
+        onclick={() => {
+          const lv = Math.min(9, maxSk);
+          combatStore.updateSlot(slotIndex, { skillLevels: [lv, lv, lv, lv] }, true);
+        }}
       >
         全Lv.9
       </button>
       <button
         type="button"
         class="ef-btn ef-btn--xs"
+        disabled={maxSk < 12}
         onclick={() => combatStore.updateSlot(slotIndex, { skillLevels: [12, 12, 12, 12] }, true)}
       >
         全专三
@@ -83,7 +90,7 @@
         </div>
         <SkillLevelSelect
           value={resolved.skillLevels[spec.idx]}
-          maxLevel={12}
+          maxLevel={maxSk}
           compact
           highlightMastery
           surface="raised"

@@ -1,9 +1,13 @@
 <script lang="ts">
   import { ChevronDown } from "@lucide/svelte";
   import ResponsivePopover from "#lib/components/ui/ResponsivePopover.svelte";
-  import { decomposeWeaponRanks, formatWeaponPotentialLabel } from "#lib/domains/combat/loadout";
+  import WeaponRankEditor from "#lib/components/game/WeaponRankEditor.svelte";
   import { OPERATOR_META, type OperatorId } from "#lib/domains/operators/operators.gen";
-  import WeaponRankEditor from "../modals/WeaponRankEditor.svelte";
+  import {
+    decomposeWeaponRanks,
+    formatWeaponPotentialLabel,
+  } from "#lib/domains/operators/progression";
+  import { weaponSkillCountFor } from "#lib/domains/roster/weapons";
 
   let {
     operatorId,
@@ -22,7 +26,9 @@
   let open = $state(false);
   const operatorLabel = $derived(OPERATOR_META[operatorId].name);
 
-  const info = $derived(decomposeWeaponRanks(weaponRanks));
+  const skillCount = $derived(weaponSkillCountFor(weaponId));
+  const info = $derived(decomposeWeaponRanks(weaponRanks, skillCount));
+  const displayRanks = $derived(info.ranks.slice(0, skillCount).join("/"));
   const potShort = $derived(formatWeaponPotentialLabel(info.potential));
   const hasNonDefaultEssence = $derived(info.essencePreset !== "flawless");
   const triggerText = $derived(
@@ -30,7 +36,7 @@
       ? potShort
       : info.essencePreset === "none"
         ? `${potShort} 白板`
-        : `${potShort} ${info.ranks.join("/")}`,
+        : `${potShort} ${displayRanks}`,
   );
 </script>
 
@@ -46,7 +52,7 @@
         {...props}
         type="button"
         aria-label="{operatorLabel} 武器潜能与基质"
-        title="武器潜能: {potShort} / 词条等级 {info.ranks.join('/')}（点击调整潜能 0-5 与基质词条）"
+        title="武器潜能: {potShort} / 词条等级 {displayRanks}（点击调整潜能 0-5 与基质词条）"
         class={[
           "wpc-trigger tabular-nums",
           open && "is-open",

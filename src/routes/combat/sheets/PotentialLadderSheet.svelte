@@ -2,9 +2,13 @@
   import { toast } from "svelte-sonner";
   import { clampInt } from "#lib/utils/math";
   import type { PotentialLadderRowReport } from "#lib/domains/combat/api.gen";
-  import { decomposeWeaponRanks, weaponRanksForPotential } from "#lib/domains/combat/loadout";
   import type { ResolvedSlotLoadout, SlotUserInput } from "#lib/domains/combat/types";
   import { OPERATOR_META } from "#lib/domains/operators/operators.gen";
+  import {
+    decomposeWeaponRanks,
+    weaponRanksForPotential,
+  } from "#lib/domains/operators/progression";
+  import { weaponSkillCountFor } from "#lib/domains/roster/weapons";
   import { formatPotentialLadderLabel, formatPotentialLadderNote } from "#lib/i18n/combat-reports";
   import { combatStore } from "#lib/stores/combat.svelte";
   import { EMPTY_CELL, formatWan } from "#lib/utils/format";
@@ -23,13 +27,20 @@
     focusSlot: ResolvedSlotLoadout;
   } = $props();
 
-  const curWeaponRanks = $derived(decomposeWeaponRanks(focusSlot.weaponRanks).ranks);
+  const focusWeaponSkillCount = $derived(weaponSkillCountFor(focusSlot.weaponId));
+  const curWeaponRanks = $derived(
+    decomposeWeaponRanks(focusSlot.weaponRanks, focusWeaponSkillCount).ranks,
+  );
   const ladder = $derived(rows.map((row, index) => {
     const previous = rows[index - 1]?.personalDamage;
     const stepGainPct = metricBasis === "team"
       ? row.stepGainPct
       : previous > 0 ? ((row.personalDamage - previous) / previous) * 100 : 0;
-    const rowRanks = weaponRanksForPotential(clampInt(row.refine - 1, 0, 5, 0), curWeaponRanks);
+    const rowRanks = weaponRanksForPotential(
+      clampInt(row.refine - 1, 0, 5, 0),
+      curWeaponRanks,
+      focusWeaponSkillCount,
+    );
     const isCurrent =
       row.isCurrent &&
       focusSlot.potential === row.potential &&

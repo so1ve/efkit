@@ -5,6 +5,7 @@
   import { getOperatorAtlasEntry } from "#lib/domains/atlas";
   import { plannerStore } from "#lib/stores/planner.svelte";
   import { rosterStore } from "#lib/stores/roster.svelte";
+  import { formatPotentialLabel } from "#lib/domains/operators/progression";
   import { registerTourHooks } from "#lib/tour";
   import { ELITE_LABELS } from "#lib/utils/format";
   import TabsBar, { type TabItem } from "#lib/components/ui/TabsBar.svelte";
@@ -59,14 +60,16 @@
       icon: SlidersHorizontal,
       badge:
         rosterEntry?.owned
-          ? `${ELITE_LABELS[rosterEntry.elite] ?? `E${rosterEntry.elite}`} Lv.${rosterEntry.level}`
+          ? `${ELITE_LABELS[rosterEntry.elite] ?? `E${rosterEntry.elite}`} Lv.${rosterEntry.level}${
+              rosterEntry.potential > 0 ? ` ${formatPotentialLabel(rosterEntry.potential)}` : ""
+            }`
           : "未持有",
     },
   ]);
 </script>
 
 <svelte:head>
-  <title>{entry ? `${entry.op.name} | efkit` : "干员 | efkit"}</title>
+  <title>{entry ? `${entry.op.name} | EFKit` : "干员 | EFKit"}</title>
 </svelte:head>
 
 {#if entry}
@@ -95,7 +98,9 @@
     {#if activeTab === "build"}
       <OperatorBuildPanel {entry} {rosterEntry} {plannedGoal} />
     {:else}
-      <OperatorBaseStatsBar {op} {rosterEntry} />
+      {#key op.id}
+        <OperatorBaseStatsBar {op} {rosterEntry} />
+      {/key}
 
       <div class="od-combat">
         {#key op.id}
@@ -105,7 +110,10 @@
       </div>
 
       <div class="od-related">
-        <OperatorRecommendedWeapons weapons={entry.recommendedWeapons} />
+        <OperatorRecommendedWeapons
+          operatorId={op.id}
+          weapons={entry.recommendedWeapons}
+        />
         <OperatorRelatedSquads presets={entry.matchingPresets} />
         <OperatorBaseSkillsBar shipOp={entry.shipOp} onOpenBuild={() => setTab("build")} />
       </div>

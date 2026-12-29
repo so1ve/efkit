@@ -6,6 +6,7 @@
   import type { Snapshot } from "./$types";
   import { getShipCatalogOperator } from "#lib/domains/dijiang/catalog";
   import {
+    OPERATOR_ID,
     OPERATOR_META,
     type OperatorId,
   } from "#lib/domains/operators/operators.gen";
@@ -118,7 +119,10 @@
     const next = {} as ProfileRosterMap;
     for (const op of operators) {
       const cur = curRoster[op.id] ?? base[op.id];
-      next[op.id] = mergeMode === "replace" ? { ...cur, owned: false } : { ...cur };
+      next[op.id] =
+        mergeMode === "replace" && op.id !== OPERATOR_ID.endministrator
+          ? { ...cur, owned: false }
+          : { ...cur };
     }
     for (const hit of updates) {
       const cur = next[hit.id];
@@ -130,19 +134,19 @@
           owned: true,
           elite: hit.elite,
           level: hit.level,
-          latestSpaceshipSkillNodes:
-            hit.elite !== cur.elite ? undefined : cur.latestSpaceshipSkillNodes,
         },
         { shipOperator: getShipCatalogOperator(hit.id) },
       );
     }
-    rosterStore.replaceRoster(next);
-    toast.success(`已通过截图识别写入 ${updates.length} 名干员`);
+    rosterStore.replaceRoster(next, undefined, { recordHistory: true });
+    toast.success(`已通过截图识别写入 ${updates.length} 名干员`, {
+      action: { label: "撤销", onClick: () => rosterStore.undo() },
+    });
   }
 </script>
 
 <svelte:head>
-  <title>干员 | efkit</title>
+  <title>干员 | EFKit</title>
 </svelte:head>
 
 <div class="ops-page">

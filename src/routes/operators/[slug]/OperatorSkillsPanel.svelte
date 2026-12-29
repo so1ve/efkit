@@ -23,8 +23,13 @@
   const levels = [1, 6, 9, 10, 11, 12].map((value) => ({ value, label: formatSkillLevel(value) }));
   let expanded = $state(false);
   let selected = $state("battle");
-  let preview = $state<number | "roster">(12);
-  const level = $derived(preview === "roster" ? (rosterEntry?.owned ? rosterEntry.skills : 12) : preview);
+  let preview = $state<number | "roster" | null>(null);
+  const effectivePreview = $derived(preview ?? (rosterEntry?.owned ? "roster" : 12));
+  const level = $derived(
+    effectivePreview === "roster"
+      ? (rosterEntry?.owned ? rosterEntry.skills : 12)
+      : effectivePreview,
+  );
   const synced = $derived(Array.isArray(level));
   const skills = $derived(entry.op.skills);
 </script>

@@ -19,6 +19,7 @@
     slot0CdReduceSec = 0,
     isMainControl,
     isMainPinned,
+    showUnownedBadge = false,
     onMoveSlot,
     onTogglePinMainControl,
     onCollapseMobile,
@@ -29,6 +30,7 @@
     slot0CdReduceSec?: number;
     isMainControl: boolean;
     isMainPinned: boolean;
+    showUnownedBadge?: boolean;
     onMoveSlot: (delta: -1 | 1) => void;
     onTogglePinMainControl: () => void;
     onCollapseMobile?: () => void;
@@ -59,6 +61,11 @@
     {/if}
     {#if roleReport?.badge}
       <span class="ef-trunc sch-role-badge">{ROLE_BADGE_LABELS[roleReport.badge]}</span>
+    {/if}
+    {#if showUnownedBadge}
+      <span class="sch-unowned-badge" title="干员名册中未标记为已持有，当前按 0+1 基准计算">
+        未持有
+      </span>
     {/if}
   </div>
 
@@ -115,6 +122,11 @@
   .sch-role-badge {
     display: inline-flex; height: 1.2rem; align-items: center; border-radius: 3px;
     background: var(--auto-bg); padding: 0 0.35rem; font-size: 0.625rem; font-weight: 600; color: var(--auto);
+  }
+  .sch-unowned-badge {
+    display: inline-flex; height: 1.2rem; flex-shrink: 0; align-items: center; border-radius: 3px;
+    border: 1px solid var(--border); background: var(--surface-subtle);
+    padding: 0 0.3rem; font-size: 0.625rem; font-weight: 500; color: var(--ink-muted);
   }
   .sch-icon-btn {
     display: inline-flex; width: 1.25rem; height: 1.25rem; align-items: center; justify-content: center;

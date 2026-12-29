@@ -21,7 +21,6 @@
   import type { CombatPlannerState } from "#lib/domains/combat/types";
   import { OPERATOR_META } from "#lib/domains/operators/operators.gen";
   import { combatStore } from "#lib/stores/combat.svelte";
-  import { rosterStore } from "#lib/stores/roster.svelte";
   import { useClipboardCopy } from "#lib/utils/clipboard.svelte";
 
   let {
@@ -96,7 +95,10 @@
     const nextSquad = importPlan.targetSquad.map((id) =>
       prev.squad.find((s) => s.operatorId === id) ??
         createSlotUserInput(id, {
-          rosterEntry: prev.progressionSource === "roster" ? rosterStore.roster[id] : undefined,
+          rosterEntry:
+            prev.progressionSource === "roster" || prev.progressionSource === "custom"
+              ? combatStore.combatRoster[id]
+              : undefined,
         }),
     ) as CombatPlannerState["squad"];
 
@@ -172,13 +174,6 @@
             <span class="imp-unparsed">忽略未识别词条: {parsed.unparsedTokens.join(", ")}</span>
           {/if}
         </div>
-        {#if parsed.warnings.length > 0}
-          <div class="imp-warnings" role="status">
-            {#each parsed.warnings as warning (warning)}
-              <span class="imp-unparsed">{warning}</span>
-            {/each}
-          </div>
-        {/if}
         <div class="imp-tokens">
           {#each parsed.program.slice(0, 28) as inst, idx (idx)}
             <span class="imp-token">#{idx + 1} {formatInstructionToken(inst)}</span>
@@ -242,7 +237,6 @@
   @media (min-width: 640px) { .imp-textarea { font-size: 0.75rem; } }
   .imp-preview { padding: 0.5rem; font-size: 0.75rem; }
   .imp-preview-head { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 0.5rem; }
-  .imp-warnings { margin-top: 0.25rem; display: flex; flex-direction: column; gap: 0.125rem; }
   .imp-preview-count { font-weight: 600; color: var(--ink); }
   .imp-unparsed { font-size: 0.6875rem; color: var(--warn); }
   .imp-tokens { margin-top: 0.375rem; display: flex; flex-wrap: wrap; gap: 0.25rem; }

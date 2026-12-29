@@ -6,8 +6,12 @@
     getCombatCatalog,
     isCombatCatalogLoaded,
   } from "#lib/domains/combat/catalog";
-  import { decomposeWeaponRanks, formatWeaponPotentialLabel } from "#lib/domains/combat/loadout";
   import type { ResolvedSlotLoadout } from "#lib/domains/combat/types";
+  import {
+    decomposeWeaponRanks,
+    formatWeaponPotentialLabel,
+  } from "#lib/domains/operators/progression";
+  import { weaponSkillCountFor } from "#lib/domains/roster/weapons";
   import { combatStore } from "#lib/stores/combat.svelte";
   import SheetControlsBar from "./SheetControlsBar.svelte";
   import type { MetricBasis } from "./TheorycraftToolbar.svelte";
@@ -46,7 +50,10 @@
     focusSlot: ResolvedSlotLoadout;
   } = $props();
 
-  const curEquippedPot = $derived(decomposeWeaponRanks(focusSlot.weaponRanks).potential);
+  const curEquippedPot = $derived(
+    decomposeWeaponRanks(focusSlot.weaponRanks, weaponSkillCountFor(focusSlot.weaponId))
+      .potential,
+  );
   let globalPotMode = $derived<WeaponPotentialMode>(
     String(curEquippedPot) as WeaponPotentialMode,
   );
@@ -147,7 +154,7 @@
     <table class="ef-table wss-table tabular-nums">
       <thead>
         <tr>
-          <th>武器与词条特性</th>
+          <th>武器与技能词条</th>
           <th class="c">对比潜能</th>
           <th class="is-num">面板攻 / 充能</th>
           <th class="is-num">个人总伤</th>

@@ -1,14 +1,26 @@
 <script lang="ts">
   import { ArrowRight, Check, Plus, SlidersHorizontal, Swords } from "@lucide/svelte";
+  import { detectActiveSuitId } from "#lib/components/game/equip-helpers";
+  import OperatorAvatar from "#lib/components/game/OperatorAvatar.svelte";
+  import EnhancedImg from "#lib/components/ui/EnhancedImg.svelte";
   import type { OperatorAtlasEntry } from "#lib/domains/atlas";
-  import { ELEMENT_COLORS } from "#lib/domains/combat/catalog";
+  import {
+    ELEMENT_COLORS,
+    getCombatCatalog,
+    isCombatCatalogLoaded,
+  } from "#lib/domains/combat/catalog";
+  import {
+    decomposeWeaponRanks,
+    formatPotentialLabel,
+  } from "#lib/domains/operators/progression";
   import { getPlannerCatalog } from "#lib/domains/planner/catalog";
   import { computeGoalCost } from "#lib/domains/planner/cost";
   import { resolveGoalWithRoster, type UpgradeGoal } from "#lib/domains/planner/goal";
   import type { OperatorProfileEntry } from "#lib/domains/roster/profile";
-  import { defaultWeaponForOperator } from "#lib/domains/weapons/catalog";
+  import { weaponSkillCountFor } from "#lib/domains/roster/weapons";
   import { ATTR_KEY_LABELS, ELEM_LABELS } from "#lib/i18n/combat-core";
   import { combatOperatorHref, plannerHref } from "#lib/routes";
+  import { essenceStore } from "#lib/stores/essence.svelte";
   import { plannerStore } from "#lib/stores/planner.svelte";
   import { rosterStore } from "#lib/stores/roster.svelte";
   import { getWeaponPicture } from "#lib/utils/assets/weapons";
@@ -18,8 +30,6 @@
     rarityColorVar,
     WEAPON_TYPE_LABEL,
   } from "#lib/utils/format";
-  import EnhancedImg from "#lib/components/ui/EnhancedImg.svelte";
-  import OperatorAvatar from "#lib/components/game/OperatorAvatar.svelte";
 
   let {
     entry,
@@ -36,16 +46,33 @@
   } = $props();
 
   const op = $derived(entry.op);
+  const built = $derived(
+    rosterStore.resolveBuild(op.id, essenceStore.graduatedWeaponIds),
+  );
   const isOwned = $derived(Boolean(rosterEntry?.owned));
-  const effectiveWeaponId = $derived(rosterEntry?.weaponId || defaultWeaponForOperator(op.id));
+  const effectiveWeaponId = $derived(built.weaponId);
   const curWpn = $derived(
     effectiveWeaponId ? getPlannerCatalog().weapons[effectiveWeaponId] : undefined,
   );
+  const wpnPot = $derived(
+    effectiveWeaponId
+      ? decomposeWeaponRanks(built.weapon.ranks, weaponSkillCountFor(effectiveWeaponId)).potential
+      : 0,
+  );
+  const activeSuitName = $derived.by(() => {
+    if (!built.equipIds || !isCombatCatalogLoaded()) return null;
+    const suitId = detectActiveSuitId(built.equipIds);
+    return suitId ? (getCombatCatalog().suits[suitId]?.name ?? null) : null;
+  });
   const resolvedGoal = $derived(
-    plannedGoal ? resolveGoalWithRoster(plannedGoal, rosterEntry) : null,
+    plannedGoal
+      ? resolveGoalWithRoster(plannedGoal, rosterEntry, rosterStore.weapons)
+      : null,
   );
   const plannedCost = $derived(
-    plannedGoal ? computeGoalCost(plannedGoal, rosterEntry) : null,
+    plannedGoal
+      ? computeGoalCost(plannedGoal, rosterEntry, rosterStore.weapons)
+      : null,
   );
   const skillSummary = $derived.by(() => {
     if (!rosterEntry) return "";
@@ -94,7 +121,10 @@
           onclick={() => onSelectTab("build")}
         >
           <SlidersHorizontal size={12} />
-          <strong class="odh-seg">{ELITE_LABELS[rosterEntry.elite] ?? `E${rosterEntry.elite}`} Lv.{rosterEntry.level}</strong>
+          <strong class="odh-seg">
+            {ELITE_LABELS[rosterEntry.elite] ?? `E${rosterEntry.elite}`} Lv.{rosterEntry.level}
+          </strong>
+          <span class="odh-seg">{formatPotentialLabel(rosterEntry.potential)}</span>
           <span class="ef-divider-slash" aria-hidden="true">/</span>
           <span class="odh-seg">{skillSummary}</span>
           {#if curWpn}
@@ -102,15 +132,23 @@
             <span class="odh-wpn-seg">
               <EnhancedImg picture={getWeaponPicture(curWpn.icon)} alt="" class="odh-wpn-ic" />
               <span class="ef-trunc">{curWpn.name}</span>
-              <span class="odh-seg">Lv.{rosterEntry.weaponLevel}</span>
+              <span class="odh-seg">
+                Lv.{built.weapon.level}{wpnPot > 0 ? ` ${formatPotentialLabel(wpnPot)}` : ""}
+              </span>
             </span>
+          {/if}
+          {#if activeSuitName}
+            <span class="ef-divider-slash" aria-hidden="true">/</span>
+            <span class="odh-seg">{activeSuitName} 3件 +{built.equipForge}</span>
           {/if}
         </button>
       {/if}
 
       {#if resolvedGoal && plannedCost}
         <a href={plannerHref()} class="odh-goal-link">
-          <span>养成规划 E{resolvedGoal.curElite} Lv.{resolvedGoal.curLevel} → E{resolvedGoal.targetElite} Lv.{resolvedGoal.targetLevel}（约 {Math.ceil(plannedCost.sanityEquiv)} 理智）</span>
+          <span>
+            养成规划 E{resolvedGoal.curElite} Lv.{resolvedGoal.curLevel} → E{resolvedGoal.targetElite} Lv.{resolvedGoal.targetLevel}（约 {Math.ceil(plannedCost.sanityEquiv)} 理智）
+          </span>
           <ArrowRight size={12} />
         </a>
       {/if}

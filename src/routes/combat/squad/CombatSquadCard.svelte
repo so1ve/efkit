@@ -1,10 +1,11 @@
 <script lang="ts">
   import { Lock, Sparkles } from "@lucide/svelte";
+  import PotentialSelect from "#lib/components/game/PotentialSelect.svelte";
   import EnhancedImg from "#lib/components/ui/EnhancedImg.svelte";
-  import SelectMenu from "#lib/components/ui/SelectMenu.svelte";
   import { OPERATOR_META } from "#lib/domains/operators/operators.gen";
   import { CONSUMABLE_EDITOR_LABELS, CONSUMABLE_LABELS } from "#lib/i18n/combat-consumables";
   import { combatStore } from "#lib/stores/combat.svelte";
+  import { rosterStore } from "#lib/stores/roster.svelte";
   import { getItemPicture } from "#lib/utils/assets/items";
   import { useCombatUi } from "../context";
   import OperatorPickerPopover from "./OperatorPickerPopover.svelte";
@@ -12,15 +13,6 @@
   import SquadCardFooterStats from "./SquadCardFooterStats.svelte";
   import SquadCardGearRow from "./SquadCardGearRow.svelte";
   import SquadCardHeader from "./SquadCardHeader.svelte";
-
-  const POTENTIAL_OPTIONS = [
-    { value: 0, label: "0潜 (P0)", triggerLabel: "0潜" },
-    { value: 1, label: "1潜 (P1)", triggerLabel: "1潜" },
-    { value: 2, label: "2潜 (P2)", triggerLabel: "2潜" },
-    { value: 3, label: "3潜 (P3)", triggerLabel: "3潜" },
-    { value: 4, label: "4潜 (P4)", triggerLabel: "4潜" },
-    { value: 5, label: "5潜 满潜 (P5)", triggerLabel: "5潜" },
-  ] as const;
 
   let {
     slotIndex,
@@ -50,6 +42,10 @@
   const chargeReport = $derived(snap.chargeReport);
   const isMainControl = $derived(snap.isMainControl);
   const isMainPinned = $derived(snap.isMainPinned);
+  const showUnownedBadge = $derived(
+    combatStore.state.progressionSource === "roster" &&
+      !rosterStore.roster[resolved.operatorId]?.owned,
+  );
   const isPending = $derived(
     combatStore.isSolving && !combatStore.isCustom && !combatStore.activeSolution,
   );
@@ -71,6 +67,7 @@
     {slot0CdReduceSec}
     {isMainControl}
     {isMainPinned}
+    {showUnownedBadge}
     onMoveSlot={(delta) =>
       onMoveSlot ? onMoveSlot(delta) : combatStore.swapSlots(slotIndex, slotIndex + delta)}
     onTogglePinMainControl={() =>
@@ -84,17 +81,15 @@
       squadOperatorIds={squadIds}
       onSelect={(opId) => combatStore.replaceSlotOperator(slotIndex, opId)}
     />
-    <SelectMenu
+    <PotentialSelect
       value={resolved.potential}
-      options={POTENTIAL_OPTIONS}
       ariaLabel="{operatorLabel} 潜能"
       size="md"
       surface="subtle"
       compact
       align="end"
       class="csc-pot-sel"
-      onchange={(potential) =>
-        combatStore.updateSlot(slotIndex, { potential: potential as 0 | 1 | 2 | 3 | 4 | 5 }, true)}
+      onchange={(potential) => combatStore.updateSlot(slotIndex, { potential }, true)}
     />
     <RoleIntentPopover
       operatorId={resolved.operatorId}

@@ -14,8 +14,12 @@
     getCombatCatalog,
     getCombatOperator,
   } from "#lib/domains/combat/catalog";
-  import { decomposeWeaponRanks, formatWeaponPotentialLabel } from "#lib/domains/combat/loadout";
   import { OPERATOR_META } from "#lib/domains/operators/operators.gen";
+  import {
+    decomposeWeaponRanks,
+    formatWeaponPotentialLabel,
+  } from "#lib/domains/operators/progression";
+  import { weaponSkillCountFor } from "#lib/domains/roster/weapons";
   import {
     formatPrebattlePotionEffects,
     formatTacticalItemSummary,
@@ -64,7 +68,12 @@
       null,
   );
   const weapon = $derived(getCombatCatalog().weapons[resolved.weaponId]);
-  const weaponPotInfo = $derived(decomposeWeaponRanks(resolved.weaponRanks));
+  const weaponPotInfo = $derived(
+    decomposeWeaponRanks(
+      resolved.weaponRanks,
+      weapon ? weapon.skills.length : weaponSkillCountFor(resolved.weaponId),
+    ),
+  );
   const operatorTabs = $derived<readonly TabItem<string>[]>(
     combatStore.resolvedSquad.map((s, idx) => ({
       value: String(idx),

@@ -1,17 +1,22 @@
 <script lang="ts">
   import { ArrowUpRight, Check, ChevronRight, Plus } from "@lucide/svelte";
+  import OperatorAvatar from "#lib/components/game/OperatorAvatar.svelte";
+  import PotentialSelect from "#lib/components/game/PotentialSelect.svelte";
+  import StageLevelControl from "#lib/components/game/StageLevelControl.svelte";
+  import EnhancedImg from "#lib/components/ui/EnhancedImg.svelte";
   import { ELEMENT_COLORS } from "#lib/domains/combat/catalog";
   import type { CombatElement } from "#lib/domains/combat/types";
-  import {
-    getShipCatalogOperator,
-    maxSkillNodesFor,
-  } from "#lib/domains/dijiang/catalog";
+  import { getShipCatalogOperator } from "#lib/domains/dijiang/catalog";
   import { OPERATOR_META } from "#lib/domains/operators/operators.gen";
+  import {
+    decomposeWeaponRanks,
+    formatPotentialLabel,
+  } from "#lib/domains/operators/progression";
   import {
     getPlannerCatalog,
     type PlannerOperatorCatalog,
   } from "#lib/domains/planner/catalog";
-  import { defaultWeaponForOperator } from "#lib/domains/weapons/catalog";
+  import { weaponSkillCountFor } from "#lib/domains/roster/weapons";
   import { ELEM_LABELS } from "#lib/i18n/combat-core";
   import { operatorTagSummary } from "#lib/i18n/dijiang";
   import { operatorAtlasHref, operatorBuildHref } from "#lib/routes";
@@ -25,9 +30,6 @@
     rarityColorVar,
     WEAPON_TYPE_LABEL,
   } from "#lib/utils/format";
-  import EnhancedImg from "#lib/components/ui/EnhancedImg.svelte";
-  import OperatorAvatar from "#lib/components/game/OperatorAvatar.svelte";
-  import StageLevelControl from "#lib/components/game/StageLevelControl.svelte";
 
   let {
     op,
@@ -37,16 +39,24 @@
     batchMode?: boolean;
   } = $props();
 
-  const entry = $derived(rosterStore.roster[op.id]);
+  const built = $derived(
+    rosterStore.resolveBuild(op.id, essenceStore.graduatedWeaponIds),
+  );
+  const entry = $derived(built.entry);
   const meta = $derived(OPERATOR_META[op.id]);
   const elem = $derived(meta.element as CombatElement);
   const catOp = $derived(getShipCatalogOperator(op.id));
   const shipTags = $derived(catOp ? operatorTagSummary(catOp) : []);
   const plannedGoal = $derived(plannerStore.plannedGoalsByOperator.get(op.id));
   const inPlanner = $derived(Boolean(plannedGoal));
-  const effectiveWeaponId = $derived(entry.weaponId || defaultWeaponForOperator(op.id));
+  const effectiveWeaponId = $derived(built.weaponId);
   const curWpn = $derived(
     effectiveWeaponId ? getPlannerCatalog().weapons[effectiveWeaponId] : undefined,
+  );
+  const wpnPot = $derived(
+    effectiveWeaponId
+      ? decomposeWeaponRanks(built.weapon.ranks, weaponSkillCountFor(effectiveWeaponId)).potential
+      : 0,
   );
   const wpnEssenceGrad = $derived(
     effectiveWeaponId ? essenceStore.graduatedWeaponIds.includes(effectiveWeaponId) : false,
@@ -103,6 +113,9 @@
     <div class="ogc-foot tabular-nums">
       {#if entry.owned}
         <span class="ogc-lv-pill">{ELITE_LABELS[entry.elite] ?? `E${entry.elite}`} Lv.{entry.level}</span>
+        {#if entry.potential > 0}
+          <span class="ogc-pot-pill">{formatPotentialLabel(entry.potential)}</span>
+        {/if}
         <span class="ogc-sk">{skillBadge}</span>
         {#if curWpn}
           <span class="ogc-wpn ef-trunc">
@@ -125,7 +138,7 @@
     class={["ef-panel ogc-batch", !entry.owned && "is-unowned"]}
   >
     <div class="ogc-batch-head">
-      <a href={operatorBuildHref(op.id)} class="ogc-batch-id" title="前往 {op.name} 练度与技能详情">
+      <a href={operatorBuildHref(op.id)} class="ogc-batch-id" title="前往 {op.name} 练度与配装详情">
         <div class="ogc-avatar-wrap">
           <OperatorAvatar name={op.id} size="md" />
           <span class="ogc-rbar" aria-hidden="true" style:background={rarityColorVar(op.rarity)}></span>
@@ -163,26 +176,37 @@
 
     {#if entry.owned}
       <div class="ogc-batch-body">
-        <StageLevelControl
-          stageLabels={ELITE_LABELS}
-          stage={entry.elite}
-          level={entry.level}
-          showMilestones={false}
-          ariaLabelPrefix="{op.name} 当前"
-          onchange={(nextElite, nextLv) =>
-            rosterStore.updateEntry(op.id, {
-              elite: nextElite,
-              level: nextLv,
-              latestSpaceshipSkillNodes:
-                nextElite !== entry.elite && catOp
-                  ? maxSkillNodesFor(catOp, nextElite)
-                  : entry.latestSpaceshipSkillNodes,
-            })}
-        />
+        <div class="ogc-batch-controls">
+          <StageLevelControl
+            stageLabels={ELITE_LABELS}
+            stage={entry.elite}
+            level={entry.level}
+            showMilestones={false}
+            inline
+            ariaLabelPrefix="{op.name} 当前"
+            onchange={(nextElite, nextLv) =>
+              rosterStore.updateEntry(op.id, {
+                elite: nextElite,
+                level: nextLv,
+              })}
+          />
+          <PotentialSelect
+            value={entry.potential}
+            ariaLabel="{op.name} 潜能"
+            surface="subtle"
+            compact
+            highlighted={entry.potential > 0}
+            onchange={(potential) => rosterStore.updateEntry(op.id, { potential })}
+          />
+        </div>
         <div class="ogc-batch-foot tabular-nums">
-          <span class="ogc-sk ef-trunc">{skillBadge}{curWpn ? ` / ${curWpn.name} Lv.${entry.weaponLevel}` : ""}</span>
+          <span class="ogc-sk ef-trunc">
+            {skillBadge}{curWpn
+              ? ` / ${curWpn.name} Lv.${built.weapon.level}${wpnPot > 0 ? ` ${formatPotentialLabel(wpnPot)}` : ""}`
+              : ""}
+          </span>
           <a href={operatorBuildHref(op.id)} class="ogc-deep-link">
-            <span>技能与武器</span>
+            <span>技能与配装</span>
             <ArrowUpRight size={12} />
           </a>
         </div>
@@ -230,13 +254,19 @@
   .ogc-tags { display: flex; flex-wrap: wrap; gap: 0.25rem; margin-top: 0.15rem; }
 
   .ogc-foot {
-    display: flex; align-items: center; gap: 0.4rem;
+    display: flex; align-items: center; gap: 0.35rem;
     padding-top: 0.5rem; border-top: 1px solid var(--border-subtle);
     font-size: 0.6875rem; color: var(--ink-secondary); min-width: 0;
   }
   .ogc-lv-pill {
     font-weight: 700; color: var(--ink); flex-shrink: 0;
     padding: 0.08rem 0.35rem; border-radius: 3px; background: var(--surface-subtle);
+  }
+  .ogc-pot-pill {
+    font-weight: 700; color: var(--ink); flex-shrink: 0;
+    padding: 0.08rem 0.3rem; border-radius: 3px;
+    border: 1px solid color-mix(in srgb, var(--accent) 55%, transparent);
+    background: var(--accent-bg);
   }
   .ogc-sk { color: var(--ink-muted); flex-shrink: 0; }
   .ogc-wpn { margin-left: auto; display: inline-flex; align-items: center; gap: 0.25rem; color: var(--ink-muted); min-width: 0; }
@@ -254,6 +284,9 @@
   .ogc-batch-body {
     display: flex; flex-direction: column; gap: 0.45rem;
     padding-top: 0.625rem; border-top: 1px solid var(--border-subtle);
+  }
+  .ogc-batch-controls {
+    display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 0.4rem;
   }
   .ogc-batch-foot { display: flex; align-items: center; justify-content: space-between; gap: 0.5rem; font-size: 0.6875rem; }
   .ogc-deep-link {

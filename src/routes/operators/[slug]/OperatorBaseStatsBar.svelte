@@ -19,10 +19,15 @@
   ];
   const labels = { hp: t.hp, atk: t.atk, ...ATTR_KEY_LABELS };
   const keys = ["hp", "atk", "str", "agi", "wisd", "will"] as const;
-  let selection = $state<{ elite: number; level: number } | "roster">(presets[0]);
-  const useRoster = $derived(selection === "roster" && !!rosterEntry?.owned);
+  let selection = $state<{ elite: number; level: number } | "roster" | null>(null);
+  const effectiveSelection = $derived(
+    selection ?? (rosterEntry?.owned ? "roster" : presets[0]),
+  );
+  const useRoster = $derived(effectiveSelection === "roster" && !!rosterEntry?.owned);
   const preview = $derived(
-    selection === "roster" ? (rosterEntry?.owned ? rosterEntry : presets[0]) : selection,
+    effectiveSelection === "roster"
+      ? (rosterEntry?.owned ? rosterEntry : presets[0])
+      : effectiveSelection,
   );
   const stats = $derived(
     getAtlasMilestoneStats(op, preview.level, preview.elite) ??

@@ -5,7 +5,7 @@
     WeaponTableRowReport,
   } from "#lib/domains/combat/api.gen";
   import { getCombatCatalog, isCombatCatalogLoaded } from "#lib/domains/combat/catalog";
-  import { formatWeaponPotentialLabel } from "#lib/domains/combat/loadout";
+  import { formatWeaponPotentialLabel } from "#lib/domains/operators/progression";
   import { getWeaponPicture } from "#lib/utils/assets/weapons";
   import { formatWeaponDisplayName, formatWeaponSkillSummary } from "#lib/i18n/combat-reports";
   import { formatWan, rarityColorVar } from "#lib/utils/format";

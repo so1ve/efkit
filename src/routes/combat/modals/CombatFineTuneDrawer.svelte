@@ -1,16 +1,19 @@
 <script lang="ts">
-  import { Lock, RotateCcw, Sparkles, TableProperties, X } from "@lucide/svelte";
+  import { Lock, RotateCcw, Save, Sparkles, TableProperties, X } from "@lucide/svelte";
+  import EquipLoadoutGrid from "#lib/components/game/EquipLoadoutGrid.svelte";
   import LevelInput from "#lib/components/game/LevelInput.svelte";
   import OperatorAvatar from "#lib/components/game/OperatorAvatar.svelte";
+  import PotentialSelect from "#lib/components/game/PotentialSelect.svelte";
+  import WeaponRankEditor from "#lib/components/game/WeaponRankEditor.svelte";
   import EnhancedImg from "#lib/components/ui/EnhancedImg.svelte";
   import ResponsiveModal from "#lib/components/ui/ResponsiveModal.svelte";
   import SegmentedControl from "#lib/components/ui/SegmentedControl.svelte";
   import SelectMenu from "#lib/components/ui/SelectMenu.svelte";
   import { getCombatCatalog } from "#lib/domains/combat/catalog";
-  import { resolveValidRosterWeaponId } from "#lib/domains/combat/loadout";
   import { inspectSlotLocks } from "#lib/domains/combat/locks";
   import { OPERATOR_META } from "#lib/domains/operators/operators.gen";
   import {
+    clampSkillsForElite,
     ELITE_MAX_LEVEL,
     ELITE_MIN_LEVEL,
     maxSkillForElite,
@@ -21,11 +24,9 @@
   import { rosterStore } from "#lib/stores/roster.svelte";
   import { getWeaponPicture } from "#lib/utils/assets/weapons";
   import { clampInt } from "#lib/utils/math";
-  import CombatEquipLoadoutGrid from "./CombatEquipLoadoutGrid.svelte";
   import ConsumablesEditor from "./ConsumablesEditor.svelte";
   import ExtraStatsEditor from "./ExtraStatsEditor.svelte";
   import SkillLevelsEditor from "./SkillLevelsEditor.svelte";
-  import WeaponRankEditor from "./WeaponRankEditor.svelte";
 
   const FORGE_OPTIONS: readonly { value: 0 | 1 | 2 | 3; label: string }[] = [
     { value: 0, label: "+0" },
@@ -33,11 +34,6 @@
     { value: 2, label: "+2" },
     { value: 3, label: "+3" },
   ];
-  const POTENTIAL_OPTIONS = [0, 1, 2, 3, 4, 5].map((p) => ({
-    value: p,
-    label: p === 5 ? "5潜 (满潜)" : `${p}潜`,
-    triggerLabel: `${p}潜`,
-  }));
   const ELITE_OPTIONS = [
     { value: 0, label: "精零 (Lv.1-20)", triggerLabel: "精零" },
     { value: 1, label: "精一 (Lv.20-40)", triggerLabel: "精一" },
@@ -58,6 +54,9 @@
 
   const activeIdx = $derived(slotIndex ?? 0);
   const resolved = $derived(combatStore.resolvedSquad[activeIdx]);
+  const panel = $derived(
+    combatStore.activePanels.find((p) => p?.operatorId === resolved.operatorId) ?? null,
+  );
   const operatorLabel = $derived(OPERATOR_META[resolved.operatorId].name);
   const weapon = $derived(getCombatCatalog().weapons[resolved.weaponId]);
   const rosterEntry = $derived(rosterStore.roster[resolved.operatorId]);
@@ -100,23 +99,10 @@
       clamped < (ELITE_MIN_LEVEL[resolved.elite] ?? 1)
         ? minBreakForLevel(clamped)
         : resolved.elite;
-    combatStore.updateSlot(activeIdx, { elite: nextElite, level: clamped }, true);
-  }
-
-  function syncFromRoster() {
-    if (!rosterEntry?.owned) return;
-    const validWpn = resolveValidRosterWeaponId(resolved.operatorId, rosterEntry);
+    const nextSkills = clampSkillsForElite(resolved.skillLevels, nextElite);
     combatStore.updateSlot(
       activeIdx,
-      {
-        elite: clampInt(rosterEntry.elite, 0, 4, resolved.elite),
-        level: clampInt(rosterEntry.level, 1, 90, resolved.level),
-        skillLevels: [0, 1, 2, 3].map((k) =>
-          clampInt(rosterEntry.skills[k], 1, 12, resolved.skillLevels[k]),
-        ) as [number, number, number, number],
-        weaponLevel: clampInt(rosterEntry.weaponLevel, 1, 90, resolved.weaponLevel),
-        ...(validWpn ? { weaponOverride: validWpn } : {}),
-      },
+      { elite: nextElite, level: clamped, skillLevels: nextSkills },
       true,
     );
   }
@@ -183,7 +169,24 @@
             {/if}
           </div>
         </div>
-        <CombatEquipLoadoutGrid slotIndex={activeIdx} />
+        <EquipLoadoutGrid
+          operatorId={resolved.operatorId}
+          equipIds={resolved.equipIds}
+          equipSources={resolved.equipSources}
+          isAutoScope={isEquipAutoScope}
+          activeSuitId={panel?.activeSuitId ?? null}
+          forge={resolved.equipForge}
+          onSelectPiece={(eqSlot, eqId) =>
+            combatStore.setSlotEquipOverride(activeIdx, eqSlot, eqId)}
+          onToggleLock={(eqSlot) => {
+            const locked = resolved.equipSources[eqSlot] === "locked";
+            combatStore.setSlotEquipOverride(
+              activeIdx,
+              eqSlot,
+              locked ? null : resolved.equipIds[eqSlot],
+            );
+          }}
+        />
       </div>
 
       <div class="cft-sec cft-sep">
@@ -191,6 +194,9 @@
           <div class="cft-acts">
             <strong>练度与潜能</strong>
             <span class="ef-badge">{PROGRESSION_SOURCE_LABELS[combatStore.state.progressionSource]}</span>
+            {#if combatStore.state.progressionSource === "roster" && !rosterEntry?.owned}
+              <span class="ef-badge" title="名册未标记持有，当前按 0+1 基准计算">未持有</span>
+            {/if}
           </div>
           <div class="cft-acts">
             <div class="cft-forge">
@@ -205,8 +211,22 @@
               </div>
             </div>
             {#if rosterEntry?.owned}
-              <button type="button" class="ef-btn ef-btn--xs" onclick={syncFromRoster}>同步名册</button>
+              <button
+                type="button"
+                class="ef-btn ef-btn--xs"
+                onclick={() => combatStore.syncSlotFromRoster(activeIdx)}
+              >
+                同步名册
+              </button>
             {/if}
+            <button
+              type="button"
+              class="ef-btn ef-btn--xs"
+              title="将当前面板练度、潜能、武器与金装写回干员名册"
+              onclick={() => combatStore.saveSlotToRoster(activeIdx)}
+            >
+              <Save size={10} />保存到名册
+            </button>
             {#if locks.hasAnyLock}
               <button type="button" class="ef-btn ef-btn--xs" onclick={() => combatStore.clearSlotOverrides(activeIdx)}>
                 <RotateCcw size={10} />解锁本干员
@@ -218,8 +238,8 @@
         <div class="cft-lv-card">
           <span class="cft-lv-id"><OperatorAvatar name={resolved.operatorId} size="xs" /><strong>干员</strong></span>
           <span class="cft-lv-ctrl">
-            <SelectMenu value={resolved.potential} options={POTENTIAL_OPTIONS} ariaLabel="干员潜能" compact surface="raised" onchange={(p) => combatStore.updateSlot(activeIdx, { potential: p as 0 | 1 | 2 | 3 | 4 | 5 }, true)} />
-            <SelectMenu value={resolved.elite} options={ELITE_OPTIONS} ariaLabel="精英阶段" compact surface="raised" onchange={handleEliteChange} />
+            <PotentialSelect value={resolved.potential} ariaLabel="干员潜能" compact surface="raised" onchange={(p) => combatStore.updateSlot(activeIdx, { potential: p }, true)} />
+            <SelectMenu value={resolved.elite} options={ELITE_OPTIONS} ariaLabel="精阶" compact surface="raised" onchange={handleEliteChange} />
             <LevelInput value={resolved.level} min={1} max={90} compact surface="raised" ariaLabel="干员等级" onchange={handleLevelChange} />
           </span>
         </div>

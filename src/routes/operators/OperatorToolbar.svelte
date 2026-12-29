@@ -19,12 +19,16 @@
 
   function handleMaxedAll() {
     rosterStore.applyMaxedAll();
-    toast.success(`已将全部 ${totalCount} 名干员与武器设为 Lv.90 满级满专三`);
+    toast.success(`已将全部 ${totalCount} 名干员与武器设为 Lv.90 满级满专三`, {
+      action: { label: "撤销", onClick: () => rosterStore.undo() },
+    });
   }
 
   function handleFreshStart() {
     rosterStore.applyFreshStart();
-    toast.info("已将干员名册重置为初始状态");
+    toast.info("已将干员名册重置为初始状态", {
+      action: { label: "撤销", onClick: () => rosterStore.undo() },
+    });
   }
 </script>
 
