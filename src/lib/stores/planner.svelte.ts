@@ -33,6 +33,11 @@ import {
   sanitizeProfileEntry,
   type OperatorProfileEntry,
 } from "#lib/domains/roster/profile";
+import {
+  resolveWeaponProgress,
+  sanitizeWeaponProgressEntry,
+  type WeaponProgressEntry,
+} from "#lib/domains/roster/weapons";
 import { snapshotClone } from "#lib/utils/snapshot.svelte";
 import { createPersistedSlice } from "#lib/utils/storage";
 import { dijiangStore } from "./dijiang.svelte";
@@ -48,6 +53,11 @@ interface PlannerHistoryEntry {
     operatorId: OperatorId;
     before: OperatorProfileEntry;
     after: OperatorProfileEntry;
+  };
+  weapon?: {
+    weaponId: string;
+    before: WeaponProgressEntry | undefined;
+    after: WeaponProgressEntry;
   };
   inventory?: {
     before: Record<string, number>;
@@ -90,7 +100,11 @@ class PlannerStore {
     const out: string[] = [];
     for (const g of this.persisted.current.goals) {
       if (!g.enabled || !g.includeWeapon) continue;
-      const resolved = resolveGoalWithRoster(g, rosterStore.roster[g.operatorId]);
+      const resolved = resolveGoalWithRoster(
+        g,
+        rosterStore.roster[g.operatorId],
+        rosterStore.weapons,
+      );
       if (resolved.weaponId) out.push(resolved.weaponId);
     }
     return out;
@@ -141,10 +155,16 @@ class PlannerStore {
     if (entry.roster) {
       rosterStore.restoreEntry(entry.roster.operatorId, entry.roster.before);
     }
+    if (entry.weapon) {
+      rosterStore.restoreWeapon(entry.weapon.weaponId, entry.weapon.before);
+    }
     if (entry.inventory) {
       inventoryStore.patchCounts(entry.inventory.before);
     }
     this.persisted.current = sanitizePlannerState(entry.beforePlanner);
+    if (entry.roster) {
+      void dijiangStore.refreshIfStale();
+    }
   }
 
   redo(): void {
@@ -155,10 +175,16 @@ class PlannerStore {
     if (entry.roster) {
       rosterStore.restoreEntry(entry.roster.operatorId, entry.roster.after);
     }
+    if (entry.weapon) {
+      rosterStore.restoreWeapon(entry.weapon.weaponId, entry.weapon.after);
+    }
     if (entry.inventory) {
       inventoryStore.patchCounts(entry.inventory.after);
     }
     this.persisted.current = sanitizePlannerState(entry.afterPlanner);
+    if (entry.roster) {
+      void dijiangStore.refreshIfStale();
+    }
   }
 
   /**
@@ -172,7 +198,11 @@ class PlannerStore {
     let changed = false;
     const nextGoals = cur.goals.map((g) => {
       if (g.weaponId && hasPlannerWeapon(catalog, g.weaponId)) return g;
-      const resolved = resolveGoalWithRoster(g, rosterStore.roster[g.operatorId]);
+      const resolved = resolveGoalWithRoster(
+        g,
+        rosterStore.roster[g.operatorId],
+        rosterStore.weapons,
+      );
       if (resolved.weaponId && resolved.weaponId !== g.weaponId) {
         changed = true;
         return sanitizeGoal({ ...g, weaponId: resolved.weaponId });
@@ -193,15 +223,21 @@ class PlannerStore {
     const pl = this.persisted.current;
     const cfg = dijiangStore.config;
     const verified = dijiangStore.verifiedDailyOutput;
-    return computePlannerSummary(pl, rosterStore.roster, inventoryStore.items, {
-      baseOpExpDaily: verified?.opExpDaily ?? 0,
-      baseWpExpDaily: verified?.wpExpDaily ?? 0,
-      currentMfg: cfg.mfg,
-      currentGrow: cfg.grow,
-      growLevel: cfg.levels.grow,
-      maxGrowPlots: cfg.levels.grow * 3,
-      growDailyEqHoursByKind: verified ? verified.growDailyEqHoursByKind : null,
-    });
+    return computePlannerSummary(
+      pl,
+      rosterStore.roster,
+      inventoryStore.items,
+      {
+        baseOpExpDaily: verified?.opExpDaily ?? 0,
+        baseWpExpDaily: verified?.wpExpDaily ?? 0,
+        currentMfg: cfg.mfg,
+        currentGrow: cfg.grow,
+        growLevel: cfg.levels.grow,
+        maxGrowPlots: cfg.levels.grow * 3,
+        growDailyEqHoursByKind: verified ? verified.growDailyEqHoursByKind : null,
+      },
+      rosterStore.weapons,
+    );
   }
 
   computeDemandByItem(): Record<string, number> {
@@ -211,7 +247,11 @@ class PlannerStore {
 
   computeOperatorsByItem(): Record<string, ItemOperatorDemand[]> {
     if (!isPlannerCatalogLoaded()) return {};
-    return selectOperatorsByItem(this.persisted.current.goals, rosterStore.roster);
+    return selectOperatorsByItem(
+      this.persisted.current.goals,
+      rosterStore.roster,
+      rosterStore.weapons,
+    );
   }
 
   private mutate(updater: (prev: PlannerState) => PlannerState): void {
@@ -256,7 +296,7 @@ class PlannerStore {
 
     const entry = rosterStore.roster[operatorId];
     const preset: GoalPresetId = entry && entry.owned && entry.elite >= 4 ? "grad_90" : "core_m3";
-    const baseGoal = createGoalForOperator(operatorId, preset, entry);
+    const baseGoal = createGoalForOperator(operatorId, preset, entry, rosterStore.weapons);
     const goal =
       preferredWeaponId && baseGoal.weaponId !== preferredWeaponId
         ? sanitizeGoal({ ...baseGoal, includeWeapon: true, weaponId: preferredWeaponId })
@@ -270,7 +310,7 @@ class PlannerStore {
   addOperator(operatorId: OperatorId, preset: GoalPresetId = "core_m3", preferredWeaponId?: string): void {
     if (this.persisted.current.goals.some((g) => g.operatorId === operatorId)) return;
     const entry = rosterStore.roster[operatorId];
-    const baseGoal = createGoalForOperator(operatorId, preset, entry);
+    const baseGoal = createGoalForOperator(operatorId, preset, entry, rosterStore.weapons);
     const goal =
       preferredWeaponId && baseGoal.weaponId !== preferredWeaponId
         ? sanitizeGoal({ ...baseGoal, includeWeapon: true, weaponId: preferredWeaponId })
@@ -278,15 +318,25 @@ class PlannerStore {
     this.mutate((prev) => ({ ...prev, goals: [goal, ...prev.goals] }));
   }
 
-  importPresetSquad(preset: CombatSquadPreset): number {
+  importSquadMembers(
+    members: readonly { operatorId: OperatorId; weaponId?: string | null }[],
+    sourceLabel: string,
+  ): number {
     const existing = this.plannedOperatorIds;
+    const seen = new Set<OperatorId>();
     const toAdd: UpgradeGoal[] = [];
-    for (const m of preset.members) {
-      if (existing.has(m.operatorId)) continue;
+    for (const m of members) {
+      if (existing.has(m.operatorId) || seen.has(m.operatorId)) continue;
+      seen.add(m.operatorId);
       const entry = rosterStore.roster[m.operatorId];
       const goalPreset: GoalPresetId =
         entry && entry.owned && entry.elite >= 4 ? "grad_90" : "core_m3";
-      const baseGoal = createGoalForOperator(m.operatorId, goalPreset, entry);
+      const baseGoal = createGoalForOperator(
+        m.operatorId,
+        goalPreset,
+        entry,
+        rosterStore.weapons,
+      );
       toAdd.push(
         m.weaponId
           ? sanitizeGoal({ ...baseGoal, includeWeapon: true, weaponId: m.weaponId })
@@ -294,12 +344,16 @@ class PlannerStore {
       );
     }
     if (toAdd.length === 0) {
-      toast.info(`「${preset.name}」成员均已在养成队列中`);
+      toast.info(`「${sourceLabel}」成员均已在养成队列中`);
       return 0;
     }
     this.mutate((prev) => ({ ...prev, goals: [...toAdd, ...prev.goals] }));
-    toast.success(`已从「${preset.name}」并入 ${toAdd.length} 名干员到养成队列`);
+    toast.success(`已从「${sourceLabel}」并入 ${toAdd.length} 名干员到养成队列`);
     return toAdd.length;
+  }
+
+  importPresetSquad(preset: CombatSquadPreset): number {
+    return this.importSquadMembers(preset.members, preset.name);
   }
 
   updateGoal(operatorId: OperatorId, patch: Partial<UpgradeGoal>): void {
@@ -316,7 +370,9 @@ class PlannerStore {
     this.mutate((prev) => ({
       ...prev,
       goals: prev.goals.map((g) =>
-        g.operatorId === operatorId ? applyGoalPreset(g, preset, entry) : g,
+        g.operatorId === operatorId
+          ? applyGoalPreset(g, preset, entry, rosterStore.weapons)
+          : g,
       ),
     }));
   }
@@ -339,8 +395,9 @@ class PlannerStore {
     const beforePlanner = snapshotClone(this.persisted.current);
     const plainGoal = snapshotClone(goal);
     const prevEntry = snapshotClone(rosterStore.roster[operatorId]);
-    const resolved = resolveGoalWithRoster(plainGoal, prevEntry);
-    const cost = computeGoalCost(resolved, prevEntry);
+    const prevWeapons = snapshotClone(rosterStore.weapons);
+    const resolved = resolveGoalWithRoster(plainGoal, prevEntry, prevWeapons);
+    const cost = computeGoalCost(resolved, prevEntry, prevWeapons);
 
     const nextSpaceshipNodes = resolveGraduatedSpaceshipSkillNodes(
       operatorId,
@@ -348,6 +405,20 @@ class PlannerStore {
       resolved.includeBaseSkills,
       prevEntry,
     );
+
+    const shouldGraduateWeapon = Boolean(resolved.includeWeapon && resolved.weaponId);
+    let weaponChange: PlannerHistoryEntry["weapon"];
+    if (shouldGraduateWeapon) {
+      const wid = resolved.weaponId;
+      const beforeWpn = prevWeapons[wid] ? snapshotClone(prevWeapons[wid]) : undefined;
+      const baseWpn = resolveWeaponProgress(wid, prevWeapons);
+      const afterWpn = sanitizeWeaponProgressEntry(wid, {
+        ...baseWpn,
+        breakStage: Math.max(baseWpn.breakStage, resolved.targetWeaponBreak),
+        level: Math.max(baseWpn.level, resolved.targetWeaponLevel),
+      });
+      weaponChange = { weaponId: wid, before: beforeWpn, after: afterWpn };
+    }
 
     const nextEntry = sanitizeProfileEntry({
       ...prevEntry,
@@ -361,13 +432,7 @@ class PlannerStore {
         Math.max(prevEntry?.skills[2] ?? 1, resolved.targetSkills[2]),
         Math.max(prevEntry?.skills[3] ?? 1, resolved.targetSkills[3]),
       ],
-      ...(resolved.includeWeapon && resolved.weaponId
-        ? {
-            weaponId: resolved.weaponId,
-            weaponBreak: resolved.targetWeaponBreak,
-            weaponLevel: resolved.targetWeaponLevel,
-          }
-        : {}),
+      ...(shouldGraduateWeapon ? { weaponId: resolved.weaponId } : {}),
       ...(nextSpaceshipNodes !== undefined
         ? { latestSpaceshipSkillNodes: nextSpaceshipNodes }
         : {}),
@@ -380,7 +445,10 @@ class PlannerStore {
     for (const [itemId, amount] of Object.entries(deductions)) {
       if (amount <= 0) continue;
       const prevCount = currentInv[itemId] ?? 0;
-      const nextCount = Math.max(0, Math.round((prevCount - amount) * 10) / 10);
+      const nextCount =
+        itemId === "item_gold"
+          ? Math.max(0, Math.round((prevCount - amount) * 10) / 10)
+          : Math.max(0, Math.round(prevCount - amount));
       if (prevCount !== nextCount) {
         beforeInv[itemId] = prevCount;
         afterInv[itemId] = nextCount;
@@ -388,6 +456,9 @@ class PlannerStore {
     }
 
     rosterStore.restoreEntry(operatorId, nextEntry);
+    if (weaponChange) {
+      rosterStore.restoreWeapon(weaponChange.weaponId, weaponChange.after);
+    }
     if (Object.keys(afterInv).length > 0) {
       inventoryStore.patchCounts(afterInv);
     }
@@ -406,11 +477,13 @@ class PlannerStore {
         before: prevEntry,
         after: nextEntry,
       },
+      ...(weaponChange ? { weapon: weaponChange } : {}),
       ...(Object.keys(beforeInv).length > 0
         ? { inventory: { before: beforeInv, after: afterInv } }
         : {}),
     });
 
+    void dijiangStore.refreshIfStale();
     toast.success(`「${OPERATOR_META[operatorId].name}」已达成目标，名册已更新并扣减库存`);
   }
 

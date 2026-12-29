@@ -16,6 +16,7 @@ import { rosterStore } from "./roster.svelte";
 
 const ARCHIVE_STORAGE_KEYS = [
   "efkit:roster",
+  "efkit:weapons",
   "efkit:inventory",
   "efkit:dijiang",
   "efkit:planner",
@@ -41,6 +42,7 @@ function clearAllLastPersistErrors(): void {
 function captureCurrentSnapshot(): EfkitArchiveSnapshot {
   return {
     roster: snapshotClone(rosterStore.roster),
+    weapons: snapshotClone(rosterStore.weapons),
     inventory: snapshotClone(inventoryStore.items),
     dijiang: snapshotClone(dijiangStore.config),
     planner: snapshotClone(plannerStore.state),
@@ -50,7 +52,7 @@ function captureCurrentSnapshot(): EfkitArchiveSnapshot {
 }
 
 function applySnapshotToStores(snapshot: EfkitArchiveSnapshot): void {
-  rosterStore.replaceRoster(snapshot.roster);
+  rosterStore.replaceRoster(snapshot.roster, snapshot.weapons);
   inventoryStore.replaceAll(snapshot.inventory);
   dijiangStore.updateConfig(snapshot.dijiang);
   plannerStore.replaceState(snapshot.planner);
@@ -112,7 +114,7 @@ function restoreRawStorage(
 export function exportFullArchive(): void {
   const archive = buildEfkitArchive(captureCurrentSnapshot());
   downloadJson("efkit-profile.json", archive);
-  toast.success("已导出 efkit 完整本地档案");
+  toast.success("已导出 EFKit 完整本地档案");
 }
 
 export async function importArchiveFile(file: File): Promise<boolean> {
@@ -146,6 +148,7 @@ export async function importArchiveFile(file: File): Promise<boolean> {
           [string, unknown, { readonly isMemoryFallback: boolean }]
         > = [
           ["efkit:roster", snapshot.roster, rosterStore],
+          ["efkit:weapons", snapshot.weapons, rosterStore],
           ["efkit:inventory", snapshot.inventory, inventoryStore],
           ["efkit:dijiang", snapshot.dijiang, dijiangStore],
           ["efkit:planner", snapshot.planner, plannerStore],

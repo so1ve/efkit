@@ -2,6 +2,7 @@ import { browser } from "$app/env";
 import { useDebounce } from "runed";
 import { toast } from "svelte-sonner";
 import { ensureShipCatalog } from "#lib/domains/dijiang/catalog";
+import { OPERATOR_ID } from "#lib/domains/operators/operators.gen";
 import {
   areRoomLocksEqual,
   defaultDijiangConfig,
@@ -71,8 +72,15 @@ function computeDijiangFingerprint(
   roster: ProfileRosterMap,
 ): string {
   const opsKey = Object.values(roster)
-    .filter((e) => e.owned)
-    .map((e) => `${e.id}:${e.elite}:${(e.latestSpaceshipSkillNodes ?? []).join(",")}`)
+    .filter((e) => e.owned && e.id !== OPERATOR_ID.endministrator)
+    .map(
+      (e) =>
+        `${e.id}:${e.elite}:${
+          e.latestSpaceshipSkillNodes === undefined
+            ? "*"
+            : [...e.latestSpaceshipSkillNodes].sort().join(",")
+        }`,
+    )
     .join("|");
   return `${JSON.stringify(config)}::${opsKey}`;
 }
@@ -193,6 +201,13 @@ class DijiangStore {
   async ensureInitialSolve(): Promise<void> {
     if (!browser) return;
     if (this.verifiedDailyOutput !== null) return;
+    if (this.solving && this.inFlightFingerprint === this.currentFingerprint) return;
+    await this.runSolve();
+  }
+
+  async refreshIfStale(): Promise<void> {
+    if (!browser || typeof Worker === "undefined") return;
+    if (this.result === null || !this.isResultStale) return;
     if (this.solving && this.inFlightFingerprint === this.currentFingerprint) return;
     await this.runSolve();
   }
@@ -332,16 +347,23 @@ class DijiangStore {
     const shipCatalog = await ensureShipCatalog();
     const cfg = snapshotClone(this.slice.current);
     const roster = snapshotClone(rosterStore.roster);
-    const ops: OperatorRosterInput[] = profileRosterToSolverEntries(roster, shipCatalog).map(
-      (entry) => ({
-        id: entry.id,
-        owned: true,
-        elite: entry.elite,
-        ...(entry.latestSpaceshipSkillNodes
-          ? { active_skill_ids: [...entry.latestSpaceshipSkillNodes] }
-          : {}),
-      }),
-    );
+    const solverEntries = profileRosterToSolverEntries(roster, shipCatalog);
+    const ownedSet = new Set(solverEntries.map((entry) => entry.id));
+    cfg.locks = filterLocksByOwnedOperators(cfg.locks, ownedSet);
+    if (!areRoomLocksEqual(this.slice.current.locks, cfg.locks)) {
+      this.slice.current = sanitizeDijiangConfig({
+        ...snapshotClone(this.slice.current),
+        locks: cfg.locks,
+      });
+    }
+    const ops: OperatorRosterInput[] = solverEntries.map((entry) => ({
+      id: entry.id,
+      owned: true,
+      elite: entry.elite,
+      ...(entry.latestSpaceshipSkillNodes
+        ? { active_skill_ids: [...entry.latestSpaceshipSkillNodes] }
+        : {}),
+    }));
 
     if (!browser || typeof Worker === "undefined") return;
 

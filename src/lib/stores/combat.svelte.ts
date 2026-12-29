@@ -43,6 +43,7 @@ import {
   lockResolvedIntoUserInput,
   pickRecommendedEquipSetForSuit,
   resolveSquadLoadout,
+  resolveValidRosterEquipIds,
   resolveValidRosterWeaponId,
   toPlainSlotLoadoutInput,
 } from "#lib/domains/combat/loadout";
@@ -99,6 +100,13 @@ import {
   resolveOperatorId,
   type OperatorId,
 } from "#lib/domains/operators/operators.gen";
+import {
+  clampEquipForge,
+  clampPotential,
+  clampWeaponRanks,
+  isWeaponEssenceFlawless,
+} from "#lib/domains/operators/progression";
+import { weaponSkillCountFor } from "#lib/domains/roster/weapons";
 import { CONSTRAINT_LABELS } from "#lib/i18n/combat-consumables";
 import { formatCombatError } from "#lib/i18n/combat-core";
 import { mapTuple4 } from "#lib/utils/math";
@@ -107,6 +115,7 @@ import { createPersistedSlice } from "#lib/utils/storage";
 import { registerWasmHotReload } from "#lib/wasm-hmr";
 import { Slot0ProbeController } from "./combat-slot0-probe.svelte";
 import { CombatTablesController } from "./combat-tables.svelte";
+import { essenceStore } from "./essence.svelte";
 import { rosterStore } from "./roster.svelte";
 
 export type { CustomProgramEdit };
@@ -134,11 +143,17 @@ export interface CombatSlotSnapshot {
 class CombatStore {
   private readonly slice = createPersistedSlice<CombatPlannerState>({
     key: "efkit:combat",
-    label: "连携排轴配置",
+    label: "战斗排轴配置",
     initial: createDefaultCombatState(),
-    fallback: () => createDefaultCombatState(rosterStore.roster),
-    sanitize: (raw) => sanitizeCombatState(raw, rosterStore.roster),
+    fallback: () =>
+      createDefaultCombatState(rosterStore.toCombatRoster(essenceStore.graduatedWeaponIds)),
+    sanitize: (raw) =>
+      sanitizeCombatState(raw, rosterStore.toCombatRoster(essenceStore.graduatedWeaponIds)),
   });
+
+  readonly combatRoster = $derived(
+    rosterStore.toCombatRoster(essenceStore.graduatedWeaponIds),
+  );
 
   private readonly slot0Probe = new Slot0ProbeController();
   private readonly tables = new CombatTablesController();
@@ -162,7 +177,7 @@ class CombatStore {
     void this.catalogReady;
     if (!isCombatCatalogLoaded()) return "";
     const state = this.slice.current;
-    return solveContextSignature(state, buildCombatSolveRequest(state, rosterStore.roster));
+    return solveContextSignature(state, buildCombatSolveRequest(state, this.combatRoster));
   });
 
   readonly solveResponse = $derived.by(() => {
@@ -219,15 +234,20 @@ class CombatStore {
     const rosterSlice =
       state.progressionSource === "roster"
         ? state.squad.map((slot) => {
-            const entry = rosterStore.roster[slot.operatorId];
+            const entry = this.combatRoster[slot.operatorId];
             return entry?.owned
               ? [
                   entry.elite,
                   entry.level,
+                  entry.potential,
                   entry.skills,
                   entry.weaponId,
                   entry.weaponLevel,
+                  entry.weaponRanks,
+                  entry.equipIds ?? null,
+                  entry.equipForge,
                   resolveValidRosterWeaponId(slot.operatorId, entry),
+                  resolveValidRosterEquipIds(entry),
                 ]
               : null;
           })
@@ -307,7 +327,7 @@ class CombatStore {
       return applyProgressionSourceToSquad(
         s.squad,
         s.progressionSource,
-        rosterStore.roster,
+        this.combatRoster,
       );
     },
   );
@@ -369,7 +389,7 @@ class CombatStore {
       void this.catalogReady;
       const activeRoster =
         this.slice.current.progressionSource === "roster"
-          ? rosterStore.roster
+          ? this.combatRoster
           : undefined;
       return resolveSquadLoadout(this.workingSquad, this.activeSolverLoadout, activeRoster);
     },
@@ -606,7 +626,7 @@ class CombatStore {
   }
 
   private setInputState(state: CombatPlannerState, invalidateCustomGear: boolean): void {
-    const next = sanitizeCombatState(state, rosterStore.roster);
+    const next = sanitizeCombatState(state, this.combatRoster);
     if (haveConsumablesChanged(this.state.squad, next.squad)) {
       this.panelsDispatchSeq += 1;
       this.panelsResponse = null;
@@ -622,7 +642,7 @@ class CombatStore {
     await Promise.all([ensureCombatCatalog(), ensureCombatPresets()]);
     if (browser) {
       const cur = snapshotClone(this.slice.current);
-      const hydrated = hydrateCombatStateWithCatalog(cur, rosterStore.roster);
+      const hydrated = hydrateCombatStateWithCatalog(cur, this.combatRoster);
       if (hydrated !== cur) {
         this.slice.current = hydrated;
         this.lastObservedStateSignature = this.computeStateSignature(hydrated);
@@ -671,7 +691,7 @@ class CombatStore {
         wasmGeneration: gen,
         isCustom: this.isCustom,
         state: this.slice.current,
-        roster: rosterStore.roster,
+        roster: this.combatRoster,
         resolvedSquad: this.resolvedSquad,
         activeAutoSolution: this.activeAutoSolution,
         solveResponse: this.solveResponse,
@@ -713,7 +733,7 @@ class CombatStore {
       const cur = this.slice.current;
       const expectedSig = solveContextSignature(
         cur,
-        buildCombatSolveRequest(cur, rosterStore.roster),
+        buildCombatSolveRequest(cur, this.combatRoster),
       );
       if (targetEval.signature === expectedSig) {
         this.lastSolve = {
@@ -730,7 +750,7 @@ class CombatStore {
     const seq = ++this.solveDispatchSeq;
     const gen = this.wasmGeneration;
     const cur = snapshotClone(this.slice.current);
-    const req = buildCombatSolveRequest(cur, rosterStore.roster);
+    const req = buildCombatSolveRequest(cur, this.combatRoster);
     const signature = solveContextSignature(cur, req);
     const isStale = () =>
       seq !== this.solveDispatchSeq || this.isCustom || gen !== this.wasmGeneration;
@@ -820,7 +840,7 @@ class CombatStore {
     const revAtStart = this.customGearRevision;
     const gen = this.wasmGeneration;
     const cur = snapshotClone(this.slice.current);
-    const req = buildCombatSolveRequest(cur, rosterStore.roster, {
+    const req = buildCombatSolveRequest(cur, this.combatRoster, {
       pinCurrentProgram: true,
     });
     const isStale = () =>
@@ -878,7 +898,7 @@ class CombatStore {
       presetId: preset.id,
       pinnedMainControl: null,
       squad: preset.buildSquad(
-        prev.progressionSource === "roster" ? rosterStore.roster : undefined,
+        prev.progressionSource === "roster" ? this.combatRoster : undefined,
       ),
       derivedPolicies: {},
       customProgram: null,
@@ -925,7 +945,7 @@ class CombatStore {
         const materialized = applyProgressionSourceToSquad(
           prev.squad,
           prev.progressionSource,
-          rosterStore.roster,
+          this.combatRoster,
           { materializeRosterWeapon: true },
         );
         return { ...prev, progressionSource: "custom", squad: materialized };
@@ -1019,7 +1039,7 @@ class CombatStore {
         ? applyProgressionSourceToSquad(
             prev.squad,
             prev.progressionSource,
-            rosterStore.roster,
+            this.combatRoster,
             { materializeRosterWeapon: true },
           )
         : prev.squad;
@@ -1101,8 +1121,8 @@ class CombatStore {
       const roleIntent = prev.squad[slotIndex].roleIntent;
       const replacement = createSlotUserInput(operatorId, {
         rosterEntry:
-          prev.progressionSource === "roster"
-            ? rosterStore.roster[operatorId]
+          prev.progressionSource === "roster" || prev.progressionSource === "custom"
+            ? this.combatRoster[operatorId]
             : undefined,
         roleIntent,
       });
@@ -1184,6 +1204,70 @@ class CombatStore {
 
   setSlotRoleIntent(slotIndex: number, roleIntent: RoleIntent): void {
     this.updateSlot(slotIndex, { roleIntent });
+  }
+
+  syncSlotFromRoster(slotIndex: number): boolean {
+    if (slotIndex < 0 || slotIndex >= 4) return false;
+    const slot = this.slice.current.squad[slotIndex];
+    const entry = this.combatRoster[slot.operatorId];
+    const opName = OPERATOR_META[slot.operatorId].name;
+    if (!entry?.owned) {
+      toast.info(`「${opName}」在干员名册中尚未标记为已持有`);
+      return false;
+    }
+    if (this.slice.current.progressionSource === "roster") {
+      this.updateSlot(slotIndex, {
+        weaponOverride: null,
+        suitOverride: null,
+        equipOverrides: [null, null, null, null],
+      });
+      toast.success(`已将「${opName}」重置为名册当前练度与配装`);
+      return true;
+    }
+    const validWpn = resolveValidRosterWeaponId(slot.operatorId, entry);
+    const validEquips = resolveValidRosterEquipIds(entry);
+    this.updateSlot(
+      slotIndex,
+      {
+        elite: entry.elite,
+        level: entry.level,
+        potential: entry.potential,
+        skillLevels: [...entry.skills],
+        weaponLevel: entry.weaponLevel,
+        weaponRanks: clampWeaponRanks(entry.weaponRanks, [9, 9, 4]),
+        equipForge: clampEquipForge(entry.equipForge, 3),
+        ...(validWpn ? { weaponOverride: validWpn } : {}),
+        ...(validEquips ? { suitOverride: null, equipOverrides: validEquips } : {}),
+      },
+      this.slice.current.progressionSource !== "custom",
+    );
+    toast.success(`已同步「${opName}」的名册练度与配装`);
+    return true;
+  }
+
+  saveSlotToRoster(slotIndex: number): boolean {
+    if (slotIndex < 0 || slotIndex >= 4) return false;
+    const resolved = this.resolvedSquad[slotIndex];
+    const opName = OPERATOR_META[resolved.operatorId].name;
+    const hasAllEquips = resolved.equipIds.every((id) => Boolean(id));
+    rosterStore.saveFromCombatSlot(resolved.operatorId, {
+      elite: resolved.elite,
+      level: resolved.level,
+      potential: clampPotential(resolved.potential, 0),
+      skillLevels: resolved.skillLevels,
+      weaponId: resolved.weaponId,
+      weaponLevel: resolved.weaponLevel,
+      weaponRanks: clampWeaponRanks(resolved.weaponRanks, [9, 9, 4]),
+      ...(hasAllEquips ? { equipIds: resolved.equipIds } : {}),
+      equipForge: clampEquipForge(resolved.equipForge, 3),
+    });
+    if (resolved.weaponId) {
+      const skillCount = weaponSkillCountFor(resolved.weaponId);
+      const flawless = isWeaponEssenceFlawless(resolved.weaponRanks, skillCount);
+      essenceStore.setGraduated(resolved.weaponId, flawless, false);
+    }
+    toast.success(`已将「${opName}」当前练度与配装保存到干员名册`);
+    return true;
   }
 
   clearSlotOverrides(slotIndex: number): void {

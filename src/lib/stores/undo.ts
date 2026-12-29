@@ -1,6 +1,8 @@
 import type { AppRouteId } from "#lib/routes";
 import { combatStore } from "./combat.svelte";
+import { inventoryStore } from "./inventory.svelte";
 import { plannerStore } from "./planner.svelte";
+import { rosterStore } from "./roster.svelte";
 
 export interface UndoableDomain {
   readonly canUndo: boolean;
@@ -20,6 +22,10 @@ export function getActiveUndoDomain(route: AppRouteId): UndoableDomain | null {
       return combatStore;
     case "planner":
       return plannerStore;
+    case "operators":
+      return rosterStore;
+    case "inventory":
+      return inventoryStore;
     default:
       return null;
   }
