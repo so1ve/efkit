@@ -2,11 +2,12 @@ import { toast } from "svelte-sonner";
 import type { CombatSquadPreset } from "#lib/domains/combat/presets";
 import { OPERATOR_META, type OperatorId } from "#lib/domains/operators/operators.gen";
 import {
+  getForesightOperator,
   getPlannerCatalog,
   hasPlannerWeapon,
   isPlannerCatalogLoaded,
 } from "#lib/domains/planner/catalog";
-import type { GoalPresetId } from "#lib/domains/planner/constants";
+import type { ForesightStageId, GoalPresetId } from "#lib/domains/planner/constants";
 import {
   computeGoalCost,
   goalCostToItemAmounts,
@@ -16,11 +17,14 @@ import {
 } from "#lib/domains/planner/cost";
 import {
   applyGoalPreset,
+  createForesightGoal,
   createGoalForOperator,
   defaultPlannerState,
   resolveGoalWithRoster,
+  sanitizeForesightGoal,
   sanitizeGoal,
   sanitizePlannerState,
+  type ForesightGoal,
   type PlannerState,
   type UpgradeGoal,
 } from "#lib/domains/planner/goal";
@@ -81,11 +85,18 @@ class PlannerStore {
     for (const g of this.persisted.current.goals) {
       if (g.enabled) count++;
     }
+    for (const fg of this.persisted.current.foresightGoals) {
+      if (fg.enabled) count++;
+    }
     return count;
   });
 
   readonly plannedOperatorIds: ReadonlySet<OperatorId> = $derived(
     new Set(this.persisted.current.goals.map((g) => g.operatorId)),
+  );
+
+  readonly plannedForesightIds: ReadonlySet<string> = $derived(
+    new Set(this.persisted.current.foresightGoals.map((g) => g.charId)),
   );
 
   readonly plannedGoalsByOperator: ReadonlyMap<OperatorId, UpgradeGoal> = $derived.by(() => {
@@ -106,6 +117,10 @@ class PlannerStore {
         rosterStore.weapons,
       );
       if (resolved.weaponId) out.push(resolved.weaponId);
+    }
+    for (const fg of this.persisted.current.foresightGoals) {
+      if (!fg.enabled || !fg.includeWeapon || !fg.weaponId) continue;
+      out.push(fg.weaponId);
     }
     return out;
   });
@@ -128,6 +143,10 @@ class PlannerStore {
 
   get goals(): readonly UpgradeGoal[] {
     return this.persisted.current.goals;
+  }
+
+  get foresightGoals(): readonly ForesightGoal[] {
+    return this.persisted.current.foresightGoals;
   }
 
   get canUndo(): boolean {
@@ -209,8 +228,28 @@ class PlannerStore {
       }
       return g;
     });
+    const nextForesight: ForesightGoal[] = [];
+    for (const fg of cur.foresightGoals) {
+      const clean = sanitizeForesightGoal(fg);
+      if (!clean) {
+        changed = true;
+        continue;
+      }
+      if (
+        clean.weaponId !== fg.weaponId ||
+        clean.includeWeapon !== fg.includeWeapon ||
+        clean.stage !== fg.stage
+      ) {
+        changed = true;
+      }
+      nextForesight.push(clean);
+    }
     if (changed) {
-      this.persisted.current = sanitizePlannerState({ ...cur, goals: nextGoals });
+      this.persisted.current = sanitizePlannerState({
+        ...cur,
+        goals: nextGoals,
+        foresightGoals: nextForesight,
+      });
     }
   }
 
@@ -251,6 +290,7 @@ class PlannerStore {
       this.persisted.current.goals,
       rosterStore.roster,
       rosterStore.weapons,
+      this.persisted.current.foresightGoals,
     );
   }
 
@@ -386,6 +426,56 @@ class PlannerStore {
 
   reorderGoals(nextGoals: UpgradeGoal[]): void {
     this.mutate((prev) => ({ ...prev, goals: nextGoals }));
+  }
+
+  clearAllGoals(): void {
+    this.mutate((prev) => ({ ...prev, goals: [], foresightGoals: [] }));
+  }
+
+  toggleForesightOperator(
+    charId: string,
+    preferredWeaponId?: string,
+    stage: ForesightStageId = 4,
+  ): boolean {
+    const op = isPlannerCatalogLoaded() ? getForesightOperator(charId) : undefined;
+    const label = op?.name ?? charId;
+    const exists = this.persisted.current.foresightGoals.some((g) => g.charId === charId);
+    if (exists) {
+      this.mutate((prev) => ({
+        ...prev,
+        foresightGoals: prev.foresightGoals.filter((g) => g.charId !== charId),
+      }));
+      toast.info(`已将前瞻干员「${label}」移出养成队列`);
+      return false;
+    }
+    const created = createForesightGoal(charId, preferredWeaponId, stage);
+    if (!created) return false;
+    this.mutate((prev) => ({
+      ...prev,
+      foresightGoals: [created, ...prev.foresightGoals],
+    }));
+    toast.success(`已将前瞻干员「${label}」加入养成队列`);
+    return true;
+  }
+
+  updateForesightGoal(charId: string, patch: Partial<ForesightGoal>): void {
+    this.mutate((prev) => ({
+      ...prev,
+      foresightGoals: prev.foresightGoals
+        .map((g) =>
+          g.charId === charId
+            ? sanitizeForesightGoal({ ...g, ...patch, charId })
+            : g,
+        )
+        .filter((g): g is ForesightGoal => g !== null),
+    }));
+  }
+
+  removeForesightGoal(charId: string): void {
+    this.mutate((prev) => ({
+      ...prev,
+      foresightGoals: prev.foresightGoals.filter((g) => g.charId !== charId),
+    }));
   }
 
   graduateGoal(operatorId: OperatorId): void {

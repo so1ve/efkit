@@ -27,14 +27,19 @@ import {
   type SklandSyncPreview,
 } from "#lib/domains/integrations/skland-parser";
 import {
+  isValidInventoryEntry,
+  sanitizeInventoryMap,
+} from "#lib/domains/inventory";
+import {
   OPERATOR_ID,
   resolveOperatorId,
   type OperatorId,
 } from "#lib/domains/operators/operators.gen";
-import { getPlannerCatalog, isPlannerCatalogLoaded } from "#lib/domains/planner/catalog";
 import {
+  sanitizeForesightGoal,
   sanitizeGoal,
   sanitizePlannerState,
+  type ForesightGoal,
   type PlannerState,
   type UpgradeGoal,
 } from "#lib/domains/planner/goal";
@@ -48,7 +53,7 @@ import {
   sanitizeWeaponProgressMap,
   type WeaponProgressMap,
 } from "#lib/domains/roster/weapons";
-import { isPlainObject, isSafeRecordKey } from "#lib/utils/json";
+import { isPlainObject } from "#lib/utils/json";
 
 export interface EfkitArchiveSnapshot {
   roster: ProfileRosterMap;
@@ -70,6 +75,7 @@ export interface EfkitArchiveV2 {
   planner: {
     version: 3;
     goals: UpgradeGoal[];
+    foresightGoals?: ForesightGoal[];
     dailySanity: number;
     includeBaseOutput: boolean;
   };
@@ -98,33 +104,6 @@ const DIJIANG_KEYS = [
   "version",
 ] as const;
 
-function isSafeInventoryKey(key: string): boolean {
-  return isSafeRecordKey(key) && !Object.hasOwn(Object.prototype, key);
-}
-
-function isNonNegativeNumericValue(val: unknown): boolean {
-  if (typeof val === "number") return Number.isFinite(val) && val >= 0;
-  if (typeof val === "string" && val.trim() !== "") {
-    const n = Number(val);
-    return Number.isFinite(n) && n >= 0;
-  }
-  return false;
-}
-
-export function sanitizeInventoryMap(raw: unknown): Record<string, number> {
-  if (!isPlainObject(raw)) return {};
-  const catalog = isPlannerCatalogLoaded() ? getPlannerCatalog() : null;
-  const out: Record<string, number> = {};
-  for (const [key, val] of Object.entries(raw)) {
-    if (!isSafeInventoryKey(key) || !isNonNegativeNumericValue(val)) continue;
-    if (catalog && !Object.hasOwn(catalog.items, key)) continue;
-    const rawNum = Number(val);
-    const num = key === "item_gold" ? Math.round(rawNum * 10) / 10 : Math.round(rawNum);
-    if (Number.isFinite(num) && num > 0) out[key] = num;
-  }
-  return out;
-}
-
 function ownedShipOperatorIds(roster: ProfileRosterMap): Set<OperatorId> {
   const out = new Set<OperatorId>();
   for (const entry of Object.values(roster)) {
@@ -149,6 +128,9 @@ export function buildEfkitArchive(snapshot: EfkitArchiveSnapshot): EfkitArchiveV
     planner: {
       version: 3,
       goals: snapshot.planner.goals,
+      ...(snapshot.planner.foresightGoals.length > 0
+        ? { foresightGoals: snapshot.planner.foresightGoals }
+        : {}),
       dailySanity: snapshot.planner.dailySanity,
       includeBaseOutput: snapshot.planner.includeBaseOutput,
     },
@@ -200,9 +182,7 @@ function parseInventorySection(raw: unknown): Record<string, number> {
   }
   const entries = Object.entries(raw);
   if (entries.length > 0) {
-    const validCount = entries.filter(
-      ([k, v]) => isSafeInventoryKey(k) && isNonNegativeNumericValue(v),
-    ).length;
+    const validCount = entries.filter(([k, v]) => isValidInventoryEntry(k, v)).length;
     if (validCount === 0) {
       throw new Error("档案中的「材料仓库」数据损坏，已取消导入以保护现有库存");
     }
@@ -216,6 +196,7 @@ function parsePlannerSection(raw: unknown, currentPlanner: PlannerState): Planne
   }
   const hasKnownPlannerField =
     raw.goals !== undefined ||
+    raw.foresightGoals !== undefined ||
     raw.dailySanity !== undefined ||
     raw.includeBaseOutput !== undefined;
   if (!hasKnownPlannerField) {
@@ -232,20 +213,35 @@ function parsePlannerSection(raw: unknown, currentPlanner: PlannerState): Planne
       }
     }
   }
+  if (raw.foresightGoals !== undefined) {
+    if (!Array.isArray(raw.foresightGoals)) {
+      throw new Error("档案中的「养成规划」前瞻目标格式无效，已取消导入");
+    }
+    if (raw.foresightGoals.length > 0) {
+      const validFsCount = raw.foresightGoals.filter(
+        (g) => sanitizeForesightGoal(g) !== null,
+      ).length;
+      if (validFsCount === 0 && (!Array.isArray(raw.goals) || raw.goals.length === 0)) {
+        throw new Error("档案中的「养成规划」前瞻目标已损坏，已取消导入以保护现有队列");
+      }
+    }
+  }
   return sanitizePlannerState(
-    raw.goals === undefined ? { ...currentPlanner, ...raw } : raw,
+    raw.goals === undefined && raw.foresightGoals === undefined
+      ? { ...currentPlanner, ...raw }
+      : raw,
   );
 }
 
 function parseEssenceSection(raw: unknown): EssencePlannerState {
   if (!isPlainObject(raw)) {
-    throw new Error("档案中的「基质联刷」格式无效，已取消导入");
+    throw new Error("档案中的「基质刷取」格式无效，已取消导入");
   }
   if (raw.selectedWeaponIds !== undefined && !Array.isArray(raw.selectedWeaponIds)) {
-    throw new Error("档案中的「基质联刷」武器列表格式无效，已取消导入");
+    throw new Error("档案中的「基质刷取」武器列表格式无效，已取消导入");
   }
   if (raw.graduatedWeaponIds !== undefined && !Array.isArray(raw.graduatedWeaponIds)) {
-    throw new Error("档案中的「基质联刷」毕业列表格式无效，已取消导入");
+    throw new Error("档案中的「基质刷取」毕业列表格式无效，已取消导入");
   }
   const sanitized = sanitizeEssenceState(raw);
   if (
@@ -253,7 +249,7 @@ function parseEssenceSection(raw: unknown): EssencePlannerState {
     raw.selectedWeaponIds.length > 0 &&
     sanitized.selectedWeaponIds.length === 0
   ) {
-    throw new Error("档案中的「基质联刷」武器列表已损坏，已取消导入以保护现有队列");
+    throw new Error("档案中的「基质刷取」武器列表已损坏，已取消导入以保护现有队列");
   }
   return sanitized;
 }

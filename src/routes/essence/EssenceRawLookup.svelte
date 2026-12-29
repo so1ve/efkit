@@ -7,7 +7,9 @@
   import { essenceStore } from "#lib/stores/essence.svelte";
   import ItemIconBox from "#lib/components/game/ItemIconBox.svelte";
   import OperatorAvatar from "#lib/components/game/OperatorAvatar.svelte";
+  import EnhancedImg from "#lib/components/ui/EnhancedImg.svelte";
   import FilterChipBar, { type FilterChipOption } from "#lib/components/ui/FilterChipBar.svelte";
+  import { getOperatorPicture } from "#lib/utils/assets/operators";
   import { getWeaponPicture } from "#lib/utils/assets/weapons";
   import { rarityColorVar } from "#lib/utils/format";
   import type { EquippedWeaponOwner } from "./EssenceWeaponRow.svelte";
@@ -108,11 +110,26 @@
               <ItemIconBox picture={getWeaponPicture(w.icon)} name={w.name} rarity={w.rarity} size="md" />
               <div class="rl-card-meta">
                 <div class="rl-card-title">
-                  <a href={weaponHref(w.id)} class="rl-wpn-link ef-trunc">
-                    <strong>{w.name}</strong>
-                  </a>
+                  {#if w.foresight}
+                    <strong class="ef-trunc">{w.name}</strong>
+                    <span class="ef-badge ef-badge--accent">前瞻</span>
+                  {:else}
+                    <a href={weaponHref(w.id)} class="rl-wpn-link ef-trunc">
+                      <strong>{w.name}</strong>
+                    </a>
+                  {/if}
                   <span class="tabular-nums" style:color={rarityColorVar(w.rarity)}>{w.rarity}★</span>
-                  {#if owners.length > 0}
+                  {#if w.foresight && w.foresightOwners?.length}
+                    {#each w.foresightOwners as owner (owner.id)}
+                      {const ownerPic = $derived(getOperatorPicture(owner.portrait))}
+                      <span class="ef-badge rl-op-chip">
+                        {#if ownerPic}
+                          <EnhancedImg picture={ownerPic} alt="" class="rl-fs-av" />
+                        {/if}
+                        <span>{owner.name}</span>
+                      </span>
+                    {/each}
+                  {:else if owners.length > 0}
                     {#each owners.slice(0, 2) as owner (owner.operatorId)}
                       <a href={operatorAtlasHref(owner.operatorId)} class="ef-chip-link rl-op-chip">
                         <OperatorAvatar name={owner.operatorId} size="xs" /><span>{owner.name}</span>
@@ -172,6 +189,7 @@
   .rl-wpn-link { color: inherit; text-decoration: none; }
   .rl-wpn-link:hover { text-decoration: underline; text-underline-offset: 2px; }
   .rl-op-chip { font-size: 0.625rem; padding: 1px 5px 1px 2px; }
+  :global(.rl-fs-av) { width: 1rem; height: 1rem; border-radius: var(--radius-xs); object-fit: cover; object-position: top; }
   .rl-terms { margin-top: 2px; font-size: 0.6875rem; color: var(--ink-muted); }
   .rl-card-btns { display: flex; align-items: center; gap: 0.25rem; flex-shrink: 0; }
 </style>

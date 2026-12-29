@@ -34,6 +34,7 @@ export interface CatalogItem {
     altYield: number;
   };
   sourceHint?: string;
+  unreleased?: boolean;
 }
 
 export interface CatalogWeapon {
@@ -84,6 +85,48 @@ export interface PlannerOperatorCatalog {
   baseSkills: OperatorNodeCost[];
 }
 
+export interface ForesightOperatorStage {
+  combatExp: number;
+  cognitiveExp: number;
+  upGold: number;
+  skillGold: number;
+  gold: number;
+  items: [string, number][];
+}
+
+export interface ForesightWeaponStage {
+  weaponExp: number;
+  gold: number;
+  items: [string, number][];
+}
+
+export interface ForesightOperatorCatalog {
+  id: string;
+  name: string;
+  enName: string;
+  portrait: string;
+  rarity: number;
+  element: string;
+  profession: number;
+  weaponIds: string[];
+  stages: Record<string, ForesightOperatorStage>;
+}
+
+export interface ForesightWeaponCatalog {
+  id: string;
+  name: string;
+  enName: string;
+  rarity: number;
+  weaponType: number;
+  icon: string;
+  stages: Record<string, ForesightWeaponStage>;
+}
+
+export interface PlannerForesightCatalog {
+  operators: Record<string, ForesightOperatorCatalog>;
+  weapons: Record<string, ForesightWeaponCatalog>;
+}
+
 export interface PlannerCatalog {
   version: string;
   charLevelUp: [number, number][];
@@ -92,6 +135,7 @@ export interface PlannerCatalog {
   weaponLevelCurves: Record<string, [number, number][]>;
   weaponBreakTemplates: Record<string, Record<string, CostStep>>;
   operators: Record<string, PlannerOperatorCatalog>;
+  foresight: PlannerForesightCatalog;
 }
 
 interface RawPlannerWeapon {
@@ -99,11 +143,13 @@ interface RawPlannerWeapon {
   breakTemplate: string;
 }
 
-interface RawPlannerCatalog extends Omit<PlannerCatalog, "weapons"> {
+interface RawPlannerCatalog extends Omit<PlannerCatalog, "weapons" | "foresight"> {
   weapons: Record<string, RawPlannerWeapon>;
+  foresight?: PlannerForesightCatalog;
 }
 
 let cachedOperators: PlannerOperatorCatalog[] | null = null;
+let cachedForesightOperators: ForesightOperatorCatalog[] | null = null;
 
 const plannerCatalog = createLazyCatalog<PlannerCatalog>(async () => {
   const [raw, weaponsMeta] = await Promise.all([
@@ -124,8 +170,15 @@ const plannerCatalog = createLazyCatalog<PlannerCatalog>(async () => {
       breakTemplate: rawW.breakTemplate,
     };
   }
-  const hydrated: PlannerCatalog = { ...raw, weapons };
+  const foresight: PlannerForesightCatalog = {
+    operators: raw.foresight?.operators ?? {},
+    weapons: raw.foresight?.weapons ?? {},
+  };
+  const hydrated: PlannerCatalog = { ...raw, weapons, foresight };
   cachedOperators = Object.values(hydrated.operators).sort(compareOperatorsFeaturedFirst);
+  cachedForesightOperators = Object.values(foresight.operators).sort(
+    (a, b) => b.rarity - a.rarity || a.id.localeCompare(b.id),
+  );
   return hydrated;
 }, "Planner catalog not loaded. Call ensurePlannerCatalog() first.");
 
@@ -179,5 +232,51 @@ export function hasPlannerWeapon(
   weaponId: unknown,
 ): weaponId is string {
   return typeof weaponId === "string" && Object.hasOwn(catalog.weapons, weaponId);
+}
+
+export function hasForesightOperator(
+  catalog: PlannerCatalog,
+  charId: unknown,
+): charId is string {
+  return (
+    typeof charId === "string" && Object.hasOwn(catalog.foresight.operators, charId)
+  );
+}
+
+export function hasForesightWeapon(
+  catalog: PlannerCatalog,
+  weaponId: unknown,
+): weaponId is string {
+  return (
+    typeof weaponId === "string" && Object.hasOwn(catalog.foresight.weapons, weaponId)
+  );
+}
+
+export function getForesightOperators(): ForesightOperatorCatalog[] {
+  const catalog = plannerCatalog.get();
+  if (!cachedForesightOperators) {
+    cachedForesightOperators = Object.values(catalog.foresight.operators).sort(
+      (a, b) => b.rarity - a.rarity || a.id.localeCompare(b.id),
+    );
+  }
+  return cachedForesightOperators;
+}
+
+export function getForesightOperator(
+  charId: unknown,
+): ForesightOperatorCatalog | undefined {
+  const catalog = getPlannerCatalog();
+  return hasForesightOperator(catalog, charId)
+    ? catalog.foresight.operators[charId]
+    : undefined;
+}
+
+export function getForesightWeapon(
+  weaponId: unknown,
+): ForesightWeaponCatalog | undefined {
+  const catalog = getPlannerCatalog();
+  return hasForesightWeapon(catalog, weaponId)
+    ? catalog.foresight.weapons[weaponId]
+    : undefined;
 }
 

@@ -1,14 +1,22 @@
 <script lang="ts">
+  import { useCatalogGate } from "#lib/utils/catalog-gate.svelte";
   import { snapshotClone } from "#lib/utils/snapshot.svelte";
   import { replaceState } from "$app/navigation";
   import { page } from "$app/state";
   import { onMount } from "svelte";
   import { toast } from "svelte-sonner";
   import { ArrowRight, Camera, RefreshCw, Trash2 } from "@lucide/svelte";
-  import { getPlannerCatalog, type CatalogItem } from "#lib/domains/planner/catalog";
+  import { ensureShipCatalog, isShipCatalogLoaded } from "#lib/domains/dijiang/catalog";
+  import {
+    ensurePlannerCatalog,
+    getPlannerCatalog,
+    isPlannerCatalogLoaded,
+    type CatalogItem,
+  } from "#lib/domains/planner/catalog";
   import { inventoryStore } from "#lib/stores/inventory.svelte";
   import { plannerStore } from "#lib/stores/planner.svelte";
   import { syncHubStore } from "#lib/stores/sync-hub.svelte";
+  import ProgressBar from "#lib/components/ui/ProgressBar.svelte";
   import SearchInput from "#lib/components/ui/SearchInput.svelte";
   import SegmentedControl from "#lib/components/ui/SegmentedControl.svelte";
   import InventoryVisionImportModal from "./InventoryVisionImportModal.svelte";
@@ -21,8 +29,17 @@
     { id: "rare", title: "危境再现与高阶培养专精素材" },
   ];
 
-  const allItems = Object.values(getPlannerCatalog().items).sort(
-    (a, b) => b.rarity - a.rarity || a.id.localeCompare(b.id),
+  const gate = useCatalogGate(
+    () => isPlannerCatalogLoaded() && isShipCatalogLoaded(),
+    () => Promise.all([ensurePlannerCatalog(), ensureShipCatalog()]),
+  );
+
+  const allItems = $derived(
+    gate.ready
+      ? Object.values(getPlannerCatalog().items).sort(
+          (a, b) => b.rarity - a.rarity || a.id.localeCompare(b.id),
+        )
+      : [],
   );
 
   let query = $state("");
@@ -37,8 +54,8 @@
     }
   });
 
-  const demandByItem = $derived(plannerStore.computeDemandByItem());
-  const operatorsByItem = $derived(plannerStore.computeOperatorsByItem());
+  const demandByItem = $derived(gate.ready ? plannerStore.computeDemandByItem() : {});
+  const operatorsByItem = $derived(gate.ready ? plannerStore.computeOperatorsByItem() : {});
   const neededKindsCount = $derived(
     Object.values(demandByItem).filter((v) => v > 0).length,
   );
@@ -103,7 +120,8 @@
   <title>材料仓库 | EFKit</title>
 </svelte:head>
 
-<div class="inv-page">
+{#if gate.ready}
+  <div class="inv-page">
   <section class="ef-panel inv-toolbar">
     <div class="inv-toolbar-left">
       <h1 class="ef-page-title">材料仓库</h1>
@@ -187,6 +205,16 @@
     onApply={handleApplyVisionInventory}
   />
 </div>
+{:else if gate.error}
+  <div class="ef-empty" role="alert">
+    <span>材料仓库数据加载失败：{gate.error}</span>
+    <button type="button" class="ef-btn ef-btn--sm" onclick={gate.retry}>
+      重试
+    </button>
+  </div>
+{:else}
+  <ProgressBar fixedTop active label="正在加载材料仓库" />
+{/if}
 
 <style>
   .inv-page { display: flex; flex-direction: column; gap: 1rem; }

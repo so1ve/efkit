@@ -18,11 +18,12 @@ import {
   type CurrencyExpStageMeta,
 } from "./constants";
 import {
+  computeForesightGoalCost,
   computeGoalCost,
   computeItemEquivalentSanity,
   expToBooks,
 } from "./cost";
-import type { PlannerState, UpgradeGoal } from "./goal";
+import type { ForesightGoal, PlannerState, UpgradeGoal } from "./goal";
 
 const PROGRESS_PER_HOUR = 360_000;
 const GROW_KINDS = ["crystal", "fungus", "mineral"] as const;
@@ -249,6 +250,7 @@ function minSplitExpRuns(
 
 function aggregateMaterialDemands(
   goals: readonly UpgradeGoal[],
+  foresightGoals: readonly ForesightGoal[],
   roster?: Partial<Record<OperatorId, OperatorProfileEntry>>,
   weapons?: Readonly<WeaponProgressMap>,
 ): AggregatedMaterialDemands {
@@ -262,10 +264,8 @@ function aggregateMaterialDemands(
   let grossTcreds = 0;
   const grossItems: Record<string, number> = {};
 
-  for (const g of goals) {
-    if (g.enabled === false) continue;
+  const accumulate = (c: ReturnType<typeof computeGoalCost>) => {
     activeGoalCount++;
-    const c = computeGoalCost(g, roster?.[g.operatorId], weapons);
     grossCombatExp += c.combatExp;
     grossCognitiveExp += c.cognitiveExp;
     grossWeaponExp += c.weaponExp;
@@ -276,6 +276,16 @@ function aggregateMaterialDemands(
     for (const [iid, cnt] of Object.entries(c.items)) {
       grossItems[iid] = (grossItems[iid] ?? 0) + cnt;
     }
+  };
+
+  for (const g of goals) {
+    if (g.enabled === false) continue;
+    accumulate(computeGoalCost(g, roster?.[g.operatorId], weapons));
+  }
+
+  for (const fg of foresightGoals) {
+    if (fg.enabled === false) continue;
+    accumulate(computeForesightGoalCost(fg));
   }
 
   return {
@@ -1009,7 +1019,12 @@ export function computePlannerSummary(
           baseWpExpDaily: 0,
         };
 
-  const demands = aggregateMaterialDemands(state.goals, roster, weapons);
+  const demands = aggregateMaterialDemands(
+    state.goals,
+    state.foresightGoals ?? [],
+    roster,
+    weapons,
+  );
   const deducted = deductInventory(demands, inventory, effectiveBaseOutput);
   const routes = computeFarmingRoutes(
     deducted,

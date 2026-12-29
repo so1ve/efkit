@@ -18,10 +18,16 @@ import { isPlainObject, isSafeRecordKey } from "#lib/utils/json";
 import { clamp, clampInt } from "#lib/utils/math";
 import {
   getPlannerCatalog,
+  hasForesightOperator,
+  hasForesightWeapon,
   hasPlannerWeapon,
   isPlannerCatalogLoaded,
 } from "./catalog";
-import { DEFAULT_DAILY_SANITY, type GoalPresetId } from "./constants";
+import {
+  DEFAULT_DAILY_SANITY,
+  type ForesightStageId,
+  type GoalPresetId,
+} from "./constants";
 
 export interface UpgradeGoal {
   operatorId: OperatorId;
@@ -47,9 +53,18 @@ export interface ResolvedUpgradeGoal extends UpgradeGoal {
   curWeaponBreak: number;
 }
 
+export interface ForesightGoal {
+  charId: string;
+  enabled: boolean;
+  stage: ForesightStageId;
+  includeWeapon: boolean;
+  weaponId: string;
+}
+
 export interface PlannerState {
   version: 3;
   goals: UpgradeGoal[];
+  foresightGoals: ForesightGoal[];
   dailySanity: number;
   includeBaseOutput: boolean;
 }
@@ -302,6 +317,58 @@ export function createGoalForOperator(
   return applyGoalPreset(base, preset, rosterEntry, weapons);
 }
 
+function sanitizeForesightStage(raw: unknown): ForesightStageId {
+  const n = clampInt(raw, 1, 4, 4);
+  return n as ForesightStageId;
+}
+
+export function sanitizeForesightGoal(raw: ForesightGoal): ForesightGoal;
+export function sanitizeForesightGoal(raw: unknown): ForesightGoal | null;
+export function sanitizeForesightGoal(raw: unknown): ForesightGoal | null {
+  if (!isPlainObject(raw)) return null;
+  const rawId = typeof raw.charId === "string" ? raw.charId.trim() : "";
+  if (!rawId || !isSafeRecordKey(rawId) || Object.hasOwn(Object.prototype, rawId)) {
+    return null;
+  }
+
+  const rawWpn = typeof raw.weaponId === "string" ? raw.weaponId.trim() : "";
+  let weaponId =
+    rawWpn && isSafeRecordKey(rawWpn) && !Object.hasOwn(Object.prototype, rawWpn)
+      ? rawWpn
+      : "";
+
+  if (isPlannerCatalogLoaded()) {
+    const catalog = getPlannerCatalog();
+    if (!hasForesightOperator(catalog, rawId)) return null;
+    const op = catalog.foresight.operators[rawId];
+    if (!weaponId || !op.weaponIds.includes(weaponId) || !hasForesightWeapon(catalog, weaponId)) {
+      weaponId = op.weaponIds.find((wid) => hasForesightWeapon(catalog, wid)) ?? "";
+    }
+  }
+
+  return {
+    charId: rawId,
+    enabled: raw.enabled !== false,
+    stage: sanitizeForesightStage(raw.stage),
+    includeWeapon: raw.includeWeapon !== false && Boolean(weaponId || !isPlannerCatalogLoaded()),
+    weaponId,
+  };
+}
+
+export function createForesightGoal(
+  charId: string,
+  preferredWeaponId?: string,
+  stage: ForesightStageId = 4,
+): ForesightGoal | null {
+  return sanitizeForesightGoal({
+    charId,
+    enabled: true,
+    stage,
+    includeWeapon: true,
+    weaponId: preferredWeaponId ?? "",
+  });
+}
+
 export function defaultPlannerState(): PlannerState {
   return {
     version: 3,
@@ -309,6 +376,7 @@ export function defaultPlannerState(): PlannerState {
       createGoalForOperator(OPERATOR_ID.mimino, "base_e4"),
       createGoalForOperator(OPERATOR_ID.kay, "core_m3"),
     ],
+    foresightGoals: [],
     dailySanity: DEFAULT_DAILY_SANITY,
     includeBaseOutput: true,
   };
@@ -333,9 +401,22 @@ export function sanitizePlannerState(raw: unknown): PlannerState {
     goals = base.goals;
   }
 
+  const foresightGoals: ForesightGoal[] = [];
+  if (Array.isArray(raw.foresightGoals)) {
+    const seenFs = new Set<string>();
+    for (const item of raw.foresightGoals) {
+      const sanitized = sanitizeForesightGoal(item);
+      if (sanitized && !seenFs.has(sanitized.charId)) {
+        seenFs.add(sanitized.charId);
+        foresightGoals.push(sanitized);
+      }
+    }
+  }
+
   return {
     version: 3,
     goals,
+    foresightGoals,
     dailySanity: clampInt(raw.dailySanity, 40, 2000, DEFAULT_DAILY_SANITY),
     includeBaseOutput: raw.includeBaseOutput !== false,
   };

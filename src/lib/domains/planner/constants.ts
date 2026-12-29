@@ -2,6 +2,21 @@ export const DEFAULT_DAILY_SANITY = 200;
 
 export type GoalPresetId = "combat_80" | "core_m3" | "grad_90" | "base_e4";
 
+export type ForesightStageId = 1 | 2 | 3 | 4;
+
+export interface ForesightStageMeta {
+  readonly id: ForesightStageId;
+  readonly label: string;
+  readonly hint: string;
+}
+
+export const FORESIGHT_STAGES: readonly ForesightStageMeta[] = [
+  { id: 1, label: "基础", hint: "精二 Lv.60 / 技能 Lv.6 / 武器 Lv.60" },
+  { id: 2, label: "进阶", hint: "精三 Lv.80 / 技能 Lv.9 / 武器 Lv.80" },
+  { id: 3, label: "精通", hint: "精四 Lv.90 / 技能 Lv.9 / 武器 Lv.90" },
+  { id: 4, label: "卓越", hint: "精四 Lv.90 / 全专三 / 武器 Lv.90" },
+] as const;
+
 export const PROTOCOL_STAGE_STAMINA = 80;
 export const CURRENCY_EXP_UNIT_VALUE = 10_000;
 

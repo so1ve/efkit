@@ -79,7 +79,7 @@
       type="button"
       aria-pressed={inEssenceList}
       class={["ef-btn ef-btn--xs", inEssenceList && "ef-btn--accent"]}
-      title={inEssenceList ? "已在「基质联刷」清单中，点击移出" : "并入「基质联刷」清单"}
+      title={inEssenceList ? "已在「基质刷取」清单中，点击移出" : "并入「基质刷取」清单"}
       onclick={onToggleInEssenceList}
     >
       {#if inEssenceList}

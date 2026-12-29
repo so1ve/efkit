@@ -1,4 +1,4 @@
-import { sanitizeInventoryMap } from "#lib/domains/archive";
+import { sanitizeInventoryMap } from "#lib/domains/inventory";
 import { snapshotClone } from "#lib/utils/snapshot.svelte";
 import { createPersistedSlice } from "#lib/utils/storage";
 

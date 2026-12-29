@@ -8,6 +8,8 @@ import { OPERATOR_META, type OperatorId } from "#lib/domains/operators/operators
 import type { OperatorProfileEntry } from "#lib/domains/roster/profile";
 import type { WeaponProgressMap } from "#lib/domains/roster/weapons";
 import {
+  getForesightOperator,
+  getForesightWeapon,
   getPlannerCatalog,
   getPlannerOperator,
   hasPlannerWeapon,
@@ -21,7 +23,11 @@ import {
   EXP_EQUIV_PER_SANITY,
   TCREDS_PER_SANITY,
 } from "./constants";
-import { resolveGoalWithRoster, type UpgradeGoal } from "./goal";
+import {
+  resolveGoalWithRoster,
+  type ForesightGoal,
+  type UpgradeGoal,
+} from "./goal";
 
 export function expToBooks(exp: number): number {
   return exp > 0 ? Math.ceil(exp / CURRENCY_EXP_UNIT_VALUE) : 0;
@@ -297,6 +303,71 @@ export function computeGoalCost(
   };
 }
 
+export function computeForesightGoalCost(goal: ForesightGoal): GoalCostBreakdown {
+  const catalog = getPlannerCatalog();
+  const op = getForesightOperator(goal.charId);
+  const stageKey = String(goal.stage);
+  const opStage = op?.stages[stageKey];
+
+  let combatExp = 0;
+  let cognitiveExp = 0;
+  let weaponExp = 0;
+  const tcredsByPart = { level: 0, elite: 0, skills: 0, nodes: 0, weapon: 0 };
+  const items: Record<string, number> = {};
+
+  const addItems = (pairs: readonly [string, number][]) => {
+    for (const [iid, cnt] of pairs) {
+      if (cnt > 0) items[iid] = (items[iid] ?? 0) + cnt;
+    }
+  };
+
+  if (opStage) {
+    combatExp += opStage.combatExp;
+    cognitiveExp += opStage.cognitiveExp;
+    tcredsByPart.level += opStage.upGold;
+    tcredsByPart.skills += opStage.skillGold;
+    addItems(opStage.items);
+  }
+
+  if (goal.includeWeapon && goal.weaponId) {
+    const wpn = getForesightWeapon(goal.weaponId);
+    const wpnStage = wpn?.stages[stageKey];
+    if (wpnStage) {
+      weaponExp += wpnStage.weaponExp;
+      tcredsByPart.weapon += wpnStage.gold;
+      addItems(wpnStage.items);
+    }
+  }
+
+  const tcreds =
+    tcredsByPart.level +
+    tcredsByPart.elite +
+    tcredsByPart.skills +
+    tcredsByPart.nodes +
+    tcredsByPart.weapon;
+
+  let matSanity = 0;
+  for (const [iid, cnt] of Object.entries(items)) {
+    matSanity += computeItemEquivalentSanity(catalog.items[iid], cnt);
+  }
+
+  const sanityEquiv =
+    (combatExp + cognitiveExp * COGNITIVE_EQUIV_FACTOR + weaponExp) /
+      EXP_EQUIV_PER_SANITY +
+    tcreds / TCREDS_PER_SANITY +
+    matSanity;
+
+  return {
+    combatExp,
+    cognitiveExp,
+    weaponExp,
+    tcreds,
+    tcredsByPart,
+    items,
+    sanityEquiv,
+  };
+}
+
 /**
  * Converts a goal's cost breakdown into inventory-unit item quantities
  * (EXP books, T-Creds in `万`, and exact material counts).
@@ -320,18 +391,27 @@ export function goalCostToItemAmounts(
 }
 
 export interface ItemOperatorDemand {
-  operatorId: OperatorId;
+  operatorId: string;
   name: string;
   count: number;
+  foresight?: boolean;
+  portrait?: string;
 }
 
 export function selectOperatorsByItem(
   goals: readonly UpgradeGoal[],
   roster?: Partial<Record<OperatorId, OperatorProfileEntry>>,
   weapons?: Readonly<WeaponProgressMap>,
+  foresightGoals?: readonly ForesightGoal[],
 ): Record<string, ItemOperatorDemand[]> {
   const map: Record<string, ItemOperatorDemand[]> = {};
-  const add = (itemId: string, operatorId: OperatorId, rawCount: number) => {
+  const add = (
+    itemId: string,
+    operatorId: string,
+    name: string,
+    rawCount: number,
+    meta?: { foresight?: boolean; portrait?: string },
+  ) => {
     const count = Math.round(rawCount * 10) / 10;
     if (count <= 0) return;
     if (!map[itemId]) map[itemId] = [];
@@ -339,7 +419,7 @@ export function selectOperatorsByItem(
     if (existing) {
       existing.count = Math.round((existing.count + count) * 10) / 10;
     } else {
-      map[itemId].push({ operatorId, name: OPERATOR_META[operatorId].name, count });
+      map[itemId].push({ operatorId, name, count, ...meta });
     }
   };
 
@@ -347,7 +427,17 @@ export function selectOperatorsByItem(
     if (!g.enabled) continue;
     const cost = computeGoalCost(g, roster?.[g.operatorId], weapons);
     for (const [iid, cnt] of Object.entries(goalCostToItemAmounts(cost))) {
-      add(iid, g.operatorId, cnt);
+      add(iid, g.operatorId, OPERATOR_META[g.operatorId].name, cnt);
+    }
+  }
+
+  for (const fg of foresightGoals ?? []) {
+    if (!fg.enabled) continue;
+    const op = getForesightOperator(fg.charId);
+    if (!op) continue;
+    const cost = computeForesightGoalCost(fg);
+    for (const [iid, cnt] of Object.entries(goalCostToItemAmounts(cost))) {
+      add(iid, fg.charId, op.name, cnt, { foresight: true, portrait: op.portrait });
     }
   }
 

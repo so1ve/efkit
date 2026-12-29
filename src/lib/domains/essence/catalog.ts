@@ -11,9 +11,17 @@ export interface EssenceTerm {
   id: string;
   tagId: string;
   name: string;
-  /** 0 = 基础属性 (5种), 1 = 附加属性 (12种), 2 = 技能属性 (14种) */
+  /** 0 = 基础属性, 1 = 附加属性, 2 = 技能属性 */
   termType: 0 | 1 | 2;
   sortOrder: number;
+  /** True when synthesized from foresight data before GemTable registers this term */
+  unreleased?: boolean;
+}
+
+export interface ForesightOwnerRef {
+  id: string;
+  name: string;
+  portrait: string;
 }
 
 export interface EssenceWeapon {
@@ -27,13 +35,26 @@ export interface EssenceWeapon {
   specialtySkill: string;
   signatureFor: OperatorId[];
   recommendedFor: OperatorId[];
+  foresight?: boolean;
+  foresightOwners?: ForesightOwnerRef[];
+}
+
+export interface UnfarmableForesightWeapon {
+  id: string;
+  name: string;
+  rarity: number;
+  weaponType: number;
+  icon: string;
+  terms: string[];
+  specialtySkill: string;
+  owners: ForesightOwnerRef[];
 }
 
 export interface EnergySpot {
   id: string;
   shortName: string;
   fullName: string;
-  region: "四号谷地" | "武陵";
+  region: string;
   stamina: number;
   ticketName: string;
   ticketIcon: string;
@@ -47,6 +68,7 @@ export interface EssenceCatalog {
   essenceIcon: string;
   terms: Record<string, EssenceTerm>;
   weapons: Record<string, EssenceWeapon>;
+  unfarmableForesightWeapons: Record<string, UnfarmableForesightWeapon>;
   spots: EnergySpot[];
 }
 
@@ -76,14 +98,29 @@ interface RawEssenceWeapon {
   specialtySkill: string;
 }
 
-interface RawEssenceCatalog extends Omit<EssenceCatalog, "weapons"> {
+interface RawForesightEssenceWeapon {
+  id: string;
+  name: string;
+  enName?: string;
+  rarity: number;
+  weaponType: number;
+  icon: string;
+  terms: string[];
+  specialtySkill: string;
+  farmable: boolean;
+  owners: ForesightOwnerRef[];
+}
+
+interface RawEssenceCatalog extends Omit<EssenceCatalog, "weapons" | "unfarmableForesightWeapons"> {
   weapons: Record<string, RawEssenceWeapon>;
+  foresightWeapons?: Record<string, RawForesightEssenceWeapon>;
 }
 
 interface LoadedEssenceCatalog {
   catalog: EssenceCatalog;
   termsByType: EssenceTermsByType;
   weapons: EssenceWeapon[];
+  unfarmableForesightWeapons: UnfarmableForesightWeapon[];
 }
 
 const essenceCatalog = createLazyCatalog<LoadedEssenceCatalog>(async () => {
@@ -107,27 +144,76 @@ const essenceCatalog = createLazyCatalog<LoadedEssenceCatalog>(async () => {
       recommendedFor: meta.recommendedFor,
     };
   }
-  const catalog: EssenceCatalog = { ...raw, weapons };
-  const termsList = Object.values(catalog.terms);
+  const unfarmableForesightWeapons: Record<string, UnfarmableForesightWeapon> = {};
+  for (const [wid, fw] of Object.entries(raw.foresightWeapons ?? {})) {
+    if (Object.hasOwn(weapons, wid)) continue;
+    if (fw.farmable && fw.terms.length === 3) {
+      weapons[wid] = {
+        id: fw.id,
+        name: fw.name,
+        rarity: fw.rarity,
+        weaponType: fw.weaponType,
+        icon: fw.icon,
+        terms: [fw.terms[0]!, fw.terms[1]!, fw.terms[2]!],
+        specialtySkill: fw.specialtySkill,
+        signatureFor: [],
+        recommendedFor: [],
+        foresight: true,
+        foresightOwners: fw.owners,
+      };
+    } else {
+      unfarmableForesightWeapons[wid] = {
+        id: fw.id,
+        name: fw.name,
+        rarity: fw.rarity,
+        weaponType: fw.weaponType,
+        icon: fw.icon,
+        terms: fw.terms,
+        specialtySkill: fw.specialtySkill,
+        owners: fw.owners,
+      };
+    }
+  }
+  const catalog: EssenceCatalog = {
+    version: raw.version,
+    essenceIcon: raw.essenceIcon,
+    terms: raw.terms,
+    weapons,
+    unfarmableForesightWeapons,
+    spots: raw.spots,
+  };
+  const liveTermsList = Object.values(catalog.terms).filter((t) => !t.unreleased);
   const termsByType: EssenceTermsByType = {
-    prim: termsList
+    prim: liveTermsList
       .filter((t) => t.termType === 0)
       .sort((a, b) => a.sortOrder - b.sortOrder),
-    sec: termsList
+    sec: liveTermsList
       .filter((t) => t.termType === 1)
       .sort((a, b) => a.sortOrder - b.sortOrder),
-    skill: termsList
+    skill: liveTermsList
       .filter((t) => t.termType === 2)
       .sort((a, b) => a.sortOrder - b.sortOrder),
   };
   const sortedWeapons = Object.values(catalog.weapons).sort(
     (a, b) =>
       b.rarity - a.rarity ||
+      (b.foresight ? 1 : 0) - (a.foresight ? 1 : 0) ||
       b.signatureFor.length - a.signatureFor.length ||
       a.weaponType - b.weaponType ||
       a.name.localeCompare(b.name, "zh-CN"),
   );
-  return { catalog, termsByType, weapons: sortedWeapons };
+  const sortedUnfarmable = Object.values(unfarmableForesightWeapons).sort(
+    (a, b) =>
+      b.rarity - a.rarity ||
+      a.weaponType - b.weaponType ||
+      a.name.localeCompare(b.name, "zh-CN"),
+  );
+  return {
+    catalog,
+    termsByType,
+    weapons: sortedWeapons,
+    unfarmableForesightWeapons: sortedUnfarmable,
+  };
 }, "Essence catalog not loaded. Call ensureEssenceCatalog() first.");
 
 export async function ensureEssenceCatalog(): Promise<EssenceCatalog> {
@@ -150,6 +236,10 @@ export function getAllEssenceWeapons(): EssenceWeapon[] {
   return essenceCatalog.get().weapons;
 }
 
+export function getUnfarmableForesightWeapons(): UnfarmableForesightWeapon[] {
+  return essenceCatalog.get().unfarmableForesightWeapons;
+}
+
 export function hasEssenceWeapon(
   catalog: EssenceCatalog,
   weaponId: unknown,
@@ -167,6 +257,11 @@ export function getEssenceWeapon(
 export function termName(termId: string): string {
   const terms = getEssenceCatalog().terms;
   return Object.hasOwn(terms, termId) ? terms[termId].name : termId;
+}
+
+export function hasUnreleasedTerm(termIds: readonly string[]): boolean {
+  const terms = getEssenceCatalog().terms;
+  return termIds.some((tid) => Object.hasOwn(terms, tid) && terms[tid].unreleased === true);
 }
 
 export function shortPrimName(termId: string): string {

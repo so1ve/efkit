@@ -1,16 +1,25 @@
 <script lang="ts">
   import { afterNavigate, replaceState } from "$app/navigation";
   import { page } from "$app/state";
-  import { onMount } from "svelte";
-  import { getEssenceCatalog, getEssenceWeapon, hasEssenceWeapon } from "#lib/domains/essence/catalog";
+  import { untrack } from "svelte";
+  import {
+    ensureEssenceCatalog,
+    getEssenceCatalog,
+    getEssenceWeapon,
+    hasEssenceWeapon,
+    isEssenceCatalogLoaded,
+  } from "#lib/domains/essence/catalog";
   import { OPERATOR_META } from "#lib/domains/operators/operators.gen";
+  import { ensurePlannerCatalog, isPlannerCatalogLoaded } from "#lib/domains/planner/catalog";
   import { essenceStore } from "#lib/stores/essence.svelte";
   import { plannerStore } from "#lib/stores/planner.svelte";
   import { rosterStore } from "#lib/stores/roster.svelte";
   import EnhancedImg from "#lib/components/ui/EnhancedImg.svelte";
   import HelpTip from "#lib/components/ui/HelpTip.svelte";
+  import ProgressBar from "#lib/components/ui/ProgressBar.svelte";
   import SegmentedControl, { type SegmentedOption } from "#lib/components/ui/SegmentedControl.svelte";
   import { getWeaponPicture } from "#lib/utils/assets/weapons";
+  import { useCatalogGate } from "#lib/utils/catalog-gate.svelte";
   import type { Snapshot } from "./$types";
   import EssenceEngraveRecommendations from "./EssenceEngraveRecommendations.svelte";
   import EssenceRawLookup from "./EssenceRawLookup.svelte";
@@ -29,14 +38,8 @@
     { value: "raw" as const, label: "无券裸刷" },
   ];
 
-  const REGION_OPTIONS = [
-    { value: "all" as const, label: "全地区" },
-    { value: "四号谷地" as const, label: "谷地" },
-    { value: "武陵" as const, label: "武陵" },
-  ];
-
   let viewTab = $state<ViewTab>("engrave");
-  let regionFilter = $state<"all" | "四号谷地" | "武陵">("all");
+  let regionFilter = $state<string>("all");
   let focusWeaponId = $state<string | null>(null);
 
   export const snapshot: Snapshot<{
@@ -50,29 +53,55 @@
     },
   };
 
-  onMount(() => {
-    const cat = getEssenceCatalog();
-    plannerStore.hydrateMissingWeaponIds();
-    essenceStore.reconcileWithCatalog();
-    const initialFocus = page.url.searchParams.get("focus");
-    if (hasEssenceWeapon(cat, initialFocus) && !focusWeaponId) {
-      focusWeaponId = initialFocus;
-    } else if (focusWeaponId && !hasEssenceWeapon(cat, focusWeaponId)) {
-      focusWeaponId = null;
-    }
-    essenceStore.ensureInitialized([
-      ...plannerStore.weaponIds,
-      ...rosterStore.weaponIds.slice(0, 5),
-    ]);
-    if (hasEssenceWeapon(cat, focusWeaponId)) {
-      essenceStore.ensureSelected(focusWeaponId);
-    }
+  const gate = useCatalogGate(
+    () => isEssenceCatalogLoaded() && isPlannerCatalogLoaded(),
+    () => Promise.all([ensureEssenceCatalog(), ensurePlannerCatalog()]),
+  );
+
+  let initialized = false;
+  let pendingFocus: string | null = null;
+
+  $effect(() => {
+    if (!gate.ready || initialized) return;
+    initialized = true;
+    untrack(() => {
+      const cat = getEssenceCatalog();
+      plannerStore.hydrateMissingWeaponIds();
+      essenceStore.reconcileWithCatalog();
+      const navFocus = pendingFocus;
+      pendingFocus = null;
+      if (hasEssenceWeapon(cat, navFocus)) {
+        focusWeaponId = navFocus;
+        viewTab = "engrave";
+      } else {
+        const initialFocus = page.url.searchParams.get("focus");
+        if (hasEssenceWeapon(cat, initialFocus) && !focusWeaponId) {
+          focusWeaponId = initialFocus;
+        } else if (focusWeaponId && !hasEssenceWeapon(cat, focusWeaponId)) {
+          focusWeaponId = null;
+        }
+      }
+      essenceStore.ensureInitialized([
+        ...plannerStore.weaponIds,
+        ...rosterStore.weaponIds.slice(0, 5),
+      ]);
+      if (hasEssenceWeapon(cat, focusWeaponId)) {
+        essenceStore.ensureSelected(focusWeaponId);
+      }
+    });
   });
 
-  afterNavigate(({ to, type }) => {
+  afterNavigate(({ from, to, type }) => {
     if (type === "popstate") return;
-    const cat = getEssenceCatalog();
     const nextFocus = to?.url.searchParams.get("focus");
+    if (!nextFocus) return;
+    if (!gate.ready) {
+      if (from && to && from.route.id === to.route.id) {
+        pendingFocus = nextFocus;
+      }
+      return;
+    }
+    const cat = getEssenceCatalog();
     if (hasEssenceWeapon(cat, nextFocus)) {
       essenceStore.ensureSelected(nextFocus);
       focusWeaponId = nextFocus;
@@ -80,15 +109,28 @@
     }
   });
 
-  const catalog = $derived(getEssenceCatalog());
+  const catalog = $derived(gate.ready ? getEssenceCatalog() : null);
+  const regionOptions = $derived.by<readonly SegmentedOption<string>[]>(() => {
+    const regions: string[] = [];
+    for (const spot of catalog?.spots ?? []) {
+      if (spot.region && !regions.includes(spot.region)) regions.push(spot.region);
+    }
+    return [
+      { value: "all", label: "全地区" },
+      ...regions.map((r) => ({ value: r, label: r })),
+    ];
+  });
   const gradSet = $derived(new Set(essenceStore.graduatedWeaponIds));
   const activeTargetIds = $derived(
-    essenceStore.selectedWeaponIds.filter(
-      (id) => hasEssenceWeapon(catalog, id) && !gradSet.has(id),
-    ),
+    catalog
+      ? essenceStore.selectedWeaponIds.filter(
+          (id) => hasEssenceWeapon(catalog, id) && !gradSet.has(id),
+        )
+      : [],
   );
   const effectiveFocusId = $derived(
-    focusWeaponId &&
+    catalog &&
+      focusWeaponId &&
       hasEssenceWeapon(catalog, focusWeaponId) &&
       activeTargetIds.includes(focusWeaponId)
       ? focusWeaponId
@@ -122,10 +164,11 @@
 </script>
 
 <svelte:head>
-  <title>武器基质联刷 | EFKit</title>
+  <title>武器基质刷取 | EFKit</title>
 </svelte:head>
 
-<div class="es-grid">
+{#if gate.ready && catalog}
+  <div class="es-grid">
   <div class="es-left">
     <EssenceWeaponQueue
       {activeTargetIds}
@@ -164,7 +207,7 @@
             <SegmentedControl
               value={regionFilter}
               ariaLabel="地区筛选"
-              options={REGION_OPTIONS}
+              options={regionOptions}
               onchange={(v) => (regionFilter = v)}
             />
           </div>
@@ -213,6 +256,16 @@
     </section>
   </div>
 </div>
+{:else if gate.error}
+  <div class="ef-empty" role="alert">
+    <span>基质数据加载失败：{gate.error}</span>
+    <button type="button" class="ef-btn ef-btn--sm" onclick={gate.retry}>
+      重试
+    </button>
+  </div>
+{:else}
+  <ProgressBar fixedTop active label="正在加载基质数据" />
+{/if}
 
 <style>
   .es-grid { display: grid; grid-template-columns: 1fr; gap: 1rem; align-items: start; }

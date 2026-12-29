@@ -15,7 +15,7 @@ import { rosterStore } from "./roster.svelte";
 class EssenceStore {
   private readonly persisted = createPersistedSlice<EssencePlannerState>({
     key: "efkit:essence",
-    label: "基质联刷",
+    label: "基质刷取",
     fallback: () => defaultEssenceState(),
     sanitize: sanitizeEssenceState,
   });
@@ -100,7 +100,10 @@ class EssenceStore {
   }
 
   setGraduated(weaponId: string, graduated: boolean, syncRoster = false): void {
-    if (isEssenceCatalogLoaded() && !hasEssenceWeapon(getEssenceCatalog(), weaponId)) {
+    const weapon = isEssenceCatalogLoaded()
+      ? getEssenceWeapon(getEssenceCatalog(), weaponId)
+      : undefined;
+    if (isEssenceCatalogLoaded() && !weapon) {
       return;
     }
     const wasGrad = this.persisted.current.graduatedWeaponIds.includes(weaponId);
@@ -112,7 +115,7 @@ class EssenceStore {
           : prev.graduatedWeaponIds.filter((id) => id !== weaponId),
       }));
     }
-    if (syncRoster) {
+    if (syncRoster && !weapon?.foresight) {
       rosterStore.setWeaponEssenceGraduation(weaponId, graduated);
     }
   }
@@ -162,7 +165,7 @@ class EssenceStore {
       };
     });
     const label = this.weaponLabel(weaponId);
-    toast.info(wasInList ? `已将「${label}」移出基质联刷` : `已将「${label}」并入基质联刷`);
+    toast.info(wasInList ? `已将「${label}」移出基质刷取` : `已将「${label}」并入基质刷取`);
     return !wasInList;
   }
 
@@ -180,7 +183,7 @@ class EssenceStore {
       selectedWeaponIds: [...missing, ...(prev.initialized ? prev.selectedWeaponIds : [])],
       initialized: true,
     }));
-    toast.success(`已将 ${missing.length} 把武器并入基质联刷清单`);
+    toast.success(`已将 ${missing.length} 把武器并入基质刷取清单`);
     return missing.length;
   }
 

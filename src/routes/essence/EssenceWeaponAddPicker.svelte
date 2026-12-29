@@ -1,10 +1,16 @@
 <script module lang="ts">
-  export type WeaponPickerFilter = "roster" | "6" | "5" | "4" | "all";
+  export type WeaponPickerFilter = "roster" | "foresight" | "6" | "5" | "4" | "all";
 </script>
 
 <script lang="ts">
   import { Check, Plus } from "@lucide/svelte";
-  import { getAllEssenceWeapons, termName, type EssenceWeapon } from "#lib/domains/essence/catalog";
+  import {
+    getAllEssenceWeapons,
+    getUnfarmableForesightWeapons,
+    hasUnreleasedTerm,
+    termName,
+    type EssenceWeapon,
+  } from "#lib/domains/essence/catalog";
   import { OPERATOR_META } from "#lib/domains/operators/operators.gen";
   import { essenceStore } from "#lib/stores/essence.svelte";
   import ItemIconBox from "#lib/components/game/ItemIconBox.svelte";
@@ -28,10 +34,15 @@
   let query = $state("");
 
   const allWeapons = $derived(getAllEssenceWeapons());
+  const unfarmableForesight = $derived(getUnfarmableForesightWeapons());
+  const foresightCount = $derived(allWeapons.filter((w) => w.foresight).length);
 
   const filterChips = $derived<readonly FilterChipOption<WeaponPickerFilter>[]>([
     ...(rosterWeaponSet.size > 0
       ? [{ key: "roster" as const, label: "已持有武器", count: rosterWeaponSet.size }]
+      : []),
+    ...(foresightCount > 0
+      ? [{ key: "foresight" as const, label: "前瞻", count: foresightCount }]
       : []),
     { key: "6", label: "6★" },
     { key: "5", label: "5★" },
@@ -43,13 +54,30 @@
     const q = query.trim().toLowerCase();
     return allWeapons.filter((w) => {
       if (filter === "roster" && !rosterWeaponSet.has(w.id)) return false;
+      if (filter === "foresight" && !w.foresight) return false;
       if (filter === "6" && w.rarity !== 6) return false;
       if (filter === "5" && w.rarity !== 5) return false;
       if (filter === "4" && w.rarity !== 4) return false;
       if (!q) return true;
-      const hay = `${w.name} ${w.signatureFor.map((id) => OPERATOR_META[id].name).join(" ")} ${w.recommendedFor
-        .map((id) => OPERATOR_META[id].name)
-        .join(" ")} ${w.terms.map(termName).join(" ")}`.toLowerCase();
+      const ownerNames = [
+        ...w.signatureFor.map((id) => OPERATOR_META[id].name),
+        ...w.recommendedFor.map((id) => OPERATOR_META[id].name),
+        ...(w.foresightOwners?.map((o) => o.name) ?? []),
+      ].join(" ");
+      const hay = `${w.name} ${ownerNames} ${w.terms.map(termName).join(" ")} ${w.foresight ? "前瞻" : ""}`.toLowerCase();
+      return hay.includes(q);
+    });
+  });
+
+  const matchingUnfarmable = $derived.by(() => {
+    const q = query.trim().toLowerCase();
+    if (filter !== "foresight" && !q) return [];
+    return unfarmableForesight.filter((w) => {
+      if (filter === "roster") return false;
+      if (filter === "5" && w.rarity !== 5) return false;
+      if (filter === "4" && w.rarity !== 4) return false;
+      if (!q) return true;
+      const hay = `${w.name} ${w.owners.map((o) => o.name).join(" ")} ${w.terms.map(termName).join(" ")} 前瞻`.toLowerCase();
       return hay.includes(q);
     });
   });
@@ -93,6 +121,22 @@
     </button>
   {/snippet}
 
+  {#snippet toolbarExtra()}
+    {#if matchingUnfarmable.length > 0}
+      <div class="ewp-unfarmable">
+        {#each matchingUnfarmable as uw (uw.id)}
+          <div class="ewp-unfarmable-row">
+            <span class="ef-badge">{hasUnreleasedTerm(uw.terms) ? "未实装词条" : "暂无掉落点"}</span>
+            <strong>{uw.name}</strong>
+            <span class="ewp-muted ef-trunc">
+              {uw.owners.map((o) => o.name).join(" / ")} / {uw.terms.map(termName).join(" + ")}
+            </span>
+          </div>
+        {/each}
+      </div>
+    {/if}
+  {/snippet}
+
   {#snippet item({ item: w })}
     {const picked = $derived(selectedSet.has(w.id))}
     {const pic = $derived(getWeaponPicture(w.icon))}
@@ -102,7 +146,12 @@
         <div class="ewp-name">
           <strong class="ef-trunc">{w.name}</strong>
           <span class="tabular-nums" style:color={rarityColorVar(w.rarity)}>{w.rarity}★</span>
-          <span class="ewp-muted">{WEAPON_TYPE_LABEL[w.weaponType] ?? ""}</span>
+          {#if w.foresight}
+            <span class="ef-badge ef-badge--accent">前瞻</span>
+          {/if}
+          <span class="ewp-muted">
+            {WEAPON_TYPE_LABEL[w.weaponType] ?? ""}{w.foresightOwners?.length ? ` / ${w.foresightOwners.map((o) => o.name).join(" ")}` : ""}
+          </span>
         </div>
         <div class="ewp-muted ef-trunc">{w.terms.map(termName).join(" + ")}</div>
       </div>
@@ -140,4 +189,6 @@
   .ewp-name { display: flex; align-items: center; gap: 0.35rem; }
   .ewp-muted { font-size: 0.65rem; color: var(--ink-muted); }
   .ewp-foot-btns { display: flex; align-items: center; gap: 0.3rem; }
+  .ewp-unfarmable { display: flex; flex-direction: column; gap: 0.25rem; padding: 0.35rem 0.5rem; border-radius: var(--radius-sm); background: var(--surface-subtle); font-size: 0.6875rem; color: var(--ink-secondary); }
+  .ewp-unfarmable-row { display: flex; align-items: center; gap: 0.35rem; min-width: 0; }
 </style>

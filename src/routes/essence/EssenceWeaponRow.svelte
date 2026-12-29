@@ -23,9 +23,11 @@
   import { essenceStore } from "#lib/stores/essence.svelte";
   import { plannerStore } from "#lib/stores/planner.svelte";
   import DragGrip from "#lib/components/ui/DragGrip.svelte";
+  import EnhancedImg from "#lib/components/ui/EnhancedImg.svelte";
   import EssenceTermPills from "#lib/components/game/EssenceTermPills.svelte";
   import ItemIconBox from "#lib/components/game/ItemIconBox.svelte";
   import OperatorAvatar from "#lib/components/game/OperatorAvatar.svelte";
+  import { getOperatorPicture } from "#lib/utils/assets/operators";
   import { getWeaponPicture } from "#lib/utils/assets/weapons";
   import {
     computeVerticalEdge,
@@ -66,6 +68,14 @@
   const sigOpName = $derived(sigOpId ? OPERATOR_META[sigOpId].name : undefined);
   const ownerInPlanner = $derived(
     sigOpId ? plannerStore.plannedOperatorIds.has(sigOpId) : false,
+  );
+  const primaryForesightOwner = $derived(
+    weapon.foresight ? weapon.foresightOwners?.[0] ?? null : null,
+  );
+  const foresightOwnerInPlanner = $derived(
+    primaryForesightOwner
+      ? plannerStore.plannedForesightIds.has(primaryForesightOwner.id)
+      : false,
   );
   const pic = $derived(getWeaponPicture(weapon.icon));
 </script>
@@ -108,13 +118,39 @@
 
     <div class="eqr-meta">
       <div class="eqr-title">
-        <a href={weaponHref(weapon.id)} class="eqr-wpn-link ef-trunc">
-          <strong>{weapon.name}</strong>
-        </a>
+        {#if weapon.foresight}
+          <strong class="ef-trunc">{weapon.name}</strong>
+          <span class="ef-badge ef-badge--accent">前瞻</span>
+        {:else}
+          <a href={weaponHref(weapon.id)} class="eqr-wpn-link ef-trunc">
+            <strong>{weapon.name}</strong>
+          </a>
+        {/if}
         <span class="tabular-nums eqr-rarity" style:color={rarityColorVar(weapon.rarity)}>
           {weapon.rarity}★
         </span>
-        {#if sigOpId && sigOpName}
+        {#if weapon.foresight && weapon.foresightOwners?.length}
+          {#each weapon.foresightOwners as owner (owner.id)}
+            {const ownerPic = $derived(getOperatorPicture(owner.portrait))}
+            <span class="ef-badge eqr-op">
+              {#if ownerPic}
+                <EnhancedImg picture={ownerPic} alt="" class="eqr-fs-av" />
+              {/if}
+              <span>{owner.name}</span>
+            </span>
+          {/each}
+          {#if primaryForesightOwner}
+            <button
+              type="button"
+              aria-pressed={foresightOwnerInPlanner}
+              class={["ef-btn ef-btn--xs", foresightOwnerInPlanner && "ef-btn--accent"]}
+              onclick={() =>
+                plannerStore.toggleForesightOperator(primaryForesightOwner.id, weapon.id)}
+            >
+              {#if foresightOwnerInPlanner}<Check size={10} />养成中{:else}<Plus size={10} />养成{/if}
+            </button>
+          {/if}
+        {:else if sigOpId && sigOpName}
           <a href={operatorAtlasHref(sigOpId)} class="ef-chip-link eqr-op">
             <OperatorAvatar name={sigOpId} size="xs" />
             <span>{sigOpName}</span>
@@ -192,5 +228,6 @@
   .eqr-rarity { font-size: 0.6875rem; font-weight: 700; }
   .eqr-muted { font-size: 0.65rem; color: var(--ink-muted); }
   .eqr-op { font-size: 0.625rem; padding: 1px 5px 1px 2px; }
+  :global(.eqr-fs-av) { width: 1rem; height: 1rem; border-radius: var(--radius-xs); object-fit: cover; object-position: top; }
   .eqr-btns { display: flex; align-items: center; justify-content: flex-end; gap: 0.25rem; flex-shrink: 0; }
 </style>

@@ -52,9 +52,6 @@
         {#if nodeParts.length > 0}
           <span class="ef-badge">节点：{nodeParts.join("+")}</span>
         {/if}
-        {#if !resolved.includeWeapon}
-          <span class="ef-badge">不含武器</span>
-        {/if}
       </div>
     {/if}
 

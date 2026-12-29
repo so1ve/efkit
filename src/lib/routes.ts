@@ -51,10 +51,10 @@ export const ROUTES: readonly RouteMeta[] = [
   {
     id: "essence",
     href: "/essence",
-    label: "基质联刷",
+    label: "基质刷取",
     shortLabel: "基质",
     group: "tools",
-    title: "武器基质联刷 | EFKit",
+    title: "武器基质刷取 | EFKit",
     description: "重度能量淤积点预刻写求解与掉落无瑕基质防误拆速查",
     hasTour: true,
   },

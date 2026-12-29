@@ -1,6 +1,7 @@
 <script lang="ts">
   import { Check, LayoutGrid, Plus, RotateCcw, Swords } from "@lucide/svelte";
   import { toast } from "svelte-sonner";
+  import { getForesightOperators } from "#lib/domains/planner/catalog";
   import type { GoalPresetId } from "#lib/domains/planner/constants";
   import { defaultPlannerState } from "#lib/domains/planner/goal";
   import type { OperatorId } from "#lib/domains/operators/operators.gen";
@@ -10,9 +11,12 @@
   import { rosterStore } from "#lib/stores/roster.svelte";
   import OperatorPicker from "#lib/components/game/OperatorPicker.svelte";
   import SquadPresetBrowser from "#lib/components/game/SquadPresetBrowser.svelte";
+  import EnhancedImg from "#lib/components/ui/EnhancedImg.svelte";
   import SegmentedControl from "#lib/components/ui/SegmentedControl.svelte";
   import Switch from "#lib/components/ui/Switch.svelte";
   import UnitNumberInput from "#lib/components/ui/UnitNumberInput.svelte";
+  import { getOperatorPicture } from "#lib/utils/assets/operators";
+  import { rarityColorVar } from "#lib/utils/format";
   import { GOAL_PRESET_OPTIONS } from "./planner-presets";
 
   let {
@@ -36,6 +40,8 @@
   let squadTriggerEl = $state<HTMLButtonElement | null>(null);
 
   const existingIds = $derived(plannerStore.plannedOperatorIds);
+  const existingForesightIds = $derived(plannerStore.plannedForesightIds);
+  const foresightOps = $derived(getForesightOperators());
 
   function togglePick(operatorId: OperatorId) {
     if (existingIds.has(operatorId)) plannerStore.toggleOperator(operatorId);
@@ -56,8 +62,8 @@
   }
 
   function clearQueue() {
-    const count = plannerStore.goals.length;
-    plannerStore.reorderGoals([]);
+    const count = plannerStore.goals.length + plannerStore.foresightGoals.length;
+    plannerStore.clearAllGoals();
     toast.info(`已清空 ${count} 个干员养成目标`);
   }
 
@@ -185,6 +191,31 @@
       <span>计入制造舱经验日产</span>
     </label>
   </div>
+
+  {#if foresightOps.length > 0}
+    <div class="pt-foresight">
+      <span class="pt-set-label">前瞻预囤</span>
+      <div class="pt-fs-list">
+        {#each foresightOps as fop (fop.id)}
+          {const active = $derived(existingForesightIds.has(fop.id))}
+          {const pic = $derived(getOperatorPicture(fop.portrait))}
+          <button
+            type="button"
+            aria-pressed={active}
+            class={["ef-btn ef-btn--xs", active && "ef-btn--accent"]}
+            onclick={() => plannerStore.toggleForesightOperator(fop.id)}
+          >
+            {#if pic}
+              <EnhancedImg picture={pic} alt="" class="pt-fs-av" />
+            {/if}
+            <span>{fop.name}</span>
+            <span class="tabular-nums" style:color={rarityColorVar(fop.rarity)}>{fop.rarity}★</span>
+            {#if active}<Check size={11} />{:else}<Plus size={11} />{/if}
+          </button>
+        {/each}
+      </div>
+    </div>
+  {/if}
 </section>
 
 <SquadPresetBrowser
@@ -208,4 +239,10 @@
   .pt-base-toggle { display: inline-flex; align-items: center; gap: 0.45rem; font-size: 0.6875rem; font-weight: 500; color: var(--ink-secondary); cursor: pointer; }
   .pt-preset-foot { display: flex; flex-wrap: wrap; align-items: center; gap: 0.35rem; width: 100%; }
   .pt-foot-label { font-size: 0.65rem; font-weight: 600; color: var(--ink-muted); }
+  .pt-foresight {
+    display: flex; flex-wrap: wrap; align-items: center; gap: 0.45rem;
+    padding: 0.45rem 0.875rem; border-top: 1px solid var(--border-subtle);
+  }
+  .pt-fs-list { display: flex; flex-wrap: wrap; align-items: center; gap: 0.35rem; }
+  :global(.pt-fs-av) { width: 1rem; height: 1rem; border-radius: var(--radius-xs); object-fit: cover; object-position: top; }
 </style>

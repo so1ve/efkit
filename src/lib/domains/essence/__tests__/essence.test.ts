@@ -2,7 +2,12 @@ import { describe, expect, it } from "vitest";
 import {
   getAllEssenceWeapons,
   getEssenceCatalog,
+  getEssenceTermsByType,
+  getUnfarmableForesightWeapons,
+  hasEssenceWeapon,
+  hasUnreleasedTerm,
   sanitizeEssenceState,
+  termName,
 } from "#lib/domains/essence/catalog";
 import {
   buildEssenceFarmingRoute,
@@ -101,5 +106,47 @@ describe("essence engrave enumeration & anti-dismantle lookup", () => {
       (st) => `${st.spot.id}:${st.plan.lockKind}:${st.plan.lockTermId}:${st.plan.primThree.join(",")}`,
     );
     expect(new Set(keys).size).toBe(keys.length);
+  });
+
+  it("supports 2.0 foresight farmable weapons in routes/lookup and keeps unreleased-term weapons separate", () => {
+    const catalog = getEssenceCatalog();
+    const farmableIds = ["wpn_sword_0027", "wpn_pistol_0014", "wpn_pistol_0015"];
+    for (const wid of farmableIds) {
+      expect(hasEssenceWeapon(catalog, wid)).toBe(true);
+      expect(catalog.weapons[wid]?.foresight).toBe(true);
+      expect(catalog.weapons[wid]?.foresightOwners?.length).toBeGreaterThan(0);
+    }
+
+    // All three farmable 2.0 weapons can be routed cleanly; 惊雷 + 辉光 share 1 pre-engrave stop
+    const duoRoute = buildEssenceFarmingRoute(["wpn_pistol_0014", "wpn_pistol_0015"], []);
+    expect(duoRoute.stops.length).toBe(1);
+    expect(duoRoute.byWeaponId["wpn_pistol_0014"]).toBeTruthy();
+    expect(duoRoute.byWeaponId["wpn_pistol_0015"]).toBeTruthy();
+
+    const fullRoute = buildEssenceFarmingRoute(farmableIds, []);
+    for (const wid of farmableIds) {
+      expect(fullRoute.byWeaponId[wid]).toBeTruthy();
+    }
+
+    // Anti-dismantle lookup matches 2.0 foresight weapons by exact 3 terms
+    const w27 = catalog.weapons["wpn_sword_0027"]!;
+    const matched = lookupWeaponsByTerms(w27.terms[0], w27.terms[1], w27.terms[2]);
+    expect(matched.some((w) => w.id === "wpn_sword_0027")).toBe(true);
+
+    // 烛光 (consume -> 不息) uses unified unreleased term in catalog.terms without leaking into live raw lookup
+    expect(hasEssenceWeapon(catalog, "wpn_sword_0028")).toBe(false);
+    const unfarmable = getUnfarmableForesightWeapons();
+    const candle = unfarmable.find((w) => w.id === "wpn_sword_0028");
+    expect(candle).toBeTruthy();
+    expect(hasUnreleasedTerm(candle!.terms)).toBe(true);
+    expect(candle!.terms.map(termName)).toEqual(["智识提升", "灼热伤害提升", "不息"]);
+
+    const liveTermsByType = getEssenceTermsByType();
+    const allLiveTermIds = [
+      ...liveTermsByType.prim,
+      ...liveTermsByType.sec,
+      ...liveTermsByType.skill,
+    ].map((t) => t.id);
+    expect(allLiveTermIds.some((tid) => catalog.terms[tid]?.unreleased)).toBe(false);
   });
 });

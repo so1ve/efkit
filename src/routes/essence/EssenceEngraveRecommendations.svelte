@@ -18,7 +18,7 @@
   }: {
     activeTargetIds: string[];
     effectiveFocusId: string | null;
-    regionFilter: "all" | "四号谷地" | "武陵";
+    regionFilter: string;
     onFocusWeapon: (wid: string | null) => void;
     onResetRegion?: () => void;
   } = $props();
@@ -159,11 +159,13 @@
                 >
                   <EnhancedImg picture={getWeaponPicture(w.icon)} alt="" class="er-wpn-ic" />
                   <span>{w.name}</span>
+                  {#if w.foresight}<span class="er-fs-tag">前瞻</span>{/if}
                 </button>
               {:else}
                 <span class="ef-badge">
                   <EnhancedImg picture={getWeaponPicture(w.icon)} alt="" class="er-wpn-ic" />
                   <span>{w.name}</span>
+                  {#if w.foresight}<span class="er-fs-tag">前瞻</span>{/if}
                 </span>
               {/if}
             {/each}
@@ -186,9 +188,10 @@
                 <ShieldAlert size={13} color="var(--warn)" />同方案顺带毕业（出货勿拆）：
               </span>
               {#each bestEngrave.bonusWeapons.slice(0, 6) as bw (bw.id)}
-                <span class="ef-badge" title="{bw.name} ({bw.rarity}★)：{bw.terms.map(termName).join(' + ')}">
+                <span class="ef-badge" title="{bw.name} ({bw.rarity}★{bw.foresight ? ' 前瞻' : ''})：{bw.terms.map(termName).join(' + ')}">
                   <EnhancedImg picture={getWeaponPicture(bw.icon)} alt={bw.name} class="er-wpn-ic" />
                   <span>{bw.name}</span>
+                  {#if bw.foresight}<span class="er-fs-tag">前瞻</span>{/if}
                   <span style:color={rarityColorVar(bw.rarity)}>{bw.rarity}★</span>
                 </span>
               {/each}
@@ -258,6 +261,7 @@
   .er-alt { border-style: dashed; border-color: var(--border-strong); }
   .er-bonus { display: flex; flex-wrap: wrap; align-items: center; gap: 0.35rem; padding-top: 0.5rem; border-top: 1px solid var(--border-subtle); font-size: 0.6875rem; color: var(--ink-muted); }
   .er-bonus-label { display: inline-flex; align-items: center; gap: 0.25rem; font-weight: 500; color: var(--ink-secondary); }
+  .er-fs-tag { font-size: 0.6rem; font-weight: 600; color: var(--accent-ink); }
   .er-zero-wrap { padding: 0.75rem 0.875rem; border-top: 1px solid var(--border-subtle); }
   .er-zero-grid { gap: 0.35rem; margin-top: 0.5rem; }
   .er-zero-row { display: flex; justify-content: space-between; padding: 0.5rem 0.75rem; font-size: 0.75rem; color: var(--ink-muted); }

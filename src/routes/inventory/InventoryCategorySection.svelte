@@ -8,7 +8,9 @@
   import EnemyAvatar from "#lib/components/game/EnemyAvatar.svelte";
   import ItemIconBox from "#lib/components/game/ItemIconBox.svelte";
   import OperatorAvatar from "#lib/components/game/OperatorAvatar.svelte";
+  import EnhancedImg from "#lib/components/ui/EnhancedImg.svelte";
   import UnitNumberInput from "#lib/components/ui/UnitNumberInput.svelte";
+  import { getOperatorPicture } from "#lib/utils/assets/operators";
   import { matchBossIdsInText } from "#lib/components/game/enemy-avatar";
 
   let {
@@ -77,15 +79,29 @@
             {#if consumers.length > 0}
               <div class="inv-consumers">
                 {#each consumers.slice(0, 3) as c (c.operatorId)}
-                  <a
-                    href={operatorAtlasHref(c.operatorId)}
-                    class="ef-chip-link inv-consumer-chip tabular-nums"
-                    title="{c.name} 需 {c.count}{unit}（点击查看干员能力）"
-                  >
-                    <OperatorAvatar name={c.operatorId} size="xs" />
-                    <span class="inv-consumer-name">{c.name}</span>
-                    <span class="inv-consumer-cnt">×{c.count}</span>
-                  </a>
+                  {#if c.foresight}
+                    {const fsPic = $derived(getOperatorPicture(c.portrait))}
+                    <span
+                      class="ef-badge inv-consumer-chip tabular-nums"
+                      title="前瞻干员 {c.name} 需 {c.count}{unit}"
+                    >
+                      {#if fsPic}
+                        <EnhancedImg picture={fsPic} alt="" class="inv-fs-av" />
+                      {/if}
+                      <span class="inv-consumer-name">{c.name}</span>
+                      <span class="inv-consumer-cnt">×{c.count}</span>
+                    </span>
+                  {:else}
+                    <a
+                      href={operatorAtlasHref(c.operatorId)}
+                      class="ef-chip-link inv-consumer-chip tabular-nums"
+                      title="{c.name} 需 {c.count}{unit}（点击查看干员能力）"
+                    >
+                      <OperatorAvatar name={c.operatorId} size="xs" />
+                      <span class="inv-consumer-name">{c.name}</span>
+                      <span class="inv-consumer-cnt">×{c.count}</span>
+                    </a>
+                  {/if}
                 {/each}
                 {#if consumers.length > 3}
                   <span class="inv-more">+{consumers.length - 3}</span>
@@ -175,6 +191,7 @@
   .is-ok { color: var(--ok); }
   .inv-consumers { display: flex; flex-wrap: wrap; align-items: center; gap: 0.25rem; padding-top: 2px; }
   .inv-consumer-chip { font-size: 0.625rem; padding: 1px 4px 1px 2px; }
+  :global(.inv-fs-av) { width: 1rem; height: 1rem; border-radius: var(--radius-xs); object-fit: cover; object-position: top; }
   .inv-consumer-name { max-width: 3.5rem; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
   .inv-consumer-cnt { color: var(--ink-muted); }
   .inv-more { font-size: 0.625rem; color: var(--ink-muted); }

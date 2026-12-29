@@ -306,7 +306,7 @@ describe("archive export/import & RIIC-Web import adapter", () => {
         }),
         current,
       ),
-    ).toThrow(/基质联刷/);
+    ).toThrow(/基质刷取/);
 
     // Version 2 with empty/malformed roster object
     expect(() =>

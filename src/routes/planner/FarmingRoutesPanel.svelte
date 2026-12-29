@@ -68,7 +68,7 @@
     <div class="fr-row">
       <span class="fr-ess-title">
         <EnhancedImg picture={essenceIcon} alt="基质" class="fr-mini-ic" />
-        <span>专武基质联刷路线</span>
+        <span>专武基质刷取路线</span>
         <span class="ef-badge tabular-nums">
           待刷 {pendingWeaponCount} / {activeQueueWeaponIds.length}
         </span>

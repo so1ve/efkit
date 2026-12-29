@@ -1,10 +1,20 @@
 import { flushSync } from "svelte";
 import { beforeEach, describe, expect, it, vi } from "vitest";
+import { buildEfkitArchive, parseImportedArchive } from "#lib/domains/archive";
+import { createDefaultCombatState } from "#lib/domains/combat/state";
+import { defaultDijiangConfig } from "#lib/domains/dijiang/config";
 import { getShipCatalogOperator, maxSkillNodesFor } from "#lib/domains/dijiang/catalog";
 import type { DijiangSolveOutput } from "#lib/domains/dijiang/types";
+import { defaultEssenceState } from "#lib/domains/essence/catalog";
 import { OPERATOR_ID } from "#lib/domains/operators/operators.gen";
+import { getForesightOperators } from "#lib/domains/planner/catalog";
+import { computeForesightGoalCost } from "#lib/domains/planner/cost";
 import { defaultPlannerState, sanitizeGoal } from "#lib/domains/planner/goal";
-import { createDefaultProfileRoster, sanitizeProfileEntry } from "#lib/domains/roster/profile";
+import {
+  createDefaultProfileRoster,
+  projectProfileToCombatRoster,
+  sanitizeProfileEntry,
+} from "#lib/domains/roster/profile";
 import { createDefaultWeaponProgressMap } from "#lib/domains/roster/weapons";
 
 vi.mock("$app/env", () => ({ browser: true }));
@@ -328,5 +338,86 @@ describe("plannerStore & essenceStore cross-store behaviors", () => {
     expect(inventoryStore.getCount("item_expcard_stage1_high")).toBe(0);
     inventoryStore.redo();
     expect(inventoryStore.getCount("item_expcard_stage1_high")).toBe(5);
+  });
+
+  it("supports 2.0 foresight pre-farm goals, stage/weapon switching, archive round-trip, and isolated essence graduation", () => {
+    const fsOps = getForesightOperators();
+    expect(fsOps.map((o) => o.id).sort()).toEqual(["chr_0041_warfarin", "chr_0042_namtch"]);
+
+    plannerStore.clearAllGoals();
+    flushSync();
+
+    expect(plannerStore.toggleForesightOperator("chr_0042_namtch")).toBe(true);
+    flushSync();
+    expect(plannerStore.foresightGoals).toHaveLength(1);
+    expect(plannerStore.activeGoalCount).toBe(1);
+    expect(plannerStore.weaponIds).toEqual(["wpn_pistol_0014"]);
+
+    const fg = plannerStore.foresightGoals[0]!;
+    expect(fg.stage).toBe(4);
+    const stage4Cost = computeForesightGoalCost(fg);
+    // Exact official totals: Namtch Stage 4 (537620 + 787200) + Shocking Arc Stage 4 (467090)
+    expect(stage4Cost.tcreds).toBe(1_791_910);
+    expect(stage4Cost.items["item_char_skill_crown"]).toBe(24);
+    expect(stage4Cost.items["item_plant_mushroom_2_2"]).toBe(8);
+    expect(stage4Cost.items["item_plant_crylplant_2_3"]).toBe(84);
+    expect(stage4Cost.items["item_plant_spcstone_2_2"]).toBe(8);
+    expect(stage4Cost.items["item_char_skill_specialize_1"]).toBe(132); // 116 + 16
+    expect(stage4Cost.items["item_char_skill_specialize_4"]).toBe(20);
+    expect(stage4Cost.items["item_char_skill_specialize_6"]).toBe(116);
+
+    const summary = plannerStore.computeSummary()!;
+    expect(summary.activeGoalCount).toBe(1);
+    expect(summary.grossTcreds).toBe(1_791_910);
+    const consumers = plannerStore.computeOperatorsByItem();
+    expect(consumers["item_char_skill_crown"]?.[0]?.foresight).toBe(true);
+    expect(consumers["item_char_skill_crown"]?.[0]?.operatorId).toBe("chr_0042_namtch");
+
+    // Switch weapon & stage and verify undo/redo
+    plannerStore.updateForesightGoal("chr_0042_namtch", {
+      stage: 2,
+      weaponId: "wpn_pistol_0015",
+    });
+    flushSync();
+    expect(plannerStore.foresightGoals[0]?.stage).toBe(2);
+    expect(plannerStore.weaponIds).toEqual(["wpn_pistol_0015"]);
+
+    // Archive v2 round-trip preserves foresightGoals
+    const baseRoster = createDefaultProfileRoster("fresh");
+    const baseWeapons = createDefaultWeaponProgressMap("fresh");
+    const archive = buildEfkitArchive({
+      roster: baseRoster,
+      weapons: baseWeapons,
+      inventory: {},
+      dijiang: defaultDijiangConfig(),
+      planner: plannerStore.state,
+      essence: defaultEssenceState(["wpn_pistol_0015"]),
+      combat: createDefaultCombatState(projectProfileToCombatRoster(baseRoster, baseWeapons)),
+    });
+    const parsed = parseImportedArchive(JSON.stringify(archive), {
+      roster: baseRoster,
+      weapons: baseWeapons,
+      inventory: {},
+      dijiang: defaultDijiangConfig(),
+      planner: defaultPlannerState(),
+      essence: defaultEssenceState(),
+      combat: createDefaultCombatState(projectProfileToCombatRoster(baseRoster, baseWeapons)),
+    });
+    expect(parsed.snapshot.planner.foresightGoals).toHaveLength(1);
+    expect(parsed.snapshot.planner.foresightGoals[0]?.charId).toBe("chr_0042_namtch");
+    expect(parsed.snapshot.planner.foresightGoals[0]?.weaponId).toBe("wpn_pistol_0015");
+    expect(parsed.snapshot.essence.selectedWeaponIds).toEqual(["wpn_pistol_0015"]);
+
+    // Marking a foresight essence weapon graduated must NOT pollute live rosterStore.weapons
+    essenceStore.replaceState({
+      selectedWeaponIds: ["wpn_pistol_0014"],
+      graduatedWeaponIds: [],
+      mode: "engrave",
+      initialized: true,
+    });
+    essenceStore.toggleGraduated("wpn_pistol_0014");
+    flushSync();
+    expect(essenceStore.graduatedWeaponIds).toContain("wpn_pistol_0014");
+    expect(rosterStore.weapons["wpn_pistol_0014"]).toBeUndefined();
   });
 });
