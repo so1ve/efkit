@@ -11,7 +11,7 @@
 </script>
 
 <svelte:head>
-  <title>{status} | efkit</title>
+  <title>{status} | EFKit</title>
 </svelte:head>
 
 <section class="err-wrap" aria-labelledby="err-heading">

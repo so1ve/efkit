@@ -18,7 +18,6 @@
   import type { Snippet } from "svelte";
   import { Toaster } from "svelte-sonner";
   import { resolveRouteId } from "#lib/routes";
-  import { uiPrefs } from "#lib/stores/ui-prefs.svelte";
   import BrandMark from "./_layout/BrandMark.svelte";
   import DesktopHeader from "./_layout/DesktopHeader.svelte";
   import GlobalShortcuts from "./_layout/GlobalShortcuts.svelte";
@@ -73,10 +72,6 @@
     if (from?.url.pathname !== to?.url.pathname) {
       window.scrollTo({ top: 0, behavior: "instant" as ScrollBehavior });
     }
-    const nextRoute = resolveRouteId(to?.route.id);
-    if (nextRoute !== "home") {
-      uiPrefs.lastTool = nextRoute;
-    }
   });
 </script>
 
@@ -101,20 +96,19 @@
       <div class="footer-inner">
         <div class="footer-left">
           <div class="footer-brand">
-            <BrandMark size={18} />
-            <strong>efkit</strong>
-            <span>明日方舟：终末地非官方工具箱</span>
+            <BrandMark size={16} />
+            <strong>EFKit</strong>
+            <span>非官方《明日方舟：终末地》工具箱</span>
           </div>
-          <p>非官方玩家同人工具，与鹰角网络（Hypergryph）、峘形山（Mountain Contour）及 Gryphline 无任何关联。游戏内干员图像、图标与数值文本等素材版权归原权利人所有；所有配置与档案仅保存在当前浏览器本地。</p>
           <p>
-            Credits / 致谢：部分实战配队构筑与循环排轴思路参考自 Bilibili 攻略创作者
+            与鹰角网络 / 峘形山 / Gryphline 无关，素材版权归原权利人，数据仅存本地。配队参考
             <a href="https://search.bilibili.com/all?keyword=YZ-%E6%9C%88%E5%92%92+%E7%BB%88%E6%9C%AB%E5%9C%B0" target="_blank" rel="noopener noreferrer">@YZ-月咒</a>
-            及终末地玩家社区测试整理。
+            及玩家社区。
           </p>
         </div>
         <div class="footer-links">
-          <a href="https://github.com/so1ve/efkit" target="_blank" rel="noopener noreferrer">GitHub 仓库</a>
-          <a href="https://github.com/so1ve/efkit/issues" target="_blank" rel="noopener noreferrer">问题反馈</a>
+          <a href="https://github.com/so1ve/efkit" target="_blank" rel="noopener noreferrer">GitHub</a>
+          <a href="https://github.com/so1ve/efkit/issues" target="_blank" rel="noopener noreferrer">反馈</a>
           <span>by <a href="https://github.com/so1ve" target="_blank" rel="noopener noreferrer">Ray</a></span>
         </div>
       </div>
@@ -157,22 +151,22 @@
   }
   @media (min-width: 640px) { .app-main { padding: 1.25rem 1.5rem; } }
   .app-footer {
-    margin-top: 2.5rem;
+    margin-top: 1.75rem;
     border-top: 1px solid var(--border);
     background: color-mix(in srgb, var(--surface) 85%, transparent);
   }
   .footer-inner {
-    display: flex; flex-direction: column; gap: 0.75rem;
-    max-width: 1440px; margin: 0 auto; padding: 1.25rem 1rem;
+    display: flex; flex-direction: column; gap: 0.5rem;
+    max-width: 1440px; margin: 0 auto; padding: 0.875rem 1rem;
     font-size: 0.75rem; color: var(--ink-muted);
   }
   @media (min-width: 768px) {
     .footer-inner {
       flex-direction: row; align-items: center; justify-content: space-between;
-      padding: 1.25rem 1.5rem;
+      padding: 0.875rem 1.5rem;
     }
   }
-  .footer-left { display: flex; flex-direction: column; gap: 0.35rem; }
+  .footer-left { display: flex; flex-direction: column; gap: 0.2rem; }
   .footer-left p { margin: 0; max-width: 48rem; font-size: 0.6875rem; line-height: 1.55; }
   .footer-left a, .footer-links a { font-weight: 500; color: var(--ink-secondary); }
   .footer-left a:hover, .footer-links a:hover {

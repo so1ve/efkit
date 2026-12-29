@@ -87,7 +87,7 @@ export function formatProgramBlueprint(
 ): string {
   const squadNames = squad.map((s) => OPERATOR_META[s.operatorId].name);
   const mainControlName = OPERATOR_META[mainControlOperatorId].name;
-  const header = `# efkit 排轴 | 编队: ${squadNames.join(" / ")} | 主控: ${mainControlName} | ${SCENARIO_LABELS[scenario]}`;
+  const header = `# EFKit 排轴 | 编队: ${squadNames.join(" / ")} | 主控: ${mainControlName} | ${SCENARIO_LABELS[scenario]}`;
 
   const rawGroups: Array<{
     section: ProgramInstruction["section"];

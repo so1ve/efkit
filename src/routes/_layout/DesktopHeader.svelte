@@ -43,9 +43,6 @@
     activeRoute === "home" ? null : activeRoute,
   );
   const activeHistory = $derived(getActiveUndoDomain(activeRoute));
-  const activeLabel = $derived(
-    activeTool ? ROUTE_BY_ID[activeTool].label : "工作台",
-  );
   const tourSeenForActive = $derived(
     activeTool ? uiPrefs.hasSeenTour(activeTool) : true,
   );
@@ -72,13 +69,15 @@
 
 <header class="top-bar">
   <div class="top-bar-inner">
-    <a href="/?hub=1" class="brand-link" aria-label="efkit 首页工作台">
+    <a href="/" class="brand-link" aria-label="EFKit 首页">
       <BrandMark class="brand-mark" />
-      <span class="brand-name">efkit</span>
-      <span class="mobile-page-tag">{activeLabel}</span>
+      <span class="brand-name">EFKit</span>
+      {#if activeTool}
+        <span class="mobile-page-tag">{ROUTE_BY_ID[activeTool].label}</span>
+      {/if}
     </a>
 
-    <nav data-tour="nav-architecture" aria-label="efkit 功能切换" class="desktop-nav">
+    <nav data-tour="nav-architecture" aria-label="EFKit 功能切换" class="desktop-nav">
       {#each NAV_GROUPS as group (group.id)}
         <div class="nav-group">
           {#each group.items as item (item.id)}
@@ -150,7 +149,7 @@
         target="_blank"
         rel="noopener noreferrer"
         aria-label="GitHub 开源仓库"
-        title="GitHub 开源仓库 (so1ve/efkit)"
+        title="GitHub 开源仓库"
         class="ef-btn ef-btn--icon hide-xs"
       >
         <svg viewBox="0 0 24 24" fill="currentColor" aria-hidden="true" width="16" height="16">

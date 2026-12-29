@@ -313,7 +313,7 @@ const ACTION_SUFFIX_PATTERNS: ReadonlyArray<{
   pattern: RegExp;
   match: ActionSuffixMatch;
 }> = [
-  { pattern: /^(二段终结技|二段终结|二段大招|二段大|二段|诀明|P2|ultimate_p2)$/i, match: { action: "ultimate", formId: "ult_p2" } },
+  { pattern: /^(二段终结技|二段终结|二段大招|二段大|二段|诀明|P2)$/i, match: { action: "ultimate", formId: "ult_p2" } },
   { pattern: /^(终结技|终结|大招|开大|大|ult|ULT|R|U)$/, match: { action: "ultimate" } },
   { pattern: /^(二段连携|二段连|燎影时刻\s*二段|终结追猎)$/, match: { action: "combo", formId: "rossi_combo_p2" } },
   { pattern: /^(连携技|连携|连|combo|Q|C)$/i, match: { action: "combo" } },

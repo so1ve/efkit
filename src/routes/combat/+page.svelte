@@ -115,7 +115,7 @@
 </script>
 
 <svelte:head>
-  <title>连携排轴与伤害计算 | efkit</title>
+  <title>战斗排轴与伤害计算 | EFKit</title>
 </svelte:head>
 
 {#if combatStore.catalogReady}

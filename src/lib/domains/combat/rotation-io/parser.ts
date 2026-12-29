@@ -38,7 +38,6 @@ export interface ParsedProgramResult {
   detectedMainControl?: OperatorId;
   detectedScenario?: ScenarioMode;
   unparsedTokens: string[];
-  warnings: string[];
 }
 
 export interface RotationImportPlan {
@@ -136,7 +135,6 @@ interface ParsedAtom {
 }
 
 function parseCueSuffix(suffix: string): Pick<ProgramInstruction, "cue" | "cueValue"> | null {
-  if (suffix === "二段解锁" || suffix === "after_p2_open") return { cue: "on_ready", cueValue: 0 };
   const stacks = /^(附着|破防)(\d+)层$/.exec(suffix);
   if (stacks && Number(stacks[2]) <= 255) {
     return {
@@ -292,25 +290,6 @@ function tryParseJsonProgram(
         .filter((id) => id != null)
     : undefined;
   const rawProgram = data ? data.program : parsed;
-  const warnings: string[] = [];
-  if (Array.isArray(rawProgram)) {
-    let legacyEndTakeoverCount = 0;
-    for (const item of rawProgram) {
-      if (
-        item &&
-        typeof item === "object" &&
-        (item as Record<string, unknown>).action === "hold" &&
-        (item as Record<string, unknown>).holdKind === "end_takeover"
-      ) {
-        legacyEndTakeoverCount += 1;
-      }
-    }
-    if (legacyEndTakeoverCount > 0) {
-      warnings.push(
-        `检测到 ${legacyEndTakeoverCount} 处旧版「结束接管 (end_takeover)」等待步骤，已统一转换为 1.5s 自定义等待`,
-      );
-    }
-  }
   const program = sanitizeProgram(
     rawProgram,
     detectedSquad?.map((operatorId) => ({ operatorId })) ?? squad,
@@ -333,7 +312,6 @@ function tryParseJsonProgram(
       ? resolveOperatorId(data.mainControlOperatorId) ?? undefined : undefined,
     missingFromSquad: mentionedOperators.filter((id) => !squadIds.includes(id)),
     unparsedTokens: [],
-    warnings,
   };
 }
 
@@ -355,7 +333,6 @@ export function parseRotationText(
       mentionedOperators: [],
       missingFromSquad: [],
       unparsedTokens: [],
-      warnings: [],
     };
   }
 
@@ -392,7 +369,7 @@ export function parseRotationText(
     const line = rawLine.trim();
     if (!line) continue;
 
-    if (line.startsWith("#") || line.startsWith("//") || line.startsWith("[efkit")) {
+    if (line.startsWith("#") || line.startsWith("//") || line.startsWith("[EFKit")) {
       const ctrlMatch = /主控\s*[:：]\s*([^\s|,，/]+)/.exec(line);
       const ctrlId = ctrlMatch ? resolveOperatorIdToken(ctrlMatch[1]) : null;
       if (ctrlId) {
@@ -581,6 +558,5 @@ export function parseRotationText(
     detectedMainControl,
     detectedScenario,
     unparsedTokens,
-    warnings: [],
   };
 }

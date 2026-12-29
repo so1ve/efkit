@@ -23,7 +23,7 @@
   };
 </script>
 
-<nav data-tour="nav-architecture" data-testid="mobile-bottom-nav" aria-label="efkit 底部功能导航" class="mobile-nav">
+<nav data-tour="nav-architecture" data-testid="mobile-bottom-nav" aria-label="EFKit 底部功能导航" class="mobile-nav">
   {#each ROUTES as item (item.id)}
     {const isActive = $derived(activeRoute === item.id)}
     {const Icon = $derived(ICONS[item.id])}

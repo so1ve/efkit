@@ -120,14 +120,14 @@ describe("combat consumable loadouts", () => {
     expect(hydrated.squad[1]).toMatchObject(cleared);
   });
 
-  it("supports per-slot auto consumables, migrates legacy v10 global auto, and sends resolved IDs", () => {
+  it("supports per-slot auto consumables and sends resolved IDs", () => {
     const state = sanitizeCombatState({
       ...version10,
-      autoConsumables: true,
       squad: [
-        { ...version10.squad[0], tacticalItemId: stew, tacticalItemLocked: false, prebattlePotionLocked: true },
-        { ...version10.squad[1], tacticalItemId: stew },
-        ...version10.squad.slice(2),
+        { ...version10.squad[0], tacticalItemId: stew, tacticalItemAuto: true, prebattlePotionAuto: false },
+        { ...version10.squad[1], tacticalItemId: stew, tacticalItemAuto: false, prebattlePotionAuto: true },
+        { ...version10.squad[2], tacticalItemAuto: true, prebattlePotionAuto: true },
+        { ...version10.squad[3], tacticalItemAuto: true, prebattlePotionAuto: true },
       ],
     });
     expect(state.squad[0]).toMatchObject({ tacticalItemId: null, tacticalItemAuto: true, prebattlePotionId: null, prebattlePotionAuto: false });

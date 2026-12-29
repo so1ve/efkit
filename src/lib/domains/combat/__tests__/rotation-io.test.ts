@@ -2,7 +2,6 @@ import { describe, expect, it } from "vitest";
 import type { ProgramInstruction } from "#lib/domains/combat/api.gen";
 import {
   buildCombatSolveRequest,
-  sanitizeProgram,
   solveContextSignature,
 } from "#lib/domains/combat/state";
 import {
@@ -37,17 +36,9 @@ const program: ProgramInstruction[] = [
 ];
 
 describe("rotation exchange", () => {
-  it("normalizes legacy storage and JSON imports, preserving explicit forms", () => {
-    const legacy = { ...base, action: "ultimate_p2", cue: "after_p2_open" };
-    const inputs = [legacy, { ...legacy, formId: null }, { ...legacy, formId: "ult_p2" }, { ...legacy, formId: "custom" }];
-    const expected = ["ult_p2", "ult_p2", "ult_p2", "custom"].map((formId) => ({ ...base, action: "ultimate", formId }));
-    expect(sanitizeProgram(inputs, squad)).toEqual(expected);
-    expect(parseRotationText(JSON.stringify({ program: inputs }), squad).program).toEqual(expected);
-  });
-
-  it("imports legacy blueprint aliases and exports a single canonical follow-up", () => {
+  it("imports follow-up ultimate aliases and exports a single canonical token", () => {
     const name = OPERATOR_META[main].name;
-    for (const token of ["二段", "诀明", "二段终结", "ultimate_p2", "二段@二段解锁", "ultimate_p2@after_p2_open"]) {
+    for (const token of ["二段", "诀明", "二段终结"]) {
       for (const prefix of ["", name]) {
         const parsed = parseRotationText(prefix + token, squad);
         expect(parsed.unparsedTokens).toEqual([]);
@@ -164,43 +155,6 @@ describe("rotation exchange", () => {
     expect(syncedPlan.reindexedProgram[0]).toMatchObject({
       operatorId: OPERATOR_ID.perlica,
       slot: syncedPlan.targetSquad.indexOf(OPERATOR_ID.perlica),
-    });
-  });
-
-  it("normalizes legacy end_takeover hold JSON to 1500ms custom_duration with an explicit warning", () => {
-    const legacyJson = JSON.stringify({
-      version: 1,
-      scenario: "sustained",
-      mainControlOperatorId: OPERATOR_ID.si,
-      squad: squad.map((s) => s.operatorId),
-      program: [
-        {
-          slot: 0,
-          operatorId: OPERATOR_ID.si,
-          action: "hold",
-          holdKind: "end_takeover",
-          cue: "immediate",
-          cueValue: 0,
-          section: "charge_loop",
-          loopRound: 1,
-        },
-      ],
-    });
-    const parsed = parseRotationText(legacyJson, squad);
-    expect(parsed.warnings).toHaveLength(1);
-    expect(parsed.warnings[0]).toContain("end_takeover");
-    expect(parsed.program[0]).toMatchObject({
-      action: "hold",
-      holdKind: "custom_duration",
-      holdMs: 1500,
-    });
-    const reExported = formatProgramBlueprint(parsed.program, squad, OPERATOR_ID.si, "sustained");
-    expect(reExported).toContain("等待1.5s");
-    const roundTripped = parseRotationText(reExported, squad);
-    expect(roundTripped.program[0]).toMatchObject({
-      action: "hold",
-      holdKind: "custom_duration",
-      holdMs: 1500,
     });
   });
 

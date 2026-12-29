@@ -1,7 +1,4 @@
 <script lang="ts">
-  import { goto } from "$app/navigation";
-  import { page } from "$app/state";
-  import { onMount } from "svelte";
   import {
     ArrowRight,
     Building2,
@@ -16,10 +13,10 @@
   } from "@lucide/svelte";
   import type { Component } from "svelte";
   import { OPERATOR_META } from "#lib/domains/operators/operators.gen";
+  import { PROGRESSION_SOURCE_LABELS } from "#lib/i18n/combat-core";
   import { formatMfgPairSummary } from "#lib/i18n/dijiang";
-  import { ROUTE_BY_ID, type ToolRouteId } from "#lib/routes";
+  import type { ToolRouteId } from "#lib/routes";
   import OperatorAvatar from "#lib/components/game/OperatorAvatar.svelte";
-  import Switch from "#lib/components/ui/Switch.svelte";
   import {
     exportFullArchive,
     promptImportArchive,
@@ -30,17 +27,6 @@
   import { inventoryStore } from "#lib/stores/inventory.svelte";
   import { plannerStore } from "#lib/stores/planner.svelte";
   import { rosterStore } from "#lib/stores/roster.svelte";
-  import { uiPrefs } from "#lib/stores/ui-prefs.svelte";
-
-  onMount(() => {
-    const forceHub = page.url.searchParams.get("hub") === "1";
-    if (!forceHub && uiPrefs.autoOpenLastTool && uiPrefs.lastTool) {
-      const target = ROUTE_BY_ID[uiPrefs.lastTool]?.href;
-      if (target) {
-        void goto(target, { replaceState: true });
-      }
-    }
-  });
 
   const currentSquadNames = $derived(
     combatStore.state.squad.map((s) => OPERATOR_META[s.operatorId].name),
@@ -62,12 +48,12 @@
     {
       id: "combat",
       href: "/combat",
-      label: "连携排轴与伤害计算",
+      label: "战斗排轴与伤害计算",
       description: "三档自动排轴、武器与装备寻优、充能阈值拉表与多轨时间轴。",
       summary:
         currentSquadNames.length === 4
-          ? `当前编队：${currentSquadNames.join(" / ")}`
-          : "进入查看 38 套实战预设配队",
+          ? `${PROGRESSION_SOURCE_LABELS[combatStore.state.progressionSource]} | ${currentSquadNames.join(" / ")}`
+          : "进入查看实战预设配队与自动排轴",
       icon: Swords,
       accent: true,
     },
@@ -86,7 +72,7 @@
       id: "essence",
       href: "/essence",
       label: "武器基质联刷",
-      description: "穷举 14 个重度能量淤积点预刻写方案，支持掉落无瑕基质防误拆速查。",
+      description: "穷举各重度能量淤积点预刻写方案，支持掉落无瑕基质防误拆速查。",
       summary:
         essenceStore.pendingCount > 0
           ? `${essenceStore.pendingCount} 把武器待刷毕业基质`
@@ -106,23 +92,12 @@
 </script>
 
 <svelte:head>
-  <title>efkit | 明日方舟：终末地工具箱</title>
+  <title>EFKit | 明日方舟：终末地工具箱</title>
 </svelte:head>
 
 <section class="hub-page">
   <header class="hub-head">
-    <div class="hub-title-block">
-      <h1 class="hub-title">工作台</h1>
-      <p class="hub-sub">明日方舟：终末地玩家本地工具箱，所有配置仅保存在当前浏览器。</p>
-    </div>
-    <label class="hub-pref">
-      <Switch
-        checked={uiPrefs.autoOpenLastTool}
-        ariaLabel="打开网站时直接进入上次使用的工具"
-        onchange={(v) => (uiPrefs.autoOpenLastTool = v)}
-      />
-      <span>启动时直达上次工具（{ROUTE_BY_ID[uiPrefs.lastTool].label}）</span>
-    </label>
+    <h1 class="hub-title">EFKit</h1>
   </header>
 
   <div class="hub-grid">
@@ -204,28 +179,14 @@
   }
   .hub-head {
     display: flex;
-    flex-wrap: wrap;
-    align-items: flex-end;
-    justify-content: space-between;
-    gap: 0.75rem 1.5rem;
+    align-items: center;
   }
-  .hub-title-block { display: flex; flex-direction: column; gap: 0.25rem; }
   .hub-title {
     margin: 0;
     font-size: 1.25rem;
     font-weight: 800;
     letter-spacing: -0.02em;
     color: var(--ink);
-  }
-  .hub-sub { margin: 0; font-size: 0.8125rem; color: var(--ink-muted); }
-  .hub-pref {
-    display: inline-flex;
-    align-items: center;
-    gap: 0.5rem;
-    font-size: 0.75rem;
-    font-weight: 500;
-    color: var(--ink-secondary);
-    cursor: pointer;
   }
   .hub-grid {
     display: grid;
