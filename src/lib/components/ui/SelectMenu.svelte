@@ -3,9 +3,10 @@
   import { Select } from "bits-ui";
   import { Check, ChevronDown } from "@lucide/svelte";
   import { viewport } from "#lib/stores/viewport.svelte";
+  import { scheduleScrollSelectedIntoView } from "#lib/utils/scroll-area";
   import EnhancedImg from "./EnhancedImg.svelte";
   import ResponsiveModal from "./ResponsiveModal.svelte";
-  import ScrollArea, { scheduleScrollSelectedIntoView } from "./ScrollArea.svelte";
+  import ScrollArea from "./ScrollArea.svelte";
 
   export interface SelectOption<V extends string | number = string> {
     value: V;

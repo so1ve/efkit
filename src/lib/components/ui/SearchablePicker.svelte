@@ -1,12 +1,13 @@
 <script lang="ts" generics="TItem, TFilter extends string = string">
   import { untrack, type Snippet } from "svelte";
   import { viewport } from "#lib/stores/viewport.svelte";
-  import FilterChipBar, { type FilterChipOption } from "./FilterChipBar.svelte";
-  import ResponsivePopover from "./ResponsivePopover.svelte";
-  import ScrollArea, {
+  import {
     scheduleScrollSelectedIntoView,
     scrollTargetIntoScrollArea,
-  } from "./ScrollArea.svelte";
+  } from "#lib/utils/scroll-area";
+  import FilterChipBar, { type FilterChipOption } from "./FilterChipBar.svelte";
+  import ResponsivePopover from "./ResponsivePopover.svelte";
+  import ScrollArea from "./ScrollArea.svelte";
   import SearchInput from "./SearchInput.svelte";
 
   let {

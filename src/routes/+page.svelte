@@ -69,7 +69,7 @@
     {
       id: "essence",
       href: "/essence",
-      label: "武器基质联刷",
+      label: "武器基质刷取",
       description: "穷举各重度能量淤积点预刻写方案，支持掉落无瑕基质防误拆速查。",
       summary:
         essenceStore.pendingCount > 0

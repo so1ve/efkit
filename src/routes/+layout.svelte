@@ -13,7 +13,7 @@
   import {
     EF_BODY_SCROLLBAR_OPTIONS,
     ensureOverlayScrollbarsPlugins,
-  } from "#lib/components/ui/ScrollArea.svelte";
+  } from "#lib/utils/scroll-area";
   import { ModeWatcher } from "mode-watcher";
   import type { Snippet } from "svelte";
   import { Toaster } from "svelte-sonner";
@@ -28,6 +28,9 @@
   let { children }: { children: Snippet } = $props();
 
   const activeRoute = $derived(resolveRouteId(page.route.id || page.url.pathname));
+  let revealing = $state(
+    typeof document !== "undefined" && document.getElementById("ef-boot") !== null,
+  );
   let syncHubLoaded = $state(false);
   $effect(() => {
     if (syncHubStore.open) syncHubLoaded = true;
@@ -36,13 +39,19 @@
   onMount(() => {
     const boot = document.getElementById("ef-boot");
     const bootStyle = document.getElementById("ef-boot-style");
+    let bootRaf: number | null = null;
     let bootCleanupTimer: ReturnType<typeof setTimeout> | null = null;
+    let cleanupBoot: (() => void) | null = null;
     if (boot) {
       const reducedMotion = window.matchMedia("(prefers-reduced-motion: reduce)").matches;
       const onBootTransitionEnd = (e: TransitionEvent) => {
         if (e.target === boot && e.propertyName === "opacity") cleanup();
       };
       const cleanup = () => {
+        if (bootRaf !== null) {
+          cancelAnimationFrame(bootRaf);
+          bootRaf = null;
+        }
         if (bootCleanupTimer !== null) {
           clearTimeout(bootCleanupTimer);
           bootCleanupTimer = null;
@@ -51,16 +60,20 @@
         boot.remove();
         bootStyle?.remove();
       };
+      cleanupBoot = cleanup;
       if (reducedMotion) {
+        revealing = false;
         cleanup();
       } else {
-        requestAnimationFrame(() => {
+        bootRaf = requestAnimationFrame(() => {
+          bootRaf = null;
           boot.classList.add("is-leaving");
           boot.addEventListener("transitionend", onBootTransitionEnd);
           bootCleanupTimer = setTimeout(cleanup, 420);
         });
       }
     } else {
+      revealing = false;
       bootStyle?.remove();
     }
     ensureOverlayScrollbarsPlugins();
@@ -69,7 +82,7 @@
       EF_BODY_SCROLLBAR_OPTIONS,
     );
     return () => {
-      if (bootCleanupTimer !== null) clearTimeout(bootCleanupTimer);
+      cleanupBoot?.();
       os.destroy();
     };
   });
@@ -87,10 +100,15 @@
 <GlobalShortcuts {activeRoute} />
 
 <Tooltip.Provider>
-  <div class="app-shell">
+  <div class={["app-shell", revealing && "is-revealing"]}>
     <DesktopHeader {activeRoute} />
 
-    <main class="app-main">
+    <main
+      class="app-main"
+      onanimationend={(e) => {
+        if (e.target === e.currentTarget) revealing = false;
+      }}
+    >
       {@render children()}
     </main>
 
@@ -131,6 +149,8 @@
     flex-direction: column;
     min-height: 100vh;
     padding-bottom: calc(3.6rem + env(safe-area-inset-bottom));
+  }
+  .app-shell.is-revealing {
     animation: app-shell-reveal 0.28s cubic-bezier(0.22, 1, 0.36, 1) 0.08s backwards;
   }
   @media (min-width: 768px) { .app-shell { padding-bottom: 0; } }
@@ -140,6 +160,8 @@
     max-width: 1440px;
     margin: 0 auto;
     padding: 0.875rem 0.75rem;
+  }
+  .app-shell.is-revealing .app-main {
     animation: app-main-reveal 0.32s cubic-bezier(0.22, 1, 0.36, 1) 0.08s backwards;
   }
   @keyframes app-shell-reveal {
@@ -151,8 +173,8 @@
     to { transform: translateY(0); }
   }
   @media (prefers-reduced-motion: reduce) {
-    .app-shell,
-    .app-main {
+    .app-shell.is-revealing,
+    .app-shell.is-revealing .app-main {
       animation: none;
     }
   }

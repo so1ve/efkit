@@ -1,9 +1,19 @@
 <script lang="ts">
+  import { afterNavigate } from "$app/navigation";
+  import { page } from "$app/state";
   import { watch } from "runed";
+  import { untrack } from "svelte";
   import SquadPresetBrowser from "#lib/components/game/SquadPresetBrowser.svelte";
+  import ProgressBar from "#lib/components/ui/ProgressBar.svelte";
+  import { ensureAtlasCatalog, isAtlasCatalogLoaded } from "#lib/domains/atlas";
+  import { getCombatPresetById } from "#lib/domains/combat/presets";
+  import { ensureEssenceCatalog, isEssenceCatalogLoaded } from "#lib/domains/essence/catalog";
+  import { resolveOperatorId } from "#lib/domains/operators/operators.gen";
+  import { ensurePlannerCatalog, isPlannerCatalogLoaded } from "#lib/domains/planner/catalog";
   import { combatStore } from "#lib/stores/combat.svelte";
   import { rosterStore } from "#lib/stores/roster.svelte";
   import { viewport } from "#lib/stores/viewport.svelte";
+  import { useCatalogGate } from "#lib/utils/catalog-gate.svelte";
   import ReferenceTabsPanel from "./analysis/ReferenceTabsPanel.svelte";
   import {
     setCombatUiContext,
@@ -96,8 +106,58 @@
 
   setCombatUiContext(uiCtx);
 
+  const gate = useCatalogGate(
+    () =>
+      combatStore.catalogReady &&
+      isAtlasCatalogLoaded() &&
+      isPlannerCatalogLoaded() &&
+      isEssenceCatalogLoaded(),
+    () =>
+      Promise.all([
+        combatStore.ensureLoaded(),
+        ensureAtlasCatalog(),
+        ensurePlannerCatalog(),
+        ensureEssenceCatalog(),
+      ]),
+  );
+
+  let pendingSearch = $state(page.url.search);
+  let navSeq = $state(1);
+  let handledNavSeq = 0;
+
+  afterNavigate(({ from, to }) => {
+    if (from && to && from.route.id === to.route.id) {
+      pendingSearch = to.url.search;
+      navSeq += 1;
+    }
+  });
+
+  function applyUrlParams(search: string) {
+    const params = new URLSearchParams(search);
+    const presetParam = params.get("preset")?.trim();
+    const opParam = params.get("op")?.trim();
+
+    if (presetParam && getCombatPresetById(presetParam)) {
+      selectedStepIndex = null;
+      combatStore.selectPreset(presetParam);
+    } else if (opParam) {
+      const opId = resolveOperatorId(opParam);
+      if (opId) {
+        selectedStepIndex = null;
+        combatStore.selectPresetForOperator(opId);
+      }
+    }
+  }
+
+  $effect(() => {
+    if (!gate.ready || handledNavSeq === navSeq) return;
+    const targetSearch = pendingSearch;
+    handledNavSeq = navSeq;
+    untrack(() => applyUrlParams(targetSearch));
+  });
+
   watch(
-    [() => combatStore.catalogReady, () => combatStore.revision, () => combatStore.stateSignature],
+    [() => gate.ready, () => combatStore.revision, () => combatStore.stateSignature],
     ([ready]) => {
       if (ready) void combatStore.syncCompute();
     },
@@ -118,7 +178,7 @@
   <title>战斗排轴与伤害计算 | EFKit</title>
 </svelte:head>
 
-{#if combatStore.catalogReady}
+{#if gate.ready}
   <div class="cp-page">
     <CombatPlannerToolbar presetBrowserOpen={showPresetBrowser} />
 
@@ -189,6 +249,15 @@
       onImported={() => (selectedStepIndex = null)}
     />
   </div>
+{:else if gate.error}
+  <div class="ef-empty" role="alert">
+    <span>战斗数据加载失败：{gate.error}</span>
+    <button type="button" class="ef-btn ef-btn--sm" onclick={gate.retry}>
+      重试
+    </button>
+  </div>
+{:else}
+  <ProgressBar fixedTop active label="正在加载战斗数据" />
 {/if}
 
 <style>

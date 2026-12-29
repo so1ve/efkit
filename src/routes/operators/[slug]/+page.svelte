@@ -2,10 +2,23 @@
   import { goto } from "$app/navigation";
   import { page } from "$app/state";
   import { BookOpen, SlidersHorizontal } from "@lucide/svelte";
-  import { getOperatorAtlasEntry } from "#lib/domains/atlas";
+  import {
+    ensureAtlasCatalog,
+    getOperatorAtlasEntry,
+    isAtlasCatalogLoaded,
+  } from "#lib/domains/atlas";
+  import { ensureCombatCatalog, isCombatCatalogLoaded } from "#lib/domains/combat/catalog";
+  import { ensureCombatPresets, isCombatPresetsLoaded } from "#lib/domains/combat/presets";
+  import { ensureShipCatalog, isShipCatalogLoaded } from "#lib/domains/dijiang/catalog";
+  import { ensureEssenceCatalog, isEssenceCatalogLoaded } from "#lib/domains/essence/catalog";
+  import { OPERATOR_META } from "#lib/domains/operators/operators.gen";
+  import { ensurePlannerCatalog, isPlannerCatalogLoaded } from "#lib/domains/planner/catalog";
+  import { ensureWeaponsMeta, isWeaponsMetaLoaded } from "#lib/domains/weapons/catalog";
   import { plannerStore } from "#lib/stores/planner.svelte";
   import { rosterStore } from "#lib/stores/roster.svelte";
   import { registerTourHooks } from "#lib/tour";
+  import { useCatalogGate } from "#lib/utils/catalog-gate.svelte";
+  import ProgressBar from "#lib/components/ui/ProgressBar.svelte";
   import TabsBar, { type TabItem } from "#lib/components/ui/TabsBar.svelte";
   import type { PageData } from "./$types";
   import OperatorBaseSkillsBar from "./OperatorBaseSkillsBar.svelte";
@@ -46,7 +59,29 @@
     }),
   );
 
-  const entry = $derived(getOperatorAtlasEntry(data.operatorId));
+  const gate = useCatalogGate(
+    () =>
+      isAtlasCatalogLoaded() &&
+      isCombatCatalogLoaded() &&
+      isCombatPresetsLoaded() &&
+      isShipCatalogLoaded() &&
+      isPlannerCatalogLoaded() &&
+      isEssenceCatalogLoaded() &&
+      isWeaponsMetaLoaded(),
+    () =>
+      Promise.all([
+        ensureAtlasCatalog(),
+        ensureCombatCatalog(),
+        ensureCombatPresets(),
+        ensureShipCatalog(),
+        ensurePlannerCatalog(),
+        ensureEssenceCatalog(),
+        ensureWeaponsMeta(),
+      ]),
+  );
+
+  const entry = $derived(gate.ready ? getOperatorAtlasEntry(data.operatorId) : null);
+  const titleName = $derived(entry?.op.name ?? OPERATOR_META[data.operatorId]?.name ?? "干员");
   const rosterEntry = $derived(rosterStore.roster[data.operatorId]);
   const plannedGoal = $derived(plannerStore.plannedGoalsByOperator.get(data.operatorId));
 
@@ -57,10 +92,23 @@
 </script>
 
 <svelte:head>
-  <title>{entry ? `${entry.op.name} | EFKit` : "干员 | EFKit"}</title>
+  <title>{titleName} | EFKit</title>
 </svelte:head>
 
-{#if entry}
+{#if !gate.ready}
+  {#if gate.error}
+    <div class="od-page">
+      <div class="ef-empty" role="alert">
+        <span>干员档案数据加载失败：{gate.error}</span>
+        <button type="button" class="ef-btn ef-btn--sm" onclick={gate.retry}>
+          重试
+        </button>
+      </div>
+    </div>
+  {:else}
+    <ProgressBar fixedTop active label="正在加载干员档案" />
+  {/if}
+{:else if entry}
   {const op = $derived(entry.op)}
 
   <div class="od-page">

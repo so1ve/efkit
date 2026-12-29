@@ -1,13 +1,27 @@
 <script lang="ts">
   import { afterNavigate, replaceState } from "$app/navigation";
   import { page } from "$app/state";
-  import { onMount } from "svelte";
+  import { onMount, untrack } from "svelte";
   import RosterTabSwitch from "#lib/components/game/RosterTabSwitch.svelte";
-  import { getEssenceCatalog, termName } from "#lib/domains/essence/catalog";
+  import ProgressBar from "#lib/components/ui/ProgressBar.svelte";
+  import { ensureAtlasCatalog, isAtlasCatalogLoaded } from "#lib/domains/atlas";
+  import {
+    ensureEssenceCatalog,
+    getEssenceCatalog,
+    isEssenceCatalogLoaded,
+    termName,
+  } from "#lib/domains/essence/catalog";
   import { OPERATOR_META } from "#lib/domains/operators/operators.gen";
-  import { getAllWeaponsMeta, getWeaponMeta } from "#lib/domains/weapons/catalog";
+  import { ensurePlannerCatalog, isPlannerCatalogLoaded } from "#lib/domains/planner/catalog";
+  import {
+    ensureWeaponsMeta,
+    getAllWeaponsMeta,
+    getWeaponMeta,
+    isWeaponsMetaLoaded,
+  } from "#lib/domains/weapons/catalog";
   import { essenceStore } from "#lib/stores/essence.svelte";
   import { rosterStore } from "#lib/stores/roster.svelte";
+  import { useCatalogGate } from "#lib/utils/catalog-gate.svelte";
   import { WEAPON_TYPE_LABEL } from "#lib/utils/format";
   import type { Snapshot } from "./$types";
   import WeaponDetailModal from "./WeaponDetailModal.svelte";
@@ -19,7 +33,22 @@
   import WeaponGridCard from "./WeaponGridCard.svelte";
   import WeaponToolbar from "./WeaponToolbar.svelte";
 
-  const allWeapons = getAllWeaponsMeta();
+  const gate = useCatalogGate(
+    () =>
+      isWeaponsMetaLoaded() &&
+      isAtlasCatalogLoaded() &&
+      isEssenceCatalogLoaded() &&
+      isPlannerCatalogLoaded(),
+    () =>
+      Promise.all([
+        ensureWeaponsMeta(),
+        ensureAtlasCatalog(),
+        ensureEssenceCatalog(),
+        ensurePlannerCatalog(),
+      ]),
+  );
+
+  const allWeapons = $derived(gate.ready ? getAllWeaponsMeta() : []);
 
   let query = $state("");
   let ownedFilter = $state<WeaponOwnedFilter>("all");
@@ -29,19 +58,37 @@
   let batchMode = $state(false);
   let activeWeaponId = $state<string | null>(null);
 
+  let initializedWeaponParam = false;
+  let pendingWeaponParam: string | null = null;
+
   onMount(() => {
     const initialQuery = page.url.searchParams.get("q") ?? "";
     if (initialQuery && !query) query = initialQuery;
-    const initialWeapon = page.url.searchParams.get("weapon");
-    if (initialWeapon && getWeaponMeta(initialWeapon)) {
-      activeWeaponId = initialWeapon;
-    }
   });
 
-  afterNavigate(({ to, type }) => {
+  $effect(() => {
+    if (!gate.ready || initializedWeaponParam) return;
+    initializedWeaponParam = true;
+    untrack(() => {
+      const target = pendingWeaponParam ?? page.url.searchParams.get("weapon");
+      pendingWeaponParam = null;
+      if (target && getWeaponMeta(target)) {
+        activeWeaponId = target;
+      }
+    });
+  });
+
+  afterNavigate(({ from, to, type }) => {
     if (type === "popstate") return;
     const nextWeapon = to?.url.searchParams.get("weapon");
-    if (nextWeapon && getWeaponMeta(nextWeapon)) {
+    if (!nextWeapon) return;
+    if (!gate.ready) {
+      if (from && to && from.route.id === to.route.id) {
+        pendingWeaponParam = nextWeapon;
+      }
+      return;
+    }
+    if (getWeaponMeta(nextWeapon)) {
       activeWeaponId = nextWeapon;
     }
   });
@@ -107,7 +154,7 @@
     if (url.href !== baseHref) void replaceState(url, page.state);
   }
 
-  const essenceCatalog = $derived(getEssenceCatalog());
+  const essenceCatalog = $derived(gate.ready ? getEssenceCatalog() : null);
   const gradSet = $derived(new Set(essenceStore.graduatedWeaponIds));
   const selectedSet = $derived(new Set(essenceStore.selectedWeaponIds));
   const equippedByWeapon = $derived(rosterStore.equippedByWeapon);
@@ -125,6 +172,7 @@
   });
 
   const filtered = $derived.by(() => {
+    if (!gate.ready || !essenceCatalog) return [];
     const q = query.trim().toLowerCase();
     const list = allWeapons.filter((w) => {
       const isOwned = rosterStore.isWeaponOwned(w.id);
@@ -182,7 +230,8 @@
   <title>武器库与图鉴 | EFKit</title>
 </svelte:head>
 
-<div class="wpn-page">
+{#if gate.ready}
+  <div class="wpn-page">
   <RosterTabSwitch active="weapons" />
 
   <section data-tour="weapons-toolbar" class="ef-panel wpn-toolbar">
@@ -225,6 +274,16 @@
 
   <WeaponDetailModal weaponId={activeWeaponId} onClose={() => openWeaponDetail(null)} />
 </div>
+{:else if gate.error}
+  <div class="ef-empty" role="alert">
+    <span>武器数据加载失败：{gate.error}</span>
+    <button type="button" class="ef-btn ef-btn--sm" onclick={gate.retry}>
+      重试
+    </button>
+  </div>
+{:else}
+  <ProgressBar fixedTop active label="正在加载武器数据" />
+{/if}
 
 <style>
   .wpn-page { display: flex; flex-direction: column; gap: 0.875rem; max-width: 76rem; margin: 0 auto; }

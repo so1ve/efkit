@@ -4,28 +4,44 @@
   import { onMount } from "svelte";
   import { toast } from "svelte-sonner";
   import type { Snapshot } from "./$types";
-  import { getShipCatalogOperator } from "#lib/domains/dijiang/catalog";
+  import {
+    ensureShipCatalog,
+    getShipCatalogOperator,
+    isShipCatalogLoaded,
+  } from "#lib/domains/dijiang/catalog";
+  import { ensureEssenceCatalog, isEssenceCatalogLoaded } from "#lib/domains/essence/catalog";
   import {
     OPERATOR_ID,
     OPERATOR_META,
     type OperatorId,
   } from "#lib/domains/operators/operators.gen";
-  import { getPlannerOperators } from "#lib/domains/planner/catalog";
+  import {
+    ensurePlannerCatalog,
+    getPlannerOperators,
+    isPlannerCatalogLoaded,
+  } from "#lib/domains/planner/catalog";
   import {
     createDefaultProfileRoster,
     sanitizeProfileEntry,
     type ProfileRosterMap,
   } from "#lib/domains/roster/profile";
   import { rosterStore } from "#lib/stores/roster.svelte";
+  import { useCatalogGate } from "#lib/utils/catalog-gate.svelte";
   import { WEAPON_TYPE_LABEL } from "#lib/utils/format";
   import { snapshotClone } from "#lib/utils/snapshot.svelte";
   import RosterTabSwitch from "#lib/components/game/RosterTabSwitch.svelte";
+  import ProgressBar from "#lib/components/ui/ProgressBar.svelte";
   import RosterVisionImportModal from "./RosterVisionImportModal.svelte";
   import OperatorFilterBar, { type OwnedFilter, type RarityFilter } from "./OperatorFilterBar.svelte";
   import OperatorGridCard from "./OperatorGridCard.svelte";
   import OperatorToolbar from "./OperatorToolbar.svelte";
 
-  const operators = getPlannerOperators();
+  const gate = useCatalogGate(
+    () => isPlannerCatalogLoaded() && isShipCatalogLoaded() && isEssenceCatalogLoaded(),
+    () => Promise.all([ensurePlannerCatalog(), ensureShipCatalog(), ensureEssenceCatalog()]),
+  );
+
+  const operators = $derived(gate.ready ? getPlannerOperators() : []);
   let query = $state("");
   let ownedFilter = $state<OwnedFilter>("all");
   let rarityFilter = $state<RarityFilter>("all");
@@ -96,6 +112,7 @@
   });
 
   const filtered = $derived.by(() => {
+    if (!gate.ready) return [];
     const q = query.trim().toLowerCase();
     return operators.filter((op) => {
       const isOwned = Boolean(rosterStore.roster[op.id]?.owned);
@@ -150,7 +167,8 @@
   <title>干员 | EFKit</title>
 </svelte:head>
 
-<div class="ops-page">
+{#if gate.ready}
+  <div class="ops-page">
   <RosterTabSwitch active="operators" />
 
   <section data-tour="roster-toolbar" class="ef-panel ops-toolbar">
@@ -198,6 +216,16 @@
 
   <RosterVisionImportModal bind:open={visionOpen} onApply={handleApplyVisionRoster} />
 </div>
+{:else if gate.error}
+  <div class="ef-empty" role="alert">
+    <span>干员数据加载失败：{gate.error}</span>
+    <button type="button" class="ef-btn ef-btn--sm" onclick={gate.retry}>
+      重试
+    </button>
+  </div>
+{:else}
+  <ProgressBar fixedTop active label="正在加载干员数据" />
+{/if}
 
 <style>
   .ops-page { display: flex; flex-direction: column; gap: 0.875rem; max-width: 76rem; margin: 0 auto; }
