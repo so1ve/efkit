@@ -1,7 +1,8 @@
 <script lang="ts">
-  import { Check, RotateCcw, SlidersHorizontal, Sparkles } from "@lucide/svelte";
+  import { Check, RefreshCw, RotateCcw, SlidersHorizontal, Sparkles } from "@lucide/svelte";
   import { toast } from "svelte-sonner";
   import { rosterStore } from "#lib/stores/roster.svelte";
+  import { syncHubStore } from "#lib/stores/sync-hub.svelte";
 
   let {
     ownedCount,
@@ -42,6 +43,14 @@
     </div>
 
     <div class="wt-actions">
+      <button
+        type="button"
+        class="ef-btn ef-btn--sm"
+        onclick={() => syncHubStore.openHub("skland")}
+      >
+        <RefreshCw size={13} />
+        <span>森空岛同步</span>
+      </button>
       <button
         type="button"
         aria-pressed={batchMode}

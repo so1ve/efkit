@@ -19,6 +19,7 @@
   import { Toaster } from "svelte-sonner";
   import { resolveRouteId } from "#lib/routes";
   import ProgressBar from "#lib/components/ui/ProgressBar.svelte";
+  import { syncHubStore } from "#lib/stores/sync-hub.svelte";
   import BrandMark from "./_layout/BrandMark.svelte";
   import DesktopHeader from "./_layout/DesktopHeader.svelte";
   import GlobalShortcuts from "./_layout/GlobalShortcuts.svelte";
@@ -27,6 +28,10 @@
   let { children }: { children: Snippet } = $props();
 
   const activeRoute = $derived(resolveRouteId(page.route.id || page.url.pathname));
+  let syncHubLoaded = $state(false);
+  $effect(() => {
+    if (syncHubStore.open) syncHubLoaded = true;
+  });
 
   onMount(() => {
     const boot = document.getElementById("ef-boot");
@@ -113,6 +118,11 @@
 
     <MobileNavBar {activeRoute} />
   </div>
+  {#if syncHubLoaded}
+    {#await import("#lib/components/game/SyncHubModal.svelte") then { default: SyncHubModal }}
+      <SyncHubModal />
+    {/await}
+  {/if}
 </Tooltip.Provider>
 
 <style>

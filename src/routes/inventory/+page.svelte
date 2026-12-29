@@ -4,10 +4,11 @@
   import { page } from "$app/state";
   import { onMount } from "svelte";
   import { toast } from "svelte-sonner";
-  import { ArrowRight, Camera, Trash2 } from "@lucide/svelte";
+  import { ArrowRight, Camera, RefreshCw, Trash2 } from "@lucide/svelte";
   import { getPlannerCatalog, type CatalogItem } from "#lib/domains/planner/catalog";
   import { inventoryStore } from "#lib/stores/inventory.svelte";
   import { plannerStore } from "#lib/stores/planner.svelte";
+  import { syncHubStore } from "#lib/stores/sync-hub.svelte";
   import SearchInput from "#lib/components/ui/SearchInput.svelte";
   import SegmentedControl from "#lib/components/ui/SegmentedControl.svelte";
   import InventoryVisionImportModal from "./InventoryVisionImportModal.svelte";
@@ -126,6 +127,14 @@
           <span>返回养成规划</span><ArrowRight size={12} />
         </a>
       {/if}
+      <button
+        type="button"
+        class="ef-btn ef-btn--sm"
+        onclick={() => syncHubStore.openHub("skland")}
+      >
+        <RefreshCw size={13} />
+        <span>森空岛同步</span>
+      </button>
       <button
         type="button"
         data-tour="inventory-vision"

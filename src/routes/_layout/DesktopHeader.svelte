@@ -6,9 +6,10 @@
     Moon,
     MoreHorizontal,
     Redo2,
+    RefreshCw,
+    Share2,
     Sun,
     Undo2,
-    Upload,
   } from "@lucide/svelte";
   import {
     DATA_ROUTES,
@@ -18,12 +19,9 @@
     type ToolRouteId,
   } from "#lib/routes";
   import ResponsivePopover from "#lib/components/ui/ResponsivePopover.svelte";
-  import {
-    exportFullArchive,
-    promptImportArchive,
-  } from "#lib/stores/archive-actions";
   import { plannerStore } from "#lib/stores/planner.svelte";
   import { rosterStore } from "#lib/stores/roster.svelte";
+  import { syncHubStore } from "#lib/stores/sync-hub.svelte";
   import { uiPrefs } from "#lib/stores/ui-prefs.svelte";
   import { getActiveUndoDomain } from "#lib/stores/undo";
   import { startOnboardingTour } from "#lib/tour";
@@ -143,13 +141,13 @@
         </button>
       {/if}
 
-      <button type="button" class="ef-btn hide-xs" onclick={() => void promptImportArchive()}>
-        <Download size={14} />
-        <span>导入</span>
-      </button>
-      <button type="button" class="ef-btn hide-xs" onclick={() => exportFullArchive()}>
-        <Upload size={14} />
-        <span>导出</span>
+      <button
+        type="button"
+        class="ef-btn hide-xs"
+        onclick={() => syncHubStore.openHub("skland")}
+      >
+        <RefreshCw size={14} />
+        <span>同步 / 互通</span>
       </button>
 
       <a
@@ -197,20 +195,30 @@
               class="ef-menu-item"
               onclick={() => {
                 mobileMoreOpen = false;
-                void promptImportArchive();
+                syncHubStore.openHub("skland");
               }}
             >
-              <span class="more-row"><Download size={15} />导入本地档案 (JSON)</span>
+              <span class="more-row"><RefreshCw size={15} />森空岛同步</span>
             </button>
             <button
               type="button"
               class="ef-menu-item"
               onclick={() => {
                 mobileMoreOpen = false;
-                exportFullArchive();
+                syncHubStore.openHub("import");
               }}
             >
-              <span class="more-row"><Upload size={15} />导出本地档案 (JSON)</span>
+              <span class="more-row"><Download size={15} />导入外部工具 / 档案</span>
+            </button>
+            <button
+              type="button"
+              class="ef-menu-item"
+              onclick={() => {
+                mobileMoreOpen = false;
+                syncHubStore.openHub("export");
+              }}
+            >
+              <span class="more-row"><Share2 size={15} />导出与分享</span>
             </button>
             {#if activeTool}
               <button

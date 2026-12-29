@@ -6,10 +6,10 @@
     Crosshair,
     Download,
     Package,
+    RefreshCw,
     Shield,
     Swords,
     TrendingUp,
-    Upload,
     Users,
   } from "@lucide/svelte";
   import type { Component } from "svelte";
@@ -18,16 +18,13 @@
   import { formatMfgPairSummary } from "#lib/i18n/dijiang";
   import type { ToolRouteId } from "#lib/routes";
   import OperatorAvatar from "#lib/components/game/OperatorAvatar.svelte";
-  import {
-    exportFullArchive,
-    promptImportArchive,
-  } from "#lib/stores/archive-actions";
   import { combatStore } from "#lib/stores/combat.svelte";
   import { dijiangStore } from "#lib/stores/dijiang.svelte";
   import { essenceStore } from "#lib/stores/essence.svelte";
   import { inventoryStore } from "#lib/stores/inventory.svelte";
   import { plannerStore } from "#lib/stores/planner.svelte";
   import { rosterStore } from "#lib/stores/roster.svelte";
+  import { syncHubStore } from "#lib/stores/sync-hub.svelte";
 
   const currentSquadNames = $derived(
     combatStore.state.squad.map((s) => OPERATOR_META[s.operatorId].name),
@@ -157,6 +154,14 @@
     </div>
 
     <div class="hub-account-actions">
+      <button
+        type="button"
+        class="ef-btn ef-btn--primary ef-btn--sm"
+        onclick={() => syncHubStore.openHub("skland")}
+      >
+        <RefreshCw size={14} />
+        <span>森空岛同步</span>
+      </button>
       <a href="/operators?vision=1" class="ef-btn ef-btn--sm">
         <Camera size={14} />
         <span>截图识别干员</span>
@@ -165,13 +170,13 @@
         <Camera size={14} />
         <span>截图识别仓库</span>
       </a>
-      <button type="button" class="ef-btn ef-btn--sm" onclick={() => void promptImportArchive()}>
+      <button
+        type="button"
+        class="ef-btn ef-btn--sm"
+        onclick={() => syncHubStore.openHub("import")}
+      >
         <Download size={14} />
-        <span>导入档案</span>
-      </button>
-      <button type="button" class="ef-btn ef-btn--sm" onclick={() => exportFullArchive()}>
-        <Upload size={14} />
-        <span>导出档案</span>
+        <span>外部工具互通</span>
       </button>
     </div>
   </section>

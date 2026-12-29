@@ -1,11 +1,12 @@
 <script lang="ts">
-  import { Plus, Swords } from "@lucide/svelte";
+  import { Download, Plus, Swords } from "@lucide/svelte";
   import { toast } from "svelte-sonner";
   import { getEssenceCatalog, getEssenceWeapon, hasEssenceWeapon } from "#lib/domains/essence/catalog";
   import { combatStore } from "#lib/stores/combat.svelte";
   import { essenceStore } from "#lib/stores/essence.svelte";
   import { plannerStore } from "#lib/stores/planner.svelte";
   import { rosterStore } from "#lib/stores/roster.svelte";
+  import { syncHubStore } from "#lib/stores/sync-hub.svelte";
   import { reorderArrayByDrop } from "#lib/utils/dnd.svelte";
   import EssenceWeaponAddPicker, {
     type WeaponPickerFilter,
@@ -128,6 +129,14 @@
         }}
       >
         从武器库按需勾选
+      </button>
+      <button
+        type="button"
+        class="ef-btn ef-btn--sm"
+        onclick={() => syncHubStore.openHub("import")}
+      >
+        <Download size={12} />
+        <span>导入 MaaEnd</span>
       </button>
       {#if selectedIds.length > 0}
         <button type="button" class="ef-btn ef-btn--sm ef-btn--danger" onclick={clearAll}>清空</button>

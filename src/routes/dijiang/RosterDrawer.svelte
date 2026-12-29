@@ -18,9 +18,9 @@
   import { compareOperatorsFeaturedFirst } from "#lib/domains/operators/sort";
   import { profileRosterToSolverEntries } from "#lib/domains/roster/profile";
   import { formatDijiangRoom, operatorTagSummary } from "#lib/i18n/dijiang";
-  import { promptImportArchive } from "#lib/stores/archive-actions";
+  import { exportRiicWorkspace } from "#lib/stores/archive-actions";
   import { rosterStore } from "#lib/stores/roster.svelte";
-  import { downloadJson } from "#lib/utils/file";
+  import { syncHubStore } from "#lib/stores/sync-hub.svelte";
   import { rarityColorVar } from "#lib/utils/format";
   import { clamp } from "#lib/utils/math";
 
@@ -134,11 +134,18 @@
       <button type="button" class="ef-btn ef-btn--primary ef-btn--sm" onclick={selectAllMaxed}>
         <Sparkles size={13} />全员精四满技能
       </button>
-      <button type="button" class="ef-btn ef-btn--sm" onclick={() => void promptImportArchive()}>
-        <Download size={13} />导入 JSON
+      <button
+        type="button"
+        class="ef-btn ef-btn--sm"
+        onclick={() => {
+          open = false;
+          syncHubStore.openHub("import");
+        }}
+      >
+        <Download size={13} />导入 / 互通
       </button>
-      <button type="button" class="ef-btn ef-btn--sm" onclick={() => downloadJson("endfield-roster.json", { operators: solverEntries })}>
-        <Upload size={13} />导出
+      <button type="button" class="ef-btn ef-btn--sm" onclick={() => void exportRiicWorkspace()}>
+        <Upload size={13} />导出工作区
       </button>
       <button type="button" class="ef-btn ef-btn--sm ef-btn--danger" aria-label="清空已选干员" onclick={clearSelected}>
         <Trash2 size={13} />
