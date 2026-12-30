@@ -22,7 +22,8 @@
   import type { ResolvedSlotLoadout } from "#lib/domains/combat/types";
   import { OPERATOR_META } from "#lib/domains/operators/operators.gen";
   import { combatStore } from "#lib/stores/combat.svelte";
-  import { toastWithUndo } from "#lib/stores/history.svelte";
+  import { appHistory, toastWithUndo } from "#lib/stores/history.svelte";
+  import { plannerStore } from "#lib/stores/planner.svelte";
   import { getSkillPicture } from "#lib/utils/assets/skills";
   import SkillIconRing from "../SkillIconRing.svelte";
   import MasterySkillRow from "./MasterySkillRow.svelte";
@@ -79,6 +80,10 @@
     return op.skills.battle.icon;
   }
 
+  const focusGoal = $derived(
+    focusSlot ? (plannerStore.plannedGoalsByOperator.get(focusSlot.operatorId) ?? null) : null,
+  );
+
   function upgradeSkillToM3(sk: SkillMasteryEntryReport) {
     if (!focusSlot) return;
     const next: [number, number, number, number] = [...focusSlot.skillLevels];
@@ -89,6 +94,28 @@
       txId,
       "success",
     );
+  }
+
+  function setSkillAsPlannerGoal(sk: SkillMasteryEntryReport) {
+    if (!focusSlot) return;
+    const opId = focusSlot.operatorId;
+    const opName = OPERATOR_META[opId].name;
+    const skLabel = SKILL_SLOT_LABELS[sk.skillSlot];
+    const skIdx = SKILL_SLOT_INDEX[sk.skillSlot];
+    const txId = appHistory.transaction(
+      { label: `将「${opName}」${skLabel}专三设为养成目标` },
+      () => {
+        if (!plannerStore.plannedGoalsByOperator.has(opId)) {
+          plannerStore.addOperator(opId, "core_m3", focusSlot.weaponId || undefined);
+        }
+        const goal = plannerStore.plannedGoalsByOperator.get(opId);
+        if (!goal) return;
+        const nextSkills: [number, number, number, number] = [...goal.targetSkills];
+        nextSkills[skIdx] = 12;
+        plannerStore.updateGoal(opId, { targetSkills: nextSkills });
+      },
+    );
+    toastWithUndo(`已将「${opName}」${skLabel}专三加入养成目标`, txId, "success");
   }
 </script>
 
@@ -196,13 +223,16 @@
   {#if focusReport && focusSlot}
     <div class="ef-resp-cards tabular-nums">
       {#each sortedFocusSkills as sk (`m-sk-${sk.skillSlot}`)}
+        {const skIdx = $derived(SKILL_SLOT_INDEX[sk.skillSlot])}
         <MasterySkillRow
           skill={sk}
           operator={focusOp}
-          currentLevel={focusSlot.skillLevels[SKILL_SLOT_INDEX[sk.skillSlot]] ?? 12}
+          currentLevel={focusSlot.skillLevels[skIdx] ?? 12}
+          isPlannedM3={Boolean(focusGoal && (focusGoal.targetSkills[skIdx] ?? 0) >= 12)}
           {maxSkillGain}
           variant="card"
           onUpgradeM3={() => upgradeSkillToM3(sk)}
+          onSetPlannerGoal={() => setSkillAsPlannerGoal(sk)}
         />
       {/each}
     </div>
@@ -217,18 +247,21 @@
             <th>专三关键变化</th>
             <th class="is-num">个人伤害提升</th>
             <th class="mps-col-bar">全队秒伤提升</th>
-            <th class="is-num">当前等级</th>
+            <th class="is-num">当前等级 / 养成目标</th>
           </tr>
         </thead>
         <tbody>
           {#each sortedFocusSkills as sk (sk.skillSlot)}
+            {const skIdx = $derived(SKILL_SLOT_INDEX[sk.skillSlot])}
             <MasterySkillRow
               skill={sk}
               operator={focusOp}
-              currentLevel={focusSlot.skillLevels[SKILL_SLOT_INDEX[sk.skillSlot]] ?? 12}
+              currentLevel={focusSlot.skillLevels[skIdx] ?? 12}
+              isPlannedM3={Boolean(focusGoal && (focusGoal.targetSkills[skIdx] ?? 0) >= 12)}
               {maxSkillGain}
               variant="row"
               onUpgradeM3={() => upgradeSkillToM3(sk)}
+              onSetPlannerGoal={() => setSkillAsPlannerGoal(sk)}
             />
           {/each}
         </tbody>

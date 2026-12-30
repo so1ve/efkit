@@ -35,7 +35,7 @@
   let policyOpen = $state(false);
 
   const solution = $derived(combatStore.activeSolution);
-  const tiers = $derived(combatStore.solveResponse?.tiers ?? []);
+  const tiers = $derived(combatStore.displaySolveResponse?.tiers ?? []);
   const synergy = $derived(combatStore.synergyReport);
   const isFixedWindow = $derived(
     combatStore.state.scenario === "hot_burst" || combatStore.state.scenario === "timed",
@@ -54,9 +54,8 @@
       const tierSol = tiers.find((t) => t.tier === tierKey);
       const avail = combatStore.tierAvailability[tierKey];
       const disabled = !combatStore.isSolving && Boolean(avail?.disabled);
-      const badge = combatStore.isSolving
-        ? null
-        : disabled && avail?.sameAsStandard
+      const badge =
+        disabled && avail?.sameAsStandard
           ? "同标准"
           : tierSol
             ? isFixedWindow
@@ -229,29 +228,36 @@
 </div>
 
 <style>
-  .cth-hero { display: flex; flex-direction: column; gap: 0.75rem; border-bottom: 1px solid var(--border); background: color-mix(in srgb, var(--surface-raised) 65%, transparent); padding: 0.75rem 1rem; }
+  .cth-hero {
+    display: flex;
+    flex-direction: column;
+    gap: 0.75rem;
+    border-bottom: 1px solid var(--border);
+    background: var(--surface-raised);
+    padding: 0.875rem 1rem;
+  }
   @media (min-width: 1024px) { .cth-hero { flex-direction: row; align-items: center; justify-content: space-between; } }
-  .cth-tel { display: flex; min-width: 0; flex-wrap: wrap; align-items: flex-end; gap: 0.5rem 1rem; }
+  .cth-tel { display: flex; min-width: 0; flex-wrap: wrap; align-items: flex-end; gap: 0.625rem 1.25rem; }
   .cth-tel-main { display: flex; flex-direction: column; }
   .cth-tel-top { display: flex; align-items: center; gap: 0.5rem; font-size: 0.6875rem; font-weight: 600; color: var(--ink-muted); }
   .cth-solving { font-size: 0.625rem; }
-  .cth-tel-val { display: flex; align-items: baseline; gap: 0.5rem; margin-top: 2px; }
-  .cth-tel-val strong { font-size: 1.9rem; line-height: 1; font-weight: 700; color: var(--ink); }
+  .cth-tel-val { display: flex; align-items: baseline; gap: 0.55rem; margin-top: 0.15rem; }
+  .cth-tel-val strong { font-size: 2.1rem; line-height: 0.96; font-weight: 700; color: var(--ink); letter-spacing: -0.01em; }
   .cth-tel-val small { margin-left: 2px; font-size: 1rem; font-weight: 600; color: var(--ink-secondary); }
-  .cth-total { font-size: 0.75rem; color: var(--ink-secondary); }
-  .cth-vdiv { display: none; height: 2rem; }
+  .cth-total { font-size: 0.75rem; color: var(--ink-muted); }
+  .cth-vdiv { display: none; height: 2.25rem; }
   @media (min-width: 640px) { .cth-vdiv { display: block; } }
-  .cth-tel-sub { display: flex; flex-wrap: wrap; align-items: center; gap: 0.25rem 0.875rem; padding-bottom: 2px; font-size: 0.75rem; }
-  .cth-tel-sub > div { display: flex; flex-direction: column; }
-  .cth-tel-sub small { font-size: 0.656rem; color: var(--ink-muted); }
-  .cth-tel-sub strong { font-size: 0.875rem; font-weight: 700; color: var(--ink); }
+  .cth-tel-sub { display: flex; flex-wrap: wrap; align-items: center; gap: 0.35rem 1.125rem; padding-bottom: 2px; font-size: 0.75rem; }
+  .cth-tel-sub > div { display: flex; flex-direction: column; gap: 2px; }
+  .cth-tel-sub small { font-size: 0.656rem; font-weight: 500; color: var(--ink-muted); }
+  .cth-tel-sub strong { font-size: 0.9375rem; font-weight: 700; color: var(--ink); }
   .cth-tel-sub em { font-style: normal; font-family: var(--font-sans); font-size: 0.6875rem; font-weight: 400; color: var(--ink-muted); }
-  .cth-syn-btn { display: flex; flex-direction: column; border: 0; background: transparent; padding: 0; text-align: left; }
+  .cth-syn-btn { display: flex; flex-direction: column; gap: 2px; border: 0; background: transparent; padding: 0; text-align: left; }
   .cth-syn-btn:hover strong { text-decoration: underline; }
   .cth-tel-sub .is-ok { color: var(--ok); }
   .cth-tel-sub .is-warn { color: var(--warn); }
   .cth-tel-sub .is-danger { color: var(--danger); }
-  .cth-skel-lg { width: 7rem; height: 1.9rem; border-radius: var(--radius-sm); }
+  .cth-skel-lg { width: 7.5rem; height: 2.1rem; border-radius: var(--radius-sm); }
   .cth-skel-sm { width: 4.5rem; height: 1rem; margin-top: 2px; }
   .cth-hero-r { display: flex; flex-direction: column; gap: 0.5rem; }
   @media (min-width: 640px) { .cth-hero-r { flex-direction: row; align-items: center; } }
@@ -260,9 +266,20 @@
     .cth-hero-r :global(.cth-tier-tabs .seg-item) { flex-direction: column; justify-content: center; height: auto; padding: 0.3rem 0.25rem; gap: 1px; line-height: 1.15; }
     .cth-hero-r :global(.cth-tier-tabs .seg-badge) { font-size: 0.625rem; }
   }
-  .cth-util { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 0.5rem; border-bottom: 1px solid var(--border-subtle); padding: 0.5rem 1rem; font-size: 0.75rem; }
+  .cth-util {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    justify-content: space-between;
+    gap: 0.5rem;
+    border-bottom: 1px solid var(--border-subtle);
+    background: var(--surface);
+    padding: 0.45rem 1rem;
+    font-size: 0.75rem;
+  }
   .cth-util-l, .cth-util-r { display: flex; flex-wrap: wrap; align-items: center; gap: 0.35rem; }
-  .cth-meta-txt { font-size: 0.72rem; color: var(--ink-secondary); }
+  .cth-meta-txt { font-size: 0.72rem; color: var(--ink-muted); }
+  .cth-meta-txt strong { color: var(--ink); font-weight: 600; }
   .cth-tool-btn { color: var(--ink-secondary); }
   .cth-util-r :global(.cth-chev) { transition: transform var(--motion-fast) ease; }
   .cth-util-r :global(.cth-chev.is-open) { transform: rotate(180deg); }

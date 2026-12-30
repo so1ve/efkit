@@ -67,22 +67,23 @@
   .opp-wrap { min-width: 0; flex: 1; }
   .opp-trigger {
     display: flex;
-    height: 2rem;
+    height: 2.125rem;
     width: 100%;
     align-items: center;
     justify-content: space-between;
     gap: 0.25rem;
     border-radius: var(--radius-sm);
     border: 1px solid var(--border);
-    background: var(--surface);
-    padding: 0 0.375rem;
+    background: var(--surface-raised);
+    padding: 0 0.4rem;
     text-align: left;
     color: var(--ink);
+    transition: border-color var(--motion-fast) ease, background-color var(--motion-fast) ease;
   }
-  .opp-trigger:hover { border-color: var(--border-strong); }
-  .opp-inner { display: flex; min-width: 0; align-items: center; gap: 0.375rem; }
+  .opp-trigger:hover { border-color: var(--border-strong); background: var(--surface); }
+  .opp-inner { display: flex; min-width: 0; align-items: center; gap: 0.4rem; }
   .opp-line { display: flex; min-width: 0; align-items: baseline; gap: 0.25rem; white-space: nowrap; }
-  .opp-name { font-size: 0.75rem; font-weight: 700; }
+  .opp-name { font-size: 0.8125rem; font-weight: 700; }
   .opp-rar { font-size: 0.6875rem; font-weight: 600; flex-shrink: 0; }
   .opp-elem { font-size: 0.625rem; font-weight: 600; flex-shrink: 0; }
 </style>

@@ -585,6 +585,7 @@
 }
 
 .ef-meter {
+  display: block;
   position: relative;
   width: 100%;
   height: 5px;
@@ -602,6 +603,7 @@
 }
 
 .ef-meter-fill {
+  display: block;
   height: 100%;
   border-radius: inherit;
   background: var(--ink-secondary);
@@ -629,9 +631,10 @@
 }
 
 .ef-state--auto {
-  border-style: dashed;
-  border-color: var(--auto-border);
-  background: var(--auto-bg);
+  border-style: solid;
+  border-color: color-mix(in srgb, var(--auto) 32%, var(--border));
+  background: color-mix(in srgb, var(--auto-bg) 42%, var(--surface));
+  box-shadow: inset 2px 0 0 var(--auto);
 }
 
 .ef-state--locked {

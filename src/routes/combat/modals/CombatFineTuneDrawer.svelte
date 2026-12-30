@@ -1,5 +1,14 @@
 <script lang="ts">
-  import { ExternalLink, Lock, RotateCcw, Save, Sparkles, TableProperties } from "@lucide/svelte";
+  import {
+    CheckCircle2,
+    ExternalLink,
+    ListPlus,
+    Lock,
+    RotateCcw,
+    Save,
+    Sparkles,
+    TableProperties,
+  } from "@lucide/svelte";
   import EquipLoadoutGrid from "#lib/components/game/EquipLoadoutGrid.svelte";
   import LevelInput from "#lib/components/game/LevelInput.svelte";
   import OperatorAvatar from "#lib/components/game/OperatorAvatar.svelte";
@@ -20,8 +29,9 @@
     minBreakForLevel,
   } from "#lib/domains/operators/progression";
   import { PROGRESSION_SOURCE_LABELS } from "#lib/i18n/combat-core";
-  import { weaponHref } from "#lib/routes";
+  import { plannerHref, weaponHref } from "#lib/routes";
   import { combatStore } from "#lib/stores/combat.svelte";
+  import { plannerStore } from "#lib/stores/planner.svelte";
   import { rosterStore } from "#lib/stores/roster.svelte";
   import { getWeaponPicture } from "#lib/utils/assets/weapons";
   import { clampInt } from "#lib/utils/math";
@@ -60,6 +70,9 @@
   const operatorLabel = $derived(OPERATOR_META[resolved.operatorId].name);
   const weapon = $derived(getCombatCatalog().weapons[resolved.weaponId]);
   const rosterEntry = $derived(rosterStore.roster[resolved.operatorId]);
+  const plannedGoal = $derived(
+    plannerStore.plannedGoalsByOperator.get(resolved.operatorId) ?? null,
+  );
   const masteryReport = $derived(
     combatStore.activeSolution?.masteryBySlot.find(
       (m) => m.slot === activeIdx && m.operatorId === resolved.operatorId,
@@ -131,7 +144,7 @@
             {#if !isEquipAutoScope}
               <span class="ef-badge">手动设定</span>
             {:else if !hasAnyEquipOverride}
-              <span class="ef-badge ef-badge--auto"><Sparkles size={10} />4件自动推荐</span>
+              <span class="ef-badge"><Sparkles size={10} />4件自动推荐</span>
             {:else}
               <span class="ef-badge ef-badge--accent">
                 <Lock size={10} />
@@ -156,7 +169,7 @@
               </button>
             {/if}
             {#if hasAnyEquipOverride}
-              <button type="button" class="ef-btn ef-btn--xs ef-btn--auto" onclick={() => combatStore.setSlotSuitOverride(activeIdx, null)}>
+              <button type="button" class="ef-btn ef-btn--xs" onclick={() => combatStore.setSlotSuitOverride(activeIdx, null)}>
                 <Sparkles size={10} />全恢复自动
               </button>
             {/if}
@@ -219,6 +232,26 @@
             >
               <Save size={10} />保存到名册
             </button>
+            {#if plannedGoal}
+              <a
+                href={plannerHref()}
+                class="ef-btn ef-btn--xs ef-btn--ok"
+                title="前往养成规划查看或编辑目标"
+              >
+                <CheckCircle2 size={10} />
+                <span>养成中 Lv.{plannedGoal.targetLevel}</span>
+              </a>
+            {:else}
+              <button
+                type="button"
+                class="ef-btn ef-btn--xs"
+                title="将此干员及当前武器加入养成规划队列"
+                onclick={() =>
+                  plannerStore.toggleOperator(resolved.operatorId, resolved.weaponId || undefined)}
+              >
+                <ListPlus size={10} />加入养成队列
+              </button>
+            {/if}
             {#if locks.hasAnyLock}
               <button type="button" class="ef-btn ef-btn--xs" onclick={() => combatStore.clearSlotOverrides(activeIdx)}>
                 <RotateCcw size={10} />解锁本干员

@@ -12,7 +12,11 @@ export interface CombatUiContext {
   openInspector: (slotIndex: number) => void;
   openFineTune: (slotIndex: number) => void;
   openImportModal: () => void;
-  openPresetBrowser: (anchorEl: HTMLElement | null) => void;
+  openPresetBrowser: (
+    anchorEl: HTMLElement | null,
+    initialTab?: "presets" | "box",
+  ) => void;
+  openSubstituteFinder: (slotIndex: number) => void;
 }
 
 const combatUi = new Context<CombatUiContext>("combat-ui");

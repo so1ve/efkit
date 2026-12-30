@@ -72,6 +72,7 @@
       onMoveSlot ? onMoveSlot(delta) : combatStore.swapSlots(slotIndex, slotIndex + delta)}
     onTogglePinMainControl={() =>
       combatStore.setPinnedMainControl(isMainPinned ? null : resolved.operatorId)}
+    onFindSubstitute={() => ui.openSubstituteFinder(slotIndex)}
     {onCollapseMobile}
   />
 
@@ -156,11 +157,23 @@
 
 <style>
   .csc-card {
-    position: relative; display: flex; flex-direction: column; gap: 0.375rem;
-    padding: 0.5rem 0.625rem; transition: border-color var(--motion-fast) ease, box-shadow var(--motion-fast) ease;
+    position: relative; display: flex; flex-direction: column; gap: 0.45rem;
+    padding: 0.6rem 0.675rem;
+    transition: border-color var(--motion-fast) ease, box-shadow var(--motion-fast) ease;
   }
-  .csc-card.is-main { border-top: 2px solid var(--accent); }
-  .csc-card.is-tuning { border-color: var(--ink); }
+  .csc-card.is-main {
+    border-color: color-mix(in srgb, var(--accent) 42%, var(--border));
+    border-top: 2px solid var(--accent);
+    background: linear-gradient(
+      180deg,
+      color-mix(in srgb, var(--accent-bg) 22%, var(--surface)) 0%,
+      var(--surface) 3.25rem
+    );
+  }
+  .csc-card.is-tuning {
+    border-color: var(--ink);
+    box-shadow: 0 0 0 1px color-mix(in srgb, var(--ink) 18%, transparent);
+  }
   .csc-row2 { display: flex; align-items: center; gap: 0.3rem; }
   .csc-consumables { display: flex; flex-wrap: wrap; gap: 0.25rem; }
   .csc-consumable {
@@ -171,5 +184,5 @@
   .csc-consumable.is-auto { color: var(--auto); }
   .csc-consumable:hover { background: var(--surface-subtle); }
   .csc-consumable :global(.csc-consumable-img) { display: block; width: 14px; height: 14px; object-fit: contain; }
-  :global(.csc-pot-sel) { height: 2rem; flex-shrink: 0; }
+  :global(.csc-pot-sel) { height: 2.125rem; flex-shrink: 0; }
 </style>

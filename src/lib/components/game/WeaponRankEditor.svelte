@@ -1,38 +1,18 @@
 <script lang="ts">
   import { Minus, Plus } from "@lucide/svelte";
   import EnhancedImg from "#lib/components/ui/EnhancedImg.svelte";
-  import SegmentedControl from "#lib/components/ui/SegmentedControl.svelte";
   import {
     getCombatCatalog,
     isCombatCatalogLoaded,
   } from "#lib/domains/combat/catalog";
-  import {
-    decomposeWeaponRanks,
-    formatPotentialLabel,
-    weaponRanksForEssencePreset,
-    weaponRanksForPotential,
-    type WeaponEssencePreset,
-  } from "#lib/domains/operators/progression";
+  import { clampWeaponRanks } from "#lib/domains/operators/progression";
   import { weaponSkillCountFor } from "#lib/domains/roster/weapons";
   import { getWeaponPicture } from "#lib/utils/assets/weapons";
   import { rarityColorVar } from "#lib/utils/format";
   import { clampInt } from "#lib/utils/math";
 
-  type ConcreteEssencePreset = Exclude<WeaponEssencePreset, "custom">;
+  type RankPresetKey = "none" | "transitional" | "grad0" | "maxed";
 
-  const WEAPON_POTENTIAL_OPTIONS = ([0, 1, 2, 3, 4, 5] as const).map((pot) => ({
-    value: pot,
-    label: formatPotentialLabel(pot),
-  }));
-  const ESSENCE_PRESET_OPTIONS: readonly {
-    value: ConcreteEssencePreset;
-    label: string;
-    title: string;
-  }[] = [
-    { value: "flawless", label: "毕业基质", title: "毕业基质 (+5/+5/+3)" },
-    { value: "transitional", label: "过渡", title: "过渡 (+2/+2/+1)" },
-    { value: "none", label: "无基质", title: "无基质 (白板)" },
-  ];
   const TERM_KIND_LABELS = ["基础", "附加", "技能"] as const;
 
   let {
@@ -54,14 +34,37 @@
   const skillCount = $derived(
     skillEntries.length > 0 ? skillEntries.length : weaponSkillCountFor(weaponId),
   );
-  const info = $derived(decomposeWeaponRanks(weaponRanks, skillCount));
-  const activeEssencePreset = $derived<ConcreteEssencePreset | null>(
-    info.essencePreset === "custom" ? null : info.essencePreset,
+  const ranks = $derived(clampWeaponRanks(weaponRanks, [9, 9, 4]));
+
+  const presets = $derived<
+    readonly { key: RankPresetKey; label: string; title: string; ranks: [number, number, number] }[]
+  >(
+    skillCount === 2
+      ? [
+          { key: "none", label: "白板", title: "词条 1/1", ranks: [1, 1, 1] },
+          { key: "transitional", label: "过渡", title: "词条 6/2", ranks: [6, 2, 1] },
+          { key: "grad0", label: "毕业0潜", title: "词条 9/4", ranks: [9, 4, 1] },
+          { key: "maxed", label: "满级", title: "词条 9/9", ranks: [9, 9, 1] },
+        ]
+      : [
+          { key: "none", label: "白板", title: "词条 1/1/1", ranks: [1, 1, 1] },
+          { key: "transitional", label: "过渡", title: "词条 6/6/2", ranks: [6, 6, 2] },
+          { key: "grad0", label: "毕业0潜", title: "词条 9/9/4", ranks: [9, 9, 4] },
+          { key: "maxed", label: "满级", title: "词条 9/9/9", ranks: [9, 9, 9] },
+        ],
   );
 
+  function matchesPreset(target: readonly [number, number, number]): boolean {
+    for (let i = 0; i < skillCount; i++) {
+      if (ranks[i] !== target[i]) return false;
+    }
+    return true;
+  }
+
   function setTermLv(idx: number, nextLv: number) {
-    const next: [number, number, number] = [...info.ranks];
+    const next: [number, number, number] = [...ranks];
     next[idx] = clampInt(nextLv, 1, 9, 4);
+    if (skillCount === 2) next[2] = 1;
     onChangeRanks(next);
   }
 </script>
@@ -81,46 +84,32 @@
         {/if}
       </div>
       <span class="ef-badge font-display-num tabular-nums">
-        词条 {info.ranks.slice(0, skillCount).join(" / ")}
+        {ranks.slice(0, skillCount).join("/")}
       </span>
     </div>
   {/if}
 
   <div class="wre-sec">
-    <div class="wre-row-lbl">
-      <span>武器潜能</span>
-    </div>
-    <SegmentedControl
-      value={info.potential}
-      options={WEAPON_POTENTIAL_OPTIONS}
-      size="xs"
-      fullWidth
-      ariaLabel="武器潜能"
-      onchange={(pot) =>
-        onChangeRanks(weaponRanksForPotential(pot, info.ranks, skillCount))}
-    />
-  </div>
-
-  <div class="wre-sec wre-sec--sep">
-    <div class="wre-row-lbl">
-      <span>基质与词条</span>
-      <SegmentedControl
-        value={activeEssencePreset}
-        options={ESSENCE_PRESET_OPTIONS}
-        size="xs"
-        ariaLabel="基质预设"
-        onchange={(preset) =>
-          onChangeRanks(
-            weaponRanksForEssencePreset(preset, info.potential, skillCount),
-          )}
-      />
+    <div class="wre-presets" role="group" aria-label="词条等级快捷填充">
+      {#each presets as preset (preset.key)}
+        {const active = $derived(matchesPreset(preset.ranks))}
+        <button
+          type="button"
+          aria-pressed={active}
+          title={preset.title}
+          class={["ef-btn ef-btn--xs wre-preset-btn", active && "ef-btn--dark"]}
+          onclick={() => onChangeRanks([...preset.ranks])}
+        >
+          {preset.label}
+        </button>
+      {/each}
     </div>
 
     <div class="wre-terms">
       {#each [0, 1, 2] as idx (idx)}
         {#if idx < skillCount}
           {const sk = $derived(skillEntries[idx])}
-          {const curLv = $derived(info.ranks[idx] ?? 4)}
+          {const curLv = $derived(ranks[idx] ?? 4)}
           {const skLabel = $derived(sk ? sk.name : `词条 ${idx + 1}`)}
           {const kindTag = $derived(
             idx + 1 === skillCount ? "技能" : (TERM_KIND_LABELS[idx] ?? "属性"),
@@ -162,7 +151,7 @@
   .wre-root { display: flex; flex-direction: column; }
   .wre-head {
     display: flex; align-items: center; justify-content: space-between; gap: 0.5rem;
-    margin-bottom: 0.5rem; padding-bottom: 0.375rem; border-bottom: 1px solid var(--border-subtle);
+    margin-bottom: 0.45rem; padding-bottom: 0.35rem; border-bottom: 1px solid var(--border-subtle);
   }
   .wre-head-id { display: flex; min-width: 0; align-items: center; gap: 0.375rem; }
   :global(.wre-icon) {
@@ -171,12 +160,9 @@
   }
   .wre-name { font-size: 0.75rem; font-weight: 700; color: var(--ink); }
   .wre-rarity { flex-shrink: 0; font-size: 0.6875rem; font-weight: 600; }
-  .wre-sec { display: flex; flex-direction: column; gap: 0.375rem; }
-  .wre-sec--sep { margin-top: 0.5rem; padding-top: 0.5rem; border-top: 1px solid var(--border-subtle); }
-  .wre-row-lbl {
-    display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 0.375rem;
-    font-size: 0.6875rem; font-weight: 600; color: var(--ink-secondary);
-  }
+  .wre-sec { display: flex; flex-direction: column; gap: 0.4rem; }
+  .wre-presets { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 0.25rem; }
+  .wre-preset-btn { padding: 0 0.25rem; }
   .wre-terms { display: flex; flex-direction: column; gap: 0.25rem; }
   .wre-term-row {
     display: flex; align-items: center; justify-content: space-between; gap: 0.375rem;

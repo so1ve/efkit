@@ -38,7 +38,7 @@
               <span class="ef-badge ef-badge--danger">未参战</span>
             {/if}
             {#if op.activeStance}
-              <span class="ef-badge ef-badge--auto">{op.activeStance}</span>
+              <span class="ef-badge">{op.activeStance}</span>
             {/if}
           </div>
           <span class="srr-casts font-display-num tabular-nums">

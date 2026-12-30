@@ -27,6 +27,7 @@
   } from "./modals/CombatStatsInspectorModal.svelte";
   import CombatSquadCard from "./squad/CombatSquadCard.svelte";
   import Slot0RecommendationBar from "./squad/Slot0RecommendationBar.svelte";
+  import SlotSubstitutePopover from "./squad/SlotSubstitutePopover.svelte";
   import SquadMobileStrip from "./squad/SquadMobileStrip.svelte";
   import CombatPlannerToolbar from "./toolbar/CombatPlannerToolbar.svelte";
   import CombatCueTrack from "./track/CombatCueTrack.svelte";
@@ -42,8 +43,10 @@
   let inspectorSlot = $state<number | null>(null);
   let inspectorTab = $state<StatsInspectorTab>("attributes");
   let fineTuneSlot = $state<number | null>(null);
+  let substituteSlot = $state<number | null>(null);
   let showImportModal = $state(false);
   let showPresetBrowser = $state(false);
+  let presetBrowserInitialTab = $state<"presets" | "box">("presets");
   let presetAnchorEl = $state<HTMLElement | null>(null);
   let referenceSectionEl = $state<HTMLElement | null>(null);
 
@@ -94,13 +97,19 @@
     openImportModal() {
       showImportModal = true;
     },
-    openPresetBrowser(anchorEl: HTMLElement | null) {
-      if (showPresetBrowser && presetAnchorEl === anchorEl) {
+    openPresetBrowser(anchorEl: HTMLElement | null, initialTab: "presets" | "box" = "presets") {
+      if (showPresetBrowser && presetAnchorEl === anchorEl && presetBrowserInitialTab === initialTab) {
         showPresetBrowser = false;
       } else {
         presetAnchorEl = anchorEl;
+        presetBrowserInitialTab = initialTab;
         showPresetBrowser = true;
       }
+    },
+    openSubstituteFinder(slotIndex: number) {
+      fineTuneSlot = null;
+      inspectorSlot = null;
+      substituteSlot = slotIndex;
     },
   };
 
@@ -136,6 +145,7 @@
     const params = new URLSearchParams(search);
     const presetParam = params.get("preset")?.trim();
     const opParam = params.get("op")?.trim();
+    const stageParam = params.get("rosterStage")?.trim();
 
     if (presetParam && getCombatPresetById(presetParam)) {
       selectedStepIndex = null;
@@ -146,6 +156,10 @@
         selectedStepIndex = null;
         combatStore.selectPresetForOperator(opId);
       }
+    }
+
+    if (stageParam === "actual" || stageParam === "planned" || stageParam === "maxed") {
+      combatStore.setRosterStage(stageParam);
     }
   }
 
@@ -220,6 +234,7 @@
     <SquadPresetBrowser
       bind:open={showPresetBrowser}
       mode="combat"
+      initialTab={presetBrowserInitialTab}
       anchorEl={presetAnchorEl}
       activePresetId={combatStore.state.presetId}
       roster={rosterStore.roster}
@@ -228,6 +243,11 @@
         combatStore.selectPreset(preset);
         showPresetBrowser = false;
       }}
+    />
+
+    <SlotSubstitutePopover
+      slotIndex={substituteSlot}
+      onClose={() => (substituteSlot = null)}
     />
 
     <CombatFineTuneDrawer
@@ -265,7 +285,7 @@
     display: flex;
     width: 100%;
     flex-direction: column;
-    gap: 0.75rem;
+    gap: 0.875rem;
   }
   .cp-squad-sec,
   .cp-track-sec,
@@ -277,7 +297,7 @@
   .cp-squad-grid {
     display: grid;
     grid-template-columns: 1fr;
-    gap: 0.625rem;
+    gap: 0.75rem;
   }
   @media (min-width: 640px) {
     .cp-squad-grid {

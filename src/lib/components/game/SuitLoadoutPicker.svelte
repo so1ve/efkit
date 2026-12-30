@@ -159,7 +159,7 @@
         <div class={["slp-row slp-row--auto", !hasAnyOverride && "is-auto-on"]}>
           <span class="slp-auto-lbl"><Sparkles size={13} />自动推荐 3 件套与散件</span>
           {#if !hasAnyOverride}
-            <span class="ef-badge ef-badge--auto">自动</span>
+            <span class="ef-badge ef-badge--dark">当前</span>
           {/if}
         </div>
       {:else}
@@ -230,8 +230,8 @@
   .slp-row:hover { background: var(--surface-subtle); }
   .slp-row.is-cur { border-color: var(--accent); background: var(--accent-bg); }
   .slp-row--auto { align-items: center; justify-content: space-between; cursor: pointer; font-size: 0.75rem; }
-  .slp-row--auto.is-auto-on { border-color: var(--auto-border); background: var(--auto-bg); font-weight: 700; }
-  .slp-auto-lbl { display: inline-flex; align-items: center; gap: 0.375rem; color: var(--auto); }
+  .slp-row--auto.is-auto-on { border-color: var(--border-strong); background: var(--surface-subtle); font-weight: 700; }
+  .slp-auto-lbl { display: inline-flex; align-items: center; gap: 0.375rem; color: var(--ink); }
   :global(.slp-icon) {
     width: 1.85rem; height: 1.85rem; flex-shrink: 0; margin-top: 2px;
     border-radius: var(--radius-xs); border: 1px solid var(--border); background: var(--surface-subtle);

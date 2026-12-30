@@ -117,7 +117,10 @@
     border-radius: var(--radius-md); border: 1px solid var(--border); background: var(--surface-subtle);
     padding: 0.375rem; transition: border-color 0.14s ease, background-color 0.14s ease;
   }
-  .eps-card.is-auto { border-style: dashed; border-color: var(--auto-border); background: var(--auto-bg); }
+  .eps-card:hover:not(.is-locked):not(.is-picking) {
+    border-color: var(--border-strong);
+    background: var(--surface-raised);
+  }
   .eps-card.is-locked { border-color: var(--accent); background: color-mix(in srgb, var(--accent-bg) 38%, transparent); }
   .eps-card.is-picking { border-color: var(--ink); background: var(--surface-subtle); }
   .eps-body {

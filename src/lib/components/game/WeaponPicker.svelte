@@ -18,14 +18,17 @@
     type CatalogWeapon,
   } from "#lib/domains/planner/catalog";
   import { weaponSkillCountFor } from "#lib/domains/roster/weapons";
+  import { weaponObtainSourceSearchText } from "#lib/domains/weapons/catalog";
   import { rosterStore } from "#lib/stores/roster.svelte";
   import { getWeaponPicture } from "#lib/utils/assets/weapons";
   import { BREAK_LABELS, rarityColorVar, WEAPON_TYPE_LABEL } from "#lib/utils/format";
   import EnhancedImg from "#lib/components/ui/EnhancedImg.svelte";
   import SearchablePicker from "#lib/components/ui/SearchablePicker.svelte";
+  import WeaponSourceBadge from "./WeaponSourceBadge.svelte";
 
   type WeaponPickerEntry =
     | { kind: "auto" }
+    | { kind: "owned_pool" }
     | { kind: "weapon"; weapon: CatalogWeapon };
 
   let {
@@ -42,6 +45,7 @@
     defaultOnlyOwned = false,
     onchange,
     onSelectAuto,
+    onUseOwnedPool,
   }: {
     operatorId: OperatorId;
     weaponId: string;
@@ -56,6 +60,7 @@
     defaultOnlyOwned?: boolean;
     onchange: (nextWeaponId: string) => void;
     onSelectAuto?: () => void;
+    onUseOwnedPool?: () => void;
   } = $props();
 
   let open = $state(false);
@@ -92,6 +97,9 @@
     if (!q && allowAuto && onSelectAuto) {
       out.push({ kind: "auto" });
     }
+    if (!q && onUseOwnedPool) {
+      out.push({ kind: "owned_pool" });
+    }
     const matched: CatalogWeapon[] = [];
     for (const w of options) {
       if (showArmoryStatus && onlyOwned && !rosterStore.isWeaponOwned(w.id)) continue;
@@ -100,7 +108,8 @@
         const termStr = ew
           ? `${ew.terms.map(termName).join(" ")} ${ew.specialtySkill}`
           : "";
-        if (!`${w.name} ${termStr}`.toLowerCase().includes(q)) continue;
+        const sourceStr = weaponObtainSourceSearchText(w.obtainSource);
+        if (!`${w.name} ${sourceStr} ${termStr}`.toLowerCase().includes(q)) continue;
       }
       matched.push(w);
     }
@@ -131,13 +140,25 @@
     placeholder="搜索{WEAPON_TYPE_LABEL[op?.weaponType ?? 1] ?? '武器'}或词条..."
     emptyText={onlyOwned ? "武器库中暂无匹配的已持有武器" : "未找到匹配武器"}
     {items}
-    getKey={(entry) => (entry.kind === "auto" ? "__auto__" : entry.weapon.id)}
-    getLabel={(entry) => (entry.kind === "auto" ? "自动推荐武器" : entry.weapon.name)}
+    getKey={(entry) =>
+      entry.kind === "auto"
+        ? "__auto__"
+        : entry.kind === "owned_pool"
+          ? "__owned_pool__"
+          : entry.weapon.id}
+    getLabel={(entry) =>
+      entry.kind === "auto"
+        ? "自动推荐武器"
+        : entry.kind === "owned_pool"
+          ? "从已持有武器自动选最优"
+          : entry.weapon.name}
     {selectedKey}
     panelClass="wp-popover"
     onSelect={(entry) => {
       if (entry.kind === "auto") {
         onSelectAuto?.();
+      } else if (entry.kind === "owned_pool") {
+        onUseOwnedPool?.();
       } else {
         onchange(entry.weapon.id);
       }
@@ -200,8 +221,13 @@
         <div class={["wp-auto-row", isAuto && "is-auto-on"]}>
           <span class="wp-auto-lbl"><Sparkles size={13} />自动推荐武器</span>
           {#if isAuto}
-            <span class="ef-badge ef-badge--auto">自动</span>
+            <span class="ef-badge ef-badge--dark">当前</span>
           {/if}
+        </div>
+      {:else if entry.kind === "owned_pool"}
+        <div class="wp-auto-row wp-auto-row--owned">
+          <span class="wp-auto-lbl"><Sparkles size={13} />从已持有武器自动选最优</span>
+          <span class="ef-badge ef-badge--auto">我的武器库</span>
         </div>
       {:else}
         {const w = $derived(entry.weapon)}
@@ -228,6 +254,7 @@
           <div class="wp-item-meta">
             <div class="wp-item-top">
               <span class="ef-trunc wp-item-name">{w.name}</span>
+              <WeaponSourceBadge source={w.obtainSource} compact />
               {#if active && allowAuto && isLocked}
                 <span class="ef-badge ef-badge--solid-accent"><Lock size={9} />已锁</span>
               {:else if active && allowAuto && isAuto}
@@ -301,9 +328,9 @@
   }
   .wp-auto-row:hover { background: var(--surface-subtle); }
   .wp-auto-row.is-auto-on {
-    border-color: var(--auto-border); background: var(--auto-bg); font-weight: 700;
+    border-color: var(--border-strong); background: var(--surface-subtle); font-weight: 700;
   }
-  .wp-auto-lbl { display: inline-flex; align-items: center; gap: 0.375rem; color: var(--auto); }
+  .wp-auto-lbl { display: inline-flex; align-items: center; gap: 0.375rem; color: var(--ink); }
   .wp-item {
     display: flex; align-items: center; gap: 0.5rem; width: 100%;
     padding: 0.4rem 0.5rem; border-radius: var(--radius-sm); color: var(--ink); font-size: 0.75rem;

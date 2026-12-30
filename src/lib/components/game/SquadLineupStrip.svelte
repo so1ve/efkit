@@ -9,6 +9,7 @@
     size = "md",
     showWeapons = true,
     roster,
+    dimUnowned = false,
     plannedOperatorIds,
     getMemberHref,
   }: {
@@ -16,6 +17,7 @@
     size?: "sm" | "md";
     showWeapons?: boolean;
     roster?: Partial<ProfileRosterMap>;
+    dimUnowned?: boolean;
     plannedOperatorIds?: ReadonlySet<OperatorId>;
     getMemberHref?: (member: SquadMemberPreview) => string;
   } = $props();
@@ -28,6 +30,7 @@
       {size}
       showWeapon={showWeapons}
       owned={Boolean(roster?.[m.operatorId]?.owned)}
+      {dimUnowned}
       queued={Boolean(plannedOperatorIds?.has(m.operatorId))}
       href={getMemberHref?.(m)}
     />

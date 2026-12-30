@@ -154,7 +154,7 @@
           </div>
         </div>
         {#if isAutoScope}
-          <span class={["ef-badge", isLocked ? "ef-badge--accent" : "ef-badge--auto"]}>
+          <span class={["ef-badge", isLocked && "ef-badge--accent"]}>
             {#if isLocked}<Lock size={10} />已锁{:else}<Sparkles size={10} />自动{/if}
           </span>
         {/if}

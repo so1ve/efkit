@@ -100,6 +100,16 @@
         </button>
       {/if}
 
+      {#if totalGoalCount > 0}
+        <a
+          href="/combat?rosterStage=planned"
+          class="ef-btn ef-btn--sm"
+          title="在战斗排轴中按当前养成队列的目标练度预览伤害与循环"
+        >
+          <Swords size={13} /><span>去排轴预览目标强度</span>
+        </a>
+      {/if}
+
       <button
         type="button"
         class="ef-btn ef-btn--sm"

@@ -12,16 +12,20 @@
     skill,
     operator,
     currentLevel,
+    isPlannedM3 = false,
     maxSkillGain,
     variant = "row",
     onUpgradeM3,
+    onSetPlannerGoal,
   }: {
     skill: SkillMasteryEntryReport;
     operator?: CombatCatalogOperator;
     currentLevel: number;
+    isPlannedM3?: boolean;
     maxSkillGain: number;
     variant?: "row" | "card";
     onUpgradeM3: () => void;
+    onSetPlannerGoal?: () => void;
   } = $props();
 
   const iconPath = $derived(operator ? operator.skills[skill.skillSlot].icon : "");
@@ -48,13 +52,24 @@
           <span class="msr-meta">{slotLabel} / {usageText}</span>
         </div>
       </div>
-      {#if currentLevel >= 12}
-        <span class="msr-m3">专三</span>
-      {:else}
-        <button type="button" class="ef-btn ef-btn--xs" onclick={onUpgradeM3}>
-          {formatSkillLevel(currentLevel)} → 专三
-        </button>
-      {/if}
+      <div class="msr-acts">
+        {#if currentLevel >= 12}
+          <span class="msr-m3">专三</span>
+        {:else}
+          <button type="button" class="ef-btn ef-btn--xs" onclick={onUpgradeM3}>
+            {formatSkillLevel(currentLevel)} → 专三
+          </button>
+          {#if onSetPlannerGoal}
+            {#if isPlannedM3}
+              <span class="ef-badge ef-badge--ok">已设目标</span>
+            {:else}
+              <button type="button" class="ef-btn ef-btn--xs ef-btn--ghost" onclick={onSetPlannerGoal}>
+                设为目标
+              </button>
+            {/if}
+          {/if}
+        {/if}
+      </div>
     </div>
     {#if highlightNote}
       <div class="msr-note">{tierLabel}: {highlightNote}</div>
@@ -104,15 +119,31 @@
       />
     </td>
     <td class="is-num nowrap">
-      {#if currentLevel >= 12}
-        <span class="msr-m3">专三</span>
-      {:else}
-        <button type="button" class="ef-btn ef-btn--xs" onclick={onUpgradeM3}>
-          <span>{formatSkillLevel(currentLevel)}</span>
-          <span class="msr-muted">→</span>
-          <span>专三</span>
-        </button>
-      {/if}
+      <div class="msr-acts msr-acts--end">
+        {#if currentLevel >= 12}
+          <span class="msr-m3">专三</span>
+        {:else}
+          <button type="button" class="ef-btn ef-btn--xs" onclick={onUpgradeM3}>
+            <span>{formatSkillLevel(currentLevel)}</span>
+            <span class="msr-muted">→</span>
+            <span>专三</span>
+          </button>
+          {#if onSetPlannerGoal}
+            {#if isPlannedM3}
+              <span class="ef-badge ef-badge--ok">已设目标</span>
+            {:else}
+              <button
+                type="button"
+                class="ef-btn ef-btn--xs ef-btn--ghost"
+                title="将该技能专三加入养成规划目标"
+                onclick={onSetPlannerGoal}
+              >
+                设为目标
+              </button>
+            {/if}
+          {/if}
+        {/if}
+      </div>
     </td>
   </tr>
 {/if}
@@ -128,5 +159,7 @@
   .msr-sec { color: var(--ink-secondary); }
   .msr-semi { font-weight: 600; color: var(--ink); }
   .msr-bar-card { margin-top: 0.375rem; }
+  .msr-acts { display: inline-flex; align-items: center; gap: 0.25rem; flex-wrap: wrap; }
+  .msr-acts--end { justify-content: flex-end; }
   .nowrap { white-space: nowrap; }
 </style>

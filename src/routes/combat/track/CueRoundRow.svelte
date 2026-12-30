@@ -149,7 +149,7 @@
       </span>
       <strong>{row.title}</strong>
       {#if row.isCollapsedLoop && row.repeatCount}
-        <span class="ef-badge ef-badge--auto font-display-num">×{row.repeatCount}</span>
+        <span class="ef-badge font-display-num">×{row.repeatCount}</span>
       {/if}
     </div>
 
@@ -274,12 +274,12 @@
     }
   }
   .crr-round.is-charge {
-    border-left-color: color-mix(in srgb, var(--auto) 55%, transparent);
-    background: color-mix(in srgb, var(--auto-bg) 15%, transparent);
+    border-left-color: var(--border-strong);
+    background: var(--surface);
   }
   .crr-round.is-burst {
     border-left-color: var(--accent);
-    background: color-mix(in srgb, var(--accent-bg) 22%, transparent);
+    background: color-mix(in srgb, var(--accent-bg) 18%, var(--surface));
   }
   .crr-head {
     display: flex;
@@ -319,7 +319,11 @@
     background: var(--ink);
     color: var(--surface);
   }
-  .crr-ic.is-charge { background: var(--auto-bg); color: var(--auto); }
+  .crr-ic.is-charge {
+    background: var(--surface-subtle);
+    border: 1px solid var(--border);
+    color: var(--ink-secondary);
+  }
   .crr-ic.is-burst { background: var(--accent-bright); color: var(--accent-ink); }
   .crr-meta {
     display: flex;
@@ -340,7 +344,7 @@
   .crr-meta b { font-weight: 600; color: var(--ink-secondary); }
   .crr-cb-note { font-size: 0.625rem; color: var(--accent-text); }
   .crr-loop-btn:hover {
-    border-color: var(--auto);
+    border-color: var(--border-strong);
   }
   .crr-flow {
     display: flex;

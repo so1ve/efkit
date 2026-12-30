@@ -15,6 +15,9 @@
       case "main_control":
         combatStore.clearPinnedMainControl();
         return;
+      case "combo_priority":
+        combatStore.clearPinnedComboPriority();
+        return;
       case "role":
         if (item.slotIndex !== undefined) {
           combatStore.setSlotRoleIntent(item.slotIndex, "auto");

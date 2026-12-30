@@ -13,6 +13,7 @@
     size = "md",
     showWeapon = true,
     owned = false,
+    dimUnowned = false,
     queued = false,
     href,
   }: {
@@ -20,9 +21,12 @@
     size?: "sm" | "md";
     showWeapon?: boolean;
     owned?: boolean;
+    dimUnowned?: boolean;
     queued?: boolean;
     href?: string;
   } = $props();
+
+  const isMissing = $derived(dimUnowned && !owned);
 
   const portraitPic = $derived(getOperatorPicture(member.portrait));
   const weaponPic = $derived(getWeaponPicture(member.weaponIcon));
@@ -45,6 +49,8 @@
       <span class="tile-tag tile-tag--main">主控</span>
     {:else if member.isHighlightedNew}
       <span class="tile-tag tile-tag--new">换入</span>
+    {:else if isMissing}
+      <span class="tile-tag tile-tag--miss">未持有</span>
     {/if}
     {#if queued}
       <span class="tile-check" title="已在养成队列"><Check size={10} strokeWidth={2.8} /></span>
@@ -67,14 +73,14 @@
 {#if href}
   <a
     {href}
-    class={["tile-root is-clickable", member.isHighlightedNew && "is-highlighted"]}
+    class={["tile-root is-clickable", member.isHighlightedNew && "is-highlighted", isMissing && "is-missing"]}
     title={titleText}
     onclick={(e) => e.stopPropagation()}
   >
     {@render inner()}
   </a>
 {:else}
-  <div class={["tile-root", member.isHighlightedNew && "is-highlighted"]} title={titleText}>
+  <div class={["tile-root", member.isHighlightedNew && "is-highlighted", isMissing && "is-missing"]} title={titleText}>
     {@render inner()}
   </div>
 {/if}
@@ -92,6 +98,8 @@
     border-color: var(--accent);
     background: color-mix(in srgb, var(--accent-bg) 45%, transparent);
   }
+  .tile-root.is-missing { opacity: 0.56; }
+  .tile-root.is-missing :global(.tile-portrait) { filter: grayscale(0.45); }
   .tile-frame {
     position: relative; flex-shrink: 0; overflow: hidden; border-radius: var(--radius-xs);
     border: 1px solid var(--border); background: var(--surface);
@@ -113,6 +121,7 @@
   }
   .tile-tag--main { background: var(--accent-bright); color: var(--accent-ink); }
   .tile-tag--new { background: var(--ink); color: var(--surface); }
+  .tile-tag--miss { background: var(--warn-bg); color: var(--warn); }
   .tile-check {
     position: absolute; bottom: 4px; left: 2px; display: inline-flex;
     align-items: center; justify-content: center; width: 14px; height: 14px;

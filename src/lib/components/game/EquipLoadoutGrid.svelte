@@ -194,7 +194,7 @@
     {#if activeSlotLocked && pickingSlot != null}
       <button
         type="button"
-        class="ef-btn ef-btn--xs ef-btn--auto elg-unlock-btn"
+        class="ef-btn ef-btn--xs elg-unlock-btn"
         onclick={() => {
           if (pickingSlot != null) onSelectPiece(pickingSlot, null);
           pickerOpen = false;

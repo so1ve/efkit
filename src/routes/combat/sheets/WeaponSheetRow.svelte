@@ -1,4 +1,5 @@
 <script lang="ts">
+  import WeaponSourceBadge from "#lib/components/game/WeaponSourceBadge.svelte";
   import EnhancedImg from "#lib/components/ui/EnhancedImg.svelte";
   import type {
     WeaponPotentialTierReport,
@@ -6,6 +7,7 @@
   } from "#lib/domains/combat/api.gen";
   import { getCombatCatalog, isCombatCatalogLoaded } from "#lib/domains/combat/catalog";
   import { formatWeaponPotentialLabel } from "#lib/domains/operators/progression";
+  import { getWeaponMeta } from "#lib/domains/weapons/catalog";
   import { getWeaponPicture } from "#lib/utils/assets/weapons";
   import { formatWeaponDisplayName, formatWeaponSkillSummary } from "#lib/i18n/combat-reports";
   import { formatWan, rarityColorVar } from "#lib/utils/format";
@@ -16,6 +18,8 @@
   let {
     row,
     pot,
+    isOwned = true,
+    showOwnership = false,
     isRowOverridden,
     isExactEquipped,
     activeTier,
@@ -28,6 +32,8 @@
   }: {
     row: WeaponTableRowReport;
     pot: number;
+    isOwned?: boolean;
+    showOwnership?: boolean;
     isRowOverridden: boolean;
     isExactEquipped: boolean;
     activeTier: WeaponPotentialTierReport;
@@ -40,6 +46,7 @@
   } = $props();
 
   const wMeta = $derived(isCombatCatalogLoaded() ? getCombatCatalog().weapons[row.weaponId] : undefined);
+  const obtainSource = $derived(getWeaponMeta(row.weaponId)?.obtainSource);
   const wPic = $derived(getWeaponPicture(wMeta?.icon));
   const weaponName = $derived(wMeta?.name ?? formatWeaponDisplayName(row.weaponId));
   const skillSummary = $derived(formatWeaponSkillSummary(row.weaponId));
@@ -48,7 +55,7 @@
   const maxPct = $derived(metricBasis === "personal" ? (maxTier?.relPersonalPct ?? pct) : (maxTier?.relTeamPct ?? pct));
 </script>
 
-<tr class={row.isCurrentWeapon ? "is-cur" : ""}>
+<tr class={[row.isCurrentWeapon && "is-cur", showOwnership && !isOwned && "wsr-unowned"]}>
   <td>
     <div class="wsr-cell">
       {#if wPic}
@@ -58,6 +65,7 @@
         <div class="wsr-name-row">
           <strong>{weaponName}</strong>
           <span class="wsr-rarity" style:color={rarityColorVar(row.rarity)}>{row.rarity}★</span>
+          <WeaponSourceBadge source={obtainSource} compact />
           {#if row.isSignature}
             <span class="ef-badge ef-badge--accent">首推</span>
           {:else if row.isRecommended}
@@ -65,6 +73,9 @@
           {/if}
           {#if row.isCurrentWeapon}
             <span class="ef-badge ef-badge--solid-accent">当前</span>
+          {/if}
+          {#if showOwnership && !isOwned}
+            <span class="wsr-unowned-tag">未持有</span>
           {/if}
         </div>
         {#if skillSummary}
@@ -127,6 +138,8 @@
   .wsr-semi { font-weight: 600; color: var(--ink); }
   .wsr-bold { font-weight: 700; color: var(--ink); }
   .wsr-using { font-size: 0.6875rem; font-weight: 500; color: var(--ink-muted); }
+  .wsr-unowned { opacity: 0.68; }
+  .wsr-unowned-tag { font-size: 0.625rem; color: var(--ink-muted); font-weight: 500; }
   .c { text-align: center; }
   .nowrap { white-space: nowrap; }
 </style>

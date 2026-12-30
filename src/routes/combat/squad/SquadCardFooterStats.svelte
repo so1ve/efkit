@@ -99,9 +99,9 @@
   .scf-stats {
     display: flex;
     flex-direction: column;
-    gap: 2px;
-    margin-top: 2px;
-    padding-top: 0.35rem;
+    gap: 0.2rem;
+    margin-top: 0.1rem;
+    padding-top: 0.45rem;
     border-top: 1px solid var(--border-subtle);
     font-size: 0.6875rem;
   }
@@ -124,36 +124,40 @@
     border: 0;
     border-radius: var(--radius-xs);
     background: transparent;
-    padding: 0 2px;
+    padding: 0.1rem 0.2rem;
+    margin-inline: -0.2rem;
     text-align: left;
     color: var(--ink);
+    transition: background-color var(--motion-fast) ease;
   }
   .scf-stat-row:hover { background: var(--surface-subtle); }
-  .scf-stat-row strong { font-size: 0.75rem; flex-shrink: 0; }
+  .scf-stat-row strong { font-size: 0.8125rem; font-weight: 700; flex-shrink: 0; }
   .scf-stat-sub {
     display: inline-flex;
     min-width: 0;
     align-items: center;
     gap: 0.25rem;
-    color: var(--ink-secondary);
+    color: var(--ink-muted);
   }
+  .scf-stat-row:hover .scf-stat-sub { color: var(--ink-secondary); }
   .scf-charge-row {
     display: flex;
     flex-wrap: wrap;
     align-items: center;
     justify-content: space-between;
     gap: 0.35rem;
-    padding: 0 2px;
   }
-  .scf-charge-l { color: var(--ink-secondary); }
-  .scf-charge-l strong { color: var(--ink); }
+  .scf-charge-l { color: var(--ink-muted); }
+  .scf-charge-l strong { color: var(--ink); font-weight: 600; }
   .scf-charge-r {
     border: 0;
     border-radius: var(--radius-xs);
     background: transparent;
-    padding: 0 3px;
+    padding: 0.05rem 0.25rem;
+    margin-right: -0.25rem;
     font-size: 0.6875rem;
     flex-shrink: 0;
+    transition: background-color var(--motion-fast) ease;
   }
   .scf-charge-r:hover { background: var(--surface-subtle); }
   .scf-mini-skel {

@@ -66,7 +66,7 @@
             {#if isLocked}
               <span class="ef-badge ef-badge--solid-accent"><Lock size={9} />手动锁定</span>
             {:else}
-              <span class="ef-badge ef-badge--auto"><Sparkles size={9} />自动推荐</span>
+              <span class="ef-badge"><Sparkles size={9} />自动推荐</span>
             {/if}
           {/if}
         </div>

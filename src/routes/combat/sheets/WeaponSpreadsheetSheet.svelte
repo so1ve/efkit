@@ -14,17 +14,23 @@
   } from "#lib/domains/operators/progression";
   import { weaponSkillCountFor } from "#lib/domains/roster/weapons";
   import { combatStore } from "#lib/stores/combat.svelte";
+  import { rosterStore } from "#lib/stores/roster.svelte";
   import type { MetricBasis } from "./TheorycraftToolbar.svelte";
   import WeaponSheetCard from "./WeaponSheetCard.svelte";
   import WeaponSheetRow from "./WeaponSheetRow.svelte";
 
-  type WeaponPotentialMode = "0" | "1" | "2" | "3" | "4" | "5" | "smart_6p0_5p5";
+  type WeaponPotentialMode = "armory" | "0" | "1" | "2" | "3" | "4" | "5" | "smart_6p0_5p5";
 
   const GLOBAL_WPN_POT_OPTIONS: readonly {
     value: WeaponPotentialMode;
     label: string;
     title?: string;
   }[] = [
+    {
+      value: "armory",
+      label: "我的武器库",
+      title: "已持有武器按武器库真实潜能对比，未持有武器按 0潜",
+    },
     { value: "0", label: "0潜" },
     { value: "1", label: "1潜" },
     { value: "2", label: "2潜" },
@@ -55,18 +61,38 @@
       .potential,
   );
   let globalPotMode = $derived<WeaponPotentialMode>(
-    String(curEquippedPot) as WeaponPotentialMode,
+    combatStore.state.progressionSource === "roster" && rosterStore.hasPersonalData
+      ? "armory"
+      : (String(curEquippedPot) as WeaponPotentialMode),
   );
   let perWeaponPot = $state<Record<string, number>>({});
+  let onlyOwned = $state(false);
+
+  const ownedRowCount = $derived(
+    rows.reduce((n, w) => n + (rosterStore.isWeaponOwned(w.weaponId) ? 1 : 0), 0),
+  );
+  const showOwnership = $derived(
+    rosterStore.hasPersonalData || globalPotMode === "armory" || onlyOwned,
+  );
 
   function resolvePotForWeapon(w: WeaponTableRowReport): number {
     if (perWeaponPot[w.weaponId] !== undefined) return perWeaponPot[w.weaponId]!;
+    if (globalPotMode === "armory") {
+      const prog = rosterStore.getWeaponProgress(w.weaponId);
+      if (prog.owned) {
+        return decomposeWeaponRanks(prog.ranks, weaponSkillCountFor(w.weaponId)).potential;
+      }
+      return 0;
+    }
     if (globalPotMode === "smart_6p0_5p5") return w.rarity >= 6 ? 0 : 5;
     return Number(globalPotMode) || 0;
   }
 
   const resolvedRows = $derived.by(() => {
-    const mapped = rows.map((w) => {
+    const filtered = onlyOwned
+      ? rows.filter((w) => rosterStore.isWeaponOwned(w.weaponId))
+      : rows;
+    const mapped = filtered.map((w) => {
       const pot = clamp(resolvePotForWeapon(w), 0, 5);
       const activeTier = w.tiers[pot] ?? w.tiers[0];
       const maxTier = w.tiers[5] ?? activeTier;
@@ -74,6 +100,7 @@
       return {
         row: w,
         pot,
+        isOwned: rosterStore.isWeaponOwned(w.weaponId),
         isRowOverridden: perWeaponPot[w.weaponId] !== undefined,
         activeTier,
         maxTier,
@@ -123,6 +150,16 @@
             {#if hasRowOverrides}
               <button type="button" class="ef-btn ef-btn--xs" onclick={() => (perWeaponPot = {})}>恢复统一潜能</button>
             {/if}
+            {#if ownedRowCount > 0}
+              <button
+                type="button"
+                aria-pressed={onlyOwned}
+                class={["ef-btn ef-btn--xs", onlyOwned && "ef-btn--accent"]}
+                onclick={() => (onlyOwned = !onlyOwned)}
+              >
+                仅看已持有 ({ownedRowCount})
+              </button>
+            {/if}
           </div>
         </HorizontalScrollStrip>
       </div>
@@ -136,11 +173,13 @@
   </div>
 
   <div class="ef-resp-cards tabular-nums">
-    {#each resolvedRows as { row, pot, isRowOverridden, activeTier, maxTier } (`m-wpn-${row.weaponId}`)}
+    {#each resolvedRows as { row, pot, isOwned, isRowOverridden, activeTier, maxTier } (`m-wpn-${row.weaponId}`)}
       {#if activeTier}
         <WeaponSheetCard
           {row}
           {pot}
+          {isOwned}
+          {showOwnership}
           {isRowOverridden}
           isExactEquipped={row.isCurrentWeapon && pot === curEquippedPot}
           {activeTier}
@@ -168,11 +207,13 @@
         </tr>
       </thead>
       <tbody>
-        {#each resolvedRows as { row, pot, isRowOverridden, activeTier, minTier, maxTier } (row.weaponId)}
+        {#each resolvedRows as { row, pot, isOwned, isRowOverridden, activeTier, minTier, maxTier } (row.weaponId)}
           {#if activeTier}
             <WeaponSheetRow
               {row}
               {pot}
+              {isOwned}
+              {showOwnership}
               {isRowOverridden}
               isExactEquipped={row.isCurrentWeapon && pot === curEquippedPot}
               {activeTier}

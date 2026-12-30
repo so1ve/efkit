@@ -74,7 +74,7 @@
       <div class="ef-empty">从下方选择技能，添加第一步</div>
     {:else if solution && displayRows.length > 0}
       <div
-        class={["cct-rounds", ((combatStore.isSolving && !combatStore.isCustom) || combatStore.isCustomReplayStale) && "ef-stale is-stale"]}
+        class={["cct-rounds", (combatStore.isSolveStale || (combatStore.isSolving && !combatStore.isCustom) || combatStore.isCustomReplayStale) && "ef-stale is-stale"]}
         aria-busy={showSolvingBar}
       >
         {#each displayRows as row, rowIdx (row.key)}

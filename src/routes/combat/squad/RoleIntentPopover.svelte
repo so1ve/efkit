@@ -45,21 +45,21 @@
       type="button"
       aria-label="{operatorLabel} 战术定位"
       title={titleText}
-      class={["rip-btn", isAuto ? "ef-state--auto" : "ef-state--locked is-manual"]}
+      class={["rip-btn", !isAuto && "ef-state--locked is-manual"]}
     >
-      {#if isAuto}
-        <Sparkles size={11} />
-      {:else}
+      {#if !isAuto}
         <Lock size={10} />
+      {:else}
+        <span class="rip-auto-dot" aria-hidden="true"></span>
       {/if}
       <span>{shortLabel}</span>
-      <ChevronDown size={11} />
+      <ChevronDown size={11} class="rip-chev" />
     </button>
   {/snippet}
 
   <button
     type="button"
-    class={["ef-menu-item", isAuto && "is-selected--auto"]}
+    class={["ef-menu-item", isAuto && "is-selected"]}
     onclick={() => {
       onchange("auto");
       open = false;
@@ -91,21 +91,43 @@
 <style>
   .rip-btn {
     display: inline-flex;
-    height: 2rem;
+    height: 2.125rem;
     flex-shrink: 0;
     align-items: center;
     gap: 0.2rem;
     border-width: 1px;
     border-radius: var(--radius-sm);
-    padding: 0 0.4rem;
-    font-size: 0.75rem;
+    padding: 0 0.45rem;
+    font-size: 0.72rem;
     font-weight: 600;
-    color: var(--ink);
+    color: var(--ink-secondary);
     white-space: nowrap;
+    transition: border-color var(--motion-fast) ease, background-color var(--motion-fast) ease, color var(--motion-fast) ease;
   }
-  .rip-btn.is-manual { font-weight: 700; }
+  .rip-btn:not(.ef-state--locked) {
+    border-style: solid;
+    border-color: var(--border);
+    background: var(--surface-subtle);
+  }
+  .rip-btn:hover:not(.ef-state--locked) {
+    border-color: var(--border-strong);
+    background: var(--surface-raised);
+    color: var(--ink);
+  }
+  .rip-btn.is-manual {
+    font-weight: 700;
+    color: var(--ink);
+  }
+  .rip-auto-dot {
+    width: 5px;
+    height: 5px;
+    border-radius: 999px;
+    background: var(--auto);
+    flex-shrink: 0;
+  }
+  :global(.rip-chev) { color: var(--ink-muted); }
   :global(.rip-pop) { width: 12.5rem; padding: 0.25rem; }
-  .rip-opt-auto { display: inline-flex; align-items: center; gap: 0.3rem; color: var(--auto); }
+  .rip-opt-auto { display: inline-flex; align-items: center; gap: 0.3rem; color: var(--ink); }
   .rip-opt-sub { font-size: 0.6875rem; color: var(--ink-muted); }
   .rip-sep { margin: 0.25rem 0; border-top: 1px solid var(--border-subtle); }
 </style>
