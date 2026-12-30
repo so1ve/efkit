@@ -49,6 +49,7 @@ pub struct SquadSlotStatic {
     pub operator_id: &'static str,
     pub role: ResolvedRole,
     pub excluded_forms: u16,
+    pub pinned_combo_rank: Option<u8>,
     pub panel: SlotStaticStats,
     pub kit: CompiledKitEnum,
     pub plunge_mult: f64,
@@ -87,6 +88,24 @@ pub fn find_slot_by_operator_key(squad: &[SquadSlotStatic], key: &str) -> Option
     squad
         .iter()
         .position(|s| instruction_id_matches_operator(trimmed, s.operator_id))
+}
+
+pub fn apply_pinned_combo_priority(squad: &mut [SquadSlotStatic], pinned: Option<&[String]>) {
+    for s in squad.iter_mut() {
+        s.pinned_combo_rank = None;
+    }
+    let Some(order) = pinned else {
+        return;
+    };
+    let mut rank = 0u8;
+    for key in order {
+        if let Some(pos) = find_slot_by_operator_key(squad, key)
+            && squad[pos].pinned_combo_rank.is_none()
+        {
+            squad[pos].pinned_combo_rank = Some(rank);
+            rank = rank.saturating_add(1);
+        }
+    }
 }
 
 pub fn compile_squad_static(
@@ -138,6 +157,7 @@ pub fn compile_squad_static(
             operator_id: cat_op.id.as_str(),
             role,
             excluded_forms: 0,
+            pinned_combo_rank: None,
             panel: panel.clone(),
             kit,
             plunge_mult,

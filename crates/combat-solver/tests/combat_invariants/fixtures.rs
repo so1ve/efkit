@@ -42,6 +42,7 @@ pub fn mk_op(key: &str, role: RoleIntent) -> SlotLoadoutInput {
             .unwrap_or_else(|| op.default_weapon_id.clone()),
         weapon_level: 90,
         weapon_ranks: [9, 9, 4],
+        weapon_pool: None,
         equip_ids: default_equips(),
         equip_forge: 3,
         role_intent: role,

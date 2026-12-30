@@ -780,21 +780,127 @@ pub fn enumerate_equip_tuples_for_suit(query: &EquipTupleQuery<'_>) -> Vec<[Stri
     out
 }
 
-pub fn enumerate_weapon_candidates(
-    op: &CatalogOperator,
-    slot: &SlotLoadoutInput,
-    gear_scope: GearScope,
-) -> Vec<String> {
-    if gear_scope != GearScope::WeaponsAndEquips || slot.weapon_locked {
-        return vec![slot.weapon_id.clone()];
+pub fn locked_weapon_counts(squad: &[SlotLoadoutInput]) -> FxHashMap<&str, u8> {
+    let mut counts: FxHashMap<&str, u8> = FxHashMap::default();
+    for slot in squad.iter().take(4) {
+        if !slot.is_empty_slot() && slot.weapon_locked && !slot.weapon_id.is_empty() {
+            *counts.entry(slot.weapon_id.as_str()).or_insert(0) += 1;
+        }
     }
-    let mut ids: Vec<_> = CATALOG
+    counts
+}
+
+pub fn loadout_satisfies_weapon_copy_limits(
+    squad: &[SlotLoadoutInput],
+    limits: Option<&std::collections::BTreeMap<String, u8>>,
+) -> bool {
+    let Some(limits) = limits else {
+        return true;
+    };
+    let mut counts: FxHashMap<&str, u8> = FxHashMap::default();
+    for slot in squad.iter().take(4) {
+        if !slot.is_empty_slot() && !slot.weapon_id.is_empty() {
+            *counts.entry(slot.weapon_id.as_str()).or_insert(0) += 1;
+        }
+    }
+    for (wid, total) in counts {
+        if let Some(&limit) = limits.get(wid)
+            && total > limit
+            && squad
+                .iter()
+                .take(4)
+                .any(|s| !s.is_empty_slot() && !s.weapon_locked && s.weapon_id == wid)
+        {
+            return false;
+        }
+    }
+    true
+}
+
+pub fn fallback_weapon_for_operator(
+    op: &CatalogOperator,
+    limits: Option<&std::collections::BTreeMap<String, u8>>,
+    used_counts: &FxHashMap<&str, u8>,
+) -> String {
+    let has_capacity = |wid: &str| {
+        limits
+            .and_then(|map| map.get(wid).copied())
+            .is_none_or(|limit| used_counts.get(wid).copied().unwrap_or(0) < limit)
+    };
+    if !op.default_weapon_id.is_empty()
+        && CATALOG
+            .raw
+            .weapons
+            .get(&op.default_weapon_id)
+            .is_some_and(|w| w.weapon_type == op.weapon_type)
+        && has_capacity(&op.default_weapon_id)
+    {
+        return op.default_weapon_id.clone();
+    }
+    let mut same_type: Vec<&str> = CATALOG
         .raw
         .weapons
         .values()
         .filter(|w| w.weapon_type == op.weapon_type)
-        .map(|w| w.id.clone())
+        .map(|w| w.id.as_str())
         .collect();
+    same_type.sort_unstable();
+    if let Some(&wid) = same_type.iter().find(|&&wid| has_capacity(wid)) {
+        return wid.to_owned();
+    }
+    if !op.default_weapon_id.is_empty() {
+        op.default_weapon_id.clone()
+    } else {
+        same_type.first().copied().unwrap_or_default().to_owned()
+    }
+}
+
+pub fn enumerate_weapon_candidates(
+    op: &CatalogOperator,
+    slot: &SlotLoadoutInput,
+    gear_scope: GearScope,
+    weapon_copy_limits: Option<&std::collections::BTreeMap<String, u8>>,
+    locked_counts: &FxHashMap<&str, u8>,
+) -> Vec<String> {
+    if gear_scope != GearScope::WeaponsAndEquips || slot.weapon_locked {
+        return vec![slot.weapon_id.clone()];
+    }
+    let has_unlocked_capacity = |wid: &str| {
+        weapon_copy_limits
+            .and_then(|map| map.get(wid).copied())
+            .is_none_or(|limit| locked_counts.get(wid).copied().unwrap_or(0) < limit)
+    };
+    let mut ids: Vec<String> = if let Some(pool) = slot.weapon_pool.as_deref() {
+        let mut seen = FxHashSet::default();
+        pool.iter()
+            .filter(|cand| {
+                CATALOG
+                    .raw
+                    .weapons
+                    .get(&cand.weapon_id)
+                    .is_some_and(|w| w.weapon_type == op.weapon_type)
+                    && has_unlocked_capacity(&cand.weapon_id)
+                    && seen.insert(cand.weapon_id.as_str())
+            })
+            .map(|cand| cand.weapon_id.clone())
+            .collect()
+    } else {
+        CATALOG
+            .raw
+            .weapons
+            .values()
+            .filter(|w| w.weapon_type == op.weapon_type && has_unlocked_capacity(&w.id))
+            .map(|w| w.id.clone())
+            .collect()
+    };
+    if ids.is_empty() {
+        let fb = fallback_weapon_for_operator(op, weapon_copy_limits, locked_counts);
+        if !fb.is_empty() {
+            ids.push(fb);
+        } else if !slot.weapon_id.is_empty() {
+            ids.push(slot.weapon_id.clone());
+        }
+    }
     ids.sort_by(|a, b| (a != &slot.weapon_id, a).cmp(&(b != &slot.weapon_id, b)));
     ids
 }
@@ -1109,7 +1215,7 @@ impl SlotEquipUniverse {
         let mut trial = slot.clone();
         let mut best_base_eff = f64::NEG_INFINITY;
         for wid in &weapon_ids {
-            trial.weapon_id.clone_from(wid);
+            trial.apply_weapon_candidate(wid);
             if is_fully_locked || slot.equip_locked.contains(&true) {
                 let panel = compute_single_slot_panel(&trial, team_auras)?;
                 if panel.report.stance_id == stance
@@ -1134,7 +1240,7 @@ impl SlotEquipUniverse {
                     continue;
                 }
             }
-            let fast_base = FastNoEquipBase::from_slot(op, slot, wid, team_auras)?;
+            let fast_base = FastNoEquipBase::from_slot(op, &trial, wid, team_auras)?;
             // Without a stance threshold, weapon charge is an additive offset
             // shared by every tuple. Only scan a new maximum or the first weapon.
             if !has_multi_stance && fast_base.pre.ult_charge_eff <= best_base_eff {
@@ -1364,6 +1470,7 @@ mod tests {
             weapon_id: gilberta.default_weapon_id.clone(),
             weapon_level: 90,
             weapon_ranks: [9, 9, 9],
+            weapon_pool: None,
             equip_ids: [String::new(), String::new(), String::new(), String::new()],
             equip_forge: 3,
             role_intent: RoleIntent::Auto,
@@ -1408,6 +1515,7 @@ mod tests {
                             .unwrap_or_else(|| op.default_weapon_id.clone()),
                         weapon_level: 90,
                         weapon_ranks: [9, 9, 4],
+                        weapon_pool: None,
                         equip_ids: equip_ids.clone(),
                         equip_forge: 3,
                         role_intent: RoleIntent::Auto,
@@ -1612,6 +1720,7 @@ mod tests {
             weapon_id: op.default_weapon_id.clone(),
             weapon_level: 90,
             weapon_ranks: [9, 9, 4],
+            weapon_pool: None,
             equip_ids,
             equip_forge: 3,
             role_intent: RoleIntent::Auto,

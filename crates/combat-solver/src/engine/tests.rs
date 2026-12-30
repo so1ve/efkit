@@ -27,6 +27,7 @@ pub fn input(key: &str) -> SlotLoadoutInput {
         weapon_id: op.map(|o| o.default_weapon_id.clone()).unwrap_or_default(),
         weapon_level: 90,
         weapon_ranks: [1; 3],
+        weapon_pool: None,
         equip_ids: Default::default(),
         equip_forge: 0,
         role_intent: RoleIntent::Auto,
@@ -132,13 +133,6 @@ fn static_move_forms_are_unique_and_in_bounds_in_default_and_active_states() {
             assert_eq!(seen.get(&form), Some(key), "{op:?}");
         }
     }
-}
-
-#[test]
-fn sim_move_layout() {
-    fn require_copy<T: Copy>() {}
-    require_copy::<SimMove>();
-    println!("SimMove: {} bytes", std::mem::size_of::<SimMove>());
 }
 
 #[test]
@@ -598,6 +592,7 @@ fn burst_window_includes_delayed_pool_settlement_but_excludes_lead_in() {
         scenario: Sustained,
         timed_seconds: 0.0,
         main_control_operator_id: String::new(),
+        pinned_combo_priority: None,
         program: vec![press(1, Battle)],
         benchmark_program: None,
     };
@@ -1447,6 +1442,7 @@ fn trace_polish_aerial_volley_tail_cap_and_substantive_wait_priority() {
         scenario: HotBurst,
         timed_seconds: 0.0,
         main_control_operator_id: input("typhoeus").operator_id,
+        pinned_combo_priority: None,
         program: vec![
             press(0, Battle),
             press(0, Ultimate),
@@ -1497,6 +1493,7 @@ fn trace_polish_aerial_volley_tail_cap_and_substantive_wait_priority() {
         scenario: HotBurst,
         timed_seconds: 0.0,
         main_control_operator_id: input("typhoeus").operator_id,
+        pinned_combo_priority: None,
         program: vec![
             press(0, Battle),
             press(1, InstructionActionKind::SwitchController),
@@ -1529,6 +1526,7 @@ fn trace_polish_aerial_volley_tail_cap_and_substantive_wait_priority() {
         scenario: HotBurst,
         timed_seconds: 20.0,
         main_control_operator_id: input("yvonne").operator_id,
+        pinned_combo_priority: None,
         program: vec![press(0, Ultimate)],
         benchmark_program: None,
     })
@@ -1549,6 +1547,7 @@ fn trace_polish_aerial_volley_tail_cap_and_substantive_wait_priority() {
         scenario: ScenarioMode::Timed,
         timed_seconds: 3.0,
         main_control_operator_id: input("typhoeus").operator_id,
+        pinned_combo_priority: None,
         program: vec![wait(700), press(0, Battle)],
         benchmark_program: None,
     })
@@ -1570,6 +1569,7 @@ fn trace_polish_aerial_volley_tail_cap_and_substantive_wait_priority() {
         scenario: HotBurst,
         timed_seconds: 0.0,
         main_control_operator_id: input("laevatain").operator_id,
+        pinned_combo_priority: None,
         program: vec![press(1, Battle), press(1, Combo)],
         benchmark_program: None,
     })
@@ -1632,6 +1632,7 @@ fn p0_3_initial_controller_slot_concurrent_takeover_block_and_span_closure() {
         scenario: HotBurst,
         timed_seconds: 15.0,
         main_control_operator_id: input("tangtang").operator_id,
+        pinned_combo_priority: None,
         program: vec![press(1, Ultimate)],
         benchmark_program: None,
     })
@@ -1672,6 +1673,7 @@ fn p0_4_tail_span_damage_conservation_without_double_count_or_truncation() {
         scenario: HotBurst,
         timed_seconds: 10.0,
         main_control_operator_id: input("yvonne").operator_id,
+        pinned_combo_priority: None,
         program: vec![press(0, Ultimate)],
         benchmark_program: None,
     })
@@ -1690,6 +1692,7 @@ fn p0_4_tail_span_damage_conservation_without_double_count_or_truncation() {
         scenario: ScenarioMode::Timed,
         timed_seconds: 8.0,
         main_control_operator_id: input("typhoeus").operator_id,
+        pinned_combo_priority: None,
         program: vec![press(0, Battle)],
         benchmark_program: None,
     })
@@ -1721,6 +1724,7 @@ fn p1_1_audit_flags_short_buff_expiring_before_anchor_payoff_despite_enhanced_sw
         scenario: Sustained,
         timed_seconds: 0.0,
         main_control_operator_id: input("laevatain").operator_id,
+        pinned_combo_priority: None,
         program: vec![
             press(0, Battle),
             press(0, Battle),
@@ -1742,6 +1746,7 @@ fn p1_1_audit_flags_short_buff_expiring_before_anchor_payoff_despite_enhanced_sw
         scenario: HotBurst,
         timed_seconds: 45.0,
         main_control_operator_id: input("laevatain").operator_id,
+        pinned_combo_priority: None,
         program: vec![
             press(0, Battle),
             press(0, Battle),
@@ -2017,6 +2022,7 @@ fn p1_6_damage_pool_natural_expiry_attribution_and_derived_followup_linkages() {
         scenario: ScenarioMode::Timed,
         timed_seconds: 25.0,
         main_control_operator_id: input("endministrator").operator_id,
+        pinned_combo_priority: None,
         program: vec![press(0, Battle), press(1, Battle)],
         benchmark_program: None,
     })
@@ -2103,6 +2109,7 @@ fn p1_7_and_p2_2_tables_solemn_phalanx_will_partition_and_timed_total_damage_ran
     //       must evaluate Will > Wisd tuples so suit_usp02 activates team spell vulnerability.
     let maxed = |key: &str| SlotLoadoutInput {
         weapon_ranks: [9, 9, 9],
+        weapon_pool: None,
         equip_forge: 3,
         ..input(key)
     };
@@ -2254,6 +2261,7 @@ fn p2_3_and_p2_4_charge_ult_pickup_cap_and_role_controller_profile_finalization(
         scenario: HotBurst,
         timed_seconds: 12.0,
         main_control_operator_id: input("endministrator").operator_id,
+        pinned_combo_priority: None,
         program: vec![
             mk_charge(0, Ultimate), // +20 SP direct, spawns 2 Ult snacks + triggers stagger (+1 honey cake)
             mk_charge(0, InstructionActionKind::Pickup),
@@ -2326,6 +2334,7 @@ fn purrchena_non_damaging_parry_reports_triggered_counter() {
             scenario: HotBurst,
             timed_seconds: 0.0,
             main_control_operator_id: String::new(),
+            pinned_combo_priority: None,
             program: vec![wait(2500), press(0, Battle), wait(600)],
             benchmark_program: None,
         })
@@ -2364,6 +2373,7 @@ fn replay_tracks_global_combo_priority_order_and_flags_contradictions() {
             scenario: Sustained,
             timed_seconds: 0.0,
             main_control_operator_id: squad_inputs[0].operator_id.clone(),
+            pinned_combo_priority: None,
             program,
             benchmark_program: None,
         })
@@ -2416,4 +2426,98 @@ fn replay_tracks_global_combo_priority_order_and_flags_contradictions() {
         "flipped simultaneous combo order must emit ComboPriorityConflict: {:?}",
         conflicting.issues
     );
+}
+
+#[test]
+fn pinned_combo_priority_enforces_order_on_replay_and_solve() {
+    let squad_inputs = vec![
+        input("laevatain"),
+        input("si"),
+        input("camille"),
+        input("gilberta"),
+    ];
+    let pinned_si_first: Vec<String> = squad_inputs.iter().map(|s| s.operator_id.clone()).collect();
+
+    // Firing Camille (slot 2) ahead of Si (slot 1) on the first trigger violates pinned Si > Camille.
+    let rep_conflict = crate::replay(&CombatReplayRequest {
+        tier: None,
+        resolved_roles: None,
+        squad: squad_inputs.clone(),
+        target: target(),
+        scenario: Sustained,
+        timed_seconds: 0.0,
+        main_control_operator_id: squad_inputs[0].operator_id.clone(),
+        pinned_combo_priority: Some(pinned_si_first.clone()),
+        program: vec![press(2, Battle), press(2, Combo), press(1, Combo)],
+        benchmark_program: None,
+    })
+    .report
+    .unwrap();
+    assert!(
+        rep_conflict
+            .issues
+            .iter()
+            .any(|i| i.code == AuditIssueCode::ComboPriorityConflict),
+        "violating pinned combo order must flag ComboPriorityConflict: {:?}",
+        rep_conflict.issues
+    );
+    assert_eq!(rep_conflict.combo_priority_slots, vec![0, 1, 2, 3]);
+
+    // Matching pinned order (Si before Camille) has zero conflict.
+    let rep_clean = crate::replay(&CombatReplayRequest {
+        tier: None,
+        resolved_roles: None,
+        squad: squad_inputs.clone(),
+        target: target(),
+        scenario: Sustained,
+        timed_seconds: 0.0,
+        main_control_operator_id: squad_inputs[0].operator_id.clone(),
+        pinned_combo_priority: Some(pinned_si_first.clone()),
+        program: vec![press(2, Battle), press(1, Combo), press(2, Combo)],
+        benchmark_program: None,
+    })
+    .report
+    .unwrap();
+    assert!(
+        !rep_clean
+            .issues
+            .iter()
+            .any(|i| i.code == AuditIssueCode::ComboPriorityConflict),
+        "matching pinned order must not flag conflict: {:?}",
+        rep_clean.issues
+    );
+
+    // Solving with pinned reverse order [0, 2, 1, 3] produces zero conflicts and honors the order.
+    let pinned_cam_first = vec![
+        squad_inputs[0].operator_id.clone(),
+        squad_inputs[2].operator_id.clone(),
+        squad_inputs[1].operator_id.clone(),
+        squad_inputs[3].operator_id.clone(),
+    ];
+    let solved = crate::solve(&CombatSolveRequest {
+        squad: squad_inputs,
+        target: target(),
+        scenario: ScenarioMode::HotBurst,
+        timed_seconds: 15.0,
+        gear_scope: GearScope::KeepWeapons,
+        pinned_main_control: None,
+        pinned_combo_priority: Some(pinned_cam_first),
+        weapon_copy_limits: None,
+        derived_policies: Vec::new(),
+        pinned_program: None,
+        auto_consumables: false,
+    });
+    assert!(solved.ok && !solved.tiers.is_empty());
+    for tier in &solved.tiers {
+        assert_eq!(tier.combo_priority_slots, vec![0, 2, 1, 3]);
+        assert!(
+            !tier
+                .issues
+                .iter()
+                .any(|i| i.code == AuditIssueCode::ComboPriorityConflict),
+            "solved tier {:?} violated pinned combo priority: {:?}",
+            tier.tier,
+            tier.issues
+        );
+    }
 }

@@ -19,6 +19,7 @@ fn empty_slot() -> SlotLoadoutInput {
         weapon_id: String::new(),
         weapon_level: 90,
         weapon_ranks: [9, 9, 4],
+        weapon_pool: None,
         equip_ids: [String::new(), String::new(), String::new(), String::new()],
         equip_forge: 3,
         role_intent: RoleIntent::Auto,
@@ -303,6 +304,8 @@ fn solve_offmeta(
         timed_seconds: 30.0,
         gear_scope: GearScope::KeepWeapons,
         pinned_main_control: None,
+        pinned_combo_priority: None,
+        weapon_copy_limits: None,
         derived_policies: Vec::new(),
         auto_consumables: false,
         pinned_program: None,
@@ -577,6 +580,7 @@ fn last_rite_combo_mastery_on_a_tight_cooldown() {
         scenario: req.scenario,
         timed_seconds: req.timed_seconds,
         main_control_operator_id: OperatorId::LastRite.as_char_id().into(),
+        pinned_combo_priority: None,
         program,
         benchmark_program: None,
     })
@@ -661,6 +665,7 @@ fn test_presets_featured_keep_weapons() {
                             scenario: req.scenario,
                             timed_seconds: req.timed_seconds,
                             main_control_operator_id: std.main_control_operator_id.clone(),
+                            pinned_combo_priority: None,
                             program: std.program.clone(),
                             benchmark_program: None,
                         })
@@ -1184,6 +1189,8 @@ fn test_scenarios_locks_and_derived_forbid() {
         timed_seconds: 30.0,
         gear_scope: GearScope::WeaponsAndEquips,
         pinned_main_control: None,
+        pinned_combo_priority: None,
+        weapon_copy_limits: None,
         derived_policies: Vec::new(),
         auto_consumables: false,
         pinned_program: None,
@@ -1207,6 +1214,8 @@ fn test_openers_mastery_and_architectural_invariants() {
         timed_seconds: 30.0,
         gear_scope: GearScope::KeepWeapons,
         pinned_main_control: None,
+        pinned_combo_priority: None,
+        weapon_copy_limits: None,
         derived_policies: Vec::new(),
         auto_consumables: false,
         pinned_program: None,
@@ -1264,6 +1273,7 @@ fn test_openers_mastery_and_architectural_invariants() {
         scenario: ScenarioMode::HotBurst,
         timed_seconds: 30.0,
         main_control_operator_id: OperatorId::Laevatain.as_char_id().to_string(),
+        pinned_combo_priority: None,
         program: vec![
             ProgramInstruction {
                 slot: 1,
@@ -1388,6 +1398,7 @@ fn test_openers_mastery_and_architectural_invariants() {
         scenario: ScenarioMode::HotBurst,
         timed_seconds: 30.0,
         main_control_operator_id: OperatorId::Si.as_char_id().to_string(),
+        pinned_combo_priority: None,
         program: vec![
             ProgramInstruction {
                 slot: 0,
@@ -1441,6 +1452,7 @@ fn test_openers_mastery_and_architectural_invariants() {
         scenario: ScenarioMode::HotBurst,
         timed_seconds: 30.0,
         main_control_operator_id: OperatorId::Yvonne.as_char_id().to_string(),
+        pinned_combo_priority: None,
         program: vec![ProgramInstruction {
             slot: 0,
             operator_id: OperatorId::Yvonne.as_char_id().to_string(),
@@ -1504,6 +1516,7 @@ fn test_openers_mastery_and_architectural_invariants() {
         scenario: ScenarioMode::HotBurst,
         timed_seconds: 30.0,
         main_control_operator_id: OperatorId::Si.as_char_id().to_string(),
+        pinned_combo_priority: None,
         program: illegal_prog.clone(),
         benchmark_program: None,
     });
@@ -1530,6 +1543,7 @@ fn test_openers_mastery_and_architectural_invariants() {
         scenario: ScenarioMode::HotBurst,
         timed_seconds: 30.0,
         main_control_operator_id: OperatorId::Si.as_char_id().to_string(),
+        pinned_combo_priority: None,
         program: vec![
             ProgramInstruction {
                 slot: 1,
@@ -1587,6 +1601,7 @@ fn replay_for_target(
         scenario,
         timed_seconds: 30.0,
         main_control_operator_id: main_ctrl.as_char_id().to_string(),
+        pinned_combo_priority: None,
         program: program.to_vec(),
         benchmark_program: None,
     });

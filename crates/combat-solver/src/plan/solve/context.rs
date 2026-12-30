@@ -85,10 +85,15 @@ impl<'a> SolveContext<'a> {
             .collect();
         let base_panels = compute_squad_panels(&canon_squad);
         let (_, _, derived_policies) = resolve_squad_roles(&canon_squad, &base_panels);
-        let squad_template = PreCompiledSquadTemplate::build(&canon_squad, &base_panels);
+        let squad_template = PreCompiledSquadTemplate::build(&canon_squad, &base_panels)
+            .with_pinned_combo_priority(req.pinned_combo_priority.as_deref());
 
-        let hypotheses =
-            enumerate_tactical_hypotheses(&squad_template, &canon_squad, req.gear_scope);
+        let hypotheses = enumerate_tactical_hypotheses(
+            &squad_template,
+            &canon_squad,
+            req.gear_scope,
+            req.weapon_copy_limits.as_ref(),
+        );
         let prepared_hyps: Vec<PreparedHypothesis> = hypotheses
             .iter()
             .map(|hyp| {

@@ -7,7 +7,8 @@ use crate::api::{
 use crate::build::domain::consumables::max_potion_charge_bonus;
 use crate::build::domain::{
     HillClimbCtx, PreCompiledSquadTemplate, ShortlistQuery, SlotEquipUniverse, count_charge_pieces,
-    hill_climb_equips_exact, panel_satisfies_suit_constraint, weapon_has_wisd_will_threshold,
+    fallback_weapon_for_operator, hill_climb_equips_exact, loadout_satisfies_weapon_copy_limits,
+    panel_satisfies_suit_constraint, weapon_has_wisd_will_threshold,
 };
 use crate::build::panel::{
     CompiledSlotPanel, collect_team_panel_auras, compute_single_slot_panel, compute_squad_panels,
@@ -41,6 +42,7 @@ pub(super) struct LoadoutOptRequest<'a> {
     pub squad_template: &'a PreCompiledSquadTemplate,
     pub hyp: &'a TacticalHypothesis,
     pub gear_scope: GearScope,
+    pub weapon_copy_limits: Option<&'a std::collections::BTreeMap<String, u8>>,
     pub auto_consumables: bool,
     pub target: &'a TargetInput,
     pub scenario: ScenarioMode,
@@ -391,26 +393,25 @@ impl<'a> LoadoutState<'a> {
         }
 
         // Candidate zero is independent of charge seeding and gear shortlists. The
-        // original request must satisfy this hypothesis's stance, suit lock, and weapon group.
+        // original request must satisfy this hypothesis's stance, suit lock, weapon group,
+        // and any configured per-weapon copy limits.
         let incumbent_panels = compute_squad_panels(req.incumbent_loadout);
-        let incumbent_score = incumbent_panels
-            .iter()
-            .enumerate()
-            .take(4)
-            .all(|(i, p)| {
-                p.as_ref().is_none_or(|p| {
-                    p.report.stance_id == req.hyp.stances[i]
-                        && crate::build::domain::panel_satisfies_suit_lock(
-                            &req.incumbent_loadout[i],
-                            p,
-                        )
-                        && req.hyp.universes[i].as_deref().is_some_and(|u| {
-                            u.weapon_ids
-                                .iter()
-                                .any(|wid| wid == &req.incumbent_loadout[i].weapon_id)
-                        })
-                })
-            })
+        let incumbent_score =
+            (loadout_satisfies_weapon_copy_limits(req.incumbent_loadout, req.weapon_copy_limits)
+                && incumbent_panels.iter().enumerate().take(4).all(|(i, p)| {
+                    p.as_ref().is_none_or(|p| {
+                        p.report.stance_id == req.hyp.stances[i]
+                            && crate::build::domain::panel_satisfies_suit_lock(
+                                &req.incumbent_loadout[i],
+                                p,
+                            )
+                            && req.hyp.universes[i].as_deref().is_some_and(|u| {
+                                u.weapon_ids
+                                    .iter()
+                                    .any(|wid| wid == &req.incumbent_loadout[i].weapon_id)
+                            })
+                    })
+                }))
             .then(|| {
                 let squad = req
                     .squad_template
@@ -716,7 +717,7 @@ impl<'a> LoadoutState<'a> {
                 && panel.report.ult_charge_eff + 1e-4 < self.req_charge_effs[i]
                 && u.charge_envelope.max_eff > panel.report.ult_charge_eff
             {
-                slot.weapon_id.clone_from(&u.max_charge_loadout.weapon_id);
+                slot.apply_weapon_candidate(&u.max_charge_loadout.weapon_id);
                 slot.equip_ids.clone_from(&u.max_charge_loadout.equip_ids);
                 borrowed = true;
             }
@@ -981,19 +982,20 @@ impl<'a> LoadoutState<'a> {
                 let threshold_tactical = is_threshold_tactical_item(
                     self.best_inputs[slot_idx].tactical_item_id.as_deref(),
                 );
+                let mut base_for_wid = self.best_inputs[slot_idx].clone();
+                base_for_wid.apply_weapon_candidate(wid);
                 // The final sweep compares single weapon swaps on the winning equips.
                 let adapted_eqs = if recheck_only {
                     Vec::new()
                 } else {
-                    let mut query = self.shortlist_query(
+                    let query = self.shortlist_query(
                         slot_idx,
-                        &self.best_inputs[slot_idx],
+                        &base_for_wid,
                         req_eff,
                         threshold_tactical,
                         &auras,
                         1,
                     );
-                    query.weapon_id = wid;
                     univ.shortlist_feasible_tuples_by_sensitivity(&query)
                 };
                 let adapted_cap = if weapon_has_wisd_will_threshold(wid) || threshold_tactical {
@@ -1009,7 +1011,7 @@ impl<'a> LoadoutState<'a> {
                 );
 
                 let mut trial_inputs = self.best_inputs.clone();
-                trial_inputs[slot_idx].weapon_id.clone_from(wid);
+                trial_inputs[slot_idx].apply_weapon_candidate(wid);
                 let mut local_sims = 0u32;
                 let mut scored = Vec::with_capacity(1 + adapted_cap);
                 for eqs in choices {
@@ -1070,13 +1072,200 @@ impl<'a> LoadoutState<'a> {
             }
 
             if let Some((w_id, w_eq)) = best_wpn_choice {
-                self.best_inputs[slot_idx].weapon_id = w_id;
+                self.best_inputs[slot_idx].apply_weapon_candidate(&w_id);
                 self.best_inputs[slot_idx].equip_ids = w_eq;
                 changed = true;
             }
         }
 
+        if self.enforce_weapon_copy_limits() {
+            changed = true;
+        }
+
         changed
+    }
+
+    /// Resolves any weapon copy-limit overuse across unlocked slots by comparing every
+    /// competing holder yielding to every spare-capacity candidate weapon via real team
+    /// simulation, selecting the global highest-scoring legal assignment.
+    fn enforce_weapon_copy_limits(&mut self) -> bool {
+        if self.req.gear_scope != GearScope::WeaponsAndEquips {
+            return false;
+        }
+        let Some(limits) = self.req.weapon_copy_limits else {
+            return false;
+        };
+        let mut any_changed = false;
+        for _ in 0..8 {
+            let mut counts: rustc_hash::FxHashMap<String, u8> = rustc_hash::FxHashMap::default();
+            for slot in self.best_inputs.iter().take(4) {
+                if !slot.is_empty_slot() && !slot.weapon_id.is_empty() {
+                    *counts.entry(slot.weapon_id.clone()).or_insert(0) += 1;
+                }
+            }
+            let overused = counts.iter().find_map(|(wid, &total)| {
+                let &limit = limits.get(wid)?;
+                if total <= limit {
+                    return None;
+                }
+                let unlocked_holders: Vec<usize> = self
+                    .best_inputs
+                    .iter()
+                    .take(4)
+                    .enumerate()
+                    .filter(|(_, s)| !s.is_empty_slot() && !s.weapon_locked && s.weapon_id == *wid)
+                    .map(|(idx, _)| idx)
+                    .collect();
+                (!unlocked_holders.is_empty()).then(|| (wid.clone(), unlocked_holders))
+            });
+            let Some((overused_wid, unlocked_holders)) = overused else {
+                break;
+            };
+
+            let count_refs: rustc_hash::FxHashMap<&str, u8> =
+                counts.iter().map(|(k, &v)| (k.as_str(), v)).collect();
+            let auras = collect_team_panel_auras(&self.best_inputs);
+            let mut candidates: Vec<(usize, String)> = Vec::new();
+            for &holder_slot in &unlocked_holders {
+                let Some(univ) = self.req.hyp.universes[holder_slot].as_deref() else {
+                    continue;
+                };
+                let mut alts: Vec<String> = univ
+                    .weapon_ids
+                    .iter()
+                    .filter(|wid| {
+                        **wid != overused_wid
+                            && limits.get(wid.as_str()).copied().is_none_or(|lim| {
+                                count_refs.get(wid.as_str()).copied().unwrap_or(0) < lim
+                            })
+                    })
+                    .cloned()
+                    .collect();
+                if alts.is_empty()
+                    && let Some(op) =
+                        CATALOG.resolve_operator(self.best_inputs[holder_slot].operator_key())
+                {
+                    let fb = fallback_weapon_for_operator(op, Some(limits), &count_refs);
+                    if !fb.is_empty() && fb != overused_wid {
+                        alts.push(fb);
+                    }
+                }
+                for alt_wid in alts {
+                    candidates.push((holder_slot, alt_wid));
+                }
+            }
+            if candidates.is_empty() {
+                break;
+            }
+
+            let req = self.req;
+            let scoring = self.scoring;
+            let active_prog = &self.active_prog;
+            let sched_ults = &self.sched_ults;
+            let evals = crate::par_map(&candidates, |(holder_slot, alt_wid)| {
+                let slot_idx = *holder_slot;
+                let orig_eqs = &self.best_inputs[slot_idx].equip_ids;
+                let threshold_tactical = is_threshold_tactical_item(
+                    self.best_inputs[slot_idx].tactical_item_id.as_deref(),
+                );
+                let mut base_for_wid = self.best_inputs[slot_idx].clone();
+                base_for_wid.apply_weapon_candidate(alt_wid);
+                let adapted_eqs = self.req.hyp.universes[slot_idx]
+                    .as_deref()
+                    .map(|univ| {
+                        let query = self.shortlist_query(
+                            slot_idx,
+                            &base_for_wid,
+                            self.req_charge_effs[slot_idx],
+                            true,
+                            &auras,
+                            1,
+                        );
+                        univ.shortlist_feasible_tuples_by_sensitivity(&query)
+                    })
+                    .unwrap_or_default();
+                let adapted_cap = if weapon_has_wisd_will_threshold(alt_wid) || threshold_tactical {
+                    2
+                } else {
+                    1
+                };
+                let choices = std::iter::once(orig_eqs.clone()).chain(
+                    adapted_eqs
+                        .into_iter()
+                        .filter(|eq| eq != orig_eqs)
+                        .take(adapted_cap),
+                );
+                let mut trial_inputs = self.best_inputs.clone();
+                trial_inputs[slot_idx].apply_weapon_candidate(alt_wid);
+                let mut local_sims = 0u32;
+                let mut best_local: Option<(LoadoutScore, [String; 4])> = None;
+                for eqs in choices {
+                    let equips_unchanged = eqs == *orig_eqs;
+                    trial_inputs[slot_idx].equip_ids = eqs.clone();
+                    let panels = compute_squad_panels(&trial_inputs);
+                    let Some(p) = &panels[slot_idx] else {
+                        continue;
+                    };
+                    if !panel_satisfies_suit_constraint(
+                        &trial_inputs[slot_idx],
+                        p,
+                        equips_unchanged,
+                    ) || p.report.stance_id != req.hyp.stances[slot_idx]
+                    {
+                        continue;
+                    }
+                    let sq = req
+                        .squad_template
+                        .instantiate_with_roles(&panels, &req.hyp.roles);
+                    local_sims += 1;
+                    let sim = execute_program(
+                        &sq,
+                        req.target,
+                        req.scenario,
+                        req.horizon_ms,
+                        req.controller_slot,
+                        active_prog,
+                    );
+                    if let Some(sc) = score_real_sim_with(
+                        req,
+                        scoring,
+                        &trial_inputs,
+                        &sq,
+                        active_prog,
+                        &sim,
+                        sched_ults,
+                    ) && best_local.as_ref().is_none_or(|(prev, _)| sc > *prev)
+                    {
+                        best_local = Some((sc, eqs));
+                    }
+                }
+                (local_sims, slot_idx, alt_wid.clone(), best_local)
+            });
+
+            let mut best_move: Option<(LoadoutScore, usize, String, [String; 4])> = None;
+            for (local_sims, slot_idx, alt_wid, local_res) in evals {
+                *self.sims_counter += local_sims;
+                if let Some((sc, eqs)) = local_res
+                    && best_move.as_ref().is_none_or(|(prev, _, _, _)| sc > *prev)
+                {
+                    best_move = Some((sc, slot_idx, alt_wid, eqs));
+                }
+            }
+
+            if let Some((sc, slot_idx, alt_wid, eqs)) = best_move {
+                self.best_inputs[slot_idx].apply_weapon_candidate(&alt_wid);
+                self.best_inputs[slot_idx].equip_ids = eqs;
+                self.best_score = sc;
+                any_changed = true;
+            } else {
+                // Fallback if every candidate failed stance check: force first spare alternative
+                // so copy limits are still strictly honored.
+                let (slot_idx, alt_wid) = candidates[0].clone();
+                self.best_inputs[slot_idx].apply_weapon_candidate(&alt_wid);
+                any_changed = true;
+            }
+        }
+        any_changed
     }
 
     /// Last-resort fallback after gear, weapon, and consumable optimization have
@@ -1149,6 +1338,10 @@ impl<'a> LoadoutState<'a> {
     }
 
     fn finalize_and_validate(mut self, trim_consumables: bool) -> LoadoutOptOutcome {
+        if self.enforce_weapon_copy_limits() && self.req.gear_scope != GearScope::LockedOnly {
+            self.refresh_sensitivities();
+            self.run_coordinate_ascent_passes(1, 1);
+        }
         if trim_consumables {
             self.trim_redundant_consumables();
         }
@@ -1415,7 +1608,10 @@ pub(super) fn upgrade_weapons(
             state.upgrade_weapons_pass(true);
         }
     }
-    if !weapons_upgraded && state.incumbent_score <= Some(state.best_score) {
+    if !weapons_upgraded
+        && loadout_satisfies_weapon_copy_limits(&state.best_inputs, req.weapon_copy_limits)
+        && state.incumbent_score <= Some(state.best_score)
+    {
         return (
             state.best_inputs,
             state.active_prog,
@@ -1522,6 +1718,7 @@ mod tests {
             weapon_id: wid,
             weapon_level: 90,
             weapon_ranks: [9, 9, 9],
+            weapon_pool: None,
             equip_ids: [eq0.clone(), eq1.clone(), eq2.clone(), eq2.clone()],
             equip_forge: 3,
             role_intent,
@@ -1569,6 +1766,8 @@ mod tests {
             timed_seconds: 10.0,
             gear_scope: GearScope::WeaponsAndEquips,
             pinned_main_control: None,
+            pinned_combo_priority: None,
+            weapon_copy_limits: None,
             derived_policies: Vec::new(),
             auto_consumables: false,
             pinned_program: None,
@@ -1603,6 +1802,7 @@ mod tests {
                 squad_template: &ctx.squad_template,
                 hyp: jet_hyp,
                 gear_scope: req.gear_scope,
+                weapon_copy_limits: None,
                 auto_consumables: false,
                 target: &req.target,
                 scenario: req.scenario,
@@ -1632,6 +1832,8 @@ mod tests {
             timed_seconds: 0.0,
             gear_scope: GearScope::KeepWeapons,
             pinned_main_control: None,
+            pinned_combo_priority: None,
+            weapon_copy_limits: None,
             derived_policies: Vec::new(),
             auto_consumables: false,
             pinned_program: None,
@@ -1709,6 +1911,7 @@ mod tests {
                 squad_template: &ctx.squad_template,
                 hyp,
                 gear_scope: req.gear_scope,
+                weapon_copy_limits: None,
                 auto_consumables: false,
                 target: &req.target,
                 scenario: req.scenario,
@@ -1734,5 +1937,171 @@ mod tests {
             !fin.any_blocked && sq[0].panel.report.ult_charge_eff > base_eff,
             "H9: rescued loadout must execute full program cleanly with supplied charge gear"
         );
+    }
+
+    #[test]
+    fn weapon_pool_restricts_candidates_and_uses_per_weapon_progression() {
+        let cat = &*CATALOG;
+        let op = cat.resolve_operator("endministrator").unwrap();
+        let mut same_type: Vec<&str> = cat
+            .raw
+            .weapons
+            .values()
+            .filter(|w| w.weapon_type == op.weapon_type)
+            .map(|w| w.id.as_str())
+            .collect();
+        same_type.sort_unstable();
+        assert!(same_type.len() >= 3);
+        let unowned_start = same_type[0].to_owned();
+        let low_owned = same_type[1].to_owned();
+        let maxed_owned = same_type[2].to_owned();
+
+        let mut slot = test_slot(
+            "endministrator",
+            Some(&unowned_start),
+            RoleIntent::PrimaryCore,
+        );
+        slot.weapon_pool = Some(vec![
+            crate::api::WeaponCandidateInput {
+                weapon_id: low_owned.clone(),
+                weapon_level: 1,
+                weapon_ranks: [1, 1, 1],
+            },
+            crate::api::WeaponCandidateInput {
+                weapon_id: maxed_owned.clone(),
+                weapon_level: 90,
+                weapon_ranks: [9, 9, 9],
+            },
+        ]);
+
+        let resp = crate::solve(&CombatSolveRequest {
+            squad: vec![slot],
+            target: TargetInput::default(),
+            scenario: ScenarioMode::HotBurst,
+            timed_seconds: 12.0,
+            gear_scope: GearScope::WeaponsAndEquips,
+            pinned_main_control: None,
+            pinned_combo_priority: None,
+            weapon_copy_limits: None,
+            derived_policies: Vec::new(),
+            pinned_program: None,
+            auto_consumables: false,
+        });
+        assert!(resp.ok && !resp.tiers.is_empty());
+        let std_tier = resp
+            .tiers
+            .iter()
+            .find(|t| t.tier == crate::api::TierKey::Standard)
+            .unwrap();
+        assert_eq!(
+            std_tier.squad_loadout[0].weapon_id, maxed_owned,
+            "solver must pick the maxed owned weapon from weapon_pool over unowned or Lv.1 owned weapons"
+        );
+    }
+
+    #[test]
+    fn weapon_pool_empty_falls_back_cleanly() {
+        let mut slot = test_slot("endministrator", None, RoleIntent::PrimaryCore);
+        slot.weapon_pool = Some(Vec::new());
+        let resp = crate::solve(&CombatSolveRequest {
+            squad: vec![slot],
+            target: TargetInput::default(),
+            scenario: ScenarioMode::HotBurst,
+            timed_seconds: 10.0,
+            gear_scope: GearScope::WeaponsAndEquips,
+            pinned_main_control: None,
+            pinned_combo_priority: None,
+            weapon_copy_limits: None,
+            derived_policies: Vec::new(),
+            pinned_program: None,
+            auto_consumables: false,
+        });
+        assert!(resp.ok && !resp.tiers.is_empty());
+        assert!(!resp.tiers[0].squad_loadout[0].weapon_id.is_empty());
+    }
+
+    #[test]
+    fn weapon_copy_limits_enforces_strict_global_mutex_across_same_type_slots() {
+        let cat = &*CATALOG;
+        let op0 = cat.resolve_operator("endministrator").unwrap();
+        let op1 = cat.resolve_operator("chen_qianyu").unwrap();
+        assert_eq!(op0.weapon_type, op1.weapon_type);
+        let mut same_type: Vec<String> = cat
+            .raw
+            .weapons
+            .values()
+            .filter(|w| w.weapon_type == op0.weapon_type)
+            .map(|w| w.id.clone())
+            .collect();
+        same_type.sort();
+        // Pick two distinct 6-star / high-tier weapons of this weapon type.
+        let top_wpn = op0
+            .recommended_weapons
+            .first()
+            .cloned()
+            .unwrap_or_else(|| same_type[0].clone());
+        let alt_wpn = same_type.iter().find(|w| **w != top_wpn).cloned().unwrap();
+
+        let pool = vec![
+            crate::api::WeaponCandidateInput {
+                weapon_id: top_wpn.clone(),
+                weapon_level: 90,
+                weapon_ranks: [9, 9, 9],
+            },
+            crate::api::WeaponCandidateInput {
+                weapon_id: alt_wpn.clone(),
+                weapon_level: 90,
+                weapon_ranks: [9, 9, 4],
+            },
+        ];
+
+        // Start BOTH slots on the same 1-copy weapon so incumbent itself violates the limit.
+        let mut s0 = test_slot("endministrator", Some(&top_wpn), RoleIntent::PrimaryCore);
+        s0.weapon_pool = Some(pool.clone());
+        let mut s1 = test_slot("chen_qianyu", Some(&top_wpn), RoleIntent::SubCore);
+        s1.weapon_pool = Some(pool);
+
+        let mut limits = std::collections::BTreeMap::new();
+        limits.insert(top_wpn.clone(), 1);
+        limits.insert(alt_wpn.clone(), 2);
+
+        let resp = crate::solve(&CombatSolveRequest {
+            squad: vec![s0, s1],
+            target: TargetInput::default(),
+            scenario: ScenarioMode::HotBurst,
+            timed_seconds: 12.0,
+            gear_scope: GearScope::WeaponsAndEquips,
+            pinned_main_control: None,
+            pinned_combo_priority: None,
+            weapon_copy_limits: Some(limits),
+            derived_policies: Vec::new(),
+            pinned_program: None,
+            auto_consumables: false,
+        });
+        assert!(resp.ok && !resp.tiers.is_empty());
+        for tier in &resp.tiers {
+            let top_count = tier
+                .squad_loadout
+                .iter()
+                .filter(|g| g.weapon_id == top_wpn)
+                .count();
+            assert!(
+                top_count <= 1,
+                "tier {:?} exceeded copy limit 1 for {top_wpn}: {:?}",
+                tier.tier,
+                tier.squad_loadout
+                    .iter()
+                    .map(|g| g.weapon_id.as_str())
+                    .collect::<Vec<_>>()
+            );
+            for g in &tier.squad_loadout {
+                assert!(
+                    g.weapon_id == top_wpn || g.weapon_id == alt_wpn,
+                    "tier {:?} picked weapon {} outside pool",
+                    tier.tier,
+                    g.weapon_id
+                );
+            }
+        }
     }
 }

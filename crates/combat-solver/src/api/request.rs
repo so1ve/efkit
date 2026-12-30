@@ -69,6 +69,15 @@ impl Default for TargetInput {
     }
 }
 
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "ts-export", derive(ts_rs::TS))]
+#[serde(rename_all = "camelCase")]
+pub struct WeaponCandidateInput {
+    pub weapon_id: String,
+    pub weapon_level: u8,
+    pub weapon_ranks: [u8; 3],
+}
+
 #[derive(Clone, Debug, Serialize, Deserialize)]
 #[cfg_attr(feature = "ts-export", derive(ts_rs::TS))]
 #[serde(rename_all = "camelCase")]
@@ -82,6 +91,12 @@ pub struct SlotLoadoutInput {
     pub weapon_id: String,
     pub weapon_level: u8,
     pub weapon_ranks: [u8; 3],
+    /// Optional per-slot weapon candidate pool (e.g. player's owned armory) with each weapon's
+    /// real level and skill ranks. When `Some`, `WeaponsAndEquips` restricts unlocked weapon
+    /// search to valid same-type entries in this pool (falling back to the default weapon if empty).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[cfg_attr(feature = "ts-export", ts(optional))]
+    pub weapon_pool: Option<Vec<WeaponCandidateInput>>,
     pub equip_ids: [String; 4],
     pub equip_forge: u8,
     #[serde(default)]
@@ -126,6 +141,32 @@ impl SlotLoadoutInput {
     #[inline]
     pub fn is_empty_slot(&self) -> bool {
         self.operator_key().is_empty()
+    }
+
+    /// Switches `weapon_id` to `weapon_id` and, when `weapon_pool` provides a matching entry,
+    /// updates `weapon_level` and `weapon_ranks` to that candidate's exact progression.
+    pub fn apply_weapon_candidate(&mut self, weapon_id: &str) {
+        self.weapon_id.clear();
+        self.weapon_id.push_str(weapon_id);
+        if let Some(entry) = self
+            .weapon_pool
+            .as_deref()
+            .and_then(|pool| pool.iter().find(|c| c.weapon_id == weapon_id))
+        {
+            self.weapon_level = entry.weapon_level;
+            self.weapon_ranks = entry.weapon_ranks;
+        }
+    }
+
+    /// Returns whether `weapon_id` is permitted by this slot's explicit `weapon_pool` constraint.
+    pub fn weapon_allowed_by_pool(&self, weapon_id: &str) -> bool {
+        if self.weapon_locked {
+            return weapon_id == self.weapon_id;
+        }
+        match self.weapon_pool.as_deref() {
+            Some(pool) => pool.iter().any(|c| c.weapon_id == weapon_id),
+            None => true,
+        }
     }
 }
 
@@ -335,6 +376,15 @@ pub struct CombatSolveRequest {
     pub gear_scope: GearScope,
     #[serde(default)]
     pub pinned_main_control: Option<String>,
+    /// Optional pinned global in-game Combo Skill priority order (operator IDs, highest first).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[cfg_attr(feature = "ts-export", ts(optional))]
+    pub pinned_combo_priority: Option<Vec<String>>,
+    /// Optional per-weapon copy limits across the squad. When `Some`, unlocked slots may not
+    /// collectively exceed the configured copy count for any weapon ID.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[cfg_attr(feature = "ts-export", ts(optional))]
+    pub weapon_copy_limits: Option<std::collections::BTreeMap<String, u8>>,
     #[serde(default)]
     pub derived_policies: Vec<DerivedPolicyEntry>,
     /// If present, optimizes unlocked gear specifically for this pinned manual program.
@@ -394,6 +444,10 @@ pub struct CombatReplayRequest {
     pub timed_seconds: f64,
     #[serde(default)]
     pub main_control_operator_id: String,
+    /// Optional pinned global in-game Combo Skill priority order (operator IDs, highest first).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[cfg_attr(feature = "ts-export", ts(optional))]
+    pub pinned_combo_priority: Option<Vec<String>>,
     pub program: Vec<ProgramInstruction>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     #[cfg_attr(feature = "ts-export", ts(optional))]

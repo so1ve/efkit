@@ -274,6 +274,7 @@ fn sustained_replay_reports_when_the_limiting_ult_depends_on_tactical_charges() 
         scenario: Sustained,
         timed_seconds: 0.0,
         main_control_operator_id: String::new(),
+        pinned_combo_priority: None,
         program: vec![
             wait(7_000),
             press(0, Battle),
@@ -343,6 +344,8 @@ fn solve_request(operators: &[&str], scenario: ScenarioMode) -> CombatSolveReque
         gear_scope: GearScope::LockedOnly,
         auto_consumables: false,
         pinned_main_control: None,
+        pinned_combo_priority: None,
+        weapon_copy_limits: None,
         derived_policies: Vec::new(),
         pinned_program: None,
     }

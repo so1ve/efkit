@@ -374,6 +374,7 @@ mod tests {
             weapon_id: op.default_weapon_id.clone(),
             weapon_level: 90,
             weapon_ranks: [9; 3],
+            weapon_pool: None,
             weapon_locked: false,
             equip_ids: [String::new(), String::new(), String::new(), String::new()],
             equip_forge: 3,
@@ -422,6 +423,7 @@ mod tests {
             scenario: ScenarioMode::Sustained,
             timed_seconds: 0.0,
             main_control_operator_id: squad[0].operator_id.clone(),
+            pinned_combo_priority: None,
             program: program.clone(),
             benchmark_program: None,
         })

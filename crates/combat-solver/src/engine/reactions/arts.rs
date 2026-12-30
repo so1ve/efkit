@@ -550,6 +550,7 @@ mod tests {
             weapon_id: op.default_weapon_id.clone(),
             weapon_level: 90,
             weapon_ranks: [1, 1, 1],
+            weapon_pool: None,
             equip_ids: [String::new(), String::new(), String::new(), String::new()],
             equip_forge: 0,
             role_intent: RoleIntent::Auto,

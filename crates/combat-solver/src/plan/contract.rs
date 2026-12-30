@@ -5,7 +5,8 @@ use crate::api::{
     ResolvedRole, RoleBadgeKey, RoleIntent, SlotLoadoutInput, StanceId,
 };
 use crate::build::domain::{
-    PreCompiledSquadTemplate, SlotEquipUniverse, UltimateChargeProfile, enumerate_weapon_candidates,
+    PreCompiledSquadTemplate, SlotEquipUniverse, UltimateChargeProfile,
+    enumerate_weapon_candidates, locked_weapon_counts,
 };
 use crate::build::panel::{CompiledSlotPanel, collect_team_panel_auras, compute_single_slot_panel};
 use crate::build::roles::resolve_slot_role;
@@ -69,8 +70,10 @@ pub fn enumerate_tactical_hypotheses(
     squad_template: &PreCompiledSquadTemplate,
     raw_inputs: &[SlotLoadoutInput],
     gear_scope: GearScope,
+    weapon_copy_limits: Option<&std::collections::BTreeMap<String, u8>>,
 ) -> Vec<TacticalHypothesis> {
     let team_auras = collect_team_panel_auras(raw_inputs);
+    let locked_counts = locked_weapon_counts(raw_inputs);
     let tv = TeamStaticView {
         slot0_elem: squad_template.slot0_elem,
     };
@@ -91,7 +94,8 @@ pub fn enumerate_tactical_hypotheses(
             return Vec::new();
         };
         let op = &CATALOG.raw.operators[tmpl.operator_id];
-        let weapons = enumerate_weapon_candidates(op, inp, gear_scope);
+        let weapons =
+            enumerate_weapon_candidates(op, inp, gear_scope, weapon_copy_limits, &locked_counts);
         let mut any_for_slot = false;
         for &(sid, ref kit) in &tmpl.kits_by_stance {
             let support_stance = kit.default_role_class(tv) == ResolvedRole::PureSupport;
@@ -104,7 +108,7 @@ pub fn enumerate_tactical_hypotheses(
             let mut groups: Vec<(ResolvedRole, Vec<String>)> = Vec::new();
             let mut trial = inp.clone();
             for wid in &weapons {
-                trial.weapon_id.clone_from(wid);
+                trial.apply_weapon_candidate(wid);
                 let Some(panel) = compute_single_slot_panel(&trial, &team_auras) else {
                     continue;
                 };
@@ -438,6 +442,7 @@ mod tests {
             weapon_id: op.default_weapon_id.clone(),
             weapon_level: 90,
             weapon_ranks: [9, 9, 4],
+            weapon_pool: None,
             equip_ids: [String::new(), String::new(), String::new(), String::new()],
             equip_forge: 3,
             role_intent,
@@ -466,7 +471,7 @@ mod tests {
         ];
         let panels = compute_squad_panels(&inputs);
         let tmpl = PreCompiledSquadTemplate::build(&inputs, &panels);
-        let hyps = enumerate_tactical_hypotheses(&tmpl, &inputs, GearScope::KeepWeapons);
+        let hyps = enumerate_tactical_hypotheses(&tmpl, &inputs, GearScope::KeepWeapons, None);
         assert_eq!(hyps.len(), 2);
 
         let team_auras = collect_team_panel_auras(&inputs);
@@ -528,8 +533,12 @@ mod tests {
         ];
         let exp_panels = compute_squad_panels(&explicit_inputs);
         let exp_tmpl = PreCompiledSquadTemplate::build(&explicit_inputs, &exp_panels);
-        let exp_hyps =
-            enumerate_tactical_hypotheses(&exp_tmpl, &explicit_inputs, GearScope::KeepWeapons);
+        let exp_hyps = enumerate_tactical_hypotheses(
+            &exp_tmpl,
+            &explicit_inputs,
+            GearScope::KeepWeapons,
+            None,
+        );
         assert_eq!(exp_hyps.len(), 1);
         assert_eq!(exp_hyps[0].roles[0], ResolvedRole::SubCore);
         assert_eq!(exp_hyps[0].roles[1], ResolvedRole::PrimaryCore);
@@ -569,7 +578,7 @@ mod tests {
         ];
         let panels = compute_squad_panels(&inputs);
         let tmpl = PreCompiledSquadTemplate::build(&inputs, &panels);
-        let hyps = enumerate_tactical_hypotheses(&tmpl, &inputs, GearScope::WeaponsAndEquips);
+        let hyps = enumerate_tactical_hypotheses(&tmpl, &inputs, GearScope::WeaponsAndEquips, None);
         let support_hyp = hyps
             .iter()
             .find(|h| h.roles[1] == ResolvedRole::PureSupport)

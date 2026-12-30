@@ -40,6 +40,7 @@ fn mk_op(key: &str) -> SlotLoadoutInput {
             weapon_id: String::new(),
             weapon_level: 90,
             weapon_ranks: [9, 9, 4],
+            weapon_pool: None,
             equip_ids: default_equips(),
             equip_forge: 3,
             role_intent: RoleIntent::Auto,
@@ -75,6 +76,7 @@ fn mk_op(key: &str) -> SlotLoadoutInput {
             .unwrap_or_else(|| op.default_weapon_id.clone()),
         weapon_level: 90,
         weapon_ranks: [9, 9, 4],
+        weapon_pool: None,
         equip_ids: default_equips(),
         equip_forge: 3,
         role_intent: RoleIntent::Auto,
@@ -114,6 +116,7 @@ fn mk_op_with_weapon_and_role(
             .unwrap_or_else(|| op.default_weapon_id.clone()),
         weapon_level: 90,
         weapon_ranks: [9, 9, 4],
+        weapon_pool: None,
         equip_ids: default_equips(),
         equip_forge: 3,
         role_intent: role,
@@ -134,12 +137,13 @@ fn mk_op_with_weapon_and_role(
 }
 
 #[test]
-fn test_all_36_operators_registered_and_compile() {
+fn test_all_catalog_operators_registered_and_compile() {
     let cat = &*CATALOG;
+    assert!(!cat.raw.operators.is_empty());
     assert_eq!(
         OperatorId::ALL.len(),
-        36,
-        "All 36 operators must have dedicated Rust modules"
+        cat.raw.operators.len(),
+        "Every catalog operator must have a dedicated Rust module"
     );
     for (name, op) in &cat.raw.operators {
         let resolved = OperatorId::from_id_or_alias(&op.id)
@@ -170,6 +174,8 @@ fn test_ice_team_three_tiers_single_combo_and_multi_slash_coverage() {
         timed_seconds: 45.0,
         gear_scope: GearScope::KeepWeapons,
         pinned_main_control: None,
+        pinned_combo_priority: None,
+        weapon_copy_limits: None,
         derived_policies: Vec::new(),
         auto_consumables: false,
         pinned_program: None,
@@ -374,6 +380,7 @@ fn test_ice_team_three_tiers_single_combo_and_multi_slash_coverage() {
         scenario: ScenarioMode::HotBurst,
         timed_seconds: 0.0,
         main_control_operator_id: OperatorId::LastRite.as_char_id().into(),
+        pinned_combo_priority: None,
         program: fake_double_prog,
         benchmark_program: None,
     });
@@ -431,6 +438,8 @@ fn test_multi_archetype_offmeta_and_physical_teams() {
         timed_seconds: 0.0,
         gear_scope: GearScope::KeepWeapons,
         pinned_main_control: None,
+        pinned_combo_priority: None,
+        weapon_copy_limits: None,
         derived_policies: Vec::new(),
         auto_consumables: false,
         pinned_program: None,
@@ -479,6 +488,8 @@ fn test_multi_archetype_offmeta_and_physical_teams() {
         timed_seconds: 35.0,
         gear_scope: GearScope::WeaponsAndEquips,
         pinned_main_control: None,
+        pinned_combo_priority: None,
+        weapon_copy_limits: None,
         derived_policies: Vec::new(),
         auto_consumables: false,
         pinned_program: None,
@@ -508,6 +519,8 @@ fn test_sparse_squad_derived_policies_strict_forms_audit_and_non_stacking_gear()
         timed_seconds: 0.0,
         gear_scope: GearScope::WeaponsAndEquips,
         pinned_main_control: Some(OperatorId::LastRite.as_char_id().to_string()),
+        pinned_combo_priority: None,
+        weapon_copy_limits: None,
         derived_policies: Vec::new(),
         auto_consumables: false,
         pinned_program: None,
@@ -545,6 +558,8 @@ fn test_sparse_squad_derived_policies_strict_forms_audit_and_non_stacking_gear()
         timed_seconds: 0.0,
         gear_scope: GearScope::KeepWeapons,
         pinned_main_control: None,
+        pinned_combo_priority: None,
+        weapon_copy_limits: None,
         derived_policies: vec![
             DerivedPolicyEntry {
                 key: "liino_toggle".into(),
@@ -620,6 +635,8 @@ fn test_sparse_squad_derived_policies_strict_forms_audit_and_non_stacking_gear()
         timed_seconds: 0.0,
         gear_scope: GearScope::KeepWeapons,
         pinned_main_control: None,
+        pinned_combo_priority: None,
+        weapon_copy_limits: None,
         derived_policies: vec![DerivedPolicyEntry {
             key: "camille_hunt".into(),
             mode: DerivedMovePolicyMode::Prefer,
@@ -648,6 +665,8 @@ fn test_sparse_squad_derived_policies_strict_forms_audit_and_non_stacking_gear()
         timed_seconds: 0.0,
         gear_scope: GearScope::KeepWeapons,
         pinned_main_control: None,
+        pinned_combo_priority: None,
+        weapon_copy_limits: None,
         derived_policies: vec![DerivedPolicyEntry {
             key: "mimino_unit_detonate".into(),
             mode: DerivedMovePolicyMode::Prefer,
@@ -741,6 +760,7 @@ fn test_sparse_squad_derived_policies_strict_forms_audit_and_non_stacking_gear()
         scenario: ScenarioMode::HotBurst,
         timed_seconds: 30.0,
         main_control_operator_id: OperatorId::LastRite.as_char_id().into(),
+        pinned_combo_priority: None,
         program: manual_prog,
         benchmark_program: None,
     })
@@ -782,6 +802,8 @@ fn test_sparse_squad_derived_policies_strict_forms_audit_and_non_stacking_gear()
         timed_seconds: 6.0,
         gear_scope: GearScope::LockedOnly,
         pinned_main_control: None,
+        pinned_combo_priority: None,
+        weapon_copy_limits: None,
         derived_policies: Vec::new(),
         auto_consumables: false,
         pinned_program: None,
@@ -862,6 +884,7 @@ fn test_sparse_squad_derived_policies_strict_forms_audit_and_non_stacking_gear()
         scenario: ScenarioMode::HotBurst,
         timed_seconds: 0.0,
         main_control_operator_id: OperatorId::Laevatain.as_char_id().into(),
+        pinned_combo_priority: None,
         program: p_th.clone(),
         benchmark_program: None,
     })
@@ -875,6 +898,7 @@ fn test_sparse_squad_derived_policies_strict_forms_audit_and_non_stacking_gear()
         scenario: ScenarioMode::HotBurst,
         timed_seconds: 0.0,
         main_control_operator_id: OperatorId::Laevatain.as_char_id().into(),
+        pinned_combo_priority: None,
         program: p_th,
         benchmark_program: None,
     })
@@ -925,6 +949,8 @@ fn test_rayon_solve_deterministic_across_repeated_runs() {
             timed_seconds: 0.0,
             gear_scope,
             pinned_main_control: None,
+            pinned_combo_priority: None,
+            weapon_copy_limits: None,
             derived_policies: Vec::new(),
             auto_consumables: false,
             pinned_program: None,

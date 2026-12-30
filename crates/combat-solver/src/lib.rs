@@ -152,6 +152,14 @@ pub fn compute_combat_tables_json(input_json: &str) -> String {
     json_ffi(input_json, compute_tables, CombatTablesResponse::err)
 }
 
+#[wasm_bindgen]
+pub fn get_enemy_hp_curve_json(enemy_id: &str) -> String {
+    let curve: Vec<f64> = (1..=90)
+        .map(|lv| catalog::CATALOG.enemy_hp(enemy_id, lv))
+        .collect();
+    serde_json::to_string(&curve).expect("enemy HP curve must serialize")
+}
+
 #[cfg(any(test, feature = "bench-support"))]
 fn compile_tier_squad(
     req: &CombatSolveRequest,
@@ -161,7 +169,7 @@ fn compile_tier_squad(
     let mut inputs = req.squad.clone();
     for gear in &tier.squad_loadout {
         let slot = &mut inputs[gear.slot as usize];
-        slot.weapon_id.clone_from(&gear.weapon_id);
+        slot.apply_weapon_candidate(&gear.weapon_id);
         slot.equip_ids.clone_from(&gear.equip_ids);
         slot.tactical_item_id.clone_from(&gear.tactical_item_id);
         slot.prebattle_potion_id
@@ -169,7 +177,9 @@ fn compile_tier_squad(
     }
     let panels = compute_squad_panels(&inputs);
     let roles: Vec<api::ResolvedRole> = tier.resolved_roles.iter().map(|r| r.resolved).collect();
-    engine::world::compile_squad_static(&inputs, &panels, &roles)
+    let mut squad = engine::world::compile_squad_static(&inputs, &panels, &roles);
+    engine::world::apply_pinned_combo_priority(&mut squad, req.pinned_combo_priority.as_deref());
+    squad
 }
 
 #[cfg(feature = "bench-support")]
@@ -351,6 +361,7 @@ mod equivalence_tests {
                     weapon_id,
                     weapon_level: 90,
                     weapon_ranks: [9, 9, 4],
+                    weapon_pool: None,
                     equip_ids: default_equips.clone(),
                     equip_forge: 3,
                     role_intent: RoleIntent::Auto,
@@ -386,6 +397,8 @@ mod equivalence_tests {
             timed_seconds: 0.0,
             gear_scope: GearScope::KeepWeapons,
             pinned_main_control: None,
+            pinned_combo_priority: None,
+            weapon_copy_limits: None,
             derived_policies: Vec::new(),
             auto_consumables: false,
             pinned_program: None,

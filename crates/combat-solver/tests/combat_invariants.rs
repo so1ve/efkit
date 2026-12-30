@@ -1,7 +1,4 @@
-use std::time::Instant;
-
-use endfield_combat_solver as combat;
-use endfield_combat_solver::api::*;
+use endfield_combat_solver::api::{CombatSolveResponse, TierKey};
 
 #[path = "combat_invariants/archetypes.rs"]
 pub mod archetypes;
@@ -34,37 +31,4 @@ fn checked_dps(id: &str, resp: &CombatSolveResponse) -> [f64; 3] {
         "{id}: {dps:?}"
     );
     dps
-}
-
-#[test]
-#[ignore = "Prints Phase 0..3 12-archetype baseline metrics table"]
-fn report_archetype_baseline_table() {
-    let mut total_sims = 0_u64;
-    let mut total_ms = 0;
-    println!("| archetype | easy_dps | std_dps | limit_dps | sims_evaluated | solve_ms |");
-    println!("|---|---:|---:|---:|---:|---:|");
-    for id in archetypes::ARCHETYPE_IDS {
-        let req = archetypes::request(id);
-        let start = Instant::now();
-        let resp = combat::solve(&req);
-        let ms = start.elapsed().as_millis();
-        let [easy, standard, limit] = checked_dps(id, &resp);
-        if req.target.conditions.enemy_attacks {
-            assert!(
-                resp.tiers.iter().flat_map(|t| &t.cues).any(|cue| matches!(
-                    cue.player_ops.first(),
-                    Some(PlayerOperationKind::GuardCounterWindow {
-                        triggered_counter: true,
-                        ..
-                    })
-                )),
-                "{id}: no counter triggered"
-            );
-        }
-        let sims = resp.sims_evaluated;
-        total_sims += u64::from(sims);
-        total_ms += ms;
-        println!("| {id} | {easy:.6} | {standard:.6} | {limit:.6} | {sims} | {ms} |");
-    }
-    println!("| total | | | | {total_sims} | {total_ms} |");
 }

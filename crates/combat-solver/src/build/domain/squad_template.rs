@@ -388,6 +388,7 @@ pub struct PreCompiledSquadTemplate {
     pub slot0_elem: Elem,
     pub slots: [Option<PreCompiledSlotTemplate>; 4],
     support_exclusions: [u16; 4],
+    pinned_combo_ranks: [Option<u8>; 4],
 }
 
 impl PreCompiledSquadTemplate {
@@ -482,7 +483,31 @@ impl PreCompiledSquadTemplate {
             slot0_elem,
             slots,
             support_exclusions,
+            pinned_combo_ranks: [None; 4],
         }
+    }
+
+    pub fn with_pinned_combo_priority(mut self, pinned: Option<&[String]>) -> Self {
+        self.pinned_combo_ranks = [None; 4];
+        if let Some(order) = pinned {
+            let mut rank = 0u8;
+            for key in order {
+                let trimmed = key.trim();
+                if trimmed.is_empty() {
+                    continue;
+                }
+                if let Some(idx) = self.slots.iter().position(|slot| {
+                    slot.as_ref().is_some_and(|s| {
+                        crate::operators::instruction_id_matches_operator(trimmed, s.operator_id)
+                    })
+                }) && self.pinned_combo_ranks[idx].is_none()
+                {
+                    self.pinned_combo_ranks[idx] = Some(rank);
+                    rank = rank.saturating_add(1);
+                }
+            }
+        }
+        self
     }
 
     /// Fixed programs can deliberately spend a shared reaction on a support.
@@ -518,6 +543,7 @@ impl PreCompiledSquadTemplate {
                 } else {
                     0
                 },
+                pinned_combo_rank: self.pinned_combo_ranks[idx],
                 panel: panel.clone(),
                 kit,
                 plunge_mult: tmpl.plunge_mult,

@@ -446,7 +446,10 @@ impl SlotEquipUniverse {
         op: &CatalogOperator,
         query: &ShortlistQuery<'_>,
     ) -> SeedPanelMode {
-        if query.weapon_id != self.baseline_0charge_loadout.weapon_id {
+        if query.weapon_id != self.baseline_0charge_loadout.weapon_id
+            || query.base_slot.weapon_level != self.baseline_0charge_loadout.weapon_level
+            || query.base_slot.weapon_ranks != self.baseline_0charge_loadout.weapon_ranks
+        {
             return SeedPanelMode::Recompute;
         }
         let seed_potion = self.baseline_0charge_loadout.prebattle_potion_id.as_deref();

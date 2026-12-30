@@ -9,10 +9,11 @@ use crate::build::domain::consumables::{
 };
 use crate::build::domain::{
     PreCompiledSquadTemplate, SlotChargeEnvelope, UltimateChargeProfile, count_charge_pieces,
+    loadout_satisfies_weapon_copy_limits,
 };
 use crate::build::panel::compute_squad_panels;
 use crate::engine::scheduler::SimStepper;
-use crate::engine::world::SquadSlotStatic;
+use crate::engine::world::{SquadSlotStatic, apply_pinned_combo_priority};
 use crate::operators::{
     ActionButton, FormId, MoveBlock, MoveFlags, MoveList, SimMoveList, StartView,
 };
@@ -89,6 +90,7 @@ pub(super) fn eval_pinned_hypothesis(
             squad_template,
             hyp,
             gear_scope: req.gear_scope,
+            weapon_copy_limits: req.weapon_copy_limits.as_ref(),
             auto_consumables: req.auto_consumables,
             target: &req.target,
             scenario: req.scenario,
@@ -103,8 +105,9 @@ pub(super) fn eval_pinned_hypothesis(
     let (roles, opt_role_reports, _) =
         crate::build::roles::resolve_squad_roles(&opt_inputs, &opt_panels);
     let plain_roles: Vec<ResolvedRole> = roles.into_iter().map(|(r, _)| r).collect();
-    let opt_squad =
+    let mut opt_squad =
         crate::engine::world::compile_squad_static(&opt_inputs, &opt_panels, &plain_roles);
+    apply_pinned_combo_priority(&mut opt_squad, req.pinned_combo_priority.as_deref());
     let rep = build_tier_solution_report(TierReportInput {
         tier: TierKey::Standard,
         squad: &opt_squad,
@@ -401,6 +404,7 @@ pub(super) fn eval_fast_screen(ctx: &SolveContext<'_>, job: &FastScreenJob) -> F
             squad_template: &ctx.squad_template,
             hyp,
             gear_scope: ctx.req.gear_scope,
+            weapon_copy_limits: ctx.req.weapon_copy_limits.as_ref(),
             auto_consumables: ctx.req.auto_consumables,
             target: &ctx.req.target,
             scenario: ctx.req.scenario,
@@ -507,6 +511,7 @@ impl<'a> EquippedFinalist<'a> {
             squad_template: &self.ctx.squad_template,
             hyp: &warm,
             gear_scope: req.gear_scope,
+            weapon_copy_limits: req.weapon_copy_limits.as_ref(),
             auto_consumables: req.auto_consumables,
             target: &req.target,
             scenario: req.scenario,
@@ -674,15 +679,18 @@ fn apply_loadout_upgrade(
         if changed_slots.len() > 1 {
             let mut trial_inputs = eq.inputs.clone();
             trial_inputs[slot_idx] = next.inputs[slot_idx].clone();
-            let trial_eq =
-                EquippedFinalist::new(eq.ctx, eq.tier, eq.hyp_idx, eq.ctrl, trial_inputs);
-            let trial_cand =
-                trial_eq.winner(evaluate(&trial_eq, winner.report.program.clone(), sims));
-            if accepts(winner, &trial_cand) {
-                *winner = trial_cand;
-                *eq = trial_eq;
-                improved = true;
-                continue;
+            if loadout_satisfies_weapon_copy_limits(&trial_inputs, req.weapon_copy_limits.as_ref())
+            {
+                let trial_eq =
+                    EquippedFinalist::new(eq.ctx, eq.tier, eq.hyp_idx, eq.ctrl, trial_inputs);
+                let trial_cand =
+                    trial_eq.winner(evaluate(&trial_eq, winner.report.program.clone(), sims));
+                if accepts(winner, &trial_cand) {
+                    *winner = trial_cand;
+                    *eq = trial_eq;
+                    improved = true;
+                    continue;
+                }
             }
         }
         let same_non_equip = eq.inputs[slot_idx].weapon_id == next.inputs[slot_idx].weapon_id
@@ -1116,6 +1124,7 @@ pub(super) fn eval_deep_finalist(
             squad_template: &ctx.squad_template,
             hyp: &ctx.hypotheses[job.hyp_idx],
             gear_scope: req.gear_scope,
+            weapon_copy_limits: req.weapon_copy_limits.as_ref(),
             auto_consumables: req.auto_consumables,
             target: &req.target,
             scenario: req.scenario,
@@ -2150,6 +2159,7 @@ mod tests {
             weapon_id: wpn.id.clone(),
             weapon_level: 90,
             weapon_ranks: [9, 9, 9],
+            weapon_pool: None,
             equip_ids: [eq0.clone(), eq1.clone(), eq2.clone(), eq2.clone()],
             equip_forge: 3,
             role_intent,
@@ -2195,6 +2205,8 @@ mod tests {
             timed_seconds: 15.0,
             gear_scope: GearScope::LockedOnly,
             pinned_main_control: None,
+            pinned_combo_priority: None,
+            weapon_copy_limits: None,
             derived_policies: Vec::new(),
             auto_consumables: false,
             pinned_program: None,
@@ -2266,6 +2278,8 @@ mod tests {
             timed_seconds: 0.0,
             gear_scope: GearScope::LockedOnly,
             pinned_main_control: None,
+            pinned_combo_priority: None,
+            weapon_copy_limits: None,
             derived_policies: Vec::new(),
             auto_consumables: false,
             pinned_program: None,
@@ -2318,6 +2332,8 @@ mod tests {
             timed_seconds: 0.0,
             gear_scope: GearScope::KeepWeapons,
             pinned_main_control: None,
+            pinned_combo_priority: None,
+            weapon_copy_limits: None,
             derived_policies: Vec::new(),
             auto_consumables: false,
             pinned_program: None,

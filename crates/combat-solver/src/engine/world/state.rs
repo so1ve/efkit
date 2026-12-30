@@ -767,6 +767,22 @@ impl WorldState {
         };
         let target_count = target_in.target_count.clamp(1, 4);
 
+        let combo_precedence = {
+            let mut ranked: SmallVec<[(u8, usize); 4]> = squad
+                .iter()
+                .take(4)
+                .enumerate()
+                .filter_map(|(dense_idx, s)| s.pinned_combo_rank.map(|rank| (rank, dense_idx)))
+                .collect();
+            if ranked.len() >= 2 {
+                ranked.sort_unstable_by_key(|&(rank, _)| rank);
+                let order: SmallVec<[usize; 4]> = ranked.into_iter().map(|(_, d)| d).collect();
+                ComboPrecedence::from_dense_order(&order)
+            } else {
+                ComboPrecedence::default()
+            }
+        };
+
         let mut world = Self {
             clock: DualClock::default(),
             refunded_sp_milli: 0,
@@ -801,7 +817,7 @@ impl WorldState {
                     })
                 }),
             combo_prompts: [None; 4],
-            combo_precedence: ComboPrecedence::default(),
+            combo_precedence,
             buffs: Vec::new(),
             active_fields: SmallVec::new(),
             saved_casts: SmallVec::new(),

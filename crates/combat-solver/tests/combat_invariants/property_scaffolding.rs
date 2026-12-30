@@ -24,6 +24,7 @@ fn replay_request(req: &CombatSolveRequest, tier: &TierSolutionReport) -> Combat
         scenario: req.scenario,
         timed_seconds: req.timed_seconds,
         main_control_operator_id: tier.main_control_operator_id.clone(),
+        pinned_combo_priority: None,
         program: tier.program.clone(),
         benchmark_program: None,
     }

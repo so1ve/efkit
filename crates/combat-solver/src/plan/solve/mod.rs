@@ -825,18 +825,29 @@ fn solve_pinned_program(
     // Keep the user's executable loadout in contention regardless of
     // auto_consumables. A stance conflict can prevent search, but never
     // prevents direct manual replay.
+    let incumbent_weapons_legal = req
+        .squad
+        .iter()
+        .take(4)
+        .all(|s| s.is_empty_slot() || s.weapon_allowed_by_pool(&s.weapon_id))
+        && crate::build::domain::loadout_satisfies_weapon_copy_limits(
+            &req.squad,
+            req.weapon_copy_limits.as_ref(),
+        );
     if ctx.hypotheses.is_empty()
         || req.gear_scope == GearScope::LockedOnly
-        || (ctx.hypotheses.iter().any(|hyp| {
-            panels.iter().enumerate().take(4).all(|(idx, p)| {
-                p.as_ref()
-                    .is_none_or(|p| hyp.stances[idx] == p.report.stance_id)
+        || (incumbent_weapons_legal
+            && ctx.hypotheses.iter().any(|hyp| {
+                panels.iter().enumerate().take(4).all(|(idx, p)| {
+                    p.as_ref()
+                        .is_none_or(|p| hyp.stances[idx] == p.report.stance_id)
+                })
             })
-        }) && req.squad.iter().zip(&panels).all(|(slot, panel)| {
-            panel
-                .as_ref()
-                .is_none_or(|p| crate::build::domain::panel_satisfies_suit_lock(slot, p))
-        }))
+            && req.squad.iter().zip(&panels).all(|(slot, panel)| {
+                panel
+                    .as_ref()
+                    .is_none_or(|p| crate::build::domain::panel_satisfies_suit_lock(slot, p))
+            }))
     {
         let (roles, _, _) = crate::build::roles::resolve_squad_roles(&req.squad, &panels);
         let plain_roles: Vec<ResolvedRole> = roles.into_iter().map(|(r, _)| r).collect();
@@ -853,6 +864,7 @@ fn solve_pinned_program(
                 scenario: req.scenario,
                 timed_seconds: req.timed_seconds,
                 main_control_operator_id: squad[ctrl as usize].operator_id.to_owned(),
+                pinned_combo_priority: req.pinned_combo_priority.clone(),
                 program: program.clone(),
                 benchmark_program: None,
             });
@@ -895,14 +907,16 @@ fn solve_pinned_program(
             .iter()
             .any(|s| !s.is_empty_slot() && !s.weapon_locked)
     {
-        // Always compete against the baseline KeepWeapons optimum so expanding
-        // weapon freedom on a pinned program is algorithmically monotonic.
-        let mut baseline = req.clone();
-        baseline.gear_scope = GearScope::KeepWeapons;
-        if let Ok(base_ctx) = SolveContext::build(&baseline)
-            && let Some(candidate) = select(Some(best.clone()), optimize(&base_ctx))
-        {
-            best = candidate;
+        if incumbent_weapons_legal {
+            // Always compete against the baseline KeepWeapons optimum so expanding
+            // weapon freedom on a pinned program is algorithmically monotonic.
+            let mut baseline = req.clone();
+            baseline.gear_scope = GearScope::KeepWeapons;
+            if let Ok(base_ctx) = SolveContext::build(&baseline)
+                && let Some(candidate) = select(Some(best.clone()), optimize(&base_ctx))
+            {
+                best = candidate;
+            }
         }
         if best.squad_loadout.iter().any(|s| s.changed_weapon)
             && req
@@ -915,9 +929,7 @@ fn solve_pinned_program(
             let mut fixed = req.clone();
             fixed.gear_scope = GearScope::KeepWeapons;
             for slot in &best.squad_loadout {
-                fixed.squad[slot.slot as usize]
-                    .weapon_id
-                    .clone_from(&slot.weapon_id);
+                fixed.squad[slot.slot as usize].apply_weapon_candidate(&slot.weapon_id);
             }
             if let Ok(fixed_ctx) = SolveContext::build(&fixed)
                 && let Some(candidate) = select(Some(best.clone()), optimize(&fixed_ctx))
@@ -979,7 +991,17 @@ pub(crate) fn solve_combat(req: &CombatSolveRequest) -> CombatSolveResponse {
     // displace an incumbent finalist. Compete the verified KeepWeapons winners
     // directly with WeaponsAndEquips and reconcile tiers once after merging so
     // expanding gear scope is algorithmically monotonic.
+    let incumbent_weapons_legal = req
+        .squad
+        .iter()
+        .take(4)
+        .all(|s| s.is_empty_slot() || s.weapon_allowed_by_pool(&s.weapon_id))
+        && crate::build::domain::loadout_satisfies_weapon_copy_limits(
+            &req.squad,
+            req.weapon_copy_limits.as_ref(),
+        );
     if req.gear_scope == GearScope::WeaponsAndEquips
+        && incumbent_weapons_legal
         && req
             .squad
             .iter()
@@ -1463,6 +1485,7 @@ mod tests {
             weapon_id: op.default_weapon_id.clone(),
             weapon_level: 90,
             weapon_ranks: [9; 3],
+            weapon_pool: None,
             weapon_locked: true,
             equip_ids: equip_indices.map(|i| CATALOG.raw.t4_equips[i].id.clone()),
             equip_forge: 3,
@@ -1513,6 +1536,8 @@ mod tests {
             timed_seconds: 15.0,
             gear_scope: GearScope::LockedOnly,
             pinned_main_control: None,
+            pinned_combo_priority: None,
+            weapon_copy_limits: None,
             auto_consumables: true,
             pinned_program: Some(prog.clone()),
             derived_policies: Vec::new(),
@@ -1546,6 +1571,8 @@ mod tests {
             timed_seconds: 0.0,
             gear_scope: GearScope::KeepWeapons,
             pinned_main_control: None,
+            pinned_combo_priority: None,
+            weapon_copy_limits: None,
             auto_consumables: false,
             pinned_program: None,
             derived_policies: Vec::new(),

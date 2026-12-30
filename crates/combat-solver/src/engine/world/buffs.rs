@@ -145,6 +145,35 @@ pub struct ComboPrecedence {
 }
 
 impl ComboPrecedence {
+    /// Seeds a deterministic total order (`order[0] > order[1] > ...`) over distinct
+    /// dense squad slot indices (`< 4`).
+    pub fn from_dense_order(order: &[usize]) -> Self {
+        let mut p = Self::default();
+        let mut seen = 0u8;
+        let mut unique = [0usize; 4];
+        let mut len = 0usize;
+        for &slot in order {
+            if slot < 4 {
+                let bit = 1u8 << slot;
+                if (seen & bit) == 0 {
+                    seen |= bit;
+                    unique[len] = slot;
+                    len += 1;
+                }
+            }
+        }
+        for i in 0..len {
+            let mut lower_mask = 0u8;
+            for &v in &unique[(i + 1)..len] {
+                lower_mask |= 1u8 << v;
+            }
+            if lower_mask != 0 {
+                p.or_slot_after(unique[i], lower_mask);
+            }
+        }
+        p
+    }
+
     #[inline]
     pub const fn after_bits(&self) -> u16 {
         self.after_bits

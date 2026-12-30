@@ -4,7 +4,9 @@ use crate::api::{
 };
 use crate::build::panel::compute_squad_panels;
 use crate::build::roles::{resolve_slot_role_badge, resolve_squad_roles};
-use crate::engine::world::{SquadSlotStatic, compile_squad_static, find_slot_by_operator_key};
+use crate::engine::world::{
+    SquadSlotStatic, apply_pinned_combo_priority, compile_squad_static, find_slot_by_operator_key,
+};
 
 use super::audit::compare_manual_vs_benchmark;
 use super::trace::{TierReportInput, build_tier_solution_report};
@@ -53,10 +55,11 @@ pub(crate) fn replay_combat(req: &CombatReplayRequest) -> CombatReplayResponse {
             .map(|(r, _)| r)
             .collect()
     };
-    let squad = compile_squad_static(&req.squad, &panels, &roles);
+    let mut squad = compile_squad_static(&req.squad, &panels, &roles);
     if squad.is_empty() {
         return CombatReplayResponse::err(CombatError::simple(CombatErrorCode::EmptySquad));
     }
+    apply_pinned_combo_priority(&mut squad, req.pinned_combo_priority.as_deref());
 
     let role_reports = role_reports_for_squad(&squad, &req.squad);
     let horizon_ms = req.scenario.horizon_ms(req.timed_seconds);

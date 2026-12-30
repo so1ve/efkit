@@ -36,11 +36,24 @@ export type CombatError = { code: CombatErrorCode, operatorId?: string, detail?:
 
 export type CombatErrorCode = "invalid_input" | "empty_squad" | "unknown_operator" | "empty_focus_slot" | "no_feasible_solution";
 
-export type CombatReplayRequest = { tier?: TierKey, resolvedRoles?: Array<ResolvedRole>, squad: Array<SlotLoadoutInput>, target: TargetInput, scenario: ScenarioMode, timedSeconds: number, mainControlOperatorId: string, program: Array<ProgramInstruction>, benchmarkProgram?: Array<ProgramInstruction>, };
+export type CombatReplayRequest = { tier?: TierKey, resolvedRoles?: Array<ResolvedRole>, squad: Array<SlotLoadoutInput>, target: TargetInput, scenario: ScenarioMode, timedSeconds: number, mainControlOperatorId: string, 
+/**
+ * Optional pinned global in-game Combo Skill priority order (operator IDs, highest first).
+ */
+pinnedComboPriority?: Array<string>, program: Array<ProgramInstruction>, benchmarkProgram?: Array<ProgramInstruction>, };
 
 export type CombatReplayResponse = { ok: boolean, error?: CombatError, report?: TierSolutionReport, comparison?: ProgramComparisonReport, };
 
-export type CombatSolveRequest = { squad: Array<SlotLoadoutInput>, target: TargetInput, scenario: ScenarioMode, timedSeconds: number, gearScope: GearScope, pinnedMainControl: string | null, derivedPolicies: Array<DerivedPolicyEntry>, 
+export type CombatSolveRequest = { squad: Array<SlotLoadoutInput>, target: TargetInput, scenario: ScenarioMode, timedSeconds: number, gearScope: GearScope, pinnedMainControl: string | null, 
+/**
+ * Optional pinned global in-game Combo Skill priority order (operator IDs, highest first).
+ */
+pinnedComboPriority?: Array<string>, 
+/**
+ * Optional per-weapon copy limits across the squad. When `Some`, unlocked slots may not
+ * collectively exceed the configured copy count for any weapon ID.
+ */
+weaponCopyLimits?: { [key in string]: number }, derivedPolicies: Array<DerivedPolicyEntry>, 
 /**
  * If present, optimizes unlocked gear specifically for this pinned manual program.
  */
@@ -198,7 +211,13 @@ export type SlotGearChoice = { slot: number, operatorId: string, weaponId: strin
 
 export type SlotHealthShieldSnap = { missingHp: number, shield: number, };
 
-export type SlotLoadoutInput = { operatorId: string, level: number, elite: number, potential: number, skillLevels: [number, number, number, number], weaponId: string, weaponLevel: number, weaponRanks: [number, number, number], equipIds: [string, string, string, string], equipForge: number, roleIntent: RoleIntent, weaponLocked: boolean, lockedSuitId?: string, tacticalItemId?: string, tacticalItemLocked: boolean, prebattlePotionId?: string, prebattlePotionLocked: boolean, equipLocked: [boolean, boolean, boolean, boolean], extraAtkPct: number, extraElemDmg: number, extraCritRate: number, extraCritDmg: number, extraUltCharge: number, extraArtsIntensity: number, };
+export type SlotLoadoutInput = { operatorId: string, level: number, elite: number, potential: number, skillLevels: [number, number, number, number], weaponId: string, weaponLevel: number, weaponRanks: [number, number, number], 
+/**
+ * Optional per-slot weapon candidate pool (e.g. player's owned armory) with each weapon's
+ * real level and skill ranks. When `Some`, `WeaponsAndEquips` restricts unlocked weapon
+ * search to valid same-type entries in this pool (falling back to the default weapon if empty).
+ */
+weaponPool?: Array<WeaponCandidateInput>, equipIds: [string, string, string, string], equipForge: number, roleIntent: RoleIntent, weaponLocked: boolean, lockedSuitId?: string, tacticalItemId?: string, tacticalItemLocked: boolean, prebattlePotionId?: string, prebattlePotionLocked: boolean, equipLocked: [boolean, boolean, boolean, boolean], extraAtkPct: number, extraElemDmg: number, extraCritRate: number, extraCritDmg: number, extraUltCharge: number, extraArtsIntensity: number, };
 
 export type SlotRoleReport = { slot: number, operatorId: string, intent: RoleIntent, resolved: ResolvedRole, badge?: RoleBadgeKey, comboTrigger: ComboTriggerKind, };
 
@@ -233,6 +252,8 @@ comboPrioritySlots: Array<number>,
  * Whether simultaneous/overlapping Combo triggers constrained `combo_priority_slots`.
  */
 comboPriorityConstrained: boolean, resolvedRoles: Array<SlotRoleReport>, squadLoadout: Array<SlotGearChoice>, panels: Array<OperatorPanelReport>, chargeBySlot: Array<SlotChargeReport>, tacticalItemEvents: Array<TacticalItemTriggerReport>, elapsedMs: number, combatMs: number, totalDamage: number, burstDamage: number, elapsedDps: number, combatDps: number, burstElapsedDps: number, enemyHp: number, hpCutPct: number, spConsumedTotal: number, spRecoveredTotal: number, expectedExtraSp: number, spOverflowTotal: number, buttonPressCount: number, chargeRepeatCount: number, hasTailVariation: boolean, tightestSlackMs: number | null, program: Array<ProgramInstruction>, sections: Array<CueSectionReport>, cues: Array<CueInstructionReport>, multiLane: MultiLaneReport, byOperator: Array<OperatorContributionReport>, resistanceCurve: Array<ResistanceTierEvalReport>, masteryBySlot: Array<OperatorMasteryPriorityReport>, issues: Array<AuditIssueReport>, tailSpan?: TailExecutionReport, };
+
+export type WeaponCandidateInput = { weaponId: string, weaponLevel: number, weaponRanks: [number, number, number], };
 
 export type WeaponPotentialTierReport = { potential: number, weaponRanks: [number, number, number], panelAtk: number, ultChargeEff: number, personalDamage: number, teamElapsedDps: number, relPersonalPct: number, relTeamPct: number, meetsCharge: boolean, };
 
