@@ -200,6 +200,7 @@ function buildResolvedCore(
   solverChoice?: SlotGearChoice | null,
   defaultWeaponId?: string | null,
   defaultEquipIds?: readonly [string | null, string | null, string | null, string | null] | null,
+  gearScope: GearScope = "weapons_and_equips",
 ): SlotLoadoutInput & { operatorId: OperatorId } {
   const {
     weaponOverride,
@@ -222,6 +223,8 @@ function buildResolvedCore(
     !suitOverride && defaultEquipIds
       ? mapTuple4(neutralEquips, (fb, i) => defaultEquipIds[i] || fb)
       : neutralEquips;
+  const solverWeaponId = gearScope === "weapons_and_equips" ? solverChoice?.weaponId : undefined;
+  const solverEquips = gearScope !== "locked_only" ? solverChoice?.equipIds : undefined;
   return {
     ...rest,
     ...(tactical != null ? { tacticalItemId: tactical } : {}),
@@ -230,10 +233,10 @@ function buildResolvedCore(
     prebattlePotionLocked: !prebattlePotionAuto,
     skillLevels: [...slot.skillLevels],
     weaponRanks: [...slot.weaponRanks],
-    weaponId: weaponOverride ?? solverChoice?.weaponId ?? fbWeapon,
+    weaponId: weaponOverride ?? solverWeaponId ?? fbWeapon,
     equipIds: mapTuple4(
       equipOverrides,
-      (ov, i) => ov ?? solverChoice?.equipIds[i] ?? fbEquips[i],
+      (ov, i) => ov ?? solverEquips?.[i] ?? fbEquips[i],
     ),
     weaponLocked: weaponOverride !== null,
     ...(suitOverride !== null ? { lockedSuitId: suitOverride } : {}),
@@ -272,10 +275,11 @@ function resolveSlotLoadout(
   solverChoice: SlotGearChoice | undefined,
   defaultWeaponId?: string | null,
   defaultEquipIds?: readonly [string | null, string | null, string | null, string | null] | null,
+  gearScope: GearScope = "weapons_and_equips",
 ): ResolvedSlotLoadout {
   const src = (v: string | null): GearOverrideSource => (v !== null ? "locked" : "auto");
   return {
-    ...buildResolvedCore(slot, solverChoice, defaultWeaponId, defaultEquipIds),
+    ...buildResolvedCore(slot, solverChoice, defaultWeaponId, defaultEquipIds, gearScope),
     weaponSource: src(slot.weaponOverride),
     suitSource: src(slot.suitOverride),
     equipSources: mapTuple4(slot.equipOverrides, src),
@@ -289,6 +293,7 @@ export function resolveSquadLoadout(
   squad: readonly [SlotUserInput, SlotUserInput, SlotUserInput, SlotUserInput],
   solverLoadout?: readonly SlotGearChoice[] | null,
   rosterForWeaponFallback?: Readonly<Partial<Record<OperatorId, CombatRosterEntry>>>,
+  gearScope: GearScope = "weapons_and_equips",
 ): [ResolvedSlotLoadout, ResolvedSlotLoadout, ResolvedSlotLoadout, ResolvedSlotLoadout] {
   return mapTuple4(squad, (slot, idx) => {
     const choice = solverLoadout?.find(
@@ -299,7 +304,7 @@ export function resolveSquadLoadout(
       ? resolveValidRosterWeaponId(slot.operatorId, rosterEntry)
       : null;
     const rosterEquipIds = rosterEntry ? resolveValidRosterEquipIds(rosterEntry) : null;
-    return resolveSlotLoadout(slot, choice, rosterWeaponId, rosterEquipIds);
+    return resolveSlotLoadout(slot, choice, rosterWeaponId, rosterEquipIds, gearScope);
   });
 }
 

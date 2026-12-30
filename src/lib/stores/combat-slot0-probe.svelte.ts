@@ -19,6 +19,7 @@ import {
   solveContextSignature,
 } from "#lib/domains/combat/state";
 import type {
+  CombatPlannedGoalMap,
   CombatPlannerState,
   CombatRosterEntry,
   CombatWeaponMap,
@@ -41,13 +42,23 @@ export interface Slot0ProbeContext {
   state: CombatPlannerState;
   roster: Readonly<Partial<Record<OperatorId, CombatRosterEntry>>>;
   weapons?: CombatWeaponMap;
+  plannedGoals?: CombatPlannedGoalMap;
   resolvedSquad: readonly ResolvedSlotLoadout[];
   activeAutoSolution: TierSolutionReport | null;
   solveResponse: CombatSolveResponse | null;
 }
 
+export interface Slot0ProbeProgress {
+  providerOperatorId: OperatorId;
+  cdReduceSec: number;
+  completed: number;
+  total: number;
+  currentOperatorId: OperatorId | null;
+}
+
 export class Slot0ProbeController {
   isProbing = $state(false);
+  probeProgress = $state<Slot0ProbeProgress | null>(null);
   private probeState = $state<Slot0ProbeState | null>(null);
   private readonly responseCache = new Map<string, CombatSolveResponse>();
   private probeSeq = 0;
@@ -55,6 +66,7 @@ export class Slot0ProbeController {
   cancel(): void {
     this.probeSeq += 1;
     this.isProbing = false;
+    this.probeProgress = null;
   }
 
   resetForWasmReload(): void {
@@ -137,13 +149,17 @@ export class Slot0ProbeController {
     if (!sol || !curRes?.ok) return;
     const provider = findSlot0Provider(sol.panels, ctx.resolvedSquad);
     if (!provider) {
+      this.cancel();
       this.probeState = null;
       return;
     }
 
     const gen = ctx.wasmGeneration;
     const cur = snapshotClone(ctx.state);
-    const curReq = buildCombatSolveRequest(cur, ctx.roster, { weapons: ctx.weapons });
+    const curReq = buildCombatSolveRequest(cur, ctx.roster, {
+      weapons: ctx.weapons,
+      plannedGoals: ctx.plannedGoals,
+    });
     const curSig = solveContextSignature(cur, curReq);
     this.cacheResponse(gen, curSig, curRes);
 
@@ -157,7 +173,10 @@ export class Slot0ProbeController {
       const opId = cur.squad[idx]?.operatorId;
       if (!opId) continue;
       const swapped = buildSwappedSlot0State(cur, idx);
-      const swappedReq = buildCombatSolveRequest(swapped, ctx.roster, { weapons: ctx.weapons });
+      const swappedReq = buildCombatSolveRequest(swapped, ctx.roster, {
+        weapons: ctx.weapons,
+        plannedGoals: ctx.plannedGoals,
+      });
       const swappedSig = solveContextSignature(swapped, swappedReq);
       targets.push({ slotIndex: idx, operatorId: opId, signature: swappedSig, req: swappedReq });
     }
@@ -198,17 +217,43 @@ export class Slot0ProbeController {
 
     const probeSeq = ++this.probeSeq;
     const checkStale = () => probeSeq !== this.probeSeq || isInvalidated();
+    let completedCount = targets.reduce(
+      (sum, target) => sum + (this.getCachedResponse(gen, target.signature) ? 1 : 0),
+      0,
+    );
     this.isProbing = true;
+    this.probeProgress = {
+      providerOperatorId: provider.operatorId,
+      cdReduceSec: provider.cdReduceSec,
+      completed: completedCount,
+      total: targets.length,
+      currentOperatorId: null,
+    };
     try {
       for (const target of targets) {
         if (this.getCachedResponse(gen, target.signature)) continue;
         if (checkStale()) return;
+        this.probeProgress = {
+          providerOperatorId: provider.operatorId,
+          cdReduceSec: provider.cdReduceSec,
+          completed: completedCount,
+          total: targets.length,
+          currentOperatorId: target.operatorId,
+        };
         const response = await solveCombatAsync(target.req, {
           priority: "probe",
           isStale: checkStale,
         });
         if (!response || checkStale()) return;
         this.cacheResponse(gen, target.signature, response);
+        completedCount += 1;
+        this.probeProgress = {
+          providerOperatorId: provider.operatorId,
+          cdReduceSec: provider.cdReduceSec,
+          completed: completedCount,
+          total: targets.length,
+          currentOperatorId: null,
+        };
       }
 
       if (checkStale()) return;
@@ -225,6 +270,7 @@ export class Slot0ProbeController {
     } finally {
       if (probeSeq === this.probeSeq) {
         this.isProbing = false;
+        this.probeProgress = null;
       }
     }
   }

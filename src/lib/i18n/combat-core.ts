@@ -30,7 +30,11 @@ import type {
   TargetStateReq,
   TierKey,
 } from "#lib/domains/combat/api.gen";
-import type { ProgressionSource } from "#lib/domains/combat/types";
+import type {
+  ProgressionSource,
+  RosterStage,
+  WeaponPoolMode,
+} from "#lib/domains/combat/types";
 
 export function opName(id: OperatorId): string {
   return OPERATOR_META[id].name;
@@ -68,15 +72,32 @@ export const PROFESSION_LABELS: Record<number, string> = {
 
 export const PROGRESSION_SOURCE_LABELS: Record<ProgressionSource, string> = {
   roster: "我的名册",
-  benchmark_01: "0+1基准",
-  benchmark_56: "5+6满配",
+  benchmark_01: "0+1 基准",
+  benchmark_56: "5+6 满配",
   custom: "自定义",
 };
 
+export const ROSTER_STAGE_LABELS: Record<RosterStage, string> = {
+  actual: "当前实际",
+  planned: "养成目标",
+  maxed: "满练预览",
+};
+
+export const ROSTER_STAGE_SHORT_LABELS: Record<RosterStage, string> = {
+  actual: "实际",
+  planned: "目标",
+  maxed: "满练",
+};
+
 export const GEAR_SCOPE_LABELS: Record<GearScope, string> = {
-  keep_weapons: "仅配装备",
-  weapons_and_equips: "武器+装备全自动",
+  keep_weapons: "仅配金装",
+  weapons_and_equips: "自动选武器+金装",
   locked_only: "全部手动",
+};
+
+export const WEAPON_POOL_LABELS: Record<WeaponPoolMode, string> = {
+  owned: "仅我的武器库",
+  all: "全图鉴武器",
 };
 
 export const SKILL_SLOT_LABELS: Record<SkillSlotKey, string> = {

@@ -1,6 +1,7 @@
 import {
   compute_combat_panels_json,
   compute_combat_tables_json,
+  get_enemy_hp_curve_json,
   initThreadPool,
   mark_thread_pool_ready,
   replay_combat_json,
@@ -25,6 +26,7 @@ export interface CombatWorkerApi {
   replay(request: CombatReplayRequest): Promise<CombatReplayResponse>;
   tables(request: CombatTablesRequest): Promise<CombatTablesResponse>;
   panels(request: ComputePanelsRequest): Promise<ComputePanelsResponse>;
+  enemyHpCurve(enemyId: string): Promise<number[]>;
 }
 
 let workerReadyPromise: Promise<void> | null = null;
@@ -88,6 +90,11 @@ const api: CombatWorkerApi = {
     return JSON.parse(
       compute_combat_panels_json(JSON.stringify(request)),
     ) as ComputePanelsResponse;
+  },
+
+  async enemyHpCurve(enemyId) {
+    await ensureWorkerReady();
+    return JSON.parse(get_enemy_hp_curve_json(enemyId)) as number[];
   },
 };
 

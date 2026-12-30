@@ -1,4 +1,8 @@
 import { describe, expect, it } from "vitest";
+import {
+  generateBoxSquadCandidates,
+  generateSlotSubstituteCandidates,
+} from "#lib/domains/combat/box-builder";
 import { resolveSquadLoadout, toSolverSlotInput } from "#lib/domains/combat/loadout";
 import {
   applyProgressionSourceToSquad,
@@ -11,12 +15,19 @@ import {
   DEFAULT_PICKUP_FOOTWORK_MS,
   EXTRA_STAT_BOUNDS,
   getTierAvailability,
+  needsFullSolveForTargetChange,
   sanitizeCombatState,
   sanitizeConditions,
+  sanitizePinnedComboPriority,
   solveContextSignature,
 } from "#lib/domains/combat/state";
 import { deleteProgramInstruction, insertProgramInstruction } from "#lib/domains/combat/timeline-editor";
-import type { CombatPlannerState, CombatRosterEntry, CombatWeaponMap } from "#lib/domains/combat/types";
+import type {
+  CombatPlannedGoalMap,
+  CombatPlannerState,
+  CombatRosterEntry,
+  CombatWeaponMap,
+} from "#lib/domains/combat/types";
 import { OPERATOR_ID } from "#lib/domains/operators/operators.gen";
 import { makeSyntheticSolution, replayCombatSync, stateForPreset } from "./test-helpers";
 
@@ -356,5 +367,153 @@ describe("extra stat clamping and roster weapon adoption", () => {
     state.progressionSource = "roster";
     const rosterWorking = applyProgressionSourceToSquad(state.squad, "roster", roster, { weapons });
     expect(countSquadRosterDiffs(state, rosterWorking, roster, weapons)).toBe(0);
+  });
+
+  it("applies rosterStage (actual/planned/maxed), owned weaponPool + weaponCopyLimits, pinnedComboPriority, and target.level invariance", () => {
+    const state = stateForPreset("cryst_si_last_rite");
+    state.progressionSource = "roster";
+    state.gearScope = "weapons_and_equips";
+    state.weaponPoolMode = "owned";
+    state.weaponCopyStrict = true;
+
+    const siId = OPERATOR_ID.si;
+    const lrId = OPERATOR_ID.last_rite;
+    const roster: Partial<Record<typeof siId | typeof lrId, CombatRosterEntry>> = {
+      [siId]: {
+        owned: true,
+        elite: 2,
+        level: 50,
+        potential: 1,
+        skills: [6, 6, 6, 6],
+        weaponId: "wpn_claym_0008",
+        weaponLevel: 50,
+        weaponRanks: [4, 4, 1],
+        equipForge: 1,
+      },
+      [lrId]: {
+        owned: true,
+        elite: 4,
+        level: 90,
+        potential: 0,
+        skills: [12, 12, 12, 12],
+        weaponId: "wpn_claym_0004",
+        weaponLevel: 90,
+        weaponRanks: [9, 9, 4],
+        equipForge: 3,
+      },
+    };
+    const weapons: CombatWeaponMap = {
+      wpn_claym_0008: { owned: true, count: 1, level: 50, ranks: [4, 4, 1] },
+      wpn_claym_0004: { owned: true, count: 2, level: 90, ranks: [9, 9, 4] },
+      wpn_claym_0003: { owned: false, count: 0, level: 1, ranks: [1, 1, 1] },
+    };
+    const plannedGoals: CombatPlannedGoalMap = {
+      [siId]: {
+        elite: 4,
+        level: 90,
+        skills: [9, 12, 10, 12],
+        includeWeapon: true,
+        weaponId: "wpn_claym_0004",
+        weaponLevel: 85,
+      },
+    };
+
+    // Actual stage uses real roster level & owned pool with copy limits
+    state.rosterStage = "actual";
+    const actualReq = buildCombatSolveRequest(state, roster, { weapons, plannedGoals });
+    expect(actualReq.squad[0].level).toBe(50);
+    expect(actualReq.squad[0].weaponPool?.map((w) => w.weaponId)).toEqual(
+      expect.arrayContaining(["wpn_claym_0008", "wpn_claym_0004"]),
+    );
+    expect(actualReq.squad[0].weaponPool?.some((w) => w.weaponId === "wpn_claym_0003")).toBe(false);
+    expect(actualReq.weaponCopyLimits).toEqual({
+      wpn_claym_0008: 1,
+      wpn_claym_0004: 2,
+    });
+
+    // Planned stage overlays planner target levels/skills
+    state.rosterStage = "planned";
+    const plannedReq = buildCombatSolveRequest(state, roster, { weapons, plannedGoals });
+    expect(plannedReq.squad[0].elite).toBe(4);
+    expect(plannedReq.squad[0].level).toBe(90);
+    expect(plannedReq.squad[0].skillLevels).toEqual([9, 12, 10, 12]);
+
+    // Maxed stage projects owned operators to Lv.90 M3 while keeping owned potential
+    state.rosterStage = "maxed";
+    const maxedReq = buildCombatSolveRequest(state, roster, { weapons, plannedGoals });
+    expect(maxedReq.squad[0].level).toBe(90);
+    expect(maxedReq.squad[0].potential).toBe(1);
+    expect(maxedReq.squad[0].skillLevels).toEqual([12, 12, 12, 12]);
+
+    // pinnedComboPriority sanitizes to exact squad permutation and propagates to solve + replay
+    const reversedOrder = [...state.squad.map((s) => s.operatorId)].reverse();
+    expect(sanitizePinnedComboPriority(reversedOrder, state.squad)).toEqual(reversedOrder);
+    expect(sanitizePinnedComboPriority([siId, siId, lrId, lrId], state.squad)).toBeNull();
+    state.pinnedComboPriority = reversedOrder;
+    const pinnedReq = buildCombatSolveRequest(state, roster, { weapons });
+    expect(pinnedReq.pinnedComboPriority).toEqual(reversedOrder);
+    const replayReq = buildCombatReplayRequest(state, {
+      squad: resolveSquadLoadout(state.squad, null, roster, state.gearScope),
+      program: [],
+    });
+    expect(replayReq.pinnedComboPriority).toEqual(reversedOrder);
+
+    // solveContextSignature ignores target.level so Lv slider never triggers a worker re-solve
+    const sigLv90 = solveContextSignature(
+      { ...state, target: { ...state.target, level: 90 } },
+      buildCombatSolveRequest({ ...state, target: { ...state.target, level: 90 } }, roster, { weapons }),
+    );
+    const sigLv60 = solveContextSignature(
+      { ...state, target: { ...state.target, level: 60 } },
+      buildCombatSolveRequest({ ...state, target: { ...state.target, level: 60 } }, roster, { weapons }),
+    );
+    expect(sigLv60).toBe(sigLv90);
+
+    // needsFullSolveForTargetChange skips background solve under locked_only or uniform res scaling
+    const baseTarget = state.target;
+    const defOnlyTarget = { ...baseTarget, def: baseTarget.def + 200 };
+    const diffResTarget = {
+      ...baseTarget,
+      res: { ...baseTarget.res, Cryst: baseTarget.res.Cryst + 30 },
+    };
+    expect(needsFullSolveForTargetChange(baseTarget, diffResTarget, "locked_only")).toBe(false);
+    expect(needsFullSolveForTargetChange(baseTarget, defOnlyTarget, "weapons_and_equips")).toBe(false);
+    expect(needsFullSolveForTargetChange(baseTarget, diffResTarget, "weapons_and_equips")).toBe(true);
+  });
+
+  it("generates box squad candidates (4/4 presets, 3/4 + substitute, anchor) and slot substitutes without operator hardcoding", () => {
+    const state = stateForPreset("cryst_si_last_rite");
+    const squadIds = state.squad.map((s) => s.operatorId);
+    const [op0, op1, op2, op3] = squadIds;
+
+    // Fewer than 4 owned -> no box candidates
+    expect(
+      generateBoxSquadCandidates({
+        [op0]: { owned: true, elite: 4, level: 90 },
+        [op1]: { owned: true, elite: 4, level: 90 },
+        [op2]: { owned: true, elite: 4, level: 90 },
+      }),
+    ).toEqual([]);
+
+    // 3/4 owned preset + another owned cryst/support operator -> recommends substitute & completes 3/4 preset
+    const partialRoster = {
+      [op0]: { owned: true, elite: 4, level: 90 },
+      [op1]: { owned: true, elite: 4, level: 90 },
+      [op2]: { owned: true, elite: 4, level: 90 },
+      [op3]: { owned: false, elite: 0, level: 1 },
+      [OPERATOR_ID.xaihi]: { owned: true, elite: 4, level: 80 },
+      [OPERATOR_ID.snowshine]: { owned: true, elite: 3, level: 70 },
+    };
+    const subs = generateSlotSubstituteCandidates(squadIds, 3, partialRoster, 4);
+    expect(subs.length).toBeGreaterThanOrEqual(1);
+    expect(subs.every((s) => !squadIds.includes(s.operatorId))).toBe(true);
+
+    const boxCands = generateBoxSquadCandidates(partialRoster, {
+      anchorOperatorId: op0,
+      maxCandidates: 6,
+    });
+    expect(boxCands.length).toBeGreaterThanOrEqual(1);
+    expect(boxCands.every((c) => c.operatorIds.includes(op0))).toBe(true);
+    expect(boxCands.every((c) => c.operatorIds.every((id) => Boolean(partialRoster[id]?.owned)))).toBe(true);
   });
 });

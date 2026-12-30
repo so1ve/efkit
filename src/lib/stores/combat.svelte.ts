@@ -30,6 +30,7 @@ import {
 } from "#lib/domains/combat/catalog";
 import {
   computeCombatPanelsAsync,
+  getEnemyHpCurveAsync,
   invalidateCombatWorkerForWasm,
   replayCombatAsync,
   solveCombatAsync,
@@ -72,10 +73,12 @@ import {
   getTierAvailability,
   haveConsumablesChanged,
   hydrateCombatStateWithCatalog,
+  needsFullSolveForTargetChange,
   resetCombatOverridesToAuto,
   resolveEffectiveRosterWeaponId,
   resolveTargetForEnemy,
   sanitizeCombatState,
+  sanitizePinnedComboPriority,
   solveContextSignature,
   summarizeCombatOverrides,
   transitionGearScope,
@@ -88,14 +91,22 @@ import {
   type CustomProgramEdit,
 } from "#lib/domains/combat/timeline-editor";
 import type {
+  CombatPlannedGoalMap,
   CombatPlannerState,
   EnemyTargetConfig,
   GearOverrideSource,
   ProgressionSource,
   ResolvedSlotLoadout,
+  RosterStage,
   SceneConditions,
   SlotUserInput,
+  WeaponPoolMode,
 } from "#lib/domains/combat/types";
+import {
+  getEssenceCatalog,
+  hasEssenceWeapon,
+  isEssenceCatalogLoaded,
+} from "#lib/domains/essence/catalog";
 import {
   OPERATOR_META,
   resolveOperatorId,
@@ -116,8 +127,10 @@ import {
   GEAR_SCOPE_LABELS,
   PROGRESSION_SOURCE_LABELS,
   ROLE_INTENT_LABELS,
+  ROSTER_STAGE_LABELS,
   SCENARIO_LABELS,
   TIER_LABELS,
+  WEAPON_POOL_LABELS,
 } from "#lib/i18n/combat-core";
 import {
   createReversibleSlice,
@@ -125,13 +138,17 @@ import {
   type TxId,
   type WriteReason,
 } from "#lib/utils/history.svelte";
-import { mapTuple4 } from "#lib/utils/math";
+import { clampInt, mapTuple4 } from "#lib/utils/math";
 import { snapshotClone } from "#lib/utils/snapshot.svelte";
 import { registerWasmHotReload } from "#lib/wasm-hmr";
-import { Slot0ProbeController } from "./combat-slot0-probe.svelte";
+import {
+  Slot0ProbeController,
+  type Slot0ProbeProgress,
+} from "./combat-slot0-probe.svelte";
 import { CombatTablesController } from "./combat-tables.svelte";
 import { essenceStore } from "./essence.svelte";
 import { appHistory, toastWithUndo } from "./history.svelte";
+import { plannerStore } from "./planner.svelte";
 import { rosterStore } from "./roster.svelte";
 
 export type { CustomProgramEdit };
@@ -338,6 +355,29 @@ export interface CombatSlotSnapshot {
   readonly isMainPinned: boolean;
 }
 
+export interface CombatSquadRosterGaps {
+  readonly unownedOperators: readonly { slotIndex: number; operatorId: OperatorId }[];
+  readonly unownedWeapons: readonly { slotIndex: number; operatorId: OperatorId; weaponId: string }[];
+  readonly sharedWeaponPeers: Readonly<Record<number, readonly OperatorId[]>>;
+  readonly emptyPoolFallbackSlots: readonly number[];
+  readonly ungraduatedWeapons: readonly string[];
+  readonly unplannedMembers: readonly { operatorId: OperatorId; weaponId: string }[];
+}
+
+function squadOrderKey(squad: readonly Pick<SlotUserInput, "operatorId">[]): string {
+  return squad.map((s) => s.operatorId).join(",");
+}
+
+function isTargetLevelOnlyChange(
+  prev: CombatPlannerState,
+  next: CombatPlannerState,
+): boolean {
+  if (prev.target.level === next.target.level) return false;
+  const normalizedPrev = { ...prev, target: { ...prev.target, level: 0 } };
+  const normalizedNext = { ...next, target: { ...next.target, level: 0 } };
+  return JSON.stringify(normalizedPrev) === JSON.stringify(normalizedNext);
+}
+
 class CombatStore {
   private readonly slot0Probe = new Slot0ProbeController();
   private readonly tables = new CombatTablesController();
@@ -349,9 +389,13 @@ class CombatStore {
   isReplaying = $state(false);
   solveError = $state<string | null>(null);
   private wasmGeneration = $state(0);
+  private enemyHpCurves = $state<Record<string, number[]>>({});
   private lastSolve = $state<{
     wasmGeneration: number;
     signature: string;
+    squadKey: string;
+    nonTargetSignature: string;
+    target: EnemyTargetConfig;
     response: CombatSolveResponse;
   } | null>(null);
 
@@ -398,27 +442,125 @@ class CombatStore {
 
   readonly combatWeapons = $derived(rosterStore.toCombatWeapons());
 
+  readonly plannedGoalsOverlay = $derived.by((): CombatPlannedGoalMap => {
+    const out: Partial<Record<OperatorId, CombatPlannedGoalMap[OperatorId]>> = {};
+    for (const [opId, goal] of plannerStore.plannedGoalsByOperator) {
+      out[opId] = {
+        elite: goal.targetElite,
+        level: goal.targetLevel,
+        skills: goal.targetSkills,
+        includeWeapon: goal.includeWeapon,
+        weaponId: goal.weaponId || undefined,
+        weaponLevel: goal.targetWeaponLevel,
+      };
+    }
+    return out;
+  });
+
+  readonly hasPlannedSquadMember = $derived(
+    this.slice.current.squad.some((slot) =>
+      plannerStore.plannedGoalsByOperator.has(slot.operatorId),
+    ),
+  );
+
+  private readonly currentSquadKey = $derived(squadOrderKey(this.slice.current.squad));
+
   private readonly currentSolveSignature = $derived.by(() => {
     void this.catalogReady;
     if (!isCombatCatalogLoaded()) return "";
     const state = this.slice.current;
     return solveContextSignature(
       state,
-      buildCombatSolveRequest(state, this.combatRoster, { weapons: this.combatWeapons }),
+      buildCombatSolveRequest(state, this.combatRoster, {
+        weapons: this.combatWeapons,
+        plannedGoals: this.plannedGoalsOverlay,
+      }),
     );
   });
 
-  readonly solveResponse = $derived.by(() => {
+  private computeNonTargetSignature(state: CombatPlannerState): string {
+    const req = buildCombatSolveRequest(state, this.combatRoster, {
+      weapons: this.combatWeapons,
+      plannedGoals: this.plannedGoalsOverlay,
+    });
+    return JSON.stringify([
+      state.progressionSource,
+      state.rosterStage,
+      state.weaponPoolMode,
+      state.weaponCopyStrict,
+      state.timedSeconds,
+      state.hotBurstSeconds,
+      {
+        ...req,
+        target: {
+          targetCount: req.target.targetCount,
+          conditions: req.target.conditions,
+        },
+      },
+    ]);
+  }
+
+  /**
+   * Strict solve response matching the exact current signature & wasmGeneration.
+   * Used by Slot0 probing, theorycraft tables, and loadout locking.
+   */
+  readonly freshSolveResponse = $derived.by(() => {
     if (!this.lastSolve || this.lastSolve.wasmGeneration !== this.wasmGeneration) return null;
     return this.lastSolve.signature === this.currentSolveSignature ? this.lastSolve.response : null;
   });
 
+  /**
+   * Stale-While-Revalidate display response: preserves the previous solve whenever the
+   * 4 squad operators in order still match so enemy/condition/progression switches never
+   * wipe cards or flash skeletons.
+   */
+  readonly displaySolveResponse = $derived.by(() => {
+    if (!this.lastSolve || this.lastSolve.wasmGeneration !== this.wasmGeneration) return null;
+    if (this.lastSolve.signature === this.currentSolveSignature) {
+      return this.lastSolve.response;
+    }
+    return this.lastSolve.squadKey === this.currentSquadKey ? this.lastSolve.response : null;
+  });
+
+  readonly solveResponse = $derived(this.freshSolveResponse);
+
+  readonly isSolveStale = $derived(
+    this.slice.current.customProgram === null &&
+      Boolean(this.displaySolveResponse) &&
+      !this.freshSolveResponse,
+  );
+
+  private projectSolutionForTargetLevel(
+    sol: TierSolutionReport | null,
+  ): TierSolutionReport | null {
+    if (!sol) return null;
+    const target = this.slice.current.target;
+    const curve = this.enemyHpCurves[target.enemyId];
+    if (!curve || curve.length === 0) return sol;
+    const idx = clampInt(target.level, 1, curve.length, curve.length) - 1;
+    const enemyHp = curve[idx];
+    if (!enemyHp || Math.abs(enemyHp - sol.enemyHp) < 0.5) return sol;
+    return {
+      ...sol,
+      enemyHp,
+      hpCutPct: enemyHp > 0 ? (sol.totalDamage / enemyHp) * 100 : 0,
+    };
+  }
+
   private computeStateSignature(state: CombatPlannerState): string {
+    const levelAgnosticState = {
+      ...state,
+      target: { ...state.target, level: 0 },
+    };
     const rosterSlice =
       state.progressionSource === "roster"
         ? state.squad.map((slot) => {
             const entry = this.combatRoster[slot.operatorId];
-            const effectiveWeaponId = resolveEffectiveRosterWeaponId(slot, entry);
+            const plannedGoal =
+              state.rosterStage === "planned"
+                ? this.plannedGoalsOverlay[slot.operatorId]
+                : undefined;
+            const effectiveWeaponId = resolveEffectiveRosterWeaponId(slot, entry, plannedGoal);
             const weaponEntry = effectiveWeaponId ? this.combatWeapons[effectiveWeaponId] : undefined;
             return [
               entry?.owned
@@ -436,11 +578,21 @@ class CombatStore {
                     resolveValidRosterEquipIds(entry),
                   ]
                 : null,
-              weaponEntry?.owned ? [effectiveWeaponId, weaponEntry.level, weaponEntry.ranks] : null,
+              weaponEntry?.owned
+                ? [effectiveWeaponId, weaponEntry.level, weaponEntry.ranks, weaponEntry.count ?? 1]
+                : null,
+              plannedGoal ?? null,
             ];
           })
         : null;
-    return JSON.stringify([state, rosterSlice]);
+    const ownedPoolSlice =
+      state.gearScope === "weapons_and_equips" && state.weaponPoolMode === "owned"
+        ? Object.entries(this.combatWeapons)
+            .filter(([, w]) => w?.owned)
+            .sort(([a], [b]) => a.localeCompare(b))
+            .map(([id, w]) => [id, w!.level, w!.ranks, w!.count ?? 1])
+        : null;
+    return JSON.stringify([levelAgnosticState, rosterSlice, ownedPoolSlice]);
   }
 
   readonly stateSignature = $derived.by(() => this.computeStateSignature(this.slice.current));
@@ -463,6 +615,10 @@ class CombatStore {
 
   get isProbingSlot0(): boolean {
     return this.slot0Probe.isProbing;
+  }
+
+  get slot0ProbeProgress(): Slot0ProbeProgress | null {
+    return this.slot0Probe.probeProgress;
   }
 
   get isComputingTables(): boolean {
@@ -508,7 +664,11 @@ class CombatStore {
         s.squad,
         s.progressionSource,
         this.combatRoster,
-        { weapons: this.combatWeapons },
+        {
+          weapons: this.combatWeapons,
+          rosterStage: s.rosterStage,
+          plannedGoals: this.plannedGoalsOverlay,
+        },
       );
     },
   );
@@ -528,19 +688,21 @@ class CombatStore {
   );
 
   readonly activeAutoSolution = $derived.by((): TierSolutionReport | null => {
-    const tiers = this.solveResponse?.tiers ?? [];
+    const tiers = this.displaySolveResponse?.tiers ?? [];
     if (tiers.length === 0) return null;
-    return (
+    const raw =
       tiers.find((t) => t.tier === this.slice.current.activeTier) ??
       tiers.find((t) => t.tier === "standard") ??
       tiers[0] ??
-      null
-    );
+      null;
+    return this.projectSolutionForTargetLevel(raw);
   });
 
   readonly activeSolution = $derived.by((): TierSolutionReport | null => {
     if (this.isCustom) {
-      return this.isEmptyDraft ? null : (this.customReplay?.report ?? null);
+      return this.isEmptyDraft
+        ? null
+        : this.projectSolutionForTargetLevel(this.customReplay?.report ?? null);
     }
     return this.activeAutoSolution;
   });
@@ -583,13 +745,148 @@ class CombatStore {
   readonly resolvedSquad = $derived.by(
     (): [ResolvedSlotLoadout, ResolvedSlotLoadout, ResolvedSlotLoadout, ResolvedSlotLoadout] => {
       void this.catalogReady;
-      const activeRoster =
-        this.slice.current.progressionSource === "roster"
-          ? this.combatRoster
-          : undefined;
-      return resolveSquadLoadout(this.workingSquad, this.activeSolverLoadout, activeRoster);
+      const s = this.slice.current;
+      const activeRoster = s.progressionSource === "roster" ? this.combatRoster : undefined;
+      return mapTuple4(
+        resolveSquadLoadout(
+          this.workingSquad,
+          this.activeSolverLoadout,
+          activeRoster,
+          s.gearScope,
+        ),
+        (resolved, idx) => {
+          if (
+            s.progressionSource === "roster" &&
+            s.rosterStage === "planned" &&
+            !resolved.userInput.weaponOverride
+          ) {
+            const plannedGoal = this.plannedGoalsOverlay[resolved.operatorId];
+            if (plannedGoal?.includeWeapon && plannedGoal.weaponId && !this.activeSolverLoadout) {
+              return { ...resolved, weaponId: plannedGoal.weaponId };
+            }
+          }
+          // When weapons_and_equips auto-solved a different weapon, show that weapon's
+          // real armory progression on the card in roster mode.
+          if (
+            s.progressionSource === "roster" &&
+            s.gearScope === "weapons_and_equips" &&
+            !resolved.userInput.weaponOverride &&
+            resolved.weaponId
+          ) {
+            const armory = this.combatWeapons[resolved.weaponId];
+            if (armory?.owned && s.rosterStage === "actual") {
+              return {
+                ...resolved,
+                weaponLevel: armory.level,
+                weaponRanks: [...armory.ranks] as [number, number, number],
+              };
+            }
+          }
+          void idx;
+          return resolved;
+        },
+      );
     },
   );
+
+  readonly squadRosterGaps = $derived.by((): CombatSquadRosterGaps => {
+    void this.catalogReady;
+    const s = this.slice.current;
+    const isRoster = s.progressionSource === "roster";
+    const unownedOperators: { slotIndex: number; operatorId: OperatorId }[] = [];
+    const unownedWeapons: { slotIndex: number; operatorId: OperatorId; weaponId: string }[] = [];
+    const sharedWeaponPeers: Record<number, OperatorId[]> = {};
+    const emptyPoolFallbackSlots: number[] = [];
+    const ungraduatedWeapons: string[] = [];
+    const unplannedMembers: { operatorId: OperatorId; weaponId: string }[] = [];
+
+    const catalog = isCombatCatalogLoaded() ? getCombatCatalog() : null;
+    const essenceCat = isEssenceCatalogLoaded() ? getEssenceCatalog() : null;
+    const gradSet = new Set(essenceStore.graduatedWeaponIds);
+    const selSet = new Set(essenceStore.selectedWeaponIds);
+
+    const slotsByWeapon = new Map<string, number[]>();
+    for (let idx = 0; idx < this.resolvedSquad.length; idx += 1) {
+      const slot = this.resolvedSquad[idx];
+      const opId = slot.operatorId;
+      const rosterEntry = rosterStore.roster[opId];
+      if (isRoster && !rosterEntry?.owned) {
+        unownedOperators.push({ slotIndex: idx, operatorId: opId });
+      }
+      if (slot.weaponId) {
+        const wEntry = this.combatWeapons[slot.weaponId];
+        if (isRoster && !wEntry?.owned) {
+          unownedWeapons.push({ slotIndex: idx, operatorId: opId, weaponId: slot.weaponId });
+        }
+        const list = slotsByWeapon.get(slot.weaponId);
+        if (list) list.push(idx);
+        else slotsByWeapon.set(slot.weaponId, [idx]);
+
+        if (
+          essenceCat &&
+          hasEssenceWeapon(essenceCat, slot.weaponId) &&
+          !gradSet.has(slot.weaponId) &&
+          !selSet.has(slot.weaponId) &&
+          !ungraduatedWeapons.includes(slot.weaponId)
+        ) {
+          ungraduatedWeapons.push(slot.weaponId);
+        }
+      }
+      if (
+        catalog &&
+        s.gearScope === "weapons_and_equips" &&
+        s.weaponPoolMode === "owned" &&
+        !slot.userInput.weaponOverride
+      ) {
+        const op = catalog.operators[opId];
+        if (op) {
+          const hasAnyOwnedType = Object.entries(this.combatWeapons).some(([wid, w]) => {
+            if (!w?.owned || (w.count ?? 1) <= 0) return false;
+            return catalog.weapons[wid]?.weaponType === op.weaponType;
+          });
+          if (!hasAnyOwnedType) {
+            emptyPoolFallbackSlots.push(idx);
+          }
+        }
+      }
+      const inPlanner = plannerStore.plannedOperatorIds.has(opId);
+      const isMaxedOp =
+        Boolean(rosterEntry?.owned) &&
+        rosterEntry.elite >= 4 &&
+        rosterEntry.level >= 90 &&
+        rosterEntry.skills.every((lv) => lv >= 12);
+      const wEntry = slot.weaponId ? this.combatWeapons[slot.weaponId] : undefined;
+      const isMaxedWpn = !slot.weaponId || (Boolean(wEntry?.owned) && (wEntry?.level ?? 0) >= 90);
+      if (!inPlanner && (!isMaxedOp || !isMaxedWpn)) {
+        unplannedMembers.push({ operatorId: opId, weaponId: slot.weaponId });
+      }
+    }
+
+    if ((isRoster || s.weaponPoolMode === "owned") && !s.weaponCopyStrict) {
+      for (const [wid, indices] of slotsByWeapon) {
+        if (indices.length < 2) continue;
+        const ownedCount = this.combatWeapons[wid]?.owned
+          ? Math.max(1, this.combatWeapons[wid]?.count ?? 1)
+          : 0;
+        if (ownedCount < indices.length) {
+          for (const idx of indices) {
+            sharedWeaponPeers[idx] = indices
+              .filter((other) => other !== idx)
+              .map((other) => this.resolvedSquad[other].operatorId);
+          }
+        }
+      }
+    }
+
+    return {
+      unownedOperators,
+      unownedWeapons,
+      sharedWeaponPeers,
+      emptyPoolFallbackSlots,
+      ungraduatedWeapons,
+      unplannedMembers,
+    };
+  });
 
   readonly autoConsumableSlotCount = $derived(countAutoConsumableSlots(this.state.squad));
   readonly hasAutoConsumables = $derived(this.autoConsumableSlotCount > 0);
@@ -642,7 +939,7 @@ class CombatStore {
 
   readonly derivedPolicyMetas = $derived.by(() => {
     return (
-      this.solveResponse?.derivedPolicies ??
+      this.displaySolveResponse?.derivedPolicies ??
       this.panelsResponse?.derivedPolicies ??
       []
     );
@@ -738,11 +1035,11 @@ class CombatStore {
   });
 
   readonly tierAvailability = $derived(
-    getTierAvailability(this.solveResponse?.tiers ?? []),
+    getTierAvailability(this.displaySolveResponse?.tiers ?? []),
   );
 
   readonly tiersIdentical = $derived.by(() => {
-    const tiers = this.solveResponse?.tiers ?? [];
+    const tiers = this.displaySolveResponse?.tiers ?? [];
     if (tiers.length < 2) return false;
     return tiers.every((t) => areTierSolutionsIdentical(tiers[0], t));
   });
@@ -827,6 +1124,11 @@ class CombatStore {
     if (reason === "silent") {
       return;
     }
+    if (isTargetLevelOnlyChange(prev, next)) {
+      // `target.level` only changes `enemyHp` / `hpCutPct`, projected in 0ms client-side.
+      void this.ensureEnemyHpCurve(next.target.enemyId);
+      return;
+    }
     this.bumpInputRevision();
   }
 
@@ -837,12 +1139,25 @@ class CombatStore {
     return this.slice.update(updater, meta);
   }
 
+  private async ensureEnemyHpCurve(enemyId: string): Promise<void> {
+    if (!browser || !enemyId || this.enemyHpCurves[enemyId]) return;
+    try {
+      const curve = await getEnemyHpCurveAsync(enemyId);
+      if (curve.length > 0 && !this.enemyHpCurves[enemyId]) {
+        this.enemyHpCurves = { ...this.enemyHpCurves, [enemyId]: curve };
+      }
+    } catch {
+      // Fallback safely uses report.enemyHp when curve lookup is unavailable (e.g. unit tests).
+    }
+  }
+
   async ensureLoaded(): Promise<void> {
     await Promise.all([ensureCombatCatalog(), ensureCombatPresets()]);
     this.slice.setSilent((cur) => hydrateCombatStateWithCatalog(cur, this.combatRoster));
     this.catalogReady = true;
     if (browser) {
       warmCombatWorker();
+      void this.ensureEnemyHpCurve(this.slice.current.target.enemyId);
     }
   }
 
@@ -868,6 +1183,9 @@ class CombatStore {
 
   private triggerSlot0Probe(): void {
     const gen = this.wasmGeneration;
+    const dispatchSeq = this.solveDispatchSeq;
+    const fresh = this.freshSolveResponse;
+    if (!fresh?.ok) return;
     void this.slot0Probe.maybeProbe(
       {
         wasmGeneration: gen,
@@ -875,27 +1193,109 @@ class CombatStore {
         state: this.slice.current,
         roster: this.combatRoster,
         weapons: this.combatWeapons,
+        plannedGoals: this.plannedGoalsOverlay,
         resolvedSquad: this.resolvedSquad,
         activeAutoSolution: this.activeAutoSolution,
-        solveResponse: this.solveResponse,
+        solveResponse: fresh,
       },
-      () => this.isCustom || gen !== this.wasmGeneration,
+      () => this.isCustom || gen !== this.wasmGeneration || dispatchSeq !== this.solveDispatchSeq,
     );
+  }
+
+  private async tryFastEnemySwitchReplay(): Promise<"handled" | "previewed" | "skipped"> {
+    const prev = this.lastSolve;
+    if (!prev || prev.wasmGeneration !== this.wasmGeneration || !prev.response.ok) {
+      return "skipped";
+    }
+    const cur = snapshotClone(this.slice.current);
+    if (prev.squadKey !== squadOrderKey(cur.squad)) return "skipped";
+    const curNonTargetSig = this.computeNonTargetSignature(cur);
+    if (prev.nonTargetSignature !== curNonTargetSig) return "skipped";
+    const tiers = prev.response.tiers;
+    if (tiers.length === 0) return "skipped";
+
+    const gen = this.wasmGeneration;
+    const seq = ++this.solveDispatchSeq;
+    const prevTarget = prev.target;
+    const nextSig = this.currentSolveSignature;
+    const activeRoster = cur.progressionSource === "roster" ? this.combatRoster : undefined;
+    const working = applyProgressionSourceToSquad(
+      cur.squad,
+      cur.progressionSource,
+      this.combatRoster,
+      {
+        weapons: this.combatWeapons,
+        rosterStage: cur.rosterStage,
+        plannedGoals: this.plannedGoalsOverlay,
+      },
+    );
+
+    const isStale = () =>
+      seq !== this.solveDispatchSeq || this.isCustom || gen !== this.wasmGeneration;
+
+    try {
+      const replayedTiers = await Promise.all(
+        tiers.map(async (tierSol) => {
+          const tierSquad = resolveSquadLoadout(working, tierSol.squadLoadout, activeRoster);
+          const mainCtrl =
+            resolveOperatorId(tierSol.mainControlOperatorId) ??
+            cur.pinnedMainControl ??
+            tierSquad[0].operatorId;
+          const req = buildCombatReplayRequest(cur, {
+            squad: tierSquad,
+            mainControlOperatorId: mainCtrl,
+            program: tierSol.program,
+            resolvedRoles: tierSol.resolvedRoles,
+          });
+          req.tier = tierSol.tier;
+          const res = await replayCombatAsync(snapshotClone(req));
+          return res.ok && res.report ? res.report : null;
+        }),
+      );
+      if (isStale() || replayedTiers.some((t) => t === null)) {
+        return "skipped";
+      }
+      const nextResponse: CombatSolveResponse = {
+        ...prev.response,
+        tiers: replayedTiers as TierSolutionReport[],
+      };
+      const needsSolve = needsFullSolveForTargetChange(prevTarget, cur.target, cur.gearScope);
+      this.lastSolve = {
+        wasmGeneration: gen,
+        signature: needsSolve ? `__enemy_preview__:${nextSig}` : nextSig,
+        squadKey: prev.squadKey,
+        nonTargetSignature: curNonTargetSig,
+        target: snapshotClone(cur.target),
+        response: nextResponse,
+      };
+      this.solveError = null;
+      return needsSolve ? "previewed" : "handled";
+    } catch {
+      return "skipped";
+    }
   }
 
   async syncCompute(): Promise<void> {
     if (!browser || !isCombatCatalogLoaded()) return;
+    void this.ensureEnemyHpCurve(this.slice.current.target.enemyId);
     void this.refreshPanels();
     if (this.isCustom) {
       this.solveDispatchSeq += 1;
+      this.slot0Probe.cancel();
       this.isSolving = false;
       await this.runCustomReplay();
       return;
     }
-    if (this.solveResponse?.ok) {
+    if (this.freshSolveResponse?.ok) {
       this.solveDispatchSeq += 1;
       this.isSolving = false;
       this.solveError = null;
+      this.triggerSlot0Probe();
+      return;
+    }
+    const fastStatus = await this.tryFastEnemySwitchReplay();
+    if (fastStatus === "handled") {
+      this.isSolving = false;
       this.triggerSlot0Probe();
       return;
     }
@@ -917,12 +1317,18 @@ class CombatStore {
       const cur = this.slice.current;
       const expectedSig = solveContextSignature(
         cur,
-        buildCombatSolveRequest(cur, this.combatRoster, { weapons: this.combatWeapons }),
+        buildCombatSolveRequest(cur, this.combatRoster, {
+          weapons: this.combatWeapons,
+          plannedGoals: this.plannedGoalsOverlay,
+        }),
       );
       if (targetEval.signature === expectedSig) {
         this.lastSolve = {
           wasmGeneration: this.wasmGeneration,
           signature: targetEval.signature,
+          squadKey: squadOrderKey(cur.squad),
+          nonTargetSignature: this.computeNonTargetSignature(cur),
+          target: snapshotClone(cur.target),
           response: targetEval.response,
         };
       }
@@ -937,22 +1343,33 @@ class CombatStore {
     const cur = snapshotClone(this.slice.current);
     const req = buildCombatSolveRequest(cur, this.combatRoster, {
       weapons: this.combatWeapons,
+      plannedGoals: this.plannedGoalsOverlay,
     });
     const signature = solveContextSignature(cur, req);
+    const nonTargetSignature = this.computeNonTargetSignature(cur);
+    const sqKey = squadOrderKey(cur.squad);
     const isStale = () =>
       seq !== this.solveDispatchSeq || this.isCustom || gen !== this.wasmGeneration;
+    this.slot0Probe.cancel();
     this.isSolving = true;
     this.solveError = null;
     try {
       const response = await solveCombatAsync(req, { isStale });
       if (!response || isStale()) return;
-      this.lastSolve = { wasmGeneration: gen, signature, response };
+      this.lastSolve = {
+        wasmGeneration: gen,
+        signature,
+        squadKey: sqKey,
+        nonTargetSignature,
+        target: snapshotClone(cur.target),
+        response,
+      };
       if (!response.ok) {
         this.solveError = formatCombatError(response.error, "战斗排轴求解失败");
       }
       const tiers = response.tiers;
       if (
-        this.solveResponse &&
+        this.freshSolveResponse &&
         tiers.length > 0 &&
         !tiers.some((t) => t.tier === this.slice.current.activeTier)
       ) {
@@ -1029,6 +1446,7 @@ class CombatStore {
     const req = buildCombatSolveRequest(cur, this.combatRoster, {
       pinCurrentProgram: true,
       weapons: this.combatWeapons,
+      plannedGoals: this.plannedGoalsOverlay,
     });
     const isStale = () =>
       optSeq !== this.customOptimizeDispatchSeq ||
@@ -1087,6 +1505,7 @@ class CombatStore {
         ...prev,
         presetId: preset.id,
         pinnedMainControl: null,
+        pinnedComboPriority: null,
         squad: preset.buildSquad(
           prev.progressionSource === "roster" ? this.combatRoster : undefined,
         ),
@@ -1094,6 +1513,31 @@ class CombatStore {
         customProgram: null,
       }),
       { label: `切换预设「${preset.name}」` },
+    );
+  }
+
+  loadSquadOperators(
+    operatorIds: readonly [OperatorId, OperatorId, OperatorId, OperatorId],
+    label = "载入智能配队",
+  ): TxId | null {
+    return this.mutate(
+      (prev) => ({
+        ...prev,
+        presetId: "custom",
+        pinnedMainControl: null,
+        pinnedComboPriority: null,
+        squad: mapTuple4(operatorIds, (opId) =>
+          createSlotUserInput(opId, {
+            rosterEntry:
+              prev.progressionSource === "roster" || prev.progressionSource === "custom"
+                ? this.combatRoster[opId]
+                : undefined,
+          }),
+        ),
+        derivedPolicies: {},
+        customProgram: null,
+      }),
+      { label },
     );
   }
 
@@ -1151,7 +1595,12 @@ class CombatStore {
             prev.squad,
             prev.progressionSource,
             this.combatRoster,
-            { materializeRosterWeapon: true, weapons: this.combatWeapons },
+            {
+              materializeRosterWeapon: true,
+              weapons: this.combatWeapons,
+              rosterStage: prev.rosterStage,
+              plannedGoals: this.plannedGoalsOverlay,
+            },
           );
           return { ...prev, progressionSource: "custom", squad: materialized };
         }
@@ -1159,6 +1608,145 @@ class CombatStore {
       },
       { label: `切换练度来源（${PROGRESSION_SOURCE_LABELS[source]}）` },
     );
+  }
+
+  setRosterStage(stage: RosterStage): TxId | null {
+    if (stage === this.slice.current.rosterStage && this.slice.current.progressionSource === "roster") {
+      return null;
+    }
+    return this.mutate(
+      (prev) => ({
+        ...prev,
+        progressionSource: "roster",
+        rosterStage: stage,
+      }),
+      { label: `切换名册练度阶段（${ROSTER_STAGE_LABELS[stage]}）` },
+    );
+  }
+
+  setWeaponPoolMode(mode: WeaponPoolMode): TxId | null {
+    if (mode === this.slice.current.weaponPoolMode) return null;
+    return this.mutate(
+      (prev) => ({
+        ...prev,
+        weaponPoolMode: mode,
+      }),
+      { label: `切换武器候选池（${WEAPON_POOL_LABELS[mode]}）` },
+    );
+  }
+
+  setWeaponCopyStrict(strict: boolean): TxId | null {
+    if (strict === this.slice.current.weaponCopyStrict) return null;
+    return this.mutate(
+      (prev) => ({
+        ...prev,
+        weaponCopyStrict: strict,
+      }),
+      { label: strict ? "开启武器持有数量严格互斥" : "关闭武器持有数量严格互斥" },
+    );
+  }
+
+  switchToOwnedWeaponPool(): TxId | null {
+    const txId = this.mutate(
+      (prev) => ({
+        ...prev,
+        gearScope: "weapons_and_equips",
+        weaponPoolMode: "owned",
+        squad: mapTuple4(prev.squad, (slot) => ({
+          ...slot,
+          weaponOverride:
+            slot.weaponOverride && this.combatWeapons[slot.weaponOverride]?.owned
+              ? slot.weaponOverride
+              : null,
+        })),
+      }),
+      { label: "改用已有武器自动配装" },
+    );
+    toastWithUndo("已切至「仅我的武器库」自动选最优武器", txId, "success");
+    return txId;
+  }
+
+  setPinnedComboPriority(order: readonly OperatorId[] | null): TxId | null {
+    const sanitized = order
+      ? sanitizePinnedComboPriority(order, this.slice.current.squad)
+      : null;
+    const prev = this.slice.current.pinnedComboPriority;
+    if (
+      prev === null &&
+      sanitized === null
+    ) {
+      return null;
+    }
+    if (
+      prev &&
+      sanitized &&
+      prev.length === sanitized.length &&
+      prev.every((id, i) => id === sanitized[i])
+    ) {
+      return null;
+    }
+    return this.mutate(
+      (state) => ({ ...state, pinnedComboPriority: sanitized }),
+      {
+        label: sanitized
+          ? `固定连携顺序（${sanitized.map((id) => OPERATOR_META[id].name).join(" > ")}）`
+          : "恢复自动连携顺序",
+      },
+    );
+  }
+
+  clearPinnedComboPriority(): TxId | null {
+    return this.setPinnedComboPriority(null);
+  }
+
+  sendSquadToPlanner(): TxId | null {
+    const members = this.resolvedSquad.map((s) => ({
+      operatorId: s.operatorId,
+      weaponId: s.weaponId || undefined,
+    }));
+    const existing = plannerStore.plannedGoalsByOperator;
+    const newMembers = members.filter((m) => !existing.has(m.operatorId));
+    const weaponUpdates = members.filter((m) => {
+      const g = existing.get(m.operatorId);
+      return Boolean(g && m.weaponId && g.weaponId !== m.weaponId);
+    });
+
+    if (newMembers.length === 0 && weaponUpdates.length === 0) {
+      toast.info("当前队伍成员与配装武器均已在养成规划队列中");
+      return null;
+    }
+
+    if (newMembers.length > 0 && weaponUpdates.length === 0) {
+      return plannerStore.importSquadMembers(newMembers, "战斗排轴");
+    }
+
+    const txId = appHistory.transaction({ label: "同步排轴阵容与武器到养成规划" }, () => {
+      if (newMembers.length > 0) {
+        for (const m of newMembers) {
+          plannerStore.addOperator(m.operatorId, "core_m3", m.weaponId);
+        }
+      }
+      for (const m of weaponUpdates) {
+        plannerStore.updateGoal(m.operatorId, {
+          includeWeapon: true,
+          weaponId: m.weaponId,
+        });
+      }
+    });
+    const parts: string[] = [];
+    if (newMembers.length > 0) parts.push(`新增 ${newMembers.length} 名干员`);
+    if (weaponUpdates.length > 0) parts.push(`同步 ${weaponUpdates.length} 把推荐武器`);
+    toastWithUndo(`已同步至养成规划：${parts.join("，")}`, txId, "success");
+    return txId;
+  }
+
+  sendUngraduatedWeaponsToEssence(): TxId | null {
+    const missing = this.squadRosterGaps.ungraduatedWeapons;
+    if (missing.length === 0) {
+      toast.info("当前队伍所用武器基质均已毕业或在刷取清单中");
+      return null;
+    }
+    return essenceStore.mergeWeapons(missing);
   }
 
   setGearScope(gearScope: GearScope): TxId | null {
@@ -1287,7 +1875,12 @@ class CombatStore {
               prev.squad,
               prev.progressionSource,
               this.combatRoster,
-              { materializeRosterWeapon: true, weapons: this.combatWeapons },
+              {
+                materializeRosterWeapon: true,
+                weapons: this.combatWeapons,
+                rosterStage: prev.rosterStage,
+                plannedGoals: this.plannedGoalsOverlay,
+              },
             )
           : prev.squad;
         return {
@@ -1412,6 +2005,7 @@ class CombatStore {
         return {
           ...prev,
           presetId: "custom",
+          pinnedComboPriority: null,
           squad: mapTuple4(prev.squad, (s, idx) => (idx === slotIndex ? replacement : s)),
           customProgram: null,
         };
@@ -1783,6 +2377,7 @@ class CombatStore {
     this.isReplaying = false;
     this.solveError = null;
     this.lastSolve = null;
+    this.enemyHpCurves = {};
     this.panelsResponse = null;
     this.customReplay = null;
     this.customReplayProgramKey = null;

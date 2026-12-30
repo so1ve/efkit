@@ -12,11 +12,13 @@ import {
   type PlaybookSpGroupPlan,
   type PlaybookSpPlan,
 } from "#lib/domains/combat/playbook";
+import { resolveOperatorId, type OperatorId } from "#lib/domains/operators/operators.gen";
 import { formatCueActionLabel } from "./combat-action-keys";
 import { ACTION_KIND_SHORT_LABELS, resolveOperatorName } from "./combat-core";
 import { formatOrbEffectiveNote } from "./combat-timeline";
 
 export interface PlaybookComboOrder {
+  readonly operatorIds: readonly OperatorId[];
   readonly operatorNames: readonly string[];
   readonly constrained: boolean;
   readonly hasConflict: boolean;
@@ -154,6 +156,9 @@ function formatComboRule(
     return { summary: soloNotes.join("；") };
   }
 
+  const operatorIds = plan.order.operatorIds
+    .map((id) => resolveOperatorId(id))
+    .filter((id): id is OperatorId => id !== null);
   const operatorNames = plan.order.operatorIds
     .map((id) => resolveOperatorName(id))
     .filter(Boolean);
@@ -169,6 +174,7 @@ function formatComboRule(
   return {
     summary: `${prefix}；${tailSummary}`,
     comboOrder: {
+      operatorIds,
       operatorNames,
       constrained: plan.order.constrained,
       hasConflict: plan.order.hasConflict,

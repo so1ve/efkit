@@ -22,8 +22,10 @@ const client = createWorkerRpcClient<CombatWorkerApi>({
 let wasmVersion = 0;
 let solveSeq = 0;
 let solveTail: Promise<void> = Promise.resolve();
+const enemyHpCurveCache = new Map<string, Promise<number[]>>();
 
 export function disposeCombatWorker(reason = "战斗求解线程已释放"): void {
+  enemyHpCurveCache.clear();
   client.dispose(reason);
 }
 
@@ -100,4 +102,18 @@ export function computeCombatPanelsAsync(
   squad: readonly SlotLoadoutInput[],
 ): Promise<ComputePanelsResponse> {
   return client.getRpc().panels({ squad: [...squad] });
+}
+
+export function getEnemyHpCurveAsync(enemyId: string): Promise<number[]> {
+  const cached = enemyHpCurveCache.get(enemyId);
+  if (cached) return cached;
+  const pending = client
+    .getRpc()
+    .enemyHpCurve(enemyId)
+    .catch((err) => {
+      enemyHpCurveCache.delete(enemyId);
+      throw err;
+    });
+  enemyHpCurveCache.set(enemyId, pending);
+  return pending;
 }

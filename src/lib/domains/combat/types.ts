@@ -9,6 +9,8 @@ export * from "./api.gen";
 
 export type CombatElement = Elem;
 export type ProgressionSource = "roster" | "benchmark_01" | "benchmark_56" | "custom";
+export type RosterStage = "actual" | "planned" | "maxed";
+export type WeaponPoolMode = "all" | "owned";
 export type TargetCount = 1 | 2 | 3 | 4;
 export type SceneConditions = Pick<TargetConditions,
   "enemyAttacks" | "enableFinisher" | "targetBelowHalfHp" | "allowTargetKill" | "assumeOverheal"
@@ -33,9 +35,21 @@ export interface CombatRosterEntry {
 
 export interface CombatWeaponEntry {
   readonly owned: boolean;
+  readonly count?: number;
   readonly level: number;
   readonly ranks: readonly [number, number, number];
 }
+
+export interface CombatPlannedGoalOverlay {
+  readonly elite: number;
+  readonly level: number;
+  readonly skills: readonly [number, number, number, number];
+  readonly includeWeapon: boolean;
+  readonly weaponId?: string;
+  readonly weaponLevel?: number;
+}
+
+export type CombatPlannedGoalMap = Readonly<Partial<Record<OperatorId, CombatPlannedGoalOverlay>>>;
 
 export type CombatWeaponMap = Readonly<Partial<Record<string, CombatWeaponEntry>>>;
 export interface SlotUserInput {
@@ -81,8 +95,12 @@ export interface CombatPlannerState {
   timedSeconds: number;
   activeTier: TierKey;
   progressionSource: ProgressionSource;
+  rosterStage: RosterStage;
   gearScope: GearScope;
+  weaponPoolMode: WeaponPoolMode;
+  weaponCopyStrict: boolean;
   pinnedMainControl: OperatorId | null;
+  pinnedComboPriority: OperatorId[] | null;
   squad: [SlotUserInput, SlotUserInput, SlotUserInput, SlotUserInput];
   target: EnemyTargetConfig;
   derivedPolicies: Record<string, DerivedMovePolicyMode>;

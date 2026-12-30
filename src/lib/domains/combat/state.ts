@@ -10,12 +10,16 @@ import {
   clampSkillsForElite,
   clampStageAndLevel,
   clampWeaponRanks,
+  decomposeWeaponRanks,
+  weaponRanksForEssencePreset,
   weaponRanksFromRefine,
 } from "#lib/domains/operators/progression";
+import { weaponSkillCountFor } from "#lib/domains/roster/weapons";
 import { isPlainObject } from "#lib/utils/json";
 import { clamp, clampInt, mapTuple4 } from "#lib/utils/math";
 import {
   getCombatCatalog,
+  getCombatOperator,
   getEquipById,
   getPrebattlePotionById,
   getTacticalItemById,
@@ -34,6 +38,8 @@ import {
 import { inspectSlotLocks } from "./locks";
 import { getCombatPresets, isCombatPresetsLoaded } from "./presets";
 import type {
+  CombatPlannedGoalMap,
+  CombatPlannedGoalOverlay,
   CombatPlannerState,
   CombatReplayRequest,
   CombatRosterEntry,
@@ -50,6 +56,7 @@ import type {
   ProgressionSource,
   ResolvedSlotLoadout,
   RoleIntent,
+  RosterStage,
   ScenarioMode,
   SceneConditions,
   SectionKind,
@@ -59,6 +66,8 @@ import type {
   TargetCount,
   TierKey,
   TierSolutionReport,
+  WeaponCandidateInput,
+  WeaponPoolMode,
 } from "./types";
 
 export const EXTRA_STAT_BOUNDS = {
@@ -77,7 +86,9 @@ const ROLES = new Set<RoleIntent>(["auto", "primary_core", "sub_core", "pure_sup
 const SCENARIOS = new Set<ScenarioMode>(["sustained", "hot_burst", "timed"]);
 const TIERS = new Set<TierKey>(["easy", "standard", "limit"]);
 const SOURCES = new Set<ProgressionSource>(["roster", "benchmark_01", "benchmark_56", "custom"]);
+const ROSTER_STAGES = new Set<RosterStage>(["actual", "planned", "maxed"]);
 const SCOPES = new Set<GearScope>(["keep_weapons", "weapons_and_equips", "locked_only"]);
+const WEAPON_POOL_MODES = new Set<WeaponPoolMode>(["all", "owned"]);
 const POLICIES = new Set<DerivedMovePolicyMode>(["auto", "prefer", "once_per_round", "forbid"]);
 const ACTIONS = new Set<InstructionActionKind>([
   "battle",
@@ -156,9 +167,18 @@ export const defaultTargetConfig = (): EnemyTargetConfig => resolveTargetForEnem
 export function resolveEffectiveRosterWeaponId(
   slot: Pick<SlotUserInput, "operatorId" | "weaponOverride">,
   rosterEntry?: CombatRosterEntry | null,
+  plannedGoal?: CombatPlannedGoalOverlay | null,
 ): string {
+  if (slot.weaponOverride) return slot.weaponOverride;
+  if (plannedGoal?.includeWeapon && plannedGoal.weaponId) {
+    if (!isCombatCatalogLoaded()) return plannedGoal.weaponId;
+    const op = getCombatOperator(slot.operatorId);
+    const wpn = getCombatCatalog().weapons[plannedGoal.weaponId];
+    if (op && wpn && wpn.weaponType === op.weaponType) {
+      return wpn.id;
+    }
+  }
   return (
-    slot.weaponOverride ??
     resolveValidRosterWeaponId(slot.operatorId, rosterEntry) ??
     defaultWeaponForOperator(slot.operatorId)
   );
@@ -174,32 +194,97 @@ function defaultBaselineWeaponRanks(weaponId: string): [number, number, number] 
   return [9, 9, 4];
 }
 
+function resolveWeaponStatsForPoolEntry(
+  weaponId: string,
+  armoryEntry: { level: number; ranks: readonly [number, number, number] },
+  source: ProgressionSource,
+  rosterStage: RosterStage,
+  plannedWeaponLevel?: number,
+): { weaponLevel: number; weaponRanks: [number, number, number] } {
+  const skillCount = weaponSkillCountFor(weaponId);
+  const defaultRanks = defaultBaselineWeaponRanks(weaponId);
+  if (source === "benchmark_01") {
+    return {
+      weaponLevel: 90,
+      weaponRanks: weaponRanksForEssencePreset("flawless", 0, skillCount),
+    };
+  }
+  if (source === "benchmark_56") {
+    return {
+      weaponLevel: 90,
+      weaponRanks: weaponRanksForEssencePreset("flawless", 5, skillCount),
+    };
+  }
+  if (source === "roster" && rosterStage === "maxed") {
+    const personalPot = decomposeWeaponRanks(armoryEntry.ranks, skillCount).potential;
+    return {
+      weaponLevel: 90,
+      weaponRanks: weaponRanksForEssencePreset("flawless", personalPot, skillCount),
+    };
+  }
+  const actualLevel = clampInt(armoryEntry.level, 1, 90, 90);
+  const weaponLevel =
+    source === "roster" && rosterStage === "planned" && plannedWeaponLevel !== undefined
+      ? Math.max(actualLevel, clampInt(plannedWeaponLevel, 1, 90, actualLevel))
+      : actualLevel;
+  return {
+    weaponLevel,
+    weaponRanks: clampWeaponRanks(armoryEntry.ranks, defaultRanks),
+  };
+}
+
 function resolveRosterWeaponStats(
   slot: Pick<SlotUserInput, "operatorId" | "weaponOverride">,
   rosterEntry: CombatRosterEntry | undefined,
   weapons?: CombatWeaponMap,
+  rosterStage: RosterStage = "actual",
+  plannedGoal?: CombatPlannedGoalOverlay | null,
 ): { weaponLevel: number; weaponRanks: [number, number, number] } {
-  const effectiveWeaponId = resolveEffectiveRosterWeaponId(slot, rosterEntry);
+  const effectiveWeaponId = resolveEffectiveRosterWeaponId(slot, rosterEntry, plannedGoal);
   const defaultRanks = defaultBaselineWeaponRanks(effectiveWeaponId);
+  const skillCount = weaponSkillCountFor(effectiveWeaponId);
   const armoryEntry = effectiveWeaponId ? weapons?.[effectiveWeaponId] : undefined;
+  const plannedLv =
+    rosterStage === "planned" &&
+    plannedGoal?.includeWeapon &&
+    (!plannedGoal.weaponId || plannedGoal.weaponId === effectiveWeaponId)
+      ? plannedGoal.weaponLevel
+      : undefined;
+
   if (armoryEntry?.owned) {
-    return {
-      weaponLevel: clampInt(armoryEntry.level, 1, 90, 90),
-      weaponRanks: clampWeaponRanks(armoryEntry.ranks, defaultRanks),
-    };
+    return resolveWeaponStatsForPoolEntry(
+      effectiveWeaponId,
+      armoryEntry,
+      "roster",
+      rosterStage,
+      plannedLv,
+    );
   }
   if (
     slot.weaponOverride === null &&
     rosterEntry?.owned &&
-    resolveValidRosterWeaponId(slot.operatorId, rosterEntry) !== null
+    resolveValidRosterWeaponId(slot.operatorId, rosterEntry) !== null &&
+    resolveValidRosterWeaponId(slot.operatorId, rosterEntry) === effectiveWeaponId
   ) {
+    return resolveWeaponStatsForPoolEntry(
+      effectiveWeaponId,
+      {
+        level: rosterEntry.weaponLevel,
+        ranks: rosterEntry.weaponRanks ?? defaultRanks,
+      },
+      "roster",
+      rosterStage,
+      plannedLv,
+    );
+  }
+  if (rosterStage === "maxed") {
     return {
-      weaponLevel: clampInt(rosterEntry.weaponLevel, 1, 90, 90),
-      weaponRanks: clampWeaponRanks(rosterEntry.weaponRanks, defaultRanks),
+      weaponLevel: 90,
+      weaponRanks: weaponRanksForEssencePreset("flawless", 0, skillCount),
     };
   }
   return {
-    weaponLevel: 90,
+    weaponLevel: plannedLv !== undefined ? clampInt(plannedLv, 1, 90, 90) : 90,
     weaponRanks: defaultRanks,
   };
 }
@@ -208,16 +293,64 @@ export function applyProgressionSourceToSquad(
   squad: CombatPlannerState["squad"],
   source: ProgressionSource,
   roster?: Readonly<Partial<Record<OperatorId, CombatRosterEntry>>>,
-  opts?: { materializeRosterWeapon?: boolean; weapons?: CombatWeaponMap },
+  opts?: {
+    materializeRosterWeapon?: boolean;
+    weapons?: CombatWeaponMap;
+    rosterStage?: RosterStage;
+    plannedGoals?: CombatPlannedGoalMap;
+  },
 ): CombatPlannerState["squad"] {
   if (source === "custom") {
     return mapTuple4(squad, (s) => ({ ...s }));
   }
   if (source === "roster") {
+    const stage: RosterStage = opts?.rosterStage ?? "actual";
     return mapTuple4(squad, (slot) => {
       const r = roster?.[slot.operatorId];
-      const { weaponLevel, weaponRanks } = resolveRosterWeaponStats(slot, r, opts?.weapons);
+      const plannedGoal = stage === "planned" ? opts?.plannedGoals?.[slot.operatorId] : undefined;
+      const { weaponLevel, weaponRanks } = resolveRosterWeaponStats(
+        slot,
+        r,
+        opts?.weapons,
+        stage,
+        plannedGoal,
+      );
+      if (stage === "maxed") {
+        const rosterWeapon =
+          opts?.materializeRosterWeapon && slot.weaponOverride === null
+            ? resolveValidRosterWeaponId(slot.operatorId, r)
+            : null;
+        return {
+          ...slot,
+          elite: 4,
+          level: 90,
+          potential: r?.owned ? clampPotential(r.potential, 0) : 0,
+          skillLevels: [12, 12, 12, 12],
+          weaponLevel,
+          weaponRanks,
+          equipForge: 3,
+          ...(rosterWeapon ? { weaponOverride: rosterWeapon } : {}),
+        };
+      }
       if (!r?.owned) {
+        if (plannedGoal) {
+          const { level, stage: elite } = clampStageAndLevel(
+            plannedGoal.level,
+            plannedGoal.elite,
+            90,
+            4,
+          );
+          return {
+            ...slot,
+            elite,
+            level,
+            potential: 0,
+            skillLevels: clampSkillsForElite(plannedGoal.skills, elite, 12),
+            weaponLevel,
+            weaponRanks,
+            equipForge: 3,
+          };
+        }
         return {
           ...slot,
           elite: 4,
@@ -229,10 +362,27 @@ export function applyProgressionSourceToSquad(
           equipForge: 3,
         };
       }
-      const { level, stage: elite } = clampStageAndLevel(r.level, r.elite, slot.level, slot.elite);
+      const actualStage = clampStageAndLevel(r.level, r.elite, slot.level, slot.elite);
+      let elite = actualStage.stage;
+      let level = actualStage.level;
+      let skillLevels = clampSkillsForElite(r.skills, elite, 12);
+      if (plannedGoal) {
+        const goalStage = clampStageAndLevel(plannedGoal.level, plannedGoal.elite, level, elite);
+        elite = Math.max(elite, goalStage.stage);
+        level = Math.max(level, goalStage.level);
+        const goalSkills = clampSkillsForElite(plannedGoal.skills, elite, 12);
+        skillLevels = mapTuple4(skillLevels, (lv, i) => Math.max(lv, goalSkills[i]));
+      }
+      const validPlannedWeapon =
+        plannedGoal?.includeWeapon && plannedGoal.weaponId
+          ? resolveValidRosterWeaponId(slot.operatorId, {
+              ...r,
+              weaponId: plannedGoal.weaponId,
+            })
+          : null;
       const rosterWeapon =
         opts?.materializeRosterWeapon && slot.weaponOverride === null
-          ? resolveValidRosterWeaponId(slot.operatorId, r)
+          ? (validPlannedWeapon ?? resolveValidRosterWeaponId(slot.operatorId, r))
           : null;
       const rosterEquips =
         opts?.materializeRosterWeapon &&
@@ -245,7 +395,7 @@ export function applyProgressionSourceToSquad(
         elite,
         level,
         potential: clampPotential(r.potential, 0),
-        skillLevels: clampSkillsForElite(r.skills, elite, 12),
+        skillLevels,
         weaponLevel,
         weaponRanks,
         equipForge: clampEquipForge(r.equipForge, 3),
@@ -501,23 +651,93 @@ function buildExecBase(
   };
 }
 
+function buildOwnedWeaponPoolForSlot(
+  operatorId: OperatorId,
+  weapons: CombatWeaponMap,
+  source: ProgressionSource,
+  rosterStage: RosterStage,
+  plannedGoal?: CombatPlannedGoalOverlay | null,
+): WeaponCandidateInput[] {
+  if (!isCombatCatalogLoaded()) return [];
+  const catalog = getCombatCatalog();
+  const op = catalog.operators[operatorId];
+  if (!op) return [];
+  const pool: WeaponCandidateInput[] = [];
+  for (const [wid, entry] of Object.entries(weapons)) {
+    if (!entry?.owned || (entry.count ?? 1) <= 0) continue;
+    const wMeta = catalog.weapons[wid];
+    if (!wMeta || wMeta.weaponType !== op.weaponType) continue;
+    const plannedLv =
+      plannedGoal?.includeWeapon && plannedGoal.weaponId === wid
+        ? plannedGoal.weaponLevel
+        : undefined;
+    const stats = resolveWeaponStatsForPoolEntry(wid, entry, source, rosterStage, plannedLv);
+    pool.push({
+      weaponId: wid,
+      weaponLevel: stats.weaponLevel,
+      weaponRanks: stats.weaponRanks,
+    });
+  }
+  pool.sort((a, b) => a.weaponId.localeCompare(b.weaponId));
+  return pool;
+}
+
+function buildWeaponCopyLimits(weapons: CombatWeaponMap): Record<string, number> {
+  const limits: Record<string, number> = {};
+  for (const [wid, entry] of Object.entries(weapons)) {
+    if (!entry?.owned) continue;
+    const count = Math.max(1, Math.min(99, Math.round(entry.count ?? 1)));
+    limits[wid] = count;
+  }
+  return limits;
+}
+
 export function buildCombatSolveRequest(
   state: CombatPlannerState,
   roster?: Readonly<Partial<Record<OperatorId, CombatRosterEntry>>>,
-  options?: { pinCurrentProgram?: boolean; weapons?: CombatWeaponMap },
+  options?: {
+    pinCurrentProgram?: boolean;
+    weapons?: CombatWeaponMap;
+    plannedGoals?: CombatPlannedGoalMap;
+  },
 ): CombatSolveRequest {
   const workingSquad = applyProgressionSourceToSquad(state.squad, state.progressionSource, roster, {
     weapons: options?.weapons,
+    rosterStage: state.rosterStage,
+    plannedGoals: options?.plannedGoals,
   });
   const useRosterWeapons = state.progressionSource === "roster" && Boolean(roster);
+  const useOwnedPool =
+    state.gearScope === "weapons_and_equips" &&
+    state.weaponPoolMode === "owned" &&
+    Boolean(options?.weapons);
+  const weaponCopyLimits =
+    useOwnedPool && state.weaponCopyStrict && options?.weapons
+      ? buildWeaponCopyLimits(options.weapons)
+      : undefined;
+
   return {
     squad: workingSquad.map((slot) => {
       const r = useRosterWeapons ? roster?.[slot.operatorId] : undefined;
-      return toSolverSlotInput(
+      const plannedGoal =
+        useRosterWeapons && state.rosterStage === "planned"
+          ? options?.plannedGoals?.[slot.operatorId]
+          : undefined;
+      const base = toSolverSlotInput(
         slot,
-        r ? resolveValidRosterWeaponId(slot.operatorId, r) : null,
+        useRosterWeapons ? resolveEffectiveRosterWeaponId(slot, r, plannedGoal) : null,
         r ? resolveValidRosterEquipIds(r) : null,
       );
+      if (useOwnedPool && !base.weaponLocked && options?.weapons) {
+        base.weaponPool = buildOwnedWeaponPoolForSlot(
+          slot.operatorId,
+          options.weapons,
+          state.progressionSource,
+          state.rosterStage,
+          plannedGoal,
+        );
+      }
+      return base;
     }),
     target: buildTargetInput(state.target),
     scenario: state.scenario,
@@ -525,6 +745,10 @@ export function buildCombatSolveRequest(
     gearScope: state.gearScope,
     autoConsumables: hasAutoConsumables(workingSquad),
     pinnedMainControl: state.pinnedMainControl,
+    ...(state.pinnedComboPriority && state.pinnedComboPriority.length >= 2
+      ? { pinnedComboPriority: [...state.pinnedComboPriority] }
+      : {}),
+    ...(weaponCopyLimits ? { weaponCopyLimits } : {}),
     derivedPolicies: Object.entries(state.derivedPolicies)
       .filter(([, m]) => m && m !== "auto")
       .sort(([a], [b]) => a.localeCompare(b))
@@ -539,12 +763,49 @@ export function solveContextSignature(
   state: CombatPlannerState,
   request: CombatSolveRequest,
 ): string {
+  // `target.level` only scales enemy max HP (`hpCutPct`) in Rust `trace.rs` and has zero
+  // effect on DPS, rotation, or gear choices. Exclude it so level edits refresh in 0ms.
+  const levelAgnosticRequest: CombatSolveRequest = {
+    ...request,
+    target: { ...request.target, level: 0 },
+  };
   return JSON.stringify([
     state.progressionSource,
+    state.rosterStage,
+    state.weaponPoolMode,
+    state.weaponCopyStrict,
     state.timedSeconds,
     state.hotBurstSeconds,
-    request,
+    levelAgnosticRequest,
   ]);
+}
+
+/**
+ * Determines whether changing enemy target stats (enemyId / def / poise / res) requires a
+ * background full solve after the instant `<10ms` replay refresh.
+ * Returns `false` under `locked_only` or when poise is unchanged and all 5 elemental resistance
+ * multipliers scale by a uniform ratio (or only defense changed).
+ */
+export function needsFullSolveForTargetChange(
+  prev: EnemyTargetConfig,
+  next: EnemyTargetConfig,
+  gearScope: GearScope,
+): boolean {
+  if (gearScope === "locked_only") return false;
+  if (Math.abs(prev.poise - next.poise) > 1e-6) return true;
+  const elems = ["Physical", "Fire", "Pulse", "Cryst", "Natural"] as const;
+  let refRatio: number | null = null;
+  for (const el of elems) {
+    const prevMult = Math.max(0.05, 1 - prev.res[el] / 100);
+    const nextMult = Math.max(0.05, 1 - next.res[el] / 100);
+    const ratio = nextMult / prevMult;
+    if (refRatio === null) {
+      refRatio = ratio;
+    } else if (Math.abs(ratio - refRatio) > 1e-4) {
+      return true;
+    }
+  }
+  return false;
 }
 
 export function buildCombatReplayRequest(
@@ -561,6 +822,9 @@ export function buildCombatReplayRequest(
   const roles = opts.resolvedRoles?.length ? opts.resolvedRoles : auto?.resolvedRoles;
   return {
     ...buildExecBase(state, opts),
+    ...(state.pinnedComboPriority && state.pinnedComboPriority.length >= 2
+      ? { pinnedComboPriority: [...state.pinnedComboPriority] }
+      : {}),
     tier: state.activeTier,
     resolvedRoles: roles?.length ? roles.map((role) => role.resolved) : undefined,
     benchmarkProgram: auto?.feasible ? auto.program : undefined,
@@ -600,13 +864,34 @@ export function createDefaultCombatState(
     timedSeconds: 45,
     activeTier: "standard",
     progressionSource: opts?.defaultToRoster ? "roster" : "benchmark_01",
+    rosterStage: "actual",
     gearScope: "keep_weapons",
+    weaponPoolMode: "all",
+    weaponCopyStrict: false,
     pinnedMainControl: null,
+    pinnedComboPriority: null,
     squad,
     target: defaultTargetConfig(),
     derivedPolicies: {},
     customProgram: null,
   };
+}
+
+export function sanitizePinnedComboPriority(
+  raw: unknown,
+  squad: readonly Pick<SlotUserInput, "operatorId">[],
+): OperatorId[] | null {
+  if (!Array.isArray(raw) || raw.length !== squad.length) return null;
+  const squadSet = new Set<OperatorId>(squad.map((s) => s.operatorId));
+  const out: OperatorId[] = [];
+  const seen = new Set<OperatorId>();
+  for (const item of raw) {
+    const id = resolveOperatorId(optStr(item));
+    if (!id || !squadSet.has(id) || seen.has(id)) return null;
+    seen.add(id);
+    out.push(id);
+  }
+  return out.length === squad.length ? out : null;
 }
 
 function validateOverrides(
@@ -782,8 +1067,12 @@ export function sanitizeCombatState(
     timedSeconds: clampInt(raw.timedSeconds, 3, 300, 45),
     activeTier: inSet(TIERS, raw.activeTier, "standard"),
     progressionSource: inSet(SOURCES, raw.progressionSource, "benchmark_01"),
+    rosterStage: inSet(ROSTER_STAGES, raw.rosterStage, "actual"),
     gearScope: inSet(SCOPES, raw.gearScope, "keep_weapons"),
+    weaponPoolMode: inSet(WEAPON_POOL_MODES, raw.weaponPoolMode, "all"),
+    weaponCopyStrict: raw.weaponCopyStrict === true,
     pinnedMainControl: pinId && squad.some((s) => s.operatorId === pinId) ? pinId : null,
+    pinnedComboPriority: sanitizePinnedComboPriority(raw.pinnedComboPriority, squad),
     squad,
     target: {
       enemyId: bt.enemyId,
@@ -854,6 +1143,7 @@ export function summarizeCombatOverrides(state: CombatPlannerState) {
   }
   return {
     pinnedMainControl: state.pinnedMainControl,
+    pinnedComboPriority: state.pinnedComboPriority !== null,
     roleCount,
     weaponCount,
     equipLockCount,
@@ -866,6 +1156,7 @@ export function resetCombatOverridesToAuto(state: CombatPlannerState): CombatPla
   return {
     ...state,
     pinnedMainControl: null,
+    pinnedComboPriority: null,
     squad: mapTuple4(state.squad, (slot) => clearAllSlotOverrides(slot, state.gearScope)),
     derivedPolicies: {},
     customProgram: null,

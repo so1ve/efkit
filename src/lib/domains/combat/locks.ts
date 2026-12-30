@@ -50,6 +50,7 @@ export interface SlotLockState {
 
 export type CombatLockItemKind =
   | "main_control"
+  | "combo_priority"
   | "role"
   | "weapon"
   | "suit"
@@ -199,6 +200,22 @@ export function buildCombatLockItems(params: {
       value: "",
       title: `已锁定驻场主控：${opName}`,
       clearLabel: `解锁驻场主控 ${opName}`,
+      actionTarget: "none",
+    });
+  }
+
+  if (state.pinnedComboPriority && state.pinnedComboPriority.length >= 2) {
+    const seqText = state.pinnedComboPriority
+      .map((id) => OPERATOR_META[id]?.name ?? id)
+      .join(" > ");
+    items.push({
+      id: "combo-priority",
+      kind: "combo_priority",
+      tone: "locked",
+      tag: "连携顺序",
+      value: seqText,
+      title: `已固定游戏内连携优先级：${seqText}`,
+      clearLabel: "恢复自动连携顺序",
       actionTarget: "none",
     });
   }

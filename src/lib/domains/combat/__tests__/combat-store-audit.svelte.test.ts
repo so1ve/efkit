@@ -8,6 +8,7 @@ import type {
   CombatTablesRequest,
   CombatTablesResponse,
   ComputePanelsResponse,
+  OperatorPanelReport,
   SlotGearChoice,
   SlotLoadoutInput,
 } from "../api.gen";
@@ -822,5 +823,89 @@ describe("CombatStore audit regression suite", () => {
     rosterStore.setWeaponRanks("wpn_claym_0004", [9, 9, 8]);
     expect(store.resolvedSquad[0].weaponRanks).toEqual([9, 9, 8]);
     expect(store.stateSignature).not.toBe(prevSig);
+  });
+
+  it("tracks slot-0 background probing progress and cancels stale probes when a new solve starts", async () => {
+    const store = await loadStore();
+    const state = stateForPreset("cryst_si_last_rite");
+    store.replaceState(state);
+
+    const prevWorker = globalThis.Worker;
+    vi.stubGlobal("Worker", class FakeWorker {});
+
+    const probeDeferreds: Array<Deferred<SolveOutcome>> = [];
+    const makeSiResponse = (req: CombatSolveRequest, elapsedDps: number): CombatSolveResponse => {
+      const base = makeSyntheticSolveResponse(req);
+      return {
+        ...base,
+        tiers: base.tiers.map((t) => ({
+          ...t,
+          elapsedDps,
+          panels: req.squad.map(
+            (s) =>
+              ({
+                operatorId: s.operatorId,
+                slot0CdReduceSec: s.operatorId === OPERATOR_ID.si ? 20 : 0,
+              }) as OperatorPanelReport,
+          ),
+        })),
+      };
+    };
+
+    try {
+      workerMocks.solveCombatAsync.mockImplementation(async (req, options) => {
+        if (options?.priority === "probe") {
+          const d = createDeferred<SolveOutcome>();
+          probeDeferreds.push(d);
+          const res = await d.promise;
+          return options.isStale?.() ? null : res;
+        }
+        return makeSiResponse(req, 100_000);
+      });
+
+      await store.runAutoSolve();
+      await Promise.resolve();
+
+      expect(store.isProbingSlot0).toBe(true);
+      expect(store.slot0ProbeProgress).toEqual({
+        providerOperatorId: OPERATOR_ID.si,
+        cdReduceSec: 20,
+        completed: 0,
+        total: 3,
+        currentOperatorId: state.squad[1].operatorId,
+      });
+
+      // Resolve candidate 1 -> progress advances to 1/3 and probes candidate 2
+      const probeReq1 = workerMocks.solveCombatAsync.mock.calls.at(-1)?.[0];
+      expect(probeReq1).toBeDefined();
+      probeDeferreds[0].resolve(makeSiResponse(probeReq1!, 118_000));
+      await Promise.resolve();
+      await Promise.resolve();
+
+      expect(store.isProbingSlot0).toBe(true);
+      expect(store.slot0ProbeProgress).toEqual({
+        providerOperatorId: OPERATOR_ID.si,
+        cdReduceSec: 20,
+        completed: 1,
+        total: 3,
+        currentOperatorId: state.squad[2].operatorId,
+      });
+
+      // Starting a new solve immediately cancels the in-flight probe and clears progress
+      const nextSolveDeferred = createDeferred<SolveOutcome>();
+      workerMocks.solveCombatAsync.mockImplementationOnce(async () => nextSolveDeferred.promise);
+      const nextSolvePromise = store.runAutoSolve();
+      expect(store.isProbingSlot0).toBe(false);
+      expect(store.slot0ProbeProgress).toBeNull();
+
+      nextSolveDeferred.resolve(null);
+      await nextSolvePromise;
+    } finally {
+      if (prevWorker === undefined) {
+        vi.stubGlobal("Worker", undefined);
+      } else {
+        vi.stubGlobal("Worker", prevWorker);
+      }
+    }
   });
 });
