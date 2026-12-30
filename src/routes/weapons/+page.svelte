@@ -17,7 +17,9 @@
     ensureWeaponsMeta,
     getAllWeaponsMeta,
     getWeaponMeta,
+    isSignatureWeapon,
     isWeaponsMetaLoaded,
+    weaponObtainSourceSearchText,
   } from "#lib/domains/weapons/catalog";
   import { essenceStore } from "#lib/stores/essence.svelte";
   import { rosterStore } from "#lib/stores/roster.svelte";
@@ -29,6 +31,7 @@
     type WeaponEssenceFilter,
     type WeaponOwnedFilter,
     type WeaponRarityFilter,
+    type WeaponSourceFilter,
   } from "./WeaponFilterBar.svelte";
   import WeaponGridCard from "./WeaponGridCard.svelte";
   import WeaponToolbar from "./WeaponToolbar.svelte";
@@ -53,6 +56,7 @@
   let query = $state("");
   let ownedFilter = $state<WeaponOwnedFilter>("all");
   let rarityFilter = $state<WeaponRarityFilter>("all");
+  let sourceFilter = $state<WeaponSourceFilter>("all");
   let typeFilter = $state("all");
   let essenceFilter = $state<WeaponEssenceFilter>("all");
   let batchMode = $state(false);
@@ -99,6 +103,7 @@
       filter: JSON.stringify({
         owned: ownedFilter,
         rarity: rarityFilter,
+        source: sourceFilter,
         type: typeFilter,
         essence: essenceFilter,
       }),
@@ -120,6 +125,17 @@
         }
         if (p.rarity === "all" || p.rarity === "6" || p.rarity === "5" || p.rarity === "4" || p.rarity === "3") {
           rarityFilter = p.rarity;
+        }
+        if (
+          p.source === "all" ||
+          p.source === "limited_signature" ||
+          p.source === "standard_signature" ||
+          p.source === "battle_pass" ||
+          p.source === "standard" ||
+          p.source === "activity" ||
+          p.source === "explore"
+        ) {
+          sourceFilter = p.source;
         }
         if (typeof p.type === "string") typeFilter = p.type;
         if (p.essence === "all" || p.essence === "graduated" || p.essence === "queued" || p.essence === "pending") {
@@ -187,6 +203,7 @@
       if (ownedFilter === "equipped" && !isEquipped) return false;
       if (ownedFilter === "idle" && (!isOwned || isEquipped)) return false;
       if (rarityFilter !== "all" && String(w.rarity) !== rarityFilter) return false;
+      if (sourceFilter !== "all" && w.obtainSource !== sourceFilter) return false;
       if (typeFilter !== "all" && String(w.weaponType) !== typeFilter) return false;
       if (essenceFilter === "graduated" && !isGrad) return false;
       if (essenceFilter === "queued" && !isQueued) return false;
@@ -197,7 +214,8 @@
       const sigNames = w.signatureFor.map((id) => OPERATOR_META[id].name).join(" ");
       const recNames = w.recommendedFor.map((id) => OPERATOR_META[id].name).join(" ");
       const termNames = ew ? `${ew.terms.map(termName).join(" ")} ${ew.specialtySkill}` : "";
-      const hay = `${w.name} ${w.enName} ${WEAPON_TYPE_LABEL[w.weaponType] ?? ""} ${ownerNames} ${sigNames} ${recNames} ${termNames}`.toLowerCase();
+      const sourceText = weaponObtainSourceSearchText(w.obtainSource);
+      const hay = `${w.name} ${w.enName} ${sourceText} ${WEAPON_TYPE_LABEL[w.weaponType] ?? ""} ${ownerNames} ${sigNames} ${recNames} ${termNames}`.toLowerCase();
       return hay.includes(q);
     });
 
@@ -210,8 +228,8 @@
       const bEq = (equippedByWeapon.get(b.id)?.length ?? 0) > 0 ? 1 : 0;
       if (aEq !== bEq) return bEq - aEq;
       if (a.rarity !== b.rarity) return b.rarity - a.rarity;
-      const aSig = a.signatureFor.length > 0 ? 1 : 0;
-      const bSig = b.signatureFor.length > 0 ? 1 : 0;
+      const aSig = isSignatureWeapon(a.obtainSource) ? 1 : 0;
+      const bSig = isSignatureWeapon(b.obtainSource) ? 1 : 0;
       if (aSig !== bSig) return bSig - aSig;
       return a.name.localeCompare(b.name, "zh-CN");
     });
@@ -221,6 +239,7 @@
     handleQueryChange("");
     ownedFilter = "all";
     rarityFilter = "all";
+    sourceFilter = "all";
     typeFilter = "all";
     essenceFilter = "all";
   }
@@ -246,6 +265,7 @@
       {query}
       bind:ownedFilter
       bind:rarityFilter
+      bind:sourceFilter
       bind:typeFilter
       bind:essenceFilter
       onQueryChange={handleQueryChange}

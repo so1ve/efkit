@@ -2,6 +2,7 @@
   import { Check, Crosshair } from "@lucide/svelte";
   import ItemIconBox from "#lib/components/game/ItemIconBox.svelte";
   import WeaponEssenceBar from "#lib/components/game/WeaponEssenceBar.svelte";
+  import WeaponSourceBadge from "#lib/components/game/WeaponSourceBadge.svelte";
   import type { OperatorAtlasEntry } from "#lib/domains/atlas";
   import {
     OPERATOR_META,
@@ -66,9 +67,8 @@
               <span class="orw-r tabular-nums" style:color={rarityColorVar(w.weapon.rarity)}>
                 {w.weapon.rarity}★
               </span>
-              {#if w.isSignature}
-                <span class="ef-badge ef-badge--accent">专武</span>
-              {:else if w.isPrimaryRecommended}
+              <WeaponSourceBadge source={w.weapon.obtainSource} compact />
+              {#if w.isPrimaryRecommended && !w.isSignature}
                 <span class="ef-badge">首推</span>
               {/if}
               {#if wProg.owned}

@@ -1,6 +1,7 @@
 <script lang="ts">
   import { Trash2 } from "@lucide/svelte";
   import WeaponEssenceBar from "#lib/components/game/WeaponEssenceBar.svelte";
+  import WeaponSourceBadge from "#lib/components/game/WeaponSourceBadge.svelte";
   import EnhancedImg from "#lib/components/ui/EnhancedImg.svelte";
   import SegmentedControl, { type SegmentedOption } from "#lib/components/ui/SegmentedControl.svelte";
   import {
@@ -192,6 +193,7 @@
                   class="pfc-wpn-ic"
                 />
                 <span>{w.name}</span>
+                <WeaponSourceBadge source={w.obtainSource} compact />
               </button>
             {/each}
           </div>

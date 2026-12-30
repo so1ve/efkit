@@ -530,6 +530,7 @@ class AkeDataSource:
             "CharacterTable",
             "CharGrowthTable",
             "CharWpnRecommendTable",
+            "GachaWeaponPoolTable",
             "WeaponBasicTable",
             "ItemTable",
             "I18nTextTable_CN",
@@ -537,10 +538,22 @@ class AkeDataSource:
         )
         growth_tbl = self.table("CharGrowthTable")
         wpn_rec = self.table("CharWpnRecommendTable")
+        wpn_pools = self.table("GachaWeaponPoolTable")
         wpn_basic = self.table("WeaponBasicTable")
         item_tbl = self.table("ItemTable")
         tr_zh = self.tr_zh
         tr_en = self.tr_en
+
+        limited_up_weapons: set[str] = set()
+        constant_up_weapons: set[str] = set()
+        for pool_id, pool in wpn_pools.items():
+            target_set = (
+                constant_up_weapons
+                if str(pool_id).startswith("weaponbox_constant")
+                else limited_up_weapons
+            )
+            for wid in pool.get("upWeaponIds") or []:
+                target_set.add(wid)
 
         used_weapons: set[str] = set()
         operator_weapons: dict[str, dict[str, Any]] = {}
@@ -580,6 +593,23 @@ class AkeDataSource:
             if not wname or wname == wid:
                 continue
             wen_name = tr_en(it.get("name")) or tr_en(w.get("engName")) or wname
+            obtain_ways = set(it.get("obtainWayIds") or [])
+            if wid in limited_up_weapons:
+                obtain_source = "limited_signature"
+            elif wid in constant_up_weapons:
+                obtain_source = "standard_signature"
+            elif "item_obtain_bp" in obtain_ways:
+                obtain_source = "battle_pass"
+            elif "item_obtain_activity" in obtain_ways:
+                obtain_source = "activity"
+            elif "item_obtain_explore" in obtain_ways:
+                obtain_source = "explore"
+            elif "item_obtain_payshop_weapon" in obtain_ways:
+                obtain_source = "standard"
+            else:
+                raise ValueError(
+                    f"Cannot classify obtainSource for weapon {wid} ({wname}): obtainWayIds={sorted(obtain_ways)}"
+                )
             weapons_out[wid] = {
                 "id": wid,
                 "name": wname,
@@ -587,6 +617,7 @@ class AkeDataSource:
                 "rarity": rarity,
                 "weaponType": int(w.get("weaponType", 1)),
                 "icon": f"/images/weapons/{wid}.png",
+                "obtainSource": obtain_source,
                 "signatureFor": sig_ops_by_wpn.get(wid, []),
                 "recommendedFor": rec_ops_by_wpn.get(wid, []),
             }
@@ -623,6 +654,7 @@ class AkeDataSource:
                 self.resolve_foresight_fallback("weapons", wid, resolved_in_table=True)
 
         owners_by_weapon: dict[str, list[dict[str, str]]] = {}
+        inferred_source_by_weapon: dict[str, str] = {}
         operators: dict[str, dict[str, Any]] = {}
         for cid, fc in sorted(fs_chars.items()):
             if cid in chars:
@@ -634,15 +666,32 @@ class AkeDataSource:
             cen_name = table_en or sanitize_no_middot((ov or {}).get("enName") or "") or cname
             portrait = resolve_portrait_path(cid)
             owner_ref = {"id": cid, "name": cname, "portrait": portrait}
+            op_rarity = int(fc.get("rarity", 6))
             raw_wpn_ids = list(fc.get("weaponIds") or [])
             for wid in raw_wpn_ids:
                 owners_by_weapon.setdefault(wid, []).append(owner_ref)
+            if op_rarity == 6:
+                unreleased_6_wpns = [
+                    wid
+                    for wid in raw_wpn_ids
+                    if wid in fs_wpns
+                    and wid not in wb
+                    and int(fs_wpns[wid].get("rarity", 6)) == 6
+                ]
+                if len(unreleased_6_wpns) >= 1:
+                    inferred_source_by_weapon.setdefault(
+                        unreleased_6_wpns[0], "limited_signature"
+                    )
+                if len(unreleased_6_wpns) >= 2:
+                    inferred_source_by_weapon.setdefault(
+                        unreleased_6_wpns[1], "battle_pass"
+                    )
             operators[cid] = {
                 "id": cid,
                 "name": cname,
                 "enName": cen_name,
                 "portrait": portrait,
-                "rarity": int(fc.get("rarity", 6)),
+                "rarity": op_rarity,
                 "element": str(fc.get("charTypeId") or ""),
                 "profession": int(fc.get("profession", 0)),
                 "weaponIds": raw_wpn_ids,
@@ -670,6 +719,10 @@ class AkeDataSource:
                     ]
                 )
             )
+            obtain_source = (
+                (ov or {}).get("obtainSource")
+                or inferred_source_by_weapon.get(wid)
+            )
             weapons[wid] = {
                 "id": wid,
                 "name": wname,
@@ -678,6 +731,7 @@ class AkeDataSource:
                 "weaponType": int(fw.get("wpnType", gem_row.get("wpnType", 1))),
                 "icon": f"/images/weapons/{wid}.png",
                 "iconId": icon_id,
+                **({"obtainSource": obtain_source} if obtain_source else {}),
                 "stageMaterials": fw.get("stageMaterials") or {},
                 "gemTagIds": merged_tags,
                 "gemRow": gem_row,

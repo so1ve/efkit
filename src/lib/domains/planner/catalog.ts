@@ -4,7 +4,7 @@ import {
   type OperatorSlug,
 } from "#lib/domains/operators/operators.gen";
 import { compareOperatorsFeaturedFirst } from "#lib/domains/operators/sort";
-import { ensureWeaponsMeta } from "#lib/domains/weapons/catalog";
+import { ensureWeaponsMeta, type WeaponObtainSource } from "#lib/domains/weapons/catalog";
 import { createLazyCatalog, loadJsonModule } from "#lib/utils/json";
 
 export interface CatalogItem {
@@ -43,6 +43,7 @@ export interface CatalogWeapon {
   rarity: number;
   weaponType: number;
   icon: string;
+  obtainSource: WeaponObtainSource;
   levelTemplate: string;
   breakTemplate: string;
 }
@@ -119,6 +120,7 @@ export interface ForesightWeaponCatalog {
   rarity: number;
   weaponType: number;
   icon: string;
+  obtainSource?: WeaponObtainSource;
   stages: Record<string, ForesightWeaponStage>;
 }
 
@@ -166,6 +168,7 @@ const plannerCatalog = createLazyCatalog<PlannerCatalog>(async () => {
       rarity: meta.rarity,
       weaponType: meta.weaponType,
       icon: meta.icon,
+      obtainSource: meta.obtainSource,
       levelTemplate: rawW.levelTemplate,
       breakTemplate: rawW.breakTemplate,
     };

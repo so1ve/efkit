@@ -18,6 +18,7 @@ import {
   ensureWeaponsMeta,
   getOperatorWeaponPrefs,
   getWeaponMeta,
+  isSignatureWeapon,
   type WeaponMeta,
 } from "#lib/domains/weapons/catalog";
 import { formatCombatError, PROFESSION_LABELS } from "#lib/i18n/combat-core";
@@ -320,7 +321,8 @@ export function getOperatorAtlasEntry(id: OperatorId): OperatorAtlasEntry | null
       const atlasWpn = atlas.weapons[wid];
       const essenceWeapon = essenceCatalog.weapons[wid];
       const bestStop = essenceWeapon ? getBestSpotForSingleWeapon(wid) : null;
-      const isSignature = Boolean(weapon.signatureFor.includes(id));
+      const isSignature =
+        isSignatureWeapon(weapon.obtainSource) && weapon.signatureFor.includes(id);
       return {
         weaponId: wid,
         weapon,

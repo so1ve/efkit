@@ -15,9 +15,11 @@
     type EssenceRouteStop,
   } from "#lib/domains/essence/route";
   import { OPERATOR_META } from "#lib/domains/operators/operators.gen";
+  import { isSignatureWeapon } from "#lib/domains/weapons/catalog";
   import { weaponHref } from "#lib/routes";
   import { essenceStore } from "#lib/stores/essence.svelte";
   import ItemIconBox from "#lib/components/game/ItemIconBox.svelte";
+  import WeaponSourceBadge from "#lib/components/game/WeaponSourceBadge.svelte";
   import CollapsibleSection from "#lib/components/ui/CollapsibleSection.svelte";
   import EnhancedImg from "#lib/components/ui/EnhancedImg.svelte";
   import Tooltip from "#lib/components/ui/Tooltip.svelte";
@@ -81,7 +83,8 @@
       return names.length > 0 ? `配套：${names.join(" / ")}` : null;
     }
     if (w.signatureFor.length > 0) {
-      return `专武：${w.signatureFor.map((id) => OPERATOR_META[id].name).join(" / ")}`;
+      const prefix = isSignatureWeapon(w.obtainSource) ? "专武" : "首推";
+      return `${prefix}：${w.signatureFor.map((id) => OPERATOR_META[id].name).join(" / ")}`;
     }
     if (w.recommendedFor.length > 0) {
       return `适配：${w.recommendedFor.slice(0, 3).map((id) => OPERATOR_META[id].name).join(" / ")}`;
@@ -152,6 +155,35 @@
   );
 </script>
 
+{#snippet targetWeaponContent(w: EssenceWeapon, lockTermId: string | null)}
+  {const owner = $derived(weaponOwnerName(w))}
+  <ItemIconBox
+    picture={getWeaponPicture(w.icon)}
+    name={w.name}
+    rarity={w.rarity}
+    size="md"
+    surface="raised"
+  />
+  <span class="er-target-meta">
+    <span class="er-target-top">
+      <span class="er-target-name">{w.name}</span>
+      {#if w.foresight}<span class="ef-badge ef-badge--accent er-fs-pill">前瞻</span>{/if}
+      <WeaponSourceBadge source={w.obtainSource} compact />
+      <span class="er-target-sub tabular-nums">
+        {w.rarity}★{owner ? ` ${owner}` : ""}
+      </span>
+    </span>
+    <span class="er-target-terms">
+      {#each w.terms as tid, tIdx (tid)}
+        {#if tIdx > 0}<span class="er-bt-sep" aria-hidden="true">/</span>{/if}
+        <span class={["er-bt", lockTermId && tid === lockTermId && "is-locked"]}>
+          {termName(tid)}
+        </span>
+      {/each}
+    </span>
+  </span>
+{/snippet}
+
 {#snippet bonusWeaponChip(bw: EssenceWeapon)}
   {const ownerLine = $derived(weaponOwnerSummary(bw))}
   {#if bw.foresight}
@@ -166,6 +198,7 @@
         <div class="er-wpn-tip-head">
           <strong>{bw.name}</strong>
           <span class="tabular-nums er-wpn-tip-rarity">{bw.rarity}★</span>
+          <WeaponSourceBadge source={bw.obtainSource} compact />
           <span class="ef-badge ef-badge--accent er-fs-pill">前瞻</span>
         </div>
         <div class="er-wpn-tip-terms">{bw.terms.map(termName).join(" / ")}</div>
@@ -187,6 +220,7 @@
         <div class="er-wpn-tip-head">
           <strong>{bw.name}</strong>
           <span class="tabular-nums er-wpn-tip-rarity">{bw.rarity}★</span>
+          <WeaponSourceBadge source={bw.obtainSource} compact />
         </div>
         <div class="er-wpn-tip-terms">{bw.terms.map(termName).join(" / ")}</div>
         {#if ownerLine}
@@ -333,29 +367,16 @@
             <div class="er-targets">
               {#each covered as w (w.id)}
                 {const isFocus = $derived(w.id === effectiveFocusId)}
-                {const owner = $derived(weaponOwnerName(w))}
                 <button
                   type="button"
                   aria-pressed={isFocus}
                   class={["er-target-tile", isFocus && "is-focus"]}
                   onclick={() => onFocusWeapon(isFocus ? null : w.id)}
                 >
-                  <ItemIconBox
-                    picture={getWeaponPicture(w.icon)}
-                    name={w.name}
-                    rarity={w.rarity}
-                    size="md"
-                    surface="raised"
-                  />
-                  <span class="er-target-meta">
-                    <span class="er-target-top">
-                      <span class="er-target-name">{w.name}</span>
-                      {#if w.foresight}<span class="ef-badge ef-badge--accent er-fs-pill">前瞻</span>{/if}
-                    </span>
-                    <span class="er-target-sub tabular-nums">
-                      {w.rarity}★{owner ? ` ${owner}` : ""}
-                    </span>
-                  </span>
+                  {@render targetWeaponContent(
+                    w,
+                    mode === "engrave" ? bestEngrave.lockTermId : null,
+                  )}
                 </button>
               {/each}
               {#if mode === "engrave" && altTargets.length > 0}
@@ -509,7 +530,6 @@
 
           <div class="er-targets">
             {#each covered as w (w.id)}
-              {const owner = $derived(weaponOwnerName(w))}
               {#if activeTargetIds.length > 1}
                 <Tooltip text="查看「{w.name}」全部可刷点位">
                   {#snippet child({ props })}
@@ -519,43 +539,19 @@
                       class="er-target-tile"
                       onclick={() => onFocusWeapon(w.id)}
                     >
-                      <ItemIconBox
-                        picture={getWeaponPicture(w.icon)}
-                        name={w.name}
-                        rarity={w.rarity}
-                        size="md"
-                        surface="raised"
-                      />
-                      <span class="er-target-meta">
-                        <span class="er-target-top">
-                          <span class="er-target-name">{w.name}</span>
-                          {#if w.foresight}<span class="ef-badge ef-badge--accent er-fs-pill">前瞻</span>{/if}
-                        </span>
-                        <span class="er-target-sub tabular-nums">
-                          {w.rarity}★{owner ? ` ${owner}` : ""}
-                        </span>
-                      </span>
+                      {@render targetWeaponContent(
+                        w,
+                        mode === "engrave" ? active.plan.lockTermId : null,
+                      )}
                     </button>
                   {/snippet}
                 </Tooltip>
               {:else}
                 <div class="er-target-tile is-static">
-                  <ItemIconBox
-                    picture={getWeaponPicture(w.icon)}
-                    name={w.name}
-                    rarity={w.rarity}
-                    size="md"
-                    surface="raised"
-                  />
-                  <span class="er-target-meta">
-                    <span class="er-target-top">
-                      <span class="er-target-name">{w.name}</span>
-                      {#if w.foresight}<span class="ef-badge ef-badge--accent er-fs-pill">前瞻</span>{/if}
-                    </span>
-                    <span class="er-target-sub tabular-nums">
-                      {w.rarity}★{owner ? ` ${owner}` : ""}
-                    </span>
-                  </span>
+                  {@render targetWeaponContent(
+                    w,
+                    mode === "engrave" ? active.plan.lockTermId : null,
+                  )}
                 </div>
               {/if}
             {/each}
@@ -743,11 +739,12 @@
   .er-prob-val small { font-size: 0.72rem; color: var(--ink-muted); }
   .er-prob-sub { margin-top: 0.2rem; font-size: 0.72rem; font-weight: 600; color: var(--ok); }
 
-  /* Hero Level 1: Real weapon portrait tiles (ItemIconBox md + 2-line identity) */
+  /* Hero Level 1: Real weapon portrait tiles (ItemIconBox md + identity + 3-term essence) */
   .er-targets { display: flex; flex-wrap: wrap; align-items: stretch; gap: 0.5rem; }
   .er-target-tile {
     display: inline-flex; align-items: center; gap: 0.55rem;
-    padding: 0.4rem 0.75rem 0.4rem 0.45rem;
+    max-width: 100%;
+    padding: 0.42rem 0.75rem 0.42rem 0.45rem;
     border-radius: var(--radius-md);
     border: 1px solid var(--border-strong);
     background: var(--surface);
@@ -765,11 +762,15 @@
     background: var(--accent-bg);
   }
   .er-target-tile.is-static { cursor: default; }
-  .er-target-meta { display: flex; flex-direction: column; gap: 0.125rem; min-width: 0; }
-  .er-target-top { display: flex; align-items: center; gap: 0.35rem; }
+  .er-target-meta { display: flex; flex-direction: column; gap: 0.2rem; min-width: 0; }
+  .er-target-top { display: flex; flex-wrap: wrap; align-items: baseline; gap: 0.25rem 0.35rem; }
   .er-target-name { font-size: 0.875rem; font-weight: 700; line-height: 1.2; color: var(--ink); }
   .er-target-sub { font-size: 0.6875rem; line-height: 1.2; color: var(--ink-muted); }
-  .er-fs-pill { padding: 0.05rem 0.3rem; font-size: 0.6rem; color: var(--accent-text); }
+  .er-target-terms {
+    display: flex; flex-wrap: wrap; align-items: center; gap: 0.2rem;
+    font-size: 0.6875rem; line-height: 1.35;
+  }
+  .er-fs-pill { padding: 0.05rem 0.3rem; font-size: 0.6rem; color: var(--accent-text); align-self: center; }
 
   .er-alt-inline { display: inline-flex; flex-wrap: wrap; align-items: center; gap: 0.3rem; padding-left: 0.25rem; }
   .er-inline-note { font-size: 0.6875rem; color: var(--ink-muted); }

@@ -1,5 +1,5 @@
 import type { OperatorId } from "#lib/domains/operators/operators.gen";
-import { ensureWeaponsMeta } from "#lib/domains/weapons/catalog";
+import { ensureWeaponsMeta, type WeaponObtainSource } from "#lib/domains/weapons/catalog";
 import {
   createLazyCatalog,
   isPlainObject,
@@ -30,6 +30,7 @@ export interface EssenceWeapon {
   rarity: number;
   weaponType: number;
   icon: string;
+  obtainSource?: WeaponObtainSource;
   /** [primTermId, secTermId, skillTermId] */
   terms: [string, string, string];
   specialtySkill: string;
@@ -45,6 +46,7 @@ export interface UnfarmableForesightWeapon {
   rarity: number;
   weaponType: number;
   icon: string;
+  obtainSource?: WeaponObtainSource;
   terms: string[];
   specialtySkill: string;
   owners: ForesightOwnerRef[];
@@ -105,6 +107,7 @@ interface RawForesightEssenceWeapon {
   rarity: number;
   weaponType: number;
   icon: string;
+  obtainSource?: WeaponObtainSource;
   terms: string[];
   specialtySkill: string;
   farmable: boolean;
@@ -138,6 +141,7 @@ const essenceCatalog = createLazyCatalog<LoadedEssenceCatalog>(async () => {
       rarity: meta.rarity,
       weaponType: meta.weaponType,
       icon: meta.icon,
+      obtainSource: meta.obtainSource,
       terms: rawW.terms,
       specialtySkill: rawW.specialtySkill,
       signatureFor: meta.signatureFor,
@@ -154,6 +158,7 @@ const essenceCatalog = createLazyCatalog<LoadedEssenceCatalog>(async () => {
         rarity: fw.rarity,
         weaponType: fw.weaponType,
         icon: fw.icon,
+        obtainSource: fw.obtainSource,
         terms: [fw.terms[0]!, fw.terms[1]!, fw.terms[2]!],
         specialtySkill: fw.specialtySkill,
         signatureFor: [],
@@ -168,6 +173,7 @@ const essenceCatalog = createLazyCatalog<LoadedEssenceCatalog>(async () => {
         rarity: fw.rarity,
         weaponType: fw.weaponType,
         icon: fw.icon,
+        obtainSource: fw.obtainSource,
         terms: fw.terms,
         specialtySkill: fw.specialtySkill,
         owners: fw.owners,

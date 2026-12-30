@@ -7,6 +7,7 @@
   import { essenceStore } from "#lib/stores/essence.svelte";
   import ItemIconBox from "#lib/components/game/ItemIconBox.svelte";
   import OperatorAvatar from "#lib/components/game/OperatorAvatar.svelte";
+  import WeaponSourceBadge from "#lib/components/game/WeaponSourceBadge.svelte";
   import EnhancedImg from "#lib/components/ui/EnhancedImg.svelte";
   import FilterChipBar, { type FilterChipOption } from "#lib/components/ui/FilterChipBar.svelte";
   import { getOperatorPicture } from "#lib/utils/assets/operators";
@@ -119,6 +120,7 @@
                     </a>
                   {/if}
                   <span class="tabular-nums" style:color={rarityColorVar(w.rarity)}>{w.rarity}★</span>
+                  <WeaponSourceBadge source={w.obtainSource} compact />
                   {#if w.foresight && w.foresightOwners?.length}
                     {#each w.foresightOwners as owner (owner.id)}
                       {const ownerPic = $derived(getOperatorPicture(owner.portrait))}

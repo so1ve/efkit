@@ -413,6 +413,7 @@ def export_planner(source: AkeDataSource) -> None:
             "rarity": fw["rarity"],
             "weaponType": fw["weaponType"],
             "icon": fw["icon"],
+            **({"obtainSource": fw["obtainSource"]} if fw.get("obtainSource") else {}),
             "stages": stages_out,
         }
 

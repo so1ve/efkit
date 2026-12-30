@@ -27,6 +27,7 @@
   import EssenceTermPills from "#lib/components/game/EssenceTermPills.svelte";
   import ItemIconBox from "#lib/components/game/ItemIconBox.svelte";
   import OperatorAvatar from "#lib/components/game/OperatorAvatar.svelte";
+  import WeaponSourceBadge from "#lib/components/game/WeaponSourceBadge.svelte";
   import { getOperatorPicture } from "#lib/utils/assets/operators";
   import { getWeaponPicture } from "#lib/utils/assets/weapons";
   import {
@@ -129,6 +130,7 @@
         <span class="tabular-nums eqr-rarity" style:color={rarityColorVar(weapon.rarity)}>
           {weapon.rarity}★
         </span>
+        <WeaponSourceBadge source={weapon.obtainSource} compact />
         {#if weapon.foresight && weapon.foresightOwners?.length}
           {#each weapon.foresightOwners as owner (owner.id)}
             {const ownerPic = $derived(getOperatorPicture(owner.portrait))}

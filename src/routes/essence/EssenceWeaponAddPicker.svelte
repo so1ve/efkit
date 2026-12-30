@@ -12,8 +12,10 @@
     type EssenceWeapon,
   } from "#lib/domains/essence/catalog";
   import { OPERATOR_META } from "#lib/domains/operators/operators.gen";
+  import { weaponObtainSourceSearchText } from "#lib/domains/weapons/catalog";
   import { essenceStore } from "#lib/stores/essence.svelte";
   import ItemIconBox from "#lib/components/game/ItemIconBox.svelte";
+  import WeaponSourceBadge from "#lib/components/game/WeaponSourceBadge.svelte";
   import type { FilterChipOption } from "#lib/components/ui/FilterChipBar.svelte";
   import SearchablePicker from "#lib/components/ui/SearchablePicker.svelte";
   import { getWeaponPicture } from "#lib/utils/assets/weapons";
@@ -64,7 +66,7 @@
         ...w.recommendedFor.map((id) => OPERATOR_META[id].name),
         ...(w.foresightOwners?.map((o) => o.name) ?? []),
       ].join(" ");
-      const hay = `${w.name} ${ownerNames} ${w.terms.map(termName).join(" ")} ${w.foresight ? "前瞻" : ""}`.toLowerCase();
+      const hay = `${w.name} ${weaponObtainSourceSearchText(w.obtainSource)} ${ownerNames} ${w.terms.map(termName).join(" ")} ${w.foresight ? "前瞻" : ""}`.toLowerCase();
       return hay.includes(q);
     });
   });
@@ -77,7 +79,7 @@
       if (filter === "5" && w.rarity !== 5) return false;
       if (filter === "4" && w.rarity !== 4) return false;
       if (!q) return true;
-      const hay = `${w.name} ${w.owners.map((o) => o.name).join(" ")} ${w.terms.map(termName).join(" ")} 前瞻`.toLowerCase();
+      const hay = `${w.name} ${weaponObtainSourceSearchText(w.obtainSource)} ${w.owners.map((o) => o.name).join(" ")} ${w.terms.map(termName).join(" ")} 前瞻`.toLowerCase();
       return hay.includes(q);
     });
   });
@@ -128,6 +130,7 @@
           <div class="ewp-unfarmable-row">
             <span class="ef-badge">{hasUnreleasedTerm(uw.terms) ? "未实装词条" : "暂无掉落点"}</span>
             <strong>{uw.name}</strong>
+            <WeaponSourceBadge source={uw.obtainSource} compact />
             <span class="ewp-muted ef-trunc">
               {uw.owners.map((o) => o.name).join(" / ")} / {uw.terms.map(termName).join(" + ")}
             </span>
@@ -149,6 +152,7 @@
           {#if w.foresight}
             <span class="ef-badge ef-badge--accent">前瞻</span>
           {/if}
+          <WeaponSourceBadge source={w.obtainSource} compact />
           <span class="ewp-muted">
             {WEAPON_TYPE_LABEL[w.weaponType] ?? ""}{w.foresightOwners?.length ? ` / ${w.foresightOwners.map((o) => o.name).join(" ")}` : ""}
           </span>

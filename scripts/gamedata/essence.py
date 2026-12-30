@@ -185,6 +185,7 @@ def export_essence(source: AkeDataSource) -> None:
             "rarity": fw["rarity"],
             "weaponType": fw["weaponType"],
             "icon": fw["icon"],
+            **({"obtainSource": fw["obtainSource"]} if fw.get("obtainSource") else {}),
             "terms": resolved_terms,
             "specialtySkill": spec_name,
             "farmable": farmable,

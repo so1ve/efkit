@@ -124,12 +124,24 @@ if (solverWpnIds.size !== 87) fail(`combat-solver.json has ${solverWpnIds.size} 
 if (uiWpnIds.size !== 87) fail(`combat-ui.json has ${uiWpnIds.size} weapons (expected 87)`);
 if (atlasWpnIds.size !== 87) fail(`atlas-details.json has ${atlasWpnIds.size} weapons (expected 87)`);
 
+const VALID_WEAPON_OBTAIN_SOURCES = new Set([
+  "limited_signature",
+  "standard_signature",
+  "battle_pass",
+  "standard",
+  "activity",
+  "explore",
+]);
+
 for (const wid of metaWpnIds) {
   if (!plannerWpnIds.has(wid)) fail(`Missing weapon ${wid} in planner-catalog.json`);
   if (!solverWpnIds.has(wid)) fail(`Missing weapon ${wid} in combat-solver.json`);
   if (!uiWpnIds.has(wid)) fail(`Missing weapon ${wid} in combat-ui.json`);
   if (!atlasWpnIds.has(wid)) fail(`Missing weapon ${wid} in atlas-details.json`);
   const w = weaponsMeta.weapons[wid];
+  if (!VALID_WEAPON_OBTAIN_SOURCES.has(w.obtainSource)) {
+    fail(`weapons-meta.json weapon ${wid} has invalid obtainSource ${JSON.stringify(w.obtainSource)}`);
+  }
   for (const refId of [...(w.signatureFor || []), ...(w.recommendedFor || [])]) {
     if (!identityIds.has(refId)) {
       fail(`weapons-meta.json weapon ${wid} references non-canonical operator key ${JSON.stringify(refId)}`);
