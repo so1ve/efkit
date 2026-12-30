@@ -28,6 +28,7 @@ import {
   type OperatorPotential,
 } from "#lib/domains/operators/progression";
 import {
+  hasPersonalRosterData,
   sanitizeEquipIds,
   sanitizeProfileEntry,
   type ProfileRosterMap,
@@ -41,6 +42,7 @@ import {
 import { getWeaponsMeta, isWeaponsMetaLoaded } from "#lib/domains/weapons/catalog";
 import { isPlainObject } from "#lib/utils/json";
 import { clampInt } from "#lib/utils/math";
+import { md5Hex } from "#lib/utils/md5";
 
 export interface SklandParsedOperator {
   id: OperatorId;
@@ -144,24 +146,113 @@ export function isSklandRawPayload(raw: unknown): boolean {
     if (readStr(base.roleId) || readStr(base.name)) return true;
   }
   const userGameData = asObj(data.userGameData);
-  if (userGameData && (asObj(userGameData.itemCount) || asObj(userGameData.userWeapons))) {
+  if (
+    userGameData &&
+    (asObj(userGameData.itemCount) ||
+      asObj(userGameData.userWeapons) ||
+      Array.isArray(userGameData.userWeapons) ||
+      asObj(userGameData.userChars) ||
+      Array.isArray(userGameData.userChars))
+  ) {
     return true;
   }
   return false;
 }
 
+const HEX32_RE = /^[0-9a-f]{32}$/i;
+const CHR_NODE_ID_RE = /(?:^|_)(chr_\d{4}_[a-z0-9]+)(?:_|$)/i;
+const LOOKUP_NAME_NOISE_RE = /[\s\u00b7\u30fb\u2022.\u3002\uff0e]+/g;
+
+function normalizeLookupName(raw: string): string {
+  return raw.trim().replace(LOOKUP_NAME_NOISE_RE, "").toLowerCase();
+}
+
+let cachedOperatorIdByMd5: Map<string, OperatorId> | null = null;
+let cachedWeaponIdByMd5: Map<string, string> | null = null;
+let cachedWeaponMd5CatalogRef: unknown = null;
+
+/**
+ * Skland's Endfield calculator (`user-game-data`) hashes template IDs (`chr_*`, `wpn_*`,
+ * `item_*`) with lowercase MD5. Precompute reverse lookups from EFKit's canonical catalogs.
+ */
+function getOperatorIdByMd5(): Map<string, OperatorId> {
+  if (cachedOperatorIdByMd5) return cachedOperatorIdByMd5;
+  const map = new Map<string, OperatorId>();
+  for (const id of ALL_OPERATOR_IDS) {
+    map.set(md5Hex(id), id);
+    for (const alias of OPERATOR_META[id].aliases) {
+      map.set(md5Hex(alias), id);
+    }
+  }
+  cachedOperatorIdByMd5 = map;
+  return map;
+}
+
+function getWeaponIdByMd5(): Map<string, string> {
+  if (!isWeaponsMetaLoaded()) return new Map();
+  const catalog = getWeaponsMeta();
+  if (cachedWeaponIdByMd5 && cachedWeaponMd5CatalogRef === catalog) {
+    return cachedWeaponIdByMd5;
+  }
+  const map = new Map<string, string>();
+  for (const id of Object.keys(catalog.weapons)) {
+    map.set(md5Hex(id), id);
+  }
+  cachedWeaponMd5CatalogRef = catalog;
+  cachedWeaponIdByMd5 = map;
+  return map;
+}
+
+function resolveOperatorIdByIdOrMd5(raw: unknown): OperatorId | null {
+  const str = readStr(raw);
+  if (!str) return null;
+  const direct = resolveOperatorId(str);
+  if (direct) return direct;
+  if (HEX32_RE.test(str)) {
+    return getOperatorIdByMd5().get(str.toLowerCase()) ?? null;
+  }
+  return null;
+}
+
 function resolveWeaponIdByIdOrName(
-  rawId: unknown,
-  rawName: unknown,
+  rawIds: unknown | readonly unknown[],
+  rawNames: unknown | readonly unknown[],
   operatorId?: OperatorId,
 ): string {
-  const byId = sanitizeWeaponId(rawId, operatorId);
-  if (byId) return byId;
-  const name = readStr(rawName);
-  if (!name || !isWeaponsMetaLoaded()) return "";
-  for (const meta of Object.values(getWeaponsMeta().weapons)) {
-    if (meta.name === name) {
-      return sanitizeWeaponId(meta.id, operatorId);
+  const idList = Array.isArray(rawIds) ? rawIds : [rawIds];
+  const weaponByMd5 = getWeaponIdByMd5();
+  for (const rawId of idList) {
+    const byId = sanitizeWeaponId(rawId, operatorId);
+    if (byId) return byId;
+    const str = readStr(rawId);
+    if (str && HEX32_RE.test(str)) {
+      const decoded = weaponByMd5.get(str.toLowerCase());
+      if (decoded) {
+        const valid = sanitizeWeaponId(decoded, operatorId);
+        if (valid) return valid;
+      }
+    }
+  }
+  if (!isWeaponsMetaLoaded()) return "";
+
+  const nameList = Array.isArray(rawNames) ? rawNames : [rawNames];
+  const weapons = Object.values(getWeaponsMeta().weapons);
+  for (const rawName of nameList) {
+    const name = readStr(rawName);
+    if (!name) continue;
+    for (const meta of weapons) {
+      if (meta.name === name) {
+        const valid = sanitizeWeaponId(meta.id, operatorId);
+        if (valid) return valid;
+      }
+    }
+    const normalized = normalizeLookupName(name);
+    if (!normalized) continue;
+    for (const meta of weapons) {
+      if (normalizeLookupName(meta.name) === normalized) {
+        const valid = sanitizeWeaponId(meta.id, operatorId);
+        if (valid) return valid;
+      }
     }
   }
   return "";
@@ -356,9 +447,6 @@ function mergeParsedWeapon(
   });
 }
 
-const HEX32_RE = /^[0-9a-f]{32}$/i;
-const CHR_NODE_ID_RE = /(?:^|_)(chr_\d{4}_[a-z0-9]+)(?:_|$)/i;
-
 type MaterialCatalogEntry =
   | { kind: "material"; name: string }
   | { kind: "char-exp-stage1"; exp: number }
@@ -419,17 +507,29 @@ function buildMaterialCatalog(rawMaterialList: unknown): Map<string, MaterialCat
   return map;
 }
 
-function buildEfkitItemIdByName(): Map<string, string> {
+function buildEfkitItemLookups(): {
+  byName: Map<string, string>;
+  byMd5: Map<string, string>;
+} {
   const byName = new Map<string, string>();
-  if (!isPlannerCatalogLoaded()) return byName;
+  const byMd5 = new Map<string, string>();
+  if (!isPlannerCatalogLoaded()) return { byName, byMd5 };
   for (const item of Object.values(getPlannerCatalog().items)) {
-    byName.set(item.name, item.id);
+    const key = normalizeLookupName(item.name);
+    if (key) byName.set(key, item.id);
+    byMd5.set(md5Hex(item.id), item.id);
   }
-  return byName;
+  return { byName, byMd5 };
 }
 
-function extractOperatorIdFromCalcChar(charObj: Record<string, unknown>): OperatorId | null {
-  const direct = resolveOperatorId(readStr(charObj.charId));
+function extractOperatorIdFromCalcChar(
+  charObj: Record<string, unknown>,
+  entryKey?: string,
+): OperatorId | null {
+  const direct =
+    resolveOperatorIdByIdOrMd5(charObj.charId) ??
+    resolveOperatorIdByIdOrMd5(charObj.id) ??
+    resolveOperatorIdByIdOrMd5(entryKey);
   if (direct) return direct;
   const talent = asObj(charObj.talent);
   if (!talent) return null;
@@ -456,14 +556,18 @@ function parseCalcUserCharsFallback(
   game: Record<string, unknown>,
   operators: SklandParsedOperator[],
 ): void {
-  const rawChars = asObj(game.userChars);
-  if (!rawChars) return;
+  const entries: Array<{ key?: string; raw: unknown }> = Array.isArray(game.userChars)
+    ? game.userChars.map((raw) => ({ raw }))
+    : asObj(game.userChars)
+      ? Object.entries(asObj(game.userChars)!).map(([key, raw]) => ({ key, raw }))
+      : [];
+  if (entries.length === 0) return;
   const seenOps = new Set<OperatorId>(operators.map((op) => op.id));
 
-  for (const val of Object.values(rawChars)) {
-    const charObj = asObj(val);
+  for (const { key, raw } of entries) {
+    const charObj = asObj(raw);
     if (!charObj || charObj.owned === false) continue;
-    const opId = extractOperatorIdFromCalcChar(charObj);
+    const opId = extractOperatorIdFromCalcChar(charObj, key);
     if (!opId || seenOps.has(opId)) continue;
     seenOps.add(opId);
 
@@ -521,47 +625,50 @@ function parseInventoryAndBagWeapons(
     }
   }
 
-  const rawWeapons = asObj(game.userWeapons);
-  if (rawWeapons) {
-    for (const [key, val] of Object.entries(rawWeapons)) {
-      const w = asObj(val);
-      if (!w) continue;
-      const wData = asObj(w.weaponData);
-      const rawId = [w.weaponId, wData?.id, w.templateId, w.id, key].find(
-        (x) => typeof x === "string" && x.startsWith("wpn_"),
-      );
-      const rawName = wData?.name ?? w.name;
-      const weaponId = resolveWeaponIdByIdOrName(rawId, rawName);
-      if (!weaponId) {
-        // Ignore opaque 32-char hex weapon IDs from calculator payloads when unmapped
-        if (typeof rawId === "string" && rawId && !HEX32_RE.test(rawId)) {
-          unmatchedWeapons.add(rawId);
-        } else if (typeof rawName === "string" && rawName.trim()) {
-          unmatchedWeapons.add(rawName.trim());
-        }
-        continue;
+  const rawWeaponEntries: Array<{ key?: string; raw: unknown }> = Array.isArray(game.userWeapons)
+    ? game.userWeapons.map((raw) => ({ raw }))
+    : asObj(game.userWeapons)
+      ? Object.entries(asObj(game.userWeapons)!).map(([key, raw]) => ({ key, raw }))
+      : [];
+
+  for (const { key, raw } of rawWeaponEntries) {
+    const w = asObj(raw);
+    if (!w || w.owned === false) continue;
+    const wData = asObj(w.weaponData);
+    const idCandidates = [w.weaponId, wData?.id, w.templateId, w.id, key];
+    const nameCandidates = [wData?.name, wData?.weaponName, w.name, w.weaponName];
+    const weaponId = resolveWeaponIdByIdOrName(idCandidates, nameCandidates);
+    if (!weaponId) {
+      // Ignore opaque 32-char hex weapon IDs from calculator payloads when unmapped
+      const rawName = nameCandidates.map((c) => readStr(c)).find(Boolean) ?? "";
+      const rawId = idCandidates.map((c) => readStr(c)).find(Boolean) ?? "";
+      if (rawName) {
+        unmatchedWeapons.add(rawName);
+      } else if (rawId && !HEX32_RE.test(rawId)) {
+        unmatchedWeapons.add(rawId);
       }
-      const rawLevel = readInt(w.level, 1, 90) ?? 1;
-      const rawBreak = readInt(w.breakthroughLevel ?? w.breakthrough, 0, 4);
-      const { level, stage: breakStage } = clampStageAndLevel(rawLevel, rawBreak, rawLevel);
-      const potential = clampPotential(w.refineLevel ?? w.refine, 0);
-      const copyCount = readInt(w.count ?? w.num, 1, 99) ?? 1;
-      mergeParsedWeapon(weaponMap, {
-        weaponId,
-        copyCount,
-        breakStage,
-        level,
-        potential,
-        fromBag: true,
-      });
+      continue;
     }
+    const rawLevel = readInt(w.level, 1, 90) ?? 1;
+    const rawBreak = readInt(w.breakthroughLevel ?? w.breakthrough, 0, 4);
+    const { level, stage: breakStage } = clampStageAndLevel(rawLevel, rawBreak, rawLevel);
+    const potential = clampPotential(w.refineLevel ?? w.refine, 0);
+    const copyCount = readInt(w.count ?? w.num, 1, 99) ?? 1;
+    mergeParsedWeapon(weaponMap, {
+      weaponId,
+      copyCount,
+      breakStage,
+      level,
+      potential,
+      fromBag: true,
+    });
   }
 
   const rawCounts = asObj(game.itemCount);
   if (!rawCounts) return { inventory: {}, game };
 
   const materialCatalog = buildMaterialCatalog(rawMaterialList);
-  const efkitItemIdByName = buildEfkitItemIdByName();
+  const { byName: efkitItemIdByName, byMd5: efkitItemIdByMd5 } = buildEfkitItemLookups();
   const converted: Record<string, number> = {};
   let goldRaw = 0;
   let stage1ExpRaw = 0;
@@ -581,7 +688,7 @@ function parseInventoryAndBagWeapons(
       } else if (meta.kind === "weapon-exp") {
         weaponExpRaw += rawNum * meta.exp;
       } else {
-        const efkitId = efkitItemIdByName.get(meta.name);
+        const efkitId = efkitItemIdByName.get(normalizeLookupName(meta.name));
         if (efkitId === "item_gold" || meta.name === "折金票") {
           goldRaw += rawNum;
         } else if (efkitId) {
@@ -591,10 +698,13 @@ function parseInventoryAndBagWeapons(
       continue;
     }
 
-    if (itemId === "item_gold") {
+    const decodedId = HEX32_RE.test(itemId)
+      ? (efkitItemIdByMd5.get(itemId.toLowerCase()) ?? "")
+      : itemId;
+    if (decodedId === "item_gold") {
       goldRaw += rawNum;
-    } else if (!HEX32_RE.test(itemId)) {
-      converted[itemId] = (converted[itemId] ?? 0) + rawNum;
+    } else if (decodedId) {
+      converted[decodedId] = (converted[decodedId] ?? 0) + rawNum;
     }
   }
 
@@ -694,8 +804,8 @@ export function parseSklandSyncData(input: {
         if (!charObj) continue;
         const charData = asObj(charObj.charData) ?? {};
         const opId =
-          resolveOperatorId(readStr(charData.id)) ??
-          resolveOperatorId(readStr(charObj.id)) ??
+          resolveOperatorIdByIdOrMd5(charData.id) ??
+          resolveOperatorIdByIdOrMd5(charObj.id) ??
           resolveOperatorId(readStr(charData.name)) ??
           resolveOperatorId(readStr(charData.charName));
         if (!opId) {
@@ -731,8 +841,8 @@ export function parseSklandSyncData(input: {
         if (wObj) {
           const wData = asObj(wObj.weaponData) ?? {};
           weaponId = resolveWeaponIdByIdOrName(
-            wData.id ?? wObj.weaponId ?? wObj.templateId ?? wObj.id,
-            wData.name ?? wData.weaponName,
+            [wData.id, wObj.weaponId, wObj.templateId, wObj.id],
+            [wData.name, wData.weaponName, wObj.name, wObj.weaponName],
             opId,
           );
           if (weaponId) {
@@ -790,26 +900,43 @@ export function parseSklandSyncData(input: {
     inventory = parsedCalc.inventory;
     const game = parsedCalc.game;
     hasUserGameData = Boolean(
-      game && (asObj(game.itemCount) || asObj(game.userWeapons) || asObj(game.userChars)),
+      game &&
+        (asObj(game.itemCount) ||
+          asObj(game.userWeapons) ||
+          Array.isArray(game.userWeapons) ||
+          asObj(game.userChars) ||
+          Array.isArray(game.userChars)),
     );
-    if (game && !hasCardDetail) {
+    if (game) {
+      // Also merge non-showcase operators from calculator userChars when card/detail only returned a subset
       parseCalcUserCharsFallback(game, operators);
-      const calcRoleId = readStr(game.roleId);
-      if (!role && calcRoleId) {
-        role = {
-          roleId: calcRoleId,
-          nickname: input.expectedRole?.nickname || `UID ${calcRoleId}`,
-          serverName: input.expectedRole?.serverName || "",
-          ...(input.expectedRole?.channelName
-            ? { channelName: input.expectedRole.channelName }
-            : {}),
-          level: readInt(game.gameLevel, 0, 1000) ?? 0,
-          worldLevel: null,
-          charNum: null,
-          weaponNum: null,
-          curStamina: null,
-          maxStamina: null,
-        };
+      if (
+        !rosterComplete &&
+        role?.charNum !== null &&
+        role?.charNum !== undefined &&
+        role.charNum > 0 &&
+        operators.length >= role.charNum
+      ) {
+        rosterComplete = true;
+      }
+      if (!hasCardDetail) {
+        const calcRoleId = readStr(game.roleId);
+        if (!role && calcRoleId) {
+          role = {
+            roleId: calcRoleId,
+            nickname: input.expectedRole?.nickname || `UID ${calcRoleId}`,
+            serverName: input.expectedRole?.serverName || "",
+            ...(input.expectedRole?.channelName
+              ? { channelName: input.expectedRole.channelName }
+              : {}),
+            level: readInt(game.gameLevel, 0, 1000) ?? 0,
+            worldLevel: null,
+            charNum: null,
+            weaponNum: null,
+            curStamina: null,
+            maxStamina: null,
+          };
+        }
       }
     }
   }
@@ -862,8 +989,12 @@ export function applySklandPreviewToSnapshot<T extends SklandSnapshotTarget>(
   snapshot: T;
   summary: string;
 } {
+  const isUntouchedFactory = !hasPersonalRosterData(current.roster, current.weapons);
   const nextRoster: ProfileRosterMap = { ...current.roster };
-  const nextWeapons: WeaponProgressMap = { ...current.weapons };
+  const nextWeapons: WeaponProgressMap =
+    isUntouchedFactory && options.syncWeapons && preview.weapons.length > 0
+      ? {}
+      : { ...current.weapons };
   let nextInventory = current.inventory;
   let nextDijiang = current.dijiang;
   let nextCombat = current.combat;
@@ -920,6 +1051,36 @@ export function applySklandPreviewToSnapshot<T extends SklandSnapshotTarget>(
     }
     appliedParts.push(`${preview.weapons.length} 把武器`);
     syncedCombatRelevant = true;
+  }
+
+  // Ensure every synced operator's equipped weapon is marked owned even when syncWeapons is unchecked
+  if (options.syncOperators && preview.operators.length > 0) {
+    const previewWeaponById = new Map(preview.weapons.map((w) => [w.weaponId, w]));
+    for (const inc of preview.operators) {
+      if (!inc.weaponId) continue;
+      const cur = nextWeapons[inc.weaponId];
+      if (cur && cur.owned !== false) continue;
+      if (cur) {
+        nextWeapons[inc.weaponId] = sanitizeWeaponProgressEntry(inc.weaponId, {
+          ...cur,
+          owned: true,
+          count: Math.max(1, cur.count || 1),
+        });
+      } else {
+        const parsed = previewWeaponById.get(inc.weaponId);
+        const skillCount = weaponSkillCountFor(inc.weaponId);
+        nextWeapons[inc.weaponId] = sanitizeWeaponProgressEntry(inc.weaponId, {
+          weaponId: inc.weaponId,
+          owned: true,
+          count: parsed ? Math.max(1, parsed.count) : 1,
+          breakStage: parsed ? parsed.breakStage : inc.elite,
+          level: parsed ? parsed.level : inc.level,
+          ...(parsed
+            ? { ranks: weaponRanksForPotential(parsed.potential, undefined, skillCount) }
+            : {}),
+        });
+      }
+    }
   }
 
   if (options.syncInventory && preview.inventoryItemCount > 0) {

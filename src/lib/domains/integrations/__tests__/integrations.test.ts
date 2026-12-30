@@ -802,6 +802,21 @@ describe("skland-parser", () => {
     });
     expect(preview.role?.channelName).toBe("官服");
     expect(preview.unmatchedWeapons).toEqual([]);
+    // MD5-hashed bag weapons (43cfa19fb2698d35514f5476a2010df3 === md5("wpn_sword_0003")) must decode
+    expect(preview.weapons.find((w) => w.weaponId === "wpn_sword_0003")).toMatchObject({
+      weaponId: "wpn_sword_0003",
+      level: 90,
+      breakStage: 4,
+      potential: 0,
+      fromBag: true,
+    });
+    // Non-showcase operators in userChars (0b199a0eaae5a9b37a5d3c990b6c8bca === md5("chr_0016_laevat")) merge alongside cardDetail
+    expect(preview.operators.find((o) => o.id === OPERATOR_ID.laevatain)).toMatchObject({
+      id: OPERATOR_ID.laevatain,
+      elite: 4,
+      level: 90,
+      potential: 1,
+    });
     expect(preview.inventory).toEqual({
       item_gold: 891.4,
       item_char_break_stage_1_2: 88,
@@ -820,13 +835,226 @@ describe("skland-parser", () => {
     });
     expect(mismatched.inventoryItemCount).toBe(0);
 
-    // Pasting user-game-data alone still extracts operators from talent nodes + roleId
+    // Pasting user-game-data alone still extracts operators (via MD5 or talent nodes) + weapons + MD5 items without materialList
     const calcOnly = parseSklandSyncData({
       cardDetail: hexUserGameData,
-      materialList,
     });
     expect(calcOnly.role?.roleId).toBe("1519155162");
     expect(calcOnly.operators.some((o) => o.id === OPERATOR_ID.laevatain)).toBe(true);
+    expect(calcOnly.weapons.some((w) => w.weaponId === "wpn_sword_0003")).toBe(true);
+    expect(calcOnly.inventory.item_gold).toBe(891.4);
+  });
+
+  it("decodes MD5 bag weapons, alias-hashed operators without talent nodes, upgrades rosterComplete, skips owned=false weapons, and replaces untouched factory weapons", () => {
+    const funnelMd5 = md5Hex("wpn_funnel_0016");
+    const swordMd5 = md5Hex("wpn_sword_0019");
+    const endminMaleMd5 = md5Hex("chr_0002_endminm");
+    const arcaneMd5 = md5Hex("chr_0032_lizhiyan");
+    const goldMd5 = md5Hex("item_gold");
+
+    // Partial showcase cardDetail (only 1 of 2 chars) + complete calculator userGameData
+    const showcaseCard = {
+      code: 0,
+      data: {
+        detail: {
+          base: { roleId: "888", name: "展示测试", serverName: "官服", level: 60, charNum: 2 },
+          config: { charSwitch: false },
+          chars: [
+            {
+              id: "chr_0032_lizhiyan",
+              level: 90,
+              evolvePhase: 4,
+              potentialLevel: 2,
+              weapon: {
+                level: 90,
+                breakthroughLevel: 4,
+                refineLevel: 1,
+                weaponData: { id: funnelMd5, name: "四二式\u00b7肃阵" },
+              },
+            },
+          ],
+        },
+      },
+    };
+    const calcPayload = {
+      code: 0,
+      data: {
+        userGameData: {
+          roleId: "888",
+          serverId: "1",
+          itemCount: {
+            [goldMd5]: 500_000,
+          },
+          userChars: {
+            [arcaneMd5]: { charId: arcaneMd5, owned: true, level: "90", evolvePhase: 4 },
+            [endminMaleMd5]: { charId: endminMaleMd5, owned: true, level: "80", evolvePhase: 3, potentialLevel: 5 },
+          },
+          userWeapons: {
+            [funnelMd5]: { weaponId: funnelMd5, level: "90", breakthroughLevel: "4", refineLevel: "1" },
+            [swordMd5]: { weaponId: swordMd5, level: "60", breakthroughLevel: "2", refineLevel: "3" },
+            [md5Hex("wpn_lance_0017")]: {
+              weaponId: md5Hex("wpn_lance_0017"),
+              owned: false,
+              level: "1",
+              breakthroughLevel: "0",
+              refineLevel: "0",
+            },
+          },
+        },
+      },
+    };
+
+    const preview = parseSklandSyncData({
+      cardDetail: showcaseCard,
+      userGameData: calcPayload,
+    });
+
+    expect(preview.rosterComplete).toBe(true);
+    expect(preview.operators).toHaveLength(2);
+    expect(preview.operators.find((o) => o.id === OPERATOR_ID.endministrator)).toMatchObject({
+      elite: 3,
+      level: 80,
+      potential: 5,
+    });
+    expect(preview.weapons.map((w) => w.weaponId).sort()).toEqual([
+      "wpn_funnel_0016",
+      "wpn_sword_0019",
+    ]);
+    expect(preview.weapons.find((w) => w.weaponId === "wpn_sword_0019")).toMatchObject({
+      level: 60,
+      breakStage: 2,
+      potential: 3,
+    });
+    expect(preview.inventory.item_gold).toBe(50);
+
+    // Syncing onto an untouched factory maxed baseline replaces the 34 fake factory weapons with real synced weapons
+    const untouchedFactory = makeBaselineSnapshot();
+    const { snapshot } = applySklandPreviewToSnapshot(untouchedFactory, preview, {
+      syncOperators: true,
+      replaceUnlistedOperators: true,
+      syncWeapons: true,
+      syncInventory: true,
+      syncFacilities: false,
+    });
+    expect(Object.keys(snapshot.weapons).sort()).toEqual(["wpn_funnel_0016", "wpn_sword_0019"]);
+  });
+
+  it("normalizes weapon names with middle dots/dots/spaces, checks all ID candidates, parses userWeapons arrays, and heals equipped weapons when syncWeapons is off", () => {
+    const sklandMiddleDotName = `四二式\u00b7肃阵`;
+    const sklandObjVariant = `OBJ\u3000轻芒`;
+
+    const bundle = {
+      cardDetail: {
+        code: 0,
+        data: {
+          detail: {
+            base: { roleId: "777", name: "测试员", serverName: "官服", level: 60, charNum: 3 },
+            chars: [
+              {
+                id: "chr_0032_lizhiyan",
+                level: 90,
+                evolvePhase: 4,
+                weapon: {
+                  level: 90,
+                  breakthroughLevel: 4,
+                  refineLevel: 1,
+                  weaponData: {
+                    id: "skland_opaque_999",
+                    name: sklandMiddleDotName,
+                  },
+                },
+              },
+              {
+                id: "chr_0002_endminm",
+                level: 80,
+                evolvePhase: 3,
+                weapon: {
+                  level: 80,
+                  breakthroughLevel: 3,
+                  refineLevel: 0,
+                  weaponData: {
+                    id: "skland_opaque_888",
+                    name: sklandObjVariant,
+                  },
+                },
+              },
+              {
+                id: "chr_0005_chen",
+                level: 70,
+                evolvePhase: 3,
+                weapon: {
+                  level: 70,
+                  breakthroughLevel: 2,
+                  refineLevel: 0,
+                  templateId: "wpn_sword_0006",
+                  weaponData: {
+                    id: "skland_opaque_777",
+                    name: "未知占位名",
+                  },
+                },
+              },
+            ],
+          },
+        },
+      },
+      userGameData: {
+        code: 0,
+        data: {
+          userGameData: {
+            userWeapons: [
+              {
+                id: "opaque_bag_1",
+                weaponData: { id: "opaque_bag_wpn", name: "O.B.J.\u30fb尖峰" },
+                level: 60,
+                breakthroughLevel: 2,
+                refineLevel: 0,
+              },
+            ],
+          },
+        },
+      },
+    };
+
+    expect(isSklandRawPayload(bundle.userGameData)).toBe(true);
+
+    const preview = parseSklandSyncData(bundle);
+    expect(preview.unmatchedWeapons).toEqual([]);
+    expect(preview.operators.find((o) => o.id === OPERATOR_ID.arcane)?.weaponId).toBe(
+      "wpn_funnel_0016",
+    );
+    expect(preview.operators.find((o) => o.id === OPERATOR_ID.endministrator)?.weaponId).toBe(
+      "wpn_sword_0019",
+    );
+    expect(preview.operators.find((o) => o.id === OPERATOR_ID.chen_qianyu)?.weaponId).toBe(
+      "wpn_sword_0006",
+    );
+    expect(preview.weapons.some((w) => w.weaponId === "wpn_lance_0013")).toBe(true);
+
+    // Operator-only sync (syncWeapons: false) still ensures equipped weapons are marked owned
+    const base = makeBaselineSnapshot();
+    base.weapons.wpn_funnel_0016 = sanitizeWeaponProgressEntry("wpn_funnel_0016", {
+      weaponId: "wpn_funnel_0016",
+      owned: false,
+      count: 0,
+      breakStage: 3,
+      level: 80,
+      ranks: [6, 6, 3],
+    });
+    delete base.weapons.wpn_sword_0019;
+
+    const { snapshot } = applySklandPreviewToSnapshot(base, preview, {
+      syncOperators: true,
+      replaceUnlistedOperators: false,
+      syncWeapons: false,
+      syncInventory: false,
+      syncFacilities: false,
+    });
+
+    expect(snapshot.weapons.wpn_funnel_0016.owned).toBe(true);
+    expect(snapshot.weapons.wpn_funnel_0016.count).toBe(1);
+    expect(snapshot.weapons.wpn_funnel_0016.ranks).toEqual([6, 6, 3]);
+    expect(snapshot.weapons.wpn_sword_0019.owned).toBe(true);
+    expect(snapshot.weapons.wpn_sword_0019.level).toBe(80);
   });
 });
 
