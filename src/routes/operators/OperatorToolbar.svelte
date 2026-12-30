@@ -8,12 +8,16 @@
     ownedCount,
     totalCount,
     e4Count,
+    plannedCount = 0,
+    hasPersonalData = false,
     batchMode = $bindable(false),
     onOpenVision,
   }: {
     ownedCount: number;
     totalCount: number;
     e4Count: number;
+    plannedCount?: number;
+    hasPersonalData?: boolean;
     batchMode: boolean;
     onOpenVision: () => void;
   } = $props();
@@ -25,7 +29,7 @@
 
   function handleFreshStart() {
     const txId = rosterStore.applyFreshStart();
-    toastWithUndo("已将干员名册重置为初始状态", txId, "info");
+    toastWithUndo("已切换为新号初始状态，可直接勾选你持有的干员", txId, "info");
   }
 </script>
 
@@ -33,8 +37,16 @@
   <div class="ot-row">
     <div class="ot-left">
       <h1 class="ef-page-title">干员</h1>
-      <span class="ef-badge tabular-nums">已持有 {ownedCount} / {totalCount}</span>
-      <span class="ef-badge tabular-nums">精四 {e4Count}</span>
+      {#if hasPersonalData}
+        <span class="ef-badge tabular-nums">已持有 {ownedCount} / {totalCount}</span>
+        <span class="ef-badge tabular-nums">精四 {e4Count}</span>
+        {#if plannedCount > 0}
+          <span class="ef-badge ef-badge--accent tabular-nums">养成中 {plannedCount}</span>
+        {/if}
+      {:else}
+        <span class="ef-badge tabular-nums">图鉴 {totalCount} 名</span>
+        <span class="ef-badge">默认满练参考</span>
+      {/if}
     </div>
 
     <div class="ot-actions">
@@ -49,10 +61,10 @@
       <button
         type="button"
         data-tour="roster-vision"
-        class="ef-btn ef-btn--dark ef-btn--sm"
+        class="ef-btn ef-btn--sm"
         onclick={onOpenVision}
       >
-        <Camera size={14} />
+        <Camera size={13} />
         <span>截图识别</span>
       </button>
       <button
@@ -63,18 +75,38 @@
       >
         {#if batchMode}
           <Check size={14} />
-          <span>完成批量维护</span>
+          <span>完成批量调级</span>
         {:else}
           <SlidersHorizontal size={13} />
-          <span>批量维护</span>
+          <span>批量调级</span>
         {/if}
       </button>
     </div>
   </div>
 
-  {#if batchMode}
+  {#if !hasPersonalData && !batchMode}
+    <div class="ot-onboard" role="status">
+      <span class="ot-onboard-txt">
+        尚未录入个人 BOX，同步森空岛或清空从新号开始勾选后，战斗排轴与配队推荐将按你的真实练度计算
+      </span>
+      <div class="ot-batch-btns">
+        <button
+          type="button"
+          class="ef-btn ef-btn--xs ef-btn--primary"
+          onclick={() => syncHubStore.openHub("skland")}
+        >
+          <RefreshCw size={11} />
+          <span>森空岛同步</span>
+        </button>
+        <button type="button" class="ef-btn ef-btn--xs" onclick={handleFreshStart}>
+          <RotateCcw size={11} />
+          <span>从新号手动勾选</span>
+        </button>
+      </div>
+    </div>
+  {:else if batchMode}
     <div class="ef-banner ef-banner--accent ef-banner--center ot-batch-strip">
-      <span class="ot-batch-hint">快捷预设</span>
+      <span class="ot-batch-hint">已在持有卡片下方展开精阶、等级与潜能快捷编辑</span>
       <div class="ot-batch-btns">
         <button type="button" class="ef-btn ef-btn--xs" onclick={handleMaxedAll}>
           <Sparkles size={12} color="var(--accent)" />
@@ -90,9 +122,18 @@
 </div>
 
 <style>
-  .ot-wrap { display: flex; flex-direction: column; gap: 0.625rem; }
-  .ot-row { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 0.625rem; }
-  .ot-left, .ot-actions, .ot-batch-btns { display: flex; flex-wrap: wrap; align-items: center; gap: 0.45rem; }
+  .ot-wrap { display: flex; flex-direction: column; gap: 0.55rem; }
+  .ot-row { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 0.5rem 0.75rem; }
+  .ot-left, .ot-actions, .ot-batch-btns { display: flex; flex-wrap: wrap; align-items: center; gap: 0.375rem; }
+  .ot-onboard {
+    display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between;
+    gap: 0.45rem 0.75rem; padding: 0.45rem 0.65rem;
+    border-radius: var(--radius-sm);
+    border: 1px solid color-mix(in srgb, var(--auto) 30%, var(--border));
+    border-left: 3px solid var(--auto);
+    background: color-mix(in srgb, var(--auto-bg) 35%, var(--surface));
+  }
+  .ot-onboard-txt { font-size: 0.72rem; color: var(--ink-secondary); line-height: 1.45; }
   .ot-batch-strip { flex-wrap: wrap; justify-content: space-between; }
   .ot-batch-hint { font-size: 0.72rem; color: var(--ink-secondary); }
 </style>

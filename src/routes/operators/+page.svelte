@@ -24,17 +24,32 @@
     sanitizeProfileEntry,
     type ProfileRosterMap,
   } from "#lib/domains/roster/profile";
+  import { combatStore } from "#lib/stores/combat.svelte";
   import { toastWithUndo } from "#lib/stores/history.svelte";
+  import { plannerStore } from "#lib/stores/planner.svelte";
   import { rosterStore } from "#lib/stores/roster.svelte";
   import { useCatalogGate } from "#lib/utils/catalog-gate.svelte";
   import { WEAPON_TYPE_LABEL } from "#lib/utils/format";
   import { snapshotClone } from "#lib/utils/snapshot.svelte";
   import RosterTabSwitch from "#lib/components/game/RosterTabSwitch.svelte";
   import ProgressBar from "#lib/components/ui/ProgressBar.svelte";
-  import RosterVisionImportModal from "./RosterVisionImportModal.svelte";
-  import OperatorFilterBar, { type OwnedFilter, type RarityFilter } from "./OperatorFilterBar.svelte";
+  import OperatorFilterBar, {
+    type OperatorSortKey,
+    type OwnedFilter,
+    type RarityFilter,
+  } from "./OperatorFilterBar.svelte";
   import OperatorGridCard from "./OperatorGridCard.svelte";
+  import OperatorQuickEditModal from "./OperatorQuickEditModal.svelte";
   import OperatorToolbar from "./OperatorToolbar.svelte";
+  import RosterVisionImportModal from "./RosterVisionImportModal.svelte";
+
+  const ELEMENT_SORT_ORDER: Record<string, number> = {
+    Physical: 0,
+    Fire: 1,
+    Cryst: 2,
+    Pulse: 3,
+    Natural: 4,
+  };
 
   const gate = useCatalogGate(
     () => isPlannerCatalogLoaded() && isShipCatalogLoaded() && isEssenceCatalogLoaded(),
@@ -47,8 +62,10 @@
   let rarityFilter = $state<RarityFilter>("all");
   let elementFilter = $state("all");
   let roomFilter = $state("all");
+  let sortBy = $state<OperatorSortKey>("default");
   let batchMode = $state(false);
   let visionOpen = $state(false);
+  let quickEditOpId = $state<OperatorId | null>(null);
 
   onMount(() => {
     const initialQuery = page.url.searchParams.get("q") ?? "";
@@ -71,6 +88,7 @@
         rarity: rarityFilter,
         element: elementFilter,
         room: roomFilter,
+        sort: sortBy,
       }),
       batchMode,
     }),
@@ -79,10 +97,28 @@
       batchMode = Boolean(saved.batchMode);
       try {
         const p = JSON.parse(saved.filter) as Record<string, unknown>;
-        if (p.owned === "all" || p.owned === "owned" || p.owned === "unowned") ownedFilter = p.owned;
-        if (p.rarity === "all" || p.rarity === "6" || p.rarity === "5" || p.rarity === "4") rarityFilter = p.rarity;
+        if (
+          p.owned === "all" ||
+          p.owned === "owned" ||
+          p.owned === "unowned" ||
+          p.owned === "planned"
+        ) {
+          ownedFilter = p.owned;
+        }
+        if (p.rarity === "all" || p.rarity === "6" || p.rarity === "5" || p.rarity === "4") {
+          rarityFilter = p.rarity;
+        }
         if (typeof p.element === "string") elementFilter = p.element;
         if (typeof p.room === "string") roomFilter = p.room;
+        if (
+          p.sort === "default" ||
+          p.sort === "rarity" ||
+          p.sort === "level" ||
+          p.sort === "planned" ||
+          p.sort === "element"
+        ) {
+          sortBy = p.sort;
+        }
       } catch {
         // Ignore malformed snapshot payload
       }
@@ -98,33 +134,87 @@
     if (url.href !== page.url.href) void replaceState(url, page.state);
   }
 
+  function resetFilters() {
+    handleQueryChange("");
+    ownedFilter = "all";
+    rarityFilter = "all";
+    elementFilter = "all";
+    roomFilter = "all";
+  }
+
+  const hasPersonalData = $derived(rosterStore.hasPersonalData);
+  const plannedIds = $derived(plannerStore.plannedOperatorIds);
+  const activeSquadIds = $derived(
+    new Set(combatStore.state.squad.map((s) => s.operatorId)),
+  );
+
   const stats = $derived.by(() => {
     let owned = 0;
     let e4 = 0;
+    let planned = 0;
     for (const op of operators) {
       const entry = rosterStore.roster[op.id];
       if (entry?.owned) {
         owned++;
         if (entry.elite >= 4) e4++;
       }
+      if (plannedIds.has(op.id)) planned++;
     }
-    return { total: operators.length, owned, e4 };
+    return { total: operators.length, owned, e4, planned };
   });
 
   const filtered = $derived.by(() => {
     if (!gate.ready) return [];
     const q = query.trim().toLowerCase();
-    return operators.filter((op) => {
+    const list = operators.filter((op) => {
       const isOwned = Boolean(rosterStore.roster[op.id]?.owned);
+      const isPlanned = plannedIds.has(op.id);
       if (ownedFilter === "owned" && !isOwned) return false;
       if (ownedFilter === "unowned" && isOwned) return false;
+      if (ownedFilter === "planned" && !isPlanned) return false;
       if (rarityFilter !== "all" && String(op.rarity) !== rarityFilter) return false;
       if (elementFilter !== "all" && OPERATOR_META[op.id].element !== elementFilter) return false;
       const catOp = getShipCatalogOperator(op.id);
-      if (roomFilter !== "all" && (!catOp || !catOp.skills.some((s) => s.roomName === roomFilter))) return false;
+      if (roomFilter !== "all" && (!catOp || !catOp.skills.some((s) => s.roomName === roomFilter))) {
+        return false;
+      }
       if (!q) return true;
       const hay = `${op.name} ${catOp?.enName ?? op.enName} ${catOp?.profession ?? ""} ${WEAPON_TYPE_LABEL[op.weaponType] ?? ""} ${(catOp?.skills ?? []).map((s) => `${s.name} ${s.roomName}`).join(" ")}`.toLowerCase();
       return hay.includes(q);
+    });
+
+    return [...list].sort((a, b) => {
+      const ea = rosterStore.roster[a.id];
+      const eb = rosterStore.roster[b.id];
+      const aOwned = ea?.owned ? 1 : 0;
+      const bOwned = eb?.owned ? 1 : 0;
+      const aLv = aOwned ? (ea.elite * 100 + ea.level) : -1;
+      const bLv = bOwned ? (eb.elite * 100 + eb.level) : -1;
+
+      if (sortBy === "planned") {
+        const aP = plannedIds.has(a.id) ? 1 : 0;
+        const bP = plannedIds.has(b.id) ? 1 : 0;
+        if (aP !== bP) return bP - aP;
+      } else if (sortBy === "element") {
+        const aEl = ELEMENT_SORT_ORDER[OPERATOR_META[a.id].element] ?? 99;
+        const bEl = ELEMENT_SORT_ORDER[OPERATOR_META[b.id].element] ?? 99;
+        if (aEl !== bEl) return aEl - bEl;
+      } else if (sortBy === "rarity") {
+        if (a.rarity !== b.rarity) return b.rarity - a.rarity;
+        if (aOwned !== bOwned) return bOwned - aOwned;
+      } else if (sortBy === "level") {
+        if (aOwned !== bOwned) return bOwned - aOwned;
+        if (aLv !== bLv) return bLv - aLv;
+      } else {
+        // Default: owned first when user has personal BOX, then rarity & progression
+        if (hasPersonalData && aOwned !== bOwned) return bOwned - aOwned;
+        if (a.rarity !== b.rarity) return b.rarity - a.rarity;
+        if (hasPersonalData && aLv !== bLv) return bLv - aLv;
+      }
+
+      if (a.rarity !== b.rarity) return b.rarity - a.rarity;
+      if (aLv !== bLv) return bLv - aLv;
+      return a.name.localeCompare(b.name, "zh-CN");
     });
   });
 
@@ -167,53 +257,57 @@
 
 {#if gate.ready}
   <div class="ops-page">
-  <RosterTabSwitch active="operators" />
+    <RosterTabSwitch active="operators" />
 
-  <section data-tour="roster-toolbar" class="ef-panel ops-toolbar">
-    <OperatorToolbar
-      ownedCount={stats.owned}
-      totalCount={stats.total}
-      e4Count={stats.e4}
-      bind:batchMode
-      onOpenVision={() => (visionOpen = true)}
+    <section data-tour="roster-toolbar" class="ef-panel ops-toolbar">
+      <OperatorToolbar
+        ownedCount={stats.owned}
+        totalCount={stats.total}
+        e4Count={stats.e4}
+        plannedCount={stats.planned}
+        {hasPersonalData}
+        bind:batchMode
+        onOpenVision={() => (visionOpen = true)}
+      />
+      <OperatorFilterBar
+        {query}
+        bind:ownedFilter
+        bind:rarityFilter
+        bind:elementFilter
+        bind:roomFilter
+        bind:sortBy
+        onQueryChange={handleQueryChange}
+        onReset={resetFilters}
+      />
+    </section>
+
+    {#if filtered.length === 0}
+      <div class="ef-empty">
+        <span>当前筛选条件下没有匹配的干员。</span>
+        <button type="button" class="ef-btn ef-btn--sm" onclick={resetFilters}>
+          重置筛选条件
+        </button>
+      </div>
+    {:else}
+      <div class={["ops-grid", batchMode && "is-batch"]}>
+        {#each filtered as op (op.id)}
+          <OperatorGridCard
+            {op}
+            {batchMode}
+            inActiveSquad={activeSquadIds.has(op.id)}
+            onQuickEdit={(id) => (quickEditOpId = id)}
+          />
+        {/each}
+      </div>
+    {/if}
+
+    <OperatorQuickEditModal
+      operatorId={quickEditOpId}
+      onClose={() => (quickEditOpId = null)}
     />
-    <OperatorFilterBar
-      {query}
-      bind:ownedFilter
-      bind:rarityFilter
-      bind:elementFilter
-      bind:roomFilter
-      onQueryChange={handleQueryChange}
-    />
-  </section>
 
-  {#if filtered.length === 0}
-    <div class="ef-empty">
-      <span>当前筛选条件下没有匹配的干员。</span>
-      <button
-        type="button"
-        class="ef-btn ef-btn--sm"
-        onclick={() => {
-          handleQueryChange("");
-          ownedFilter = "all";
-          rarityFilter = "all";
-          elementFilter = "all";
-          roomFilter = "all";
-        }}
-      >
-        重置筛选条件
-      </button>
-    </div>
-  {:else}
-    <div class={["ops-grid", batchMode && "is-batch"]}>
-      {#each filtered as op (op.id)}
-        <OperatorGridCard {op} {batchMode} />
-      {/each}
-    </div>
-  {/if}
-
-  <RosterVisionImportModal bind:open={visionOpen} onApply={handleApplyVisionRoster} />
-</div>
+    <RosterVisionImportModal bind:open={visionOpen} onApply={handleApplyVisionRoster} />
+  </div>
 {:else if gate.error}
   <div class="ef-empty" role="alert">
     <span>干员数据加载失败：{gate.error}</span>
@@ -226,8 +320,8 @@
 {/if}
 
 <style>
-  .ops-page { display: flex; flex-direction: column; gap: 0.875rem; max-width: 76rem; margin: 0 auto; }
-  .ops-toolbar { display: flex; flex-direction: column; gap: 0.75rem; padding: 0.875rem 1rem; }
+  .ops-page { display: flex; flex-direction: column; gap: 0.75rem; max-width: 78rem; margin: 0 auto; }
+  .ops-toolbar { display: flex; flex-direction: column; gap: 0.65rem; padding: 0.75rem 0.9rem; }
   .ops-grid { display: grid; grid-template-columns: repeat(1, minmax(0, 1fr)); gap: 0.625rem; }
   @media (min-width: 640px) { .ops-grid { grid-template-columns: repeat(2, minmax(0, 1fr)); } }
   @media (min-width: 1024px) { .ops-grid { grid-template-columns: repeat(3, minmax(0, 1fr)); } }

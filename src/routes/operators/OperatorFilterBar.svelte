@@ -1,11 +1,15 @@
+<script module lang="ts">
+  export type OwnedFilter = "all" | "owned" | "unowned" | "planned";
+  export type RarityFilter = "all" | "6" | "5" | "4";
+  export type OperatorSortKey = "default" | "rarity" | "level" | "planned" | "element";
+</script>
+
 <script lang="ts">
-  import { ELEMENT_COLORS } from "#lib/domains/combat/catalog";
+  import { RotateCcw } from "@lucide/svelte";
   import FilterChipBar, { type FilterChipOption } from "#lib/components/ui/FilterChipBar.svelte";
   import SearchInput from "#lib/components/ui/SearchInput.svelte";
   import SelectMenu from "#lib/components/ui/SelectMenu.svelte";
-
-  export type OwnedFilter = "all" | "owned" | "unowned";
-  export type RarityFilter = "all" | "6" | "5" | "4";
+  import { ELEMENT_COLORS } from "#lib/domains/combat/catalog";
 
   let {
     query,
@@ -13,20 +17,25 @@
     rarityFilter = $bindable<RarityFilter>("all"),
     elementFilter = $bindable<string>("all"),
     roomFilter = $bindable<string>("all"),
+    sortBy = $bindable<OperatorSortKey>("default"),
     onQueryChange,
+    onReset,
   }: {
     query: string;
     ownedFilter: OwnedFilter;
     rarityFilter: RarityFilter;
     elementFilter: string;
     roomFilter: string;
+    sortBy: OperatorSortKey;
     onQueryChange: (next: string) => void;
+    onReset: () => void;
   } = $props();
 
   const OWNED_OPTIONS: readonly FilterChipOption<OwnedFilter>[] = [
     { key: "all", label: "全部" },
     { key: "owned", label: "已持有" },
     { key: "unowned", label: "未持有" },
+    { key: "planned", label: "养成中" },
   ];
 
   const RARITY_OPTIONS: readonly FilterChipOption<RarityFilter>[] = [
@@ -52,6 +61,22 @@
     { value: "制造舱", label: "制造舱" },
     { value: "培养舱", label: "培养舱" },
   ] as const;
+
+  const SORT_OPTIONS: readonly { value: OperatorSortKey; label: string }[] = [
+    { value: "default", label: "排序：默认" },
+    { value: "level", label: "排序：练度优先" },
+    { value: "rarity", label: "排序：星级优先" },
+    { value: "planned", label: "排序：养成优先" },
+    { value: "element", label: "排序：属性分组" },
+  ];
+
+  const hasActiveFilter = $derived(
+    Boolean(query.trim()) ||
+      ownedFilter !== "all" ||
+      rarityFilter !== "all" ||
+      elementFilter !== "all" ||
+      roomFilter !== "all",
+  );
 </script>
 
 <div class="rf-wrap">
@@ -71,8 +96,17 @@
       ariaLabel="按基建舱室筛选"
       value={roomFilter}
       options={ROOM_OPTIONS}
-      class="rf-room-sel"
+      class="rf-sel"
       onchange={(v) => (roomFilter = v)}
+    />
+    <SelectMenu
+      size="md"
+      surface="subtle"
+      ariaLabel="干员排序方式"
+      value={sortBy}
+      options={SORT_OPTIONS}
+      class="rf-sel"
+      onchange={(v) => (sortBy = v)}
     />
   </div>
 
@@ -82,15 +116,26 @@
     <FilterChipBar bind:value={rarityFilter} options={RARITY_OPTIONS} wrap ariaLabel="按星级筛选" />
     <span class="ef-vdiv rf-sep" aria-hidden="true"></span>
     <FilterChipBar bind:value={elementFilter} options={ELEMENT_OPTIONS} wrap ariaLabel="按属性筛选" />
+    {#if hasActiveFilter}
+      <button type="button" class="ef-btn ef-btn--xs ef-btn--ghost rf-reset" onclick={onReset}>
+        <RotateCcw size={11} /><span>清空筛选</span>
+      </button>
+    {/if}
   </div>
 </div>
 
 <style>
-  .rf-wrap { display: flex; flex-direction: column; gap: 0.5rem; }
-  .rf-top { display: flex; flex-wrap: wrap; align-items: center; gap: 0.5rem; }
-  :global(.rf-search) { flex: 1; min-width: 13rem; }
-  @media (max-width: 639px) { :global(.rf-room-sel) { height: 2.25rem; } }
-  .rf-chips { display: flex; flex-wrap: wrap; align-items: center; gap: 0.375rem 0.5rem; }
+  .rf-wrap { display: flex; flex-direction: column; gap: 0.45rem; }
+  .rf-top { display: flex; flex-wrap: wrap; align-items: center; gap: 0.45rem; }
+  .rf-top :global(.rf-search) { flex: 1 0 100%; min-width: 0; }
+  @media (min-width: 640px) {
+    .rf-top :global(.rf-search) { flex: 1 1 14rem; min-width: 14rem; }
+  }
+  @media (max-width: 639px) {
+    .rf-top :global(.rf-sel) { flex: 1 1 calc(50% - 0.25rem); height: 2.25rem; }
+  }
+  .rf-chips { display: flex; flex-wrap: wrap; align-items: center; gap: 0.35rem 0.5rem; }
   .rf-sep { display: none; }
   @media (min-width: 640px) { .rf-sep { display: inline-block; } }
+  .rf-reset { margin-left: auto; }
 </style>

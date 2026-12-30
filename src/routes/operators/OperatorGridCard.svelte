@@ -1,5 +1,11 @@
 <script lang="ts">
-  import { ArrowUpRight, Check, ChevronRight, Plus } from "@lucide/svelte";
+  import {
+    BookOpen,
+    Check,
+    Plus,
+    SlidersHorizontal,
+    Swords,
+  } from "@lucide/svelte";
   import OperatorAvatar from "#lib/components/game/OperatorAvatar.svelte";
   import PotentialSelect from "#lib/components/game/PotentialSelect.svelte";
   import StageLevelControl from "#lib/components/game/StageLevelControl.svelte";
@@ -7,19 +13,15 @@
   import { ELEMENT_COLORS } from "#lib/domains/combat/catalog";
   import type { CombatElement } from "#lib/domains/combat/types";
   import { getShipCatalogOperator } from "#lib/domains/dijiang/catalog";
-  import { OPERATOR_META } from "#lib/domains/operators/operators.gen";
-  import {
-    decomposeWeaponRanks,
-    formatPotentialLabel,
-  } from "#lib/domains/operators/progression";
+  import { OPERATOR_META, type OperatorId } from "#lib/domains/operators/operators.gen";
+  import { formatPotentialLabel } from "#lib/domains/operators/progression";
   import {
     getPlannerCatalog,
     type PlannerOperatorCatalog,
   } from "#lib/domains/planner/catalog";
-  import { weaponSkillCountFor } from "#lib/domains/roster/weapons";
   import { ELEM_LABELS } from "#lib/i18n/combat-core";
   import { operatorTagSummary } from "#lib/i18n/dijiang";
-  import { operatorAtlasHref, operatorBuildHref } from "#lib/routes";
+  import { operatorAtlasHref } from "#lib/routes";
   import { essenceStore } from "#lib/stores/essence.svelte";
   import { plannerStore } from "#lib/stores/planner.svelte";
   import { rosterStore } from "#lib/stores/roster.svelte";
@@ -34,9 +36,13 @@
   let {
     op,
     batchMode = false,
+    inActiveSquad = false,
+    onQuickEdit,
   }: {
     op: PlannerOperatorCatalog;
     batchMode?: boolean;
+    inActiveSquad?: boolean;
+    onQuickEdit: (operatorId: OperatorId) => void;
   } = $props();
 
   const built = $derived(
@@ -53,11 +59,6 @@
   const curWpn = $derived(
     equippedWeaponId ? getPlannerCatalog().weapons[equippedWeaponId] : undefined,
   );
-  const wpnPot = $derived(
-    equippedWeaponId
-      ? decomposeWeaponRanks(built.weapon.ranks, weaponSkillCountFor(equippedWeaponId)).potential
-      : 0,
-  );
   const wpnEssenceGrad = $derived(
     equippedWeaponId ? essenceStore.graduatedWeaponIds.includes(equippedWeaponId) : false,
   );
@@ -69,13 +70,16 @@
   });
 </script>
 
-{#if !batchMode}
-  <a
-    href={operatorAtlasHref(op.id)}
-    data-tour="roster-card"
-    class={["ef-panel ogc-card", !entry.owned && "is-unowned"]}
-  >
-    <div class="ogc-top">
+<article
+  data-tour="roster-card"
+  class={["ef-panel ogc-card", !entry.owned && "is-unowned", inActiveSquad && "is-in-squad"]}
+>
+  <div class="ogc-top">
+    <a
+      href={operatorAtlasHref(op.id)}
+      class="ogc-id-link"
+      title="查看 {op.name} 完整技能倍率与配队图鉴"
+    >
       <div class="ogc-avatar-wrap">
         <OperatorAvatar name={op.id} size="lg" />
         <span class="ogc-rbar" aria-hidden="true" style:background={rarityColorVar(op.rarity)}></span>
@@ -88,8 +92,9 @@
       <div class="ogc-id">
         <div class="ogc-name-row">
           <span class="ogc-name ef-trunc">{op.name}</span>
-          <span class="ogc-rarity tabular-nums" style:color={rarityColorVar(op.rarity)}>{op.rarity}★</span>
-          <ChevronRight size={14} class="ogc-arrow" />
+          <span class="ogc-rarity tabular-nums" style:color={rarityColorVar(op.rarity)}>
+            {op.rarity}★
+          </span>
         </div>
 
         <div class="ogc-meta-row">
@@ -98,156 +103,152 @@
           <span class="ef-trunc">{catOp?.profession || WEAPON_TYPE_LABEL[op.weaponType]}</span>
         </div>
 
-        {#if shipTags.length > 0 || inPlanner}
+        {#if inActiveSquad || shipTags.length > 0}
           <div class="ogc-tags">
-            {#if inPlanner}
-              <span class="ef-badge ef-badge--accent">规划中</span>
+            {#if inActiveSquad}
+              <span class="ef-badge ef-badge--auto"><Swords size={9} />排轴中</span>
             {/if}
-            {#each shipTags.slice(0, 2) as t (t)}
+            {#each shipTags.slice(0, inActiveSquad ? 1 : 2) as t (t)}
               <span class="ef-badge">{t}</span>
             {/each}
           </div>
         {/if}
       </div>
-    </div>
+    </a>
 
-    <div class="ogc-foot tabular-nums">
-      {#if entry.owned}
-        <span class="ef-badge ogc-lv-pill">{ELITE_LABELS[entry.elite] ?? `E${entry.elite}`} Lv.{entry.level}</span>
-        {#if entry.potential > 0}
-          <span class="ef-badge ef-badge--accent">{formatPotentialLabel(entry.potential)}</span>
-        {/if}
-        <span class="ogc-sk ef-trunc">{skillBadge}</span>
-        {#if curWpn}
-          <span class="ogc-wpn ef-trunc">
-            <EnhancedImg picture={getWeaponPicture(curWpn.icon)} alt="" class="ogc-wpn-ic" />
-            <span class="ef-trunc">{curWpn.name}</span>
-            {#if wpnEssenceGrad}
-              <span class="ogc-grad-dot" title="武器基质已毕业" aria-hidden="true"></span>
-              <span class="sr-only">武器基质已毕业</span>
-            {/if}
-          </span>
-        {:else}
-          <span class="ogc-wpn ogc-unowned-txt">未装武器</span>
-        {/if}
+    <button
+      type="button"
+      aria-pressed={entry.owned}
+      aria-label={entry.owned ? `取消持有 ${op.name}` : `标记持有 ${op.name}`}
+      class={["ef-btn ef-btn--xs ogc-own-btn", entry.owned && "ef-btn--dark"]}
+      onclick={() => rosterStore.updateEntry(op.id, { owned: !entry.owned })}
+    >
+      {#if entry.owned}<Check size={11} /><span>已持有</span>{:else}<Plus size={11} /><span>持有</span>{/if}
+    </button>
+  </div>
+
+  {#if entry.owned}
+    <div class="ogc-status tabular-nums">
+      <span class="ef-badge ogc-lv-pill">
+        {ELITE_LABELS[entry.elite] ?? `E${entry.elite}`} Lv.{entry.level}
+      </span>
+      {#if entry.potential > 0}
+        <span class="ef-badge ef-badge--accent">{formatPotentialLabel(entry.potential)}</span>
+      {/if}
+      <span class="ogc-sk ef-trunc">{skillBadge}</span>
+      {#if curWpn}
+        <span class="ogc-wpn ef-trunc" title={curWpn.name}>
+          <EnhancedImg picture={getWeaponPicture(curWpn.icon)} alt="" class="ogc-wpn-ic" />
+          <span class="ef-trunc">{curWpn.name}</span>
+          {#if wpnEssenceGrad}
+            <span class="ogc-grad-dot" title="武器基质已毕业" aria-hidden="true"></span>
+            <span class="sr-only">武器基质已毕业</span>
+          {/if}
+        </span>
       {:else}
-        <span class="ogc-unowned-txt">未持有</span>
-        <span class="ogc-open-hint">查看档案</span>
+        <span class="ogc-wpn ogc-muted">未装武器</span>
       {/if}
     </div>
-  </a>
-{:else}
-  <article
-    data-tour="roster-card"
-    class={["ef-panel ogc-batch", !entry.owned && "is-unowned"]}
-  >
-    <div class="ogc-batch-head">
-      <a href={operatorBuildHref(op.id)} class="ogc-batch-id" title="前往 {op.name} 练度与配装详情">
-        <div class="ogc-avatar-wrap">
-          <OperatorAvatar name={op.id} size="md" />
-          <span class="ogc-rbar" aria-hidden="true" style:background={rarityColorVar(op.rarity)}></span>
-        </div>
-        <div class="ogc-id">
-          <div class="ogc-name-row">
-            <span class="ogc-name ef-trunc">{op.name}</span>
-            <span class="ogc-rarity tabular-nums" style:color={rarityColorVar(op.rarity)}>{op.rarity}★</span>
-          </div>
-          <span class="ogc-meta-row" style:color={ELEMENT_COLORS[elem]}>
-            {ELEM_LABELS[elem]} / {catOp?.profession || WEAPON_TYPE_LABEL[op.weaponType]}
-          </span>
-        </div>
-      </a>
+  {/if}
 
-      <div class="ogc-batch-btns">
-        <button
-          type="button"
-          data-tour="roster-plan-btn"
-          aria-pressed={inPlanner}
-          class={["ef-btn ef-btn--xs", inPlanner && "ef-btn--accent"]}
-          onclick={() => plannerStore.toggleOperator(op.id, equippedWeaponId || undefined)}
-        >
-          {#if inPlanner}<Check size={11} /><span>规划中</span>{:else}<Plus size={11} /><span>养成</span>{/if}
-        </button>
-        <button
-          type="button"
-          aria-pressed={entry.owned}
-          class={["ef-btn ef-btn--xs", entry.owned && "ef-btn--dark"]}
-          onclick={() => rosterStore.updateEntry(op.id, { owned: !entry.owned })}
-        >
-          {#if entry.owned}<Check size={11} /><span>已持有</span>{:else}<Plus size={11} /><span>未持有</span>{/if}
-        </button>
-      </div>
+  {#if batchMode && entry.owned}
+    <div class="ogc-batch-row">
+      <StageLevelControl
+        stageLabels={ELITE_LABELS}
+        stage={entry.elite}
+        level={entry.level}
+        showMilestones={false}
+        inline
+        ariaLabelPrefix="{op.name} 当前"
+        onchange={(nextElite, nextLv) =>
+          rosterStore.updateEntry(op.id, {
+            elite: nextElite,
+            level: nextLv,
+          })}
+      />
+      <PotentialSelect
+        value={entry.potential}
+        ariaLabel="{op.name} 潜能"
+        surface="subtle"
+        compact
+        highlighted={entry.potential > 0}
+        onchange={(potential) => rosterStore.updateEntry(op.id, { potential })}
+      />
     </div>
+  {/if}
 
-    {#if entry.owned}
-      <div class="ogc-batch-body">
-        <div class="ogc-batch-controls">
-          <StageLevelControl
-            stageLabels={ELITE_LABELS}
-            stage={entry.elite}
-            level={entry.level}
-            showMilestones={false}
-            inline
-            ariaLabelPrefix="{op.name} 当前"
-            onchange={(nextElite, nextLv) =>
-              rosterStore.updateEntry(op.id, {
-                elite: nextElite,
-                level: nextLv,
-              })}
-          />
-          <PotentialSelect
-            value={entry.potential}
-            ariaLabel="{op.name} 潜能"
-            surface="subtle"
-            compact
-            highlighted={entry.potential > 0}
-            onchange={(potential) => rosterStore.updateEntry(op.id, { potential })}
-          />
-        </div>
-        <div class="ogc-batch-foot tabular-nums">
-          <span class="ogc-sk ef-trunc">
-            {skillBadge}{curWpn
-              ? ` / ${curWpn.name} Lv.${built.weapon.level}${wpnPot > 0 ? ` ${formatPotentialLabel(wpnPot)}` : ""}`
-              : ""}
-          </span>
-          <a href={operatorBuildHref(op.id)} class="ogc-deep-link">
-            <span>技能与配装</span>
-            <ArrowUpRight size={12} />
-          </a>
-        </div>
-      </div>
-    {/if}
-  </article>
-{/if}
+  <div class="ogc-foot">
+    <button
+      type="button"
+      data-tour="roster-plan-btn"
+      aria-pressed={inPlanner}
+      class={["ef-btn ef-btn--xs", inPlanner ? "ef-btn--accent" : "ef-btn--ghost ogc-ghost-act"]}
+      onclick={() => plannerStore.toggleOperator(op.id, equippedWeaponId || undefined)}
+    >
+      {#if inPlanner}<Check size={11} /><span>规划中</span>{:else}<Plus size={11} /><span>养成</span>{/if}
+    </button>
+
+    <div class="ogc-foot-r">
+      <button
+        type="button"
+        class="ef-btn ef-btn--xs ef-btn--ghost ogc-ghost-act"
+        onclick={() => onQuickEdit(op.id)}
+      >
+        <SlidersHorizontal size={11} /><span>快编</span>
+      </button>
+      <a href={operatorAtlasHref(op.id)} class="ef-btn ef-btn--xs ef-btn--ghost ogc-ghost-act">
+        <BookOpen size={11} /><span>图鉴</span>
+      </a>
+    </div>
+  </div>
+</article>
 
 <style>
   .ogc-card {
-    display: flex; flex-direction: column; justify-content: space-between; gap: 0.625rem;
-    padding: 0.75rem; text-decoration: none;
-    transition: border-color var(--motion-fast) ease, transform var(--motion-fast) ease, box-shadow var(--motion-fast) ease;
+    display: flex;
+    flex-direction: column;
+    gap: 0.5rem;
+    padding: 0.675rem 0.75rem 0.5rem;
+    transition: border-color var(--motion-fast) ease, box-shadow var(--motion-fast) ease;
   }
   .ogc-card:hover {
     border-color: var(--border-strong);
     box-shadow: var(--shadow-xs);
-    transform: translateY(-1px);
   }
-  .ogc-card:hover :global(.ogc-arrow) { transform: translateX(2px); color: var(--ink); }
-  @media (prefers-reduced-motion: reduce) {
-    .ogc-card:hover,
-    .ogc-card:hover :global(.ogc-arrow) {
-      transform: none;
-    }
+  .ogc-card.is-in-squad {
+    border-color: color-mix(in srgb, var(--auto) 38%, var(--border));
   }
-  .ogc-card.is-unowned, .ogc-batch.is-unowned {
+  .ogc-card.is-unowned {
     border-color: var(--border-subtle);
     background: color-mix(in srgb, var(--surface-subtle) 65%, transparent);
-    opacity: 0.72;
+    opacity: 0.76;
   }
-  .ogc-card.is-unowned:hover { opacity: 0.95; }
+  .ogc-card.is-unowned:hover { opacity: 0.98; }
 
-  .ogc-top { display: flex; align-items: flex-start; gap: 0.625rem; min-width: 0; }
+  .ogc-top {
+    display: flex;
+    align-items: flex-start;
+    justify-content: space-between;
+    gap: 0.45rem;
+    min-width: 0;
+  }
+  .ogc-id-link {
+    display: flex;
+    align-items: flex-start;
+    gap: 0.55rem;
+    min-width: 0;
+    flex: 1;
+    text-decoration: none;
+  }
+  .ogc-id-link:hover .ogc-name {
+    text-decoration: underline;
+    text-underline-offset: 2px;
+  }
   .ogc-avatar-wrap {
-    position: relative; flex-shrink: 0; border-radius: var(--radius-md); overflow: hidden;
+    position: relative;
+    flex-shrink: 0;
+    border-radius: var(--radius-md);
+    overflow: hidden;
     border: 1px solid var(--border);
   }
   .ogc-rbar { position: absolute; inset-inline: 0; bottom: 0; height: 2.5px; }
@@ -255,44 +256,68 @@
     position: absolute; top: 3px; right: 3px; width: 7px; height: 7px;
     border-radius: 999px; background: var(--ok); box-shadow: 0 0 0 1.5px var(--surface);
   }
-  .ogc-id { flex: 1; min-width: 0; display: flex; flex-direction: column; gap: 0.2rem; }
-  .ogc-name-row { display: flex; align-items: center; gap: 0.3rem; min-width: 0; }
+  .ogc-id { flex: 1; min-width: 0; display: flex; flex-direction: column; gap: 0.18rem; }
+  .ogc-name-row { display: flex; align-items: center; gap: 0.25rem; min-width: 0; }
   .ogc-name { font-size: 0.875rem; font-weight: 700; color: var(--ink); }
   .ogc-rarity { font-size: 0.72rem; font-weight: 700; flex-shrink: 0; }
-  :global(.ogc-arrow) { margin-left: auto; color: var(--ink-muted); flex-shrink: 0; transition: transform var(--motion-fast) ease, color var(--motion-fast) ease; }
-  .ogc-meta-row { display: flex; align-items: center; gap: 0.25rem; font-size: 0.6875rem; color: var(--ink-muted); min-width: 0; }
+  .ogc-meta-row {
+    display: flex; align-items: center; gap: 0.2rem;
+    font-size: 0.6875rem; color: var(--ink-muted); min-width: 0;
+  }
   .ogc-elem { font-weight: 600; flex-shrink: 0; }
-  .ogc-tags { display: flex; flex-wrap: wrap; gap: 0.25rem; margin-top: 0.15rem; }
+  .ogc-tags { display: flex; flex-wrap: wrap; gap: 0.2rem; margin-top: 0.1rem; }
+  .ogc-own-btn { flex-shrink: 0; }
 
-  .ogc-foot {
-    display: flex; align-items: center; gap: 0.35rem;
-    padding-top: 0.5rem; border-top: 1px solid var(--border-subtle);
-    font-size: 0.6875rem; color: var(--ink-secondary); min-width: 0;
+  .ogc-status {
+    display: flex;
+    align-items: center;
+    gap: 0.3rem;
+    font-size: 0.6875rem;
+    color: var(--ink-secondary);
+    min-width: 0;
   }
   .ogc-lv-pill { color: var(--ink); font-weight: 700; flex-shrink: 0; }
-  .ogc-sk { color: var(--ink-muted); }
-  .ogc-wpn { margin-left: auto; display: inline-flex; align-items: center; gap: 0.25rem; color: var(--ink-muted); min-width: 0; }
+  .ogc-sk { color: var(--ink-muted); flex-shrink: 0; }
+  .ogc-wpn {
+    margin-left: auto;
+    display: inline-flex;
+    align-items: center;
+    gap: 0.22rem;
+    color: var(--ink-secondary);
+    min-width: 0;
+  }
   :global(.ogc-wpn-ic) { width: 0.9rem; height: 0.9rem; object-fit: contain; flex-shrink: 0; }
-  .ogc-grad-dot { width: 6px; height: 6px; border-radius: 999px; background: var(--ok); flex-shrink: 0; }
-  .ogc-unowned-txt { color: var(--ink-muted); }
-  .ogc-open-hint { margin-left: auto; font-weight: 600; color: var(--ink-secondary); }
+  .ogc-grad-dot {
+    width: 6px; height: 6px; border-radius: 999px; background: var(--ok); flex-shrink: 0;
+  }
+  .ogc-muted { color: var(--ink-muted); }
 
-  .ogc-batch { display: flex; flex-direction: column; gap: 0.625rem; padding: 0.75rem; }
-  .ogc-batch-head { display: flex; align-items: center; justify-content: space-between; gap: 0.5rem; }
-  .ogc-batch-id { display: flex; align-items: center; gap: 0.55rem; min-width: 0; text-decoration: none; }
-  .ogc-batch-id:hover .ogc-name { text-decoration: underline; text-underline-offset: 2px; }
-  .ogc-batch-btns { display: flex; align-items: center; gap: 0.3rem; flex-shrink: 0; }
-  .ogc-batch-body {
-    display: flex; flex-direction: column; gap: 0.45rem;
-    padding-top: 0.625rem; border-top: 1px solid var(--border-subtle);
+  .ogc-batch-row {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    justify-content: space-between;
+    gap: 0.35rem;
+    padding-top: 0.45rem;
+    border-top: 1px solid var(--border-subtle);
   }
-  .ogc-batch-controls {
-    display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 0.4rem;
+
+  .ogc-foot {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 0.35rem;
+    margin-top: auto;
+    padding-top: 0.4rem;
+    border-top: 1px solid var(--border-subtle);
   }
-  .ogc-batch-foot { display: flex; align-items: center; justify-content: space-between; gap: 0.5rem; font-size: 0.6875rem; }
-  .ogc-deep-link {
-    display: inline-flex; align-items: center; gap: 0.15rem; flex-shrink: 0;
-    font-weight: 600; color: var(--ink-secondary);
+  .ogc-foot-r {
+    display: inline-flex;
+    align-items: center;
+    gap: 0.15rem;
   }
-  .ogc-deep-link:hover { color: var(--ink); text-decoration: underline; text-underline-offset: 2px; }
+  .ogc-ghost-act {
+    color: var(--ink-secondary);
+    padding: 0 0.35rem;
+  }
 </style>

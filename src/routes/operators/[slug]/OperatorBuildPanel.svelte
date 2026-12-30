@@ -44,9 +44,11 @@
   let {
     entry,
     rosterEntry,
+    singleColumn = false,
   }: {
     entry: OperatorAtlasEntry;
     rosterEntry?: OperatorProfileEntry;
+    singleColumn?: boolean;
   } = $props();
 
   const op = $derived(entry.op);
@@ -140,7 +142,7 @@
     </button>
   </section>
 {:else}
-  <div class="obp-grid">
+  <div class={["obp-grid", singleColumn && "is-single"]}>
     <div class="obp-col">
       <section class="ef-panel obp-sec">
         <div class="obp-head">
@@ -400,7 +402,7 @@
   .obp-empty { gap: 0.75rem; font-size: 0.8125rem; color: var(--ink-secondary); }
   .obp-empty p { margin: 0; line-height: 1.6; }
   .obp-grid { display: grid; grid-template-columns: minmax(0, 1fr); gap: 1rem; align-items: start; }
-  @media (min-width: 1024px) { .obp-grid { grid-template-columns: repeat(2, minmax(0, 1fr)); } }
+  @media (min-width: 1024px) { .obp-grid:not(.is-single) { grid-template-columns: repeat(2, minmax(0, 1fr)); } }
   .obp-col { display: flex; flex-direction: column; gap: 1rem; min-width: 0; }
   .obp-sec { display: flex; flex-direction: column; gap: 0.75rem; padding: 1rem; min-width: 0; }
   .obp-head { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 0.5rem; }
