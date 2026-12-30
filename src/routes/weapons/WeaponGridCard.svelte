@@ -146,7 +146,7 @@
       {/if}
       {#if essenceWpn}
         <span class={["ef-badge", isGraduated ? "ef-badge--ok" : inEssenceList && "ef-badge--accent"]}>
-          {isGraduated ? "基质毕业" : inEssenceList ? "联刷中" : essenceLabel}
+          {isGraduated ? "基质毕业" : inEssenceList ? "待刷基质" : essenceLabel}
         </span>
       {/if}
       <span class="wgc-owners">
@@ -236,7 +236,7 @@
             class={["ef-btn ef-btn--xs", inEssenceList ? "ef-btn--accent" : "ef-btn--ghost wgc-ghost-act"]}
             onclick={() => essenceStore.toggleSelected(weapon.id)}
           >
-            <Crosshair size={11} /><span>{inEssenceList ? "联刷中" : "联刷"}</span>
+            <Crosshair size={11} /><span>{inEssenceList ? "待刷中" : "刷基质"}</span>
           </button>
         {/if}
       {:else}

@@ -57,7 +57,7 @@
         </span>
         {#if jointCount > 1}
           <span class="ef-badge ef-badge--ok tabular-nums">
-            队列联刷 {jointCount} 把 {(stop.plan.hitProbPerDrop * 100).toFixed(1)}%
+            同点覆盖 {jointCount} 把 {(stop.plan.hitProbPerDrop * 100).toFixed(1)}%
           </span>
         {/if}
       {/if}
@@ -84,10 +84,10 @@
     >
       {#if inEssenceList}
         <Check size={11} />
-        <span>{compact ? "联刷中" : "已在联刷"}</span>
+        <span>{compact ? "待刷中" : "已在刷取"}</span>
       {:else}
         <Plus size={11} />
-        <span>{compact ? "刷基质" : "并入联刷"}</span>
+        <span>{compact ? "刷基质" : "加入刷取"}</span>
       {/if}
     </button>
   </div>

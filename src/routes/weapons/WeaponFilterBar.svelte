@@ -75,7 +75,7 @@
   const ESSENCE_OPTIONS: readonly { value: WeaponEssenceFilter; label: string }[] = [
     { value: "all", label: "基质：全部" },
     { value: "graduated", label: "基质：已毕业" },
-    { value: "queued", label: "基质：联刷中" },
+    { value: "queued", label: "基质：待刷中" },
     { value: "pending", label: "基质：未毕业" },
   ];
 

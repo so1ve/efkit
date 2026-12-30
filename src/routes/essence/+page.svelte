@@ -35,7 +35,7 @@
   ];
 
   const MODE_OPTIONS = [
-    { value: "engrave" as const, label: "预刻写联刷" },
+    { value: "engrave" as const, label: "预刻写" },
     { value: "raw" as const, label: "无券裸刷" },
   ];
 
@@ -201,7 +201,7 @@
             ariaLabel="基质工具视图"
             onchange={(v) => (viewTab = v)}
           />
-          <HelpTip title="基质预刻写联刷原理">
+          <HelpTip title="基质预刻写原理">
             <p>每个重度能量淤积点包含 5 种基础属性、8 种附加属性与 8 种技能属性。裸刷单把武器全中仅 1/320（0.31%）。</p>
             <p>使用刻写券预刻写限定 3 种基础属性 + 锁定 1 条附加或技能属性后，可能组合降至 24 种（4.17%，提升 13.3 倍）。</p>
           </HelpTip>
@@ -239,7 +239,7 @@
               value={FOCUS_ALL_VALUE}
               class={["ef-btn ef-btn--sm", effectiveFocusId === null && "ef-btn--accent"]}
             >
-              全部联刷 ({activeTargetIds.length})
+              全部目标 ({activeTargetIds.length})
             </ToggleGroup.Item>
             {#each activeTargetIds as wid (wid)}
               {const w = $derived(getEssenceWeapon(catalog, wid))}

@@ -98,7 +98,7 @@
                     class="ef-btn ef-btn--xs"
                     onclick={() => essenceStore.ensureSelected(w.weaponId)}
                   >
-                    <Crosshair size={11} /><span>去联刷</span>
+                    <Crosshair size={11} /><span>刷基质</span>
                   </a>
                 {/if}
               </div>

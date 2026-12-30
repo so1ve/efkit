@@ -313,7 +313,7 @@
           <span class="er-summary-hint tabular-nums">（单次 {commonStamina} 理智）</span>
         </span>
         <button type="button" class="ef-btn ef-btn--xs" onclick={() => onFocusWeapon(null)}>
-          返回全部联刷方案
+          返回全部方案
         </button>
       </div>
 
@@ -519,8 +519,8 @@
               <div class="er-prob-sub tabular-nums">
                 {#if mode === "engrave"}
                   {active.plan.hitOutcomesOutOf24}/24 {covered.length > 1
-                    ? `联刷 ${covered.length} 把`
-                    : "单刷"}
+                    ? `覆盖 ${covered.length} 把`
+                    : "单把"}
                 {:else}
                   {active.rawOutcomesOutOf320}/320 覆盖 {covered.length} 把
                 {/if}

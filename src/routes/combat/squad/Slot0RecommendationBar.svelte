@@ -264,7 +264,7 @@
               onclick={() => combatStore.sendUngraduatedWeaponsToEssence()}
             >
               <Sparkles size={11} />
-              <span>基质联刷 ({gaps.ungraduatedWeapons.length})</span>
+              <span>基质刷取 ({gaps.ungraduatedWeapons.length})</span>
             </button>
           {/if}
         </div>
@@ -290,7 +290,7 @@
         onclick={() => combatStore.sendUngraduatedWeaponsToEssence()}
       >
         <Sparkles size={11} />
-        <span>未毕业武器送入基质联刷 ({gaps.ungraduatedWeapons.length})</span>
+        <span>未毕业武器加入基质刷取 ({gaps.ungraduatedWeapons.length})</span>
       </button>
     {/if}
   </div>
