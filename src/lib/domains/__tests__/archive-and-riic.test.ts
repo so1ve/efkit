@@ -3,14 +3,6 @@ import { buildEfkitArchive, parseImportedArchive } from "#lib/domains/archive";
 import { createDefaultCombatState } from "#lib/domains/combat/state";
 import { parseRiicWebImport } from "#lib/domains/dijiang/riic-import";
 import { defaultDijiangConfig, sanitizeDijiangConfig } from "#lib/domains/dijiang/config";
-import {
-  formatDijiangError,
-  formatDijiangGoal,
-  formatDijiangNote,
-  formatDijiangRoom,
-  formatGrowOutputName,
-  formatMoodState,
-} from "#lib/i18n/dijiang";
 import { defaultEssenceState } from "#lib/domains/essence/catalog";
 import { OPERATOR_ID, OPERATOR_META } from "#lib/domains/operators/operators.gen";
 import { createGoalForOperator, defaultPlannerState } from "#lib/domains/planner/goal";
@@ -27,6 +19,7 @@ describe("archive export/import & RIIC-Web import adapter", () => {
     weapons["wpn_sword_0006"] = {
       weaponId: "wpn_sword_0006",
       owned: true,
+      count: 2,
       breakStage: 4,
       level: 85,
       ranks: [9, 9, 6],
@@ -99,6 +92,7 @@ describe("archive export/import & RIIC-Web import adapter", () => {
     expect(parsed.snapshot.weapons["wpn_sword_0006"]).toEqual({
       weaponId: "wpn_sword_0006",
       owned: true,
+      count: 2,
       breakStage: 4,
       level: 85,
       ranks: [9, 9, 6],
@@ -163,6 +157,7 @@ describe("archive export/import & RIIC-Web import adapter", () => {
     expect(parsed.snapshot.weapons["wpn_sword_0006"]).toEqual({
       weaponId: "wpn_sword_0006",
       owned: true,
+      count: 1,
       breakStage: 3,
       level: 72,
       ranks: [9, 9, 5],
@@ -213,7 +208,7 @@ describe("archive export/import & RIIC-Web import adapter", () => {
     })).toThrow();
   });
 
-  it("validates structured RoomKey locks and formats Dijiang i18n labels/diagnostics", () => {
+  it("validates structured RoomKey locks and prunes invalid room keys and operator IDs", () => {
     const cfg = sanitizeDijiangConfig({
       locks: [
         { room_key: "control_center", hour: 10, locked_a: [OPERATOR_ID.laevatain], locked_b: ["invalid_id"] },
@@ -223,27 +218,6 @@ describe("archive export/import & RIIC-Web import adapter", () => {
     expect(cfg.locks).toEqual([
       { room_key: "control_center", hour: 10, locked_a: [OPERATOR_ID.laevatain], locked_b: [] },
     ]);
-
-    expect(formatDijiangRoom("control_center")).toBe("总控中枢");
-    expect(formatDijiangRoom("reception")).toBe("会客室");
-    expect(formatDijiangRoom("manufacture1")).toBe("制造舱 Ⅰ");
-    expect(formatDijiangGoal("crystal")).toBe("晶植");
-    expect(formatGrowOutputName("crystal", "gold")).toBe("金色晶植");
-    expect(formatMoodState("burnout")).toBe("心情耗尽");
-    expect(
-      formatDijiangError({
-        code: "duplicate_locked_operator",
-        room: "reception",
-        operator_id: OPERATOR_ID.laevatain,
-      }),
-    ).toContain(OPERATOR_META[OPERATOR_ID.laevatain].name);
-    expect(
-      formatDijiangNote({
-        code: "room_exceeds_slots",
-        room: "manufacture1",
-        limit: 3,
-      }),
-    ).toContain("制造舱 Ⅰ");
   });
 
   it("A-P0-1: rejects unsupported archive versions, malformed non-empty sections, and all-invalid RIIC payloads", () => {

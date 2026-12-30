@@ -56,6 +56,7 @@ import {
   isWeaponsMetaLoaded,
 } from "#lib/domains/weapons/catalog";
 import { createReversibleSlice } from "#lib/utils/history.svelte";
+import { clampInt } from "#lib/utils/math";
 import { snapshotClone } from "#lib/utils/snapshot.svelte";
 import { essenceStore } from "./essence.svelte";
 import {
@@ -137,6 +138,9 @@ function describeWeaponPatch(
   }
   if (keys.length === 1 && keys[0] === "ranks") {
     return { label: `调整「${name}」词条等级`, mergeKey: `roster:weapon:${weaponId}:ranks` };
+  }
+  if (keys.length === 1 && keys[0] === "count") {
+    return { label: `调整「${name}」持有数量`, mergeKey: `roster:weapon:${weaponId}:count` };
   }
   return { label: `更新「${name}」练度` };
 }
@@ -388,16 +392,22 @@ class RosterStore {
             const cur = draft[validId];
             if (owned) {
               const next = cur
-                ? sanitizeWeaponProgressEntry(validId, { ...cur, owned: true })
+                ? sanitizeWeaponProgressEntry(validId, {
+                    ...cur,
+                    owned: true,
+                    count: Math.max(1, cur.count || 1),
+                  })
                 : createDefaultWeaponProgress(validId, "fresh", opts?.graduated);
               draft[validId] = sanitizeWeaponProgressEntry(validId, {
                 ...next,
                 owned: true,
+                count: Math.max(1, next.count || 1),
               });
             } else if (cur) {
               draft[validId] = sanitizeWeaponProgressEntry(validId, {
                 ...cur,
                 owned: false,
+                count: 0,
               });
             }
             return draft;
@@ -428,15 +438,34 @@ class RosterStore {
     return this.weaponsSlice.update(
       (draft) => {
         const base = resolveWeaponProgress(validId, draft, fallback);
+        const nextOwned =
+          patch.owned !== undefined
+            ? patch.owned
+            : patch.count !== undefined
+              ? patch.count > 0
+              : true;
         draft[validId] = sanitizeWeaponProgressEntry(validId, {
           ...base,
-          owned: patch.owned ?? true,
           ...patch,
+          owned: nextOwned,
+          ...(nextOwned && patch.count === undefined ? { count: Math.max(1, base.count || 1) } : {}),
         });
         return draft;
       },
       describeWeaponPatch(validId, patch),
     );
+  }
+
+  setWeaponCount(weaponId: string, count: number): TxId | null {
+    const validId = sanitizeWeaponId(weaponId);
+    if (!validId) return null;
+    if (count <= 0) {
+      return this.setWeaponOwned(validId, false);
+    }
+    return this.updateWeaponProgress(validId, {
+      owned: true,
+      count: clampInt(count, 1, 99, 1),
+    });
   }
 
   setWeaponRanks(

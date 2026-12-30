@@ -144,6 +144,7 @@ describe("canonical OperatorId profile roster", () => {
     expect(rosterStore.weapons["wpn_sword_0006"]).toEqual({
       weaponId: "wpn_sword_0006",
       owned: true,
+      count: 1,
       breakStage: 4,
       level: 85,
       ranks: [9, 9, 6],
@@ -227,6 +228,7 @@ describe("canonical OperatorId profile roster", () => {
       wpn_sword_0014: {
         weaponId: "wpn_sword_0014",
         owned: false,
+        count: 0,
         breakStage: 0,
         level: 1,
         ranks: [1, 1, 1],
@@ -262,5 +264,34 @@ describe("canonical OperatorId profile roster", () => {
       },
     };
     expect(hasPersonalRosterData(maxedRoster, potWeapons)).toBe(true);
+
+    // Weapon copy count > 1 counts as personal data and sanitizes consistently with ownership
+    const dupWeapons = {
+      ...maxedWeapons,
+      [defaultEndminWpn]: {
+        ...maxedWeapons[defaultEndminWpn],
+        count: 2,
+      },
+    };
+    expect(hasPersonalRosterData(maxedRoster, dupWeapons)).toBe(true);
+
+    const sanitizedOwned = sanitizeWeaponProgressEntry("wpn_sword_0006", {
+      owned: true,
+      count: 0,
+    });
+    expect(sanitizedOwned.count).toBe(1);
+    const sanitizedUnowned = sanitizeWeaponProgressEntry("wpn_sword_0006", {
+      owned: false,
+      count: 3,
+    });
+    expect(sanitizedUnowned.count).toBe(0);
+
+    rosterStore.applyFreshStart();
+    rosterStore.setWeaponOwned("wpn_sword_0006", true);
+    expect(rosterStore.weapons["wpn_sword_0006"]?.count).toBe(1);
+    rosterStore.setWeaponCount("wpn_sword_0006", 3);
+    expect(rosterStore.weapons["wpn_sword_0006"]?.count).toBe(3);
+    rosterStore.setWeaponCount("wpn_sword_0006", 0);
+    expect(rosterStore.isWeaponOwned("wpn_sword_0006")).toBe(false);
   });
 });

@@ -13,10 +13,12 @@ import {
 } from "#lib/domains/operators/progression";
 import { getWeaponMeta, isWeaponsMetaLoaded } from "#lib/domains/weapons/catalog";
 import { isPlainObject, isSafeRecordKey } from "#lib/utils/json";
+import { clampInt } from "#lib/utils/math";
 
 export interface WeaponProgressEntry {
   weaponId: string;
   owned: boolean;
+  count: number;
   breakStage: number;
   level: number;
   ranks: [number, number, number];
@@ -72,6 +74,7 @@ export function createDefaultWeaponProgress(
     return {
       weaponId,
       owned: false,
+      count: 0,
       breakStage: 0,
       level: 1,
       ranks: weaponRanksForEssencePreset(graduated ? "flawless" : "none", 0, skillCount),
@@ -80,6 +83,7 @@ export function createDefaultWeaponProgress(
   return {
     weaponId,
     owned: true,
+    count: 1,
     breakStage: 4,
     level: 90,
     ranks: weaponRanksForEssencePreset("flawless", 0, skillCount),
@@ -105,12 +109,20 @@ export function sanitizeWeaponProgressEntry(
   raw?: Partial<WeaponProgressEntry> | null,
   fallback?: {
     owned?: boolean;
+    count?: number;
     breakStage?: number;
     level?: number;
     ranks?: readonly [number, number, number];
   },
 ): WeaponProgressEntry {
-  const owned = raw?.owned !== undefined ? raw.owned !== false : (fallback?.owned ?? true);
+  const owned =
+    raw?.owned !== undefined
+      ? raw.owned !== false
+      : typeof raw?.count === "number"
+        ? raw.count > 0
+        : (fallback?.owned ?? true);
+  const fallbackCount = fallback?.count && fallback.count > 0 ? fallback.count : 1;
+  const count = owned ? clampInt(raw?.count, 1, 99, fallbackCount) : 0;
   const defaultBreak = fallback?.breakStage ?? 4;
   const defaultLevel = fallback?.level ?? (defaultBreak === 0 ? 1 : 90);
   const { level, stage: breakStage } = clampStageAndLevel(
@@ -128,6 +140,7 @@ export function sanitizeWeaponProgressEntry(
   return {
     weaponId,
     owned,
+    count,
     breakStage,
     level,
     ranks,

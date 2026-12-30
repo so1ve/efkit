@@ -5,6 +5,7 @@
   import OperatorAvatar from "#lib/components/game/OperatorAvatar.svelte";
   import PotentialSelect from "#lib/components/game/PotentialSelect.svelte";
   import StageLevelControl from "#lib/components/game/StageLevelControl.svelte";
+  import WeaponSourceBadge from "#lib/components/game/WeaponSourceBadge.svelte";
   import { getAtlasCatalog } from "#lib/domains/atlas";
   import { getEssenceCatalog } from "#lib/domains/essence/catalog";
   import { OPERATOR_META, type OperatorId } from "#lib/domains/operators/operators.gen";
@@ -14,7 +15,7 @@
     weaponRanksForPotential,
   } from "#lib/domains/operators/progression";
   import { weaponSkillCountFor } from "#lib/domains/roster/weapons";
-  import type { WeaponMeta } from "#lib/domains/weapons/catalog";
+  import { isSignatureWeapon, type WeaponMeta } from "#lib/domains/weapons/catalog";
   import { essenceStore } from "#lib/stores/essence.svelte";
   import { rosterStore } from "#lib/stores/roster.svelte";
   import { getWeaponPicture } from "#lib/utils/assets/weapons";
@@ -81,6 +82,7 @@
             <span class="wgc-rarity tabular-nums" style:color={rarityColorVar(weapon.rarity)}>
               {weapon.rarity}★
             </span>
+            <WeaponSourceBadge source={weapon.obtainSource} compact />
             <ChevronRight size={14} class="wgc-arrow" />
           </div>
 
@@ -93,7 +95,11 @@
             {#if weapon.signatureFor.length > 0}
               <span class="ef-divider-slash">/</span>
               <span class="ef-trunc">
-                {weapon.signatureFor.map((id) => OPERATOR_META[id].name).join("、")}专武
+                {#if isSignatureWeapon(weapon.obtainSource)}
+                  {weapon.signatureFor.map((id) => OPERATOR_META[id].name).join("、")}专武
+                {:else}
+                  首推 {weapon.signatureFor.map((id) => OPERATOR_META[id].name).join("、")}
+                {/if}
               </span>
             {/if}
           </div>
@@ -112,6 +118,9 @@
         <span class="ef-badge wgc-lv-pill">
           {BREAK_LABELS[progress.breakStage] ?? `突${progress.breakStage}`} Lv.{progress.level}
         </span>
+        {#if progress.count > 1}
+          <span class="ef-badge tabular-nums" title="持有 {progress.count} 把">×{progress.count}</span>
+        {/if}
         {#if rankInfo.potential > 0}
           <span class="ef-badge ef-badge--accent">{formatPotentialLabel(rankInfo.potential)}</span>
         {/if}
@@ -168,6 +177,7 @@
             <span class="wgc-rarity tabular-nums" style:color={rarityColorVar(weapon.rarity)}>
               {weapon.rarity}★
             </span>
+            <WeaponSourceBadge source={weapon.obtainSource} compact />
           </div>
           <span class="wgc-meta-row">
             <span class="wgc-nowrap">{WEAPON_TYPE_LABEL[weapon.weaponType] ?? "武器"}</span>

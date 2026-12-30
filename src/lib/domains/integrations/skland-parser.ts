@@ -56,10 +56,16 @@ export interface SklandParsedOperator {
 
 export interface SklandParsedWeapon {
   weaponId: string;
+  count: number;
   breakStage: number;
   level: number;
   potential: OperatorPotential;
   fromBag: boolean;
+}
+
+interface MergedSklandWeapon extends SklandParsedWeapon {
+  bagCount: number;
+  equippedCount: number;
 }
 
 export interface SklandRoleSummary {
@@ -310,14 +316,28 @@ function parseFacilityLevels(detail: Record<string, unknown>): FacilityLevels | 
 }
 
 function mergeParsedWeapon(
-  map: Map<string, SklandParsedWeapon>,
-  candidate: SklandParsedWeapon,
+  map: Map<string, MergedSklandWeapon>,
+  candidate: Omit<SklandParsedWeapon, "count"> & { copyCount?: number },
 ): void {
+  const copies = Math.max(1, Math.min(99, Math.round(candidate.copyCount ?? 1)));
   const prev = map.get(candidate.weaponId);
   if (!prev) {
-    map.set(candidate.weaponId, candidate);
+    const bagCount = candidate.fromBag ? copies : 0;
+    const equippedCount = candidate.fromBag ? 0 : copies;
+    map.set(candidate.weaponId, {
+      weaponId: candidate.weaponId,
+      count: Math.max(bagCount, equippedCount, 1),
+      bagCount,
+      equippedCount,
+      breakStage: candidate.breakStage,
+      level: candidate.level,
+      potential: candidate.potential,
+      fromBag: candidate.fromBag,
+    });
     return;
   }
+  const bagCount = prev.bagCount + (candidate.fromBag ? copies : 0);
+  const equippedCount = prev.equippedCount + (candidate.fromBag ? 0 : copies);
   const betterProgress =
     candidate.breakStage > prev.breakStage ||
     (candidate.breakStage === prev.breakStage && candidate.level > prev.level) ||
@@ -326,6 +346,9 @@ function mergeParsedWeapon(
       candidate.potential > prev.potential);
   map.set(candidate.weaponId, {
     weaponId: candidate.weaponId,
+    count: Math.min(99, Math.max(bagCount, equippedCount, 1)),
+    bagCount,
+    equippedCount,
     breakStage: betterProgress ? candidate.breakStage : prev.breakStage,
     level: betterProgress ? candidate.level : prev.level,
     potential: Math.max(prev.potential, candidate.potential) as OperatorPotential,
@@ -480,7 +503,7 @@ function parseInventoryAndBagWeapons(
   rawUserGameData: unknown,
   rawMaterialList: unknown,
   expectedRole: { roleId: string; serverId: string } | undefined,
-  weaponMap: Map<string, SklandParsedWeapon>,
+  weaponMap: Map<string, MergedSklandWeapon>,
   unmatchedWeapons: Set<string>,
 ): { inventory: Record<string, number>; game: Record<string, unknown> | null } {
   const data = unwrapEnvelope(rawUserGameData);
@@ -522,8 +545,10 @@ function parseInventoryAndBagWeapons(
       const rawBreak = readInt(w.breakthroughLevel ?? w.breakthrough, 0, 4);
       const { level, stage: breakStage } = clampStageAndLevel(rawLevel, rawBreak, rawLevel);
       const potential = clampPotential(w.refineLevel ?? w.refine, 0);
+      const copyCount = readInt(w.count ?? w.num, 1, 99) ?? 1;
       mergeParsedWeapon(weaponMap, {
         weaponId,
+        copyCount,
         breakStage,
         level,
         potential,
@@ -618,7 +643,7 @@ export function parseSklandSyncData(input: {
 }): SklandSyncPreview {
   const operators: SklandParsedOperator[] = [];
   const unmatchedOperators: string[] = [];
-  const weaponMap = new Map<string, SklandParsedWeapon>();
+  const weaponMap = new Map<string, MergedSklandWeapon>();
   const unmatchedWeapons = new Set<string>();
 
   let role: SklandRoleSummary | null = null;
@@ -789,7 +814,9 @@ export function parseSklandSyncData(input: {
     }
   }
 
-  const weapons = [...weaponMap.values()];
+  const weapons: SklandParsedWeapon[] = [...weaponMap.values()].map(
+    ({ bagCount: _b, equippedCount: _e, ...rest }) => rest,
+  );
   const inventoryItemCount = Object.keys(inventory).length;
   if (!hasCardDetail && !hasUserGameData) {
     throw new Error("未识别到有效的森空岛终末地数据（请确认是终末地而非明日方舟本篇数据）");
@@ -885,6 +912,7 @@ export function applySklandPreviewToSnapshot<T extends SklandSnapshotTarget>(
       nextWeapons[w.weaponId] = sanitizeWeaponProgressEntry(w.weaponId, {
         weaponId: w.weaponId,
         owned: true,
+        count: w.count,
         breakStage: w.breakStage,
         level: w.level,
         ranks,

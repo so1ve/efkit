@@ -618,6 +618,7 @@ describe("skland-parser", () => {
     expect(snapshot.roster[OPERATOR_ID.endministrator].owned).toBe(true);
     expect(snapshot.roster[OPERATOR_ID.perlica].owned).toBe(true);
     expect(snapshot.roster[OPERATOR_ID.laevatain].owned).toBe(false);
+    expect(snapshot.weapons.wpn_sword_0006?.count).toBe(1);
     // Syncing operators/weapons switches combat progressionSource to "roster"
     expect(snapshot.combat.progressionSource).toBe("roster");
     expect(summary).toContain("排轴已切至我的名册");
@@ -642,6 +643,65 @@ describe("skland-parser", () => {
       grow: 3,
       guest: 2,
     });
+  });
+
+  it("counts multiple copies of the same Skland weapon without double-counting bag + equipped entries", () => {
+    const multiCopyBundle = {
+      cardDetail: {
+        code: 0,
+        data: {
+          detail: {
+            chars: [
+              {
+                id: "chr_0002_endminm",
+                level: 90,
+                evolvePhase: 4,
+                weapon: {
+                  level: 90,
+                  breakthroughLevel: 4,
+                  refineLevel: 0,
+                  weaponData: { id: "wpn_sword_0006", name: "熔铸火焰" },
+                },
+              },
+              {
+                id: "chr_0005_chen",
+                level: 80,
+                evolvePhase: 3,
+                weapon: {
+                  level: 80,
+                  breakthroughLevel: 3,
+                  refineLevel: 0,
+                  weaponData: { id: "wpn_sword_0006", name: "熔铸火焰" },
+                },
+              },
+            ],
+          },
+        },
+      },
+      userGameData: {
+        code: 0,
+        data: {
+          userGameData: {
+            userWeapons: [
+              { weaponId: "wpn_sword_0006", level: 90, breakthroughLevel: 4, refineLevel: 0 },
+              { weaponId: "wpn_sword_0006", level: 80, breakthroughLevel: 3, refineLevel: 0 },
+            ],
+          },
+        },
+      },
+    };
+    const preview = parseSklandSyncData(multiCopyBundle);
+    const sword = preview.weapons.find((w) => w.weaponId === "wpn_sword_0006");
+    expect(sword?.count).toBe(2);
+
+    const { snapshot } = applySklandPreviewToSnapshot(makeBaselineSnapshot(), preview, {
+      syncOperators: true,
+      replaceUnlistedOperators: false,
+      syncWeapons: true,
+      syncInventory: false,
+      syncFacilities: false,
+    });
+    expect(snapshot.weapons.wpn_sword_0006?.count).toBe(2);
   });
 
   it("refuses to wipe unlisted operators when Skland returns a partial showcase roster", () => {

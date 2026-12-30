@@ -1,10 +1,11 @@
 <script lang="ts">
-  import { Check, ExternalLink, Plus, RotateCcw, Sparkles, X } from "@lucide/svelte";
+  import { Check, ExternalLink, Minus, Plus, RotateCcw, Sparkles, X } from "@lucide/svelte";
   import ItemIconBox from "#lib/components/game/ItemIconBox.svelte";
   import OperatorAvatar from "#lib/components/game/OperatorAvatar.svelte";
   import StageLevelControl from "#lib/components/game/StageLevelControl.svelte";
   import WeaponEssenceBar from "#lib/components/game/WeaponEssenceBar.svelte";
   import WeaponRankEditor from "#lib/components/game/WeaponRankEditor.svelte";
+  import WeaponSourceBadge from "#lib/components/game/WeaponSourceBadge.svelte";
   import ResponsiveModal from "#lib/components/ui/ResponsiveModal.svelte";
   import { getAtlasCatalog } from "#lib/domains/atlas";
   import { getEssenceCatalog } from "#lib/domains/essence/catalog";
@@ -14,7 +15,7 @@
     OPERATOR_META,
     type OperatorId,
   } from "#lib/domains/operators/operators.gen";
-  import { getWeaponMeta } from "#lib/domains/weapons/catalog";
+  import { getWeaponMeta, isSignatureWeapon } from "#lib/domains/weapons/catalog";
   import { operatorAtlasHref, operatorBuildHref } from "#lib/routes";
   import { essenceStore } from "#lib/stores/essence.svelte";
   import { toastWithUndo } from "#lib/stores/history.svelte";
@@ -117,6 +118,7 @@
       <span class="wdm-rarity tabular-nums" style:color={rarityColorVar(weapon.rarity)}>
         {weapon.rarity}★
       </span>
+      <WeaponSourceBadge source={weapon.obtainSource} />
       <span class="ef-badge">{WEAPON_TYPE_LABEL[weapon.weaponType] ?? "武器"}</span>
       {#if atlasWpn?.atkAt90}
         <span class="ef-badge tabular-nums">Lv.90 攻 {atlasWpn.atkAt90}</span>
@@ -166,18 +168,46 @@
             </button>
           </div>
         {:else}
-          <StageLevelControl
-            title="突破与等级"
-            stageLabels={BREAK_LABELS}
-            stage={progress.breakStage}
-            level={progress.level}
-            ariaLabelPrefix="{weapon.name} 当前"
-            onchange={(nextBreak, nextLv) =>
-              rosterStore.updateWeaponProgress(weapon.id, {
-                breakStage: nextBreak,
-                level: nextLv,
-              })}
-          />
+          <div class="wdm-prog-row">
+            <div class="wdm-prog-main">
+              <StageLevelControl
+                title="突破与等级"
+                stageLabels={BREAK_LABELS}
+                stage={progress.breakStage}
+                level={progress.level}
+                ariaLabelPrefix="{weapon.name} 当前"
+                onchange={(nextBreak, nextLv) =>
+                  rosterStore.updateWeaponProgress(weapon.id, {
+                    breakStage: nextBreak,
+                    level: nextLv,
+                  })}
+              />
+            </div>
+            <div class="wdm-count-box">
+              <span class="wdm-count-lbl">持有数量</span>
+              <div class="wdm-count-ctrl tabular-nums">
+                <button
+                  type="button"
+                  class="ef-btn ef-btn--xs ef-btn--icon"
+                  disabled={progress.count <= 1}
+                  aria-label="减少 {weapon.name} 持有数量"
+                  onclick={() => rosterStore.setWeaponCount(weapon.id, progress.count - 1)}
+                >
+                  <Minus size={11} />
+                </button>
+                <span>×{progress.count}</span>
+                <button
+                  type="button"
+                  class="ef-btn ef-btn--xs ef-btn--icon"
+                  disabled={progress.count >= 99}
+                  aria-label="增加 {weapon.name} 持有数量"
+                  onclick={() => rosterStore.setWeaponCount(weapon.id, progress.count + 1)}
+                >
+                  <Plus size={11} />
+                </button>
+              </div>
+            </div>
+          </div>
 
           <WeaponRankEditor
             weaponId={weapon.id}
@@ -221,8 +251,10 @@
                   <div class="wdm-op-meta">
                     <div class="wdm-op-top">
                       <strong class="ef-trunc">{opMeta.name}</strong>
-                      {#if isSig}
+                      {#if isSig && isSignatureWeapon(weapon.obtainSource)}
                         <span class="ef-badge ef-badge--accent">专武</span>
+                      {:else if isSig}
+                        <span class="ef-badge ef-badge--accent">首推</span>
                       {:else if isRec}
                         <span class="ef-badge">推荐</span>
                       {/if}
@@ -290,6 +322,18 @@
   .wdm-sep { padding-top: 0.75rem; border-top: 1px solid var(--border-subtle); }
   .wdm-sec-head { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 0.5rem; }
   .wdm-head-acts { display: flex; align-items: center; gap: 0.35rem; }
+  .wdm-prog-row {
+    display: flex; flex-wrap: wrap; align-items: flex-end; justify-content: space-between; gap: 0.625rem;
+  }
+  .wdm-prog-main { flex: 1 1 16rem; min-width: 0; }
+  .wdm-count-box { display: flex; flex-direction: column; gap: 0.3rem; flex-shrink: 0; }
+  .wdm-count-lbl { font-size: 0.6875rem; font-weight: 600; color: var(--ink-secondary); }
+  .wdm-count-ctrl {
+    display: inline-flex; align-items: center; gap: 0.25rem; height: 2rem;
+    padding: 0 0.35rem; border-radius: var(--radius-sm);
+    border: 1px solid var(--border); background: var(--surface-subtle);
+  }
+  .wdm-count-ctrl span { min-width: 1.75rem; text-align: center; font-size: 0.75rem; font-weight: 700; color: var(--ink); }
   .wdm-hint { font-size: 0.6875rem; color: var(--ink-muted); }
   .wdm-unowned-box { padding: 1rem; gap: 0.625rem; font-size: 0.75rem; }
   .wdm-muted-box { font-size: 0.75rem; color: var(--ink-muted); }

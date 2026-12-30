@@ -268,6 +268,7 @@ export function projectWeaponsToCombatMap(
     if (!entry) continue;
     out[weaponId] = {
       owned: entry.owned,
+      count: entry.owned ? Math.max(1, entry.count || 1) : 0,
       level: entry.level,
       ranks: entry.ranks,
     };
@@ -313,6 +314,7 @@ export function hasPersonalRosterData(
     const baseRanks = defaultWeaponRanksFor(weaponId, "flawless");
     if (
       !w.owned ||
+      w.count > 1 ||
       w.breakStage !== 4 ||
       w.level !== 90 ||
       w.ranks[0] !== baseRanks[0] ||
