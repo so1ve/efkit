@@ -1,5 +1,5 @@
 <script lang="ts">
-  import { Check, ExternalLink, Minus, Plus, RotateCcw, Sparkles, X } from "@lucide/svelte";
+  import { Check, ExternalLink, Minus, Plus, Swords, X } from "@lucide/svelte";
   import ItemIconBox from "#lib/components/game/ItemIconBox.svelte";
   import OperatorAvatar from "#lib/components/game/OperatorAvatar.svelte";
   import StageLevelControl from "#lib/components/game/StageLevelControl.svelte";
@@ -16,9 +16,8 @@
     type OperatorId,
   } from "#lib/domains/operators/operators.gen";
   import { getWeaponMeta, isSignatureWeapon } from "#lib/domains/weapons/catalog";
-  import { operatorAtlasHref, operatorBuildHref } from "#lib/routes";
+  import { combatOperatorHref, operatorAtlasHref, operatorBuildHref } from "#lib/routes";
   import { essenceStore } from "#lib/stores/essence.svelte";
-  import { toastWithUndo } from "#lib/stores/history.svelte";
   import { rosterStore } from "#lib/stores/roster.svelte";
   import { getWeaponPicture } from "#lib/utils/assets/weapons";
   import { BREAK_LABELS, ELITE_LABELS, rarityColorVar, WEAPON_TYPE_LABEL } from "#lib/utils/format";
@@ -45,6 +44,11 @@
   );
   const equippedSet = $derived(
     new Set(weapon ? (rosterStore.equippedByWeapon.get(weapon.id) ?? []) : []),
+  );
+  const combatLinkOperatorId = $derived<OperatorId | null>(
+    weapon
+      ? (rosterStore.equippedByWeapon.get(weapon.id)?.[0] ?? weapon.signatureFor[0] ?? null)
+      : null,
   );
 
   const compatibleOperators = $derived.by(() => {
@@ -86,16 +90,6 @@
     rosterStore.setWeaponRanks(weapon.id, ranks);
   }
 
-  function handleMaxWeapon() {
-    if (!weapon) return;
-    const txId = rosterStore.updateWeaponProgress(weapon.id, {
-      owned: true,
-      breakStage: 4,
-      level: 90,
-    });
-    toastWithUndo(`已将「${weapon.name}」设为突4 Lv.90`, txId, "success");
-  }
-
   function handleToggleEquip(opId: OperatorId) {
     if (!weapon) return;
     if (equippedSet.has(opId)) {
@@ -126,6 +120,16 @@
     {/snippet}
 
     {#snippet headerActions()}
+      {#if combatLinkOperatorId}
+        <a
+          href={combatOperatorHref(combatLinkOperatorId)}
+          class="ef-btn ef-btn--xs"
+          title="携带「{OPERATOR_META[combatLinkOperatorId].name}」前往战斗排轴"
+          onclick={onClose}
+        >
+          <Swords size={11} /><span>排轴</span>
+        </a>
+      {/if}
       <button
         type="button"
         aria-pressed={isOwned}
@@ -140,20 +144,6 @@
       <section class="wdm-sec">
         <div class="wdm-sec-head">
           <h3 class="ef-sec-title">武器练度与基质</h3>
-          {#if isOwned}
-            <div class="wdm-head-acts">
-              <button type="button" class="ef-btn ef-btn--xs" onclick={handleMaxWeapon}>
-                <Sparkles size={11} color="var(--accent)" /><span>满级满破</span>
-              </button>
-              <button
-                type="button"
-                class="ef-btn ef-btn--xs ef-btn--ghost"
-                onclick={() => rosterStore.setWeaponOwned(weapon.id, false)}
-              >
-                <RotateCcw size={11} /><span>取消持有</span>
-              </button>
-            </div>
-          {/if}
         </div>
 
         {#if !isOwned}
@@ -299,7 +289,6 @@
         <section class="wdm-sec wdm-sep">
           <div class="wdm-sec-head">
             <h3 class="ef-sec-title">武器技能</h3>
-            <span class="wdm-hint">{weapon.enName}</span>
           </div>
           <div class="ef-list">
             {#each atlasWpn.skillsAtBase as sk (sk.name)}
@@ -321,7 +310,6 @@
   .wdm-sec { display: flex; flex-direction: column; gap: 0.625rem; }
   .wdm-sep { padding-top: 0.75rem; border-top: 1px solid var(--border-subtle); }
   .wdm-sec-head { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 0.5rem; }
-  .wdm-head-acts { display: flex; align-items: center; gap: 0.35rem; }
   .wdm-prog-row {
     display: flex; flex-wrap: wrap; align-items: flex-end; justify-content: space-between; gap: 0.625rem;
   }

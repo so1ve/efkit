@@ -161,9 +161,9 @@ export function buildTourSteps(
         {
           element: () => findVisibleElement('[data-tour="roster-toolbar"]'),
           popover: {
-            title: "筛选干员与批量维护",
+            title: "筛选干员与批量调级",
             description:
-              "可按持有状态、星级、属性、基建舱室或关键词筛选全部干员；点「批量维护」可直接在卡片上快速调整精阶与等级。",
+              "可按持有状态、星级、属性、基建舱室或关键词筛选并排序干员；每张卡片可直接勾选持有，点「快编」原位编辑练度，或点「批量调级」展开精阶与等级快调。",
             side: "bottom",
             align: "start",
           },
@@ -198,7 +198,7 @@ export function buildTourSteps(
           popover: {
             title: "独立管理账号武器库",
             description:
-              "武器作为独立账号资产维护，可按持有状态、星级、类型与基质毕业状态筛选，点「批量维护」可快速录入突破等级与潜能。",
+              "武器作为独立账号资产维护，可按持有状态、星级、类型、获取来源与基质状态筛选排序；点「批量调级」可快速录入突破等级、潜能与持有把数。",
             side: "bottom",
             align: "start",
           },

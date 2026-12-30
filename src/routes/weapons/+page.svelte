@@ -21,6 +21,7 @@
     isWeaponsMetaLoaded,
     weaponObtainSourceSearchText,
   } from "#lib/domains/weapons/catalog";
+  import { combatStore } from "#lib/stores/combat.svelte";
   import { essenceStore } from "#lib/stores/essence.svelte";
   import { rosterStore } from "#lib/stores/roster.svelte";
   import { useCatalogGate } from "#lib/utils/catalog-gate.svelte";
@@ -31,6 +32,7 @@
     type WeaponEssenceFilter,
     type WeaponOwnedFilter,
     type WeaponRarityFilter,
+    type WeaponSortKey,
     type WeaponSourceFilter,
   } from "./WeaponFilterBar.svelte";
   import WeaponGridCard from "./WeaponGridCard.svelte";
@@ -59,6 +61,7 @@
   let sourceFilter = $state<WeaponSourceFilter>("all");
   let typeFilter = $state("all");
   let essenceFilter = $state<WeaponEssenceFilter>("all");
+  let sortBy = $state<WeaponSortKey>("default");
   let batchMode = $state(false);
   let activeWeaponId = $state<string | null>(null);
 
@@ -106,6 +109,7 @@
         source: sourceFilter,
         type: typeFilter,
         essence: essenceFilter,
+        sort: sortBy,
       }),
       batchMode,
     }),
@@ -141,6 +145,9 @@
         if (p.essence === "all" || p.essence === "graduated" || p.essence === "queued" || p.essence === "pending") {
           essenceFilter = p.essence;
         }
+        if (p.sort === "default" || p.sort === "level" || p.sort === "rarity" || p.sort === "name") {
+          sortBy = p.sort;
+        }
       } catch {
         // Ignore malformed snapshot payload
       }
@@ -170,10 +177,18 @@
     if (url.href !== baseHref) void replaceState(url, page.state);
   }
 
+  const hasPersonalData = $derived(rosterStore.hasPersonalData);
   const essenceCatalog = $derived(gate.ready ? getEssenceCatalog() : null);
   const gradSet = $derived(new Set(essenceStore.graduatedWeaponIds));
   const selectedSet = $derived(new Set(essenceStore.selectedWeaponIds));
   const equippedByWeapon = $derived(rosterStore.equippedByWeapon);
+  const activeSquadWeaponIds = $derived(
+    new Set(
+      combatStore.resolvedSquad
+        .map((s) => s.weaponId)
+        .filter((wid): wid is string => Boolean(wid)),
+    ),
+  );
 
   const stats = $derived.by(() => {
     let owned = 0;
@@ -219,14 +234,30 @@
       return hay.includes(q);
     });
 
-    // Show owned & equipped weapons first in browse view when not filtered solely by unowned
-    return list.sort((a, b) => {
-      const aOwned = rosterStore.isWeaponOwned(a.id) ? 1 : 0;
-      const bOwned = rosterStore.isWeaponOwned(b.id) ? 1 : 0;
-      if (aOwned !== bOwned) return bOwned - aOwned;
-      const aEq = (equippedByWeapon.get(a.id)?.length ?? 0) > 0 ? 1 : 0;
-      const bEq = (equippedByWeapon.get(b.id)?.length ?? 0) > 0 ? 1 : 0;
-      if (aEq !== bEq) return bEq - aEq;
+    return [...list].sort((a, b) => {
+      const pa = rosterStore.getWeaponProgress(a.id);
+      const pb = rosterStore.getWeaponProgress(b.id);
+      const aOwned = pa.owned ? 1 : 0;
+      const bOwned = pb.owned ? 1 : 0;
+      const aLv = aOwned ? pa.breakStage * 100 + pa.level : -1;
+      const bLv = bOwned ? pb.breakStage * 100 + pb.level : -1;
+
+      if (sortBy === "name") {
+        return a.name.localeCompare(b.name, "zh-CN");
+      }
+      if (sortBy === "rarity") {
+        if (a.rarity !== b.rarity) return b.rarity - a.rarity;
+        if (aOwned !== bOwned) return bOwned - aOwned;
+      } else if (sortBy === "level") {
+        if (aOwned !== bOwned) return bOwned - aOwned;
+        if (aLv !== bLv) return bLv - aLv;
+      } else {
+        if (hasPersonalData && aOwned !== bOwned) return bOwned - aOwned;
+        const aEq = (equippedByWeapon.get(a.id)?.length ?? 0) > 0 ? 1 : 0;
+        const bEq = (equippedByWeapon.get(b.id)?.length ?? 0) > 0 ? 1 : 0;
+        if (hasPersonalData && aEq !== bEq) return bEq - aEq;
+      }
+
       if (a.rarity !== b.rarity) return b.rarity - a.rarity;
       const aSig = isSignatureWeapon(a.obtainSource) ? 1 : 0;
       const bSig = isSignatureWeapon(b.obtainSource) ? 1 : 0;
@@ -251,49 +282,53 @@
 
 {#if gate.ready}
   <div class="wpn-page">
-  <RosterTabSwitch active="weapons" />
+    <RosterTabSwitch active="weapons" />
 
-  <section data-tour="weapons-toolbar" class="ef-panel wpn-toolbar">
-    <WeaponToolbar
-      ownedCount={stats.owned}
-      totalCount={stats.total}
-      equippedCount={stats.equipped}
-      graduatedCount={stats.graduated}
-      bind:batchMode
-    />
-    <WeaponFilterBar
-      {query}
-      bind:ownedFilter
-      bind:rarityFilter
-      bind:sourceFilter
-      bind:typeFilter
-      bind:essenceFilter
-      onQueryChange={handleQueryChange}
-    />
-  </section>
+    <section data-tour="weapons-toolbar" class="ef-panel wpn-toolbar">
+      <WeaponToolbar
+        ownedCount={stats.owned}
+        totalCount={stats.total}
+        equippedCount={stats.equipped}
+        graduatedCount={stats.graduated}
+        {hasPersonalData}
+        bind:batchMode
+      />
+      <WeaponFilterBar
+        {query}
+        bind:ownedFilter
+        bind:rarityFilter
+        bind:sourceFilter
+        bind:typeFilter
+        bind:essenceFilter
+        bind:sortBy
+        onQueryChange={handleQueryChange}
+        onReset={resetFilters}
+      />
+    </section>
 
-  {#if filtered.length === 0}
-    <div class="ef-empty">
-      <span>当前筛选条件下没有匹配的武器。</span>
-      <button type="button" class="ef-btn ef-btn--sm" onclick={resetFilters}>
-        重置筛选条件
-      </button>
-    </div>
-  {:else}
-    <div class={["wpn-grid", batchMode && "is-batch"]}>
-      {#each filtered as weapon (weapon.id)}
-        <WeaponGridCard
-          {weapon}
-          equippedBy={equippedByWeapon.get(weapon.id) ?? []}
-          {batchMode}
-          onOpenDetail={(wid) => openWeaponDetail(wid)}
-        />
-      {/each}
-    </div>
-  {/if}
+    {#if filtered.length === 0}
+      <div class="ef-empty">
+        <span>当前筛选条件下没有匹配的武器。</span>
+        <button type="button" class="ef-btn ef-btn--sm" onclick={resetFilters}>
+          重置筛选条件
+        </button>
+      </div>
+    {:else}
+      <div class={["wpn-grid", batchMode && "is-batch"]}>
+        {#each filtered as weapon (weapon.id)}
+          <WeaponGridCard
+            {weapon}
+            equippedBy={equippedByWeapon.get(weapon.id) ?? []}
+            {batchMode}
+            inActiveSquad={activeSquadWeaponIds.has(weapon.id)}
+            onOpenDetail={(wid) => openWeaponDetail(wid)}
+          />
+        {/each}
+      </div>
+    {/if}
 
-  <WeaponDetailModal weaponId={activeWeaponId} onClose={() => openWeaponDetail(null)} />
-</div>
+    <WeaponDetailModal weaponId={activeWeaponId} onClose={() => openWeaponDetail(null)} />
+  </div>
 {:else if gate.error}
   <div class="ef-empty" role="alert">
     <span>武器数据加载失败：{gate.error}</span>
@@ -306,8 +341,8 @@
 {/if}
 
 <style>
-  .wpn-page { display: flex; flex-direction: column; gap: 0.875rem; max-width: 76rem; margin: 0 auto; }
-  .wpn-toolbar { display: flex; flex-direction: column; gap: 0.75rem; padding: 0.875rem 1rem; }
+  .wpn-page { display: flex; flex-direction: column; gap: 0.75rem; max-width: 78rem; margin: 0 auto; }
+  .wpn-toolbar { display: flex; flex-direction: column; gap: 0.65rem; padding: 0.75rem 0.9rem; }
   .wpn-grid { display: grid; grid-template-columns: repeat(1, minmax(0, 1fr)); gap: 0.625rem; }
   @media (min-width: 640px) { .wpn-grid { grid-template-columns: repeat(2, minmax(0, 1fr)); } }
   @media (min-width: 1024px) { .wpn-grid { grid-template-columns: repeat(3, minmax(0, 1fr)); } }
