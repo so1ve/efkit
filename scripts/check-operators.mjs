@@ -16,7 +16,7 @@
  *   8. Keeps operator and gear implementations out of the engine and shared combat layers.
  *   9. Asserts every Rust combat action, buff, hit, badge, field, and stance-block key exists
  *      in src/lib/i18n/combat-{action,buff,hit}-keys.ts.
- *  10. Keeps legacy wire names at import boundaries, SimMove compact, and FormId static (< 16).
+ *  10. Forbids removed legacy wire names anywhere in production code, keeps SimMove compact, and keeps FormId static (< 16).
  */
 import { execFileSync } from "node:child_process";
 import fs from "node:fs";
@@ -335,7 +335,7 @@ if (fs.existsSync(dijiangTestPath) && zhContainsRe.test(fs.readFileSync(dijiangT
   fail("crates/dijiang-solver/tests/dijiang_solver.rs uses forbidden Chinese .contains(...) text matching");
 }
 
-// 6. Assert zero U+00B7 across src/, crates/, scripts/, and single Check #10a for legacy wire names
+// 6. Assert zero U+00B7 across src/, crates/, scripts/, and Check #10a forbidding removed wire names
 const allCheckedFiles = [
   ...walkFiles(path.join(ROOT, "src"), [".ts", ".svelte", ".css", ".json"]),
   ...walkFiles(path.join(ROOT, "crates"), [".rs", ".toml", ".json"]),
@@ -343,12 +343,6 @@ const allCheckedFiles = [
 ];
 
 const legacyWireLiteral = /["'\x60](?:ultimate_p2|after_p2_open)["'\x60]/;
-const compatibilityFiles = new Set([
-  "crates/combat-solver/src/api/request.rs",
-  "src/lib/domains/combat/state.ts",
-  "src/lib/domains/combat/rotation-io/parser.ts",
-  "src/lib/domains/combat/rotation-io/keywords.ts",
-]);
 const testFile = /(?:^|\/)(?:__tests__|tests(?:\.rs)?|gear_tests[^/]*)(?:\/|$)|\.(?:test|spec)\.[jt]s$/;
 
 for (const file of allCheckedFiles) {
@@ -357,10 +351,9 @@ for (const file of allCheckedFiles) {
   const normalized = rel.replace(/\\/g, "/");
   if (
     !testFile.test(normalized) &&
-    !compatibilityFiles.has(normalized) &&
     legacyWireLiteral.test(file.endsWith(".rs") ? scanRustProduction(text).rawProd : text)
   ) {
-    fail(`${rel}: #10a legacy wire name outside an import boundary`);
+    fail(`${rel}: #10a removed legacy wire name found in production code`);
   }
   if (text.includes("\u00b7")) {
     fail(`${rel} contains forbidden middle-dot character (U+00B7)`);

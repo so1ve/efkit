@@ -248,7 +248,7 @@ impl OperatorKit for Kit {
             FormId::BATTLE => MovePresentation::battle("open_sing_atk"),
             FORM_CANCEL => MovePresentation {
                 variant_key: Some("liino_cancel"),
-                ..MovePresentation::new("liino_cancel", "battle_sub1", "")
+                ..MovePresentation::new("liino_cancel", "battle_sub1", "cancel_sing_stance")
             },
             FormId::COMBO => MovePresentation::combo("heal_energy"),
             FormId::ULTIMATE => MovePresentation::ultimate("grant_amp"),

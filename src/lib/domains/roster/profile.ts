@@ -277,34 +277,6 @@ export function projectWeaponsToCombatMap(
 }
 
 /**
- * Detects a legacy pre-armory factory-default roster (all operators maxed at E4 Lv.90 M3
- * with empty `weaponId` and zero saved weapons) so it is not misclassified as personal data.
- */
-export function isLegacyUntouchedMaxedRoster(
-  roster: Readonly<ProfileRosterMap>,
-  weapons: Readonly<WeaponProgressMap>,
-): boolean {
-  if (Object.keys(weapons).length > 0) return false;
-  for (const id of ALL_OPERATOR_IDS) {
-    const entry = roster[id];
-    if (!entry) return false;
-    if (
-      !entry.owned ||
-      entry.elite !== 4 ||
-      entry.level !== 90 ||
-      entry.potential !== 0 ||
-      entry.equipForge !== 3 ||
-      entry.weaponId !== "" ||
-      Boolean(entry.equipIds) ||
-      entry.skills.some((lv) => lv !== 12)
-    ) {
-      return false;
-    }
-  }
-  return true;
-}
-
-/**
  * Returns true when the user's roster or weapon armory diverges from the
  * untouched factory "maxed" baseline (e.g. after Skland sync or manual edits).
  */
@@ -312,10 +284,6 @@ export function hasPersonalRosterData(
   roster: Readonly<ProfileRosterMap>,
   weapons: Readonly<WeaponProgressMap>,
 ): boolean {
-  if (isLegacyUntouchedMaxedRoster(roster, weapons)) {
-    return false;
-  }
-
   const defaultWeaponIds = new Set<string>();
   for (const id of ALL_OPERATOR_IDS) {
     const defaultWpn = defaultWeaponForOperator(id);

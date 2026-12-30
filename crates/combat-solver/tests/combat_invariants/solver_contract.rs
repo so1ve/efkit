@@ -1093,36 +1093,19 @@ fn physical_anchor_ignores_expired_spell_vulnerability() {
 }
 
 #[test]
-fn legacy_ultimate_and_cue_deserialize_and_replay_identically() {
+fn derived_ultimate_replays_and_blocks_without_opener() {
     let req = hot(&["arcane"]);
     let canonical = ProgramInstruction {
         form_id: Some("ult_p2".into()),
         ..step(0, Ultimate)
     };
-    let run = |followup| replay(&req, "arcane", &[step(0, Ultimate), followup]);
-    let expected = run(canonical.clone());
+    let expected = replay(&req, "arcane", &[step(0, Ultimate), canonical.clone()]);
     assert!(expected.cues[1].blocked_reason.is_none());
     assert_eq!(expected.cues[1].action_key, "arcane_ult_p2");
     let blocked = replay(&req, "arcane", std::slice::from_ref(&canonical));
     assert!(blocked.cues[0].blocked_reason.is_some());
     assert_eq!(blocked.cues[0].form_id, "ult_p2");
     assert_eq!(blocked.cues[0].icon_kind, "ult_sub");
-    for json in [
-        r#"{"slot":0,"action":"ultimate_p2","cue":"after_p2_open"}"#,
-        r#"{"slot":0,"action":"ultimate_p2","formId":null,"cue":"after_p2_open"}"#,
-        r#"{"slot":0,"action":"ultimate_p2","formId":"ult_p2","cue":"after_p2_open"}"#,
-        r#"{"slot":0,"action":"ultimate","formId":"ult_p2","cue":"after_p2_open"}"#,
-    ] {
-        let legacy: ProgramInstruction = serde_json::from_str(json).unwrap();
-        assert_eq!(legacy, canonical);
-        assert_eq!(
-            serde_json::to_value(run(legacy)).unwrap(),
-            serde_json::to_value(&expected).unwrap()
-        );
-    }
-    let custom: ProgramInstruction =
-        serde_json::from_str(r#"{"slot":0,"action":"ultimate_p2","formId":"custom"}"#).unwrap();
-    assert_eq!(custom.form_id.as_deref(), Some("custom"));
 }
 
 #[test]

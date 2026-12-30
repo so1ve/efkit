@@ -214,7 +214,7 @@ impl OperatorKit for Kit {
                 followup_parent_action: Some(InstructionActionKind::Ultimate),
                 window_remain_ms: Some(state.hunt.remain_u32(view.combat_ms)),
                 followup_window_key: Some("camille_hunt"),
-                ..MovePresentation::new("camille_hunt", "combo_icon", "free_hunt_sp")
+                ..MovePresentation::new("camille_hunt", "combo", "free_hunt_sp")
             },
             FormId::COMBO => MovePresentation::combo("followup_sp_gain"),
             FormId::ULTIMATE => MovePresentation {

@@ -26,7 +26,6 @@ import {
 import {
   createDefaultProfileRoster,
   hasPersonalRosterData,
-  isLegacyUntouchedMaxedRoster,
   mergeSolverEntriesIntoProfile,
   projectProfileToCombatRoster,
   projectWeaponsToCombatMap,
@@ -169,11 +168,6 @@ class RosterStore {
   private reconcileEquippedWeapons(): void {
     const roster = this.rosterSlice.current;
     const weapons = this.weaponsSlice.current;
-    if (isLegacyUntouchedMaxedRoster(roster, weapons)) {
-      this.rosterSlice.setSilent(createDefaultProfileRoster("maxed"));
-      this.weaponsSlice.setSilent(createDefaultWeaponProgressMap("maxed"));
-      return;
-    }
     let patch: WeaponProgressMap | null = null;
     for (const id of ALL_OPERATOR_IDS) {
       const entry = roster[id];

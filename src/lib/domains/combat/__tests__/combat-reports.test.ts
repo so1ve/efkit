@@ -10,10 +10,7 @@ import {
   shouldShowCueWaitPill,
 } from "#lib/domains/combat/report-metrics";
 import { OPERATOR_ID, OPERATOR_META } from "#lib/domains/operators/operators.gen";
-import {
-  formatCueActionLabel,
-  formatCueHint,
-} from "#lib/i18n/combat-action-keys";
+import { formatCueActionLabel } from "#lib/i18n/combat-action-keys";
 import {
   formatAuditIssue,
   formatDamageDelta,
@@ -503,17 +500,6 @@ describe("combat report labels", () => {
       linkage: { kind: "combo_from_trigger", trigger: "final_strike_deplete_crystal", triggerEventSeq: 2 },
     });
     expect(formatOrbEffectiveNote(comboCue)).toBe("");
-
-    // Empty cueHintKey Ultimates resolve cleanly
-    for (const opId of [
-      OPERATOR_ID.laevatain,
-      OPERATOR_ID.zhuang_fangyi,
-      OPERATOR_ID.tangtang,
-      OPERATOR_ID.arcane,
-      OPERATOR_ID.pogranichnik,
-    ]) {
-      expect(formatCueHint("", undefined, { operatorId: opId, action: "ultimate" }).length).toBeGreaterThan(0);
-    }
 
     // Stance capsule wing
     const stanceOp = {

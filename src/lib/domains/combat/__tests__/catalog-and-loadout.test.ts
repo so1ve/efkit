@@ -257,7 +257,7 @@ describe("combat catalog, presets, nullable override loadout, and structured ico
       OPERATOR_ID.camille,
       "battle",
       "camille_hunt",
-      "combo_icon",
+      "combo",
     );
     expect(camilleHunt).toBe(getCombatCatalog().operators[OPERATOR_ID.camille].skills.combo.icon);
   });

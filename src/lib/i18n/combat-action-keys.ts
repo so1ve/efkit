@@ -5,11 +5,6 @@ import type {
   StepDefenseSupportEvent,
 } from "#lib/domains/combat/api.gen";
 import {
-  OPERATOR_ID,
-  resolveOperatorId,
-  type OperatorId,
-} from "#lib/domains/operators/operators.gen";
-import {
   ACTION_KIND_FULL_LABELS,
   ACTION_KIND_SHORT_LABELS,
 } from "./combat-core";
@@ -311,20 +306,11 @@ const CUE_HINT_LABELS: Record<string, string> = {
   ult_p2_burst: "二段大爆发",
   ult_ready: "满能即按",
   ult_sp_gain: "三段回技力",
-  arcane_open_matrix: "破晦阵需2重击",
   cancel_sing_stance: "中止演唱姿态",
   iron_oath_sp_gain: "铁誓5次返技",
   open_arcane_matrix: "破晦阵需2重击",
   open_water_field: "铺4s水阵待下落",
   zhuang_enhanced_stance: "3段强普+0耗铸剑",
-};
-
-const EMPTY_ULT_HINT_BY_OPERATOR: Partial<Record<OperatorId, string>> = {
-  [OPERATOR_ID.laevatain]: "4段强普攒熔火",
-  [OPERATOR_ID.zhuang_fangyi]: "3段强普+0耗铸剑",
-  [OPERATOR_ID.tangtang]: "铺4s水阵待下落",
-  [OPERATOR_ID.arcane]: "破晦阵需2重击",
-  [OPERATOR_ID.pogranichnik]: "铁誓5次返技",
 };
 
 export const STANCE_DIRECTIVE_LABELS: Record<string, string> = {
@@ -333,7 +319,6 @@ export const STANCE_DIRECTIVE_LABELS: Record<string, string> = {
   laevatain_twilight: "4段魔剑吸火",
   zhuang_fangyi_ult: "3段强普+铸剑",
   typhoeus_aerial: "点射浮空猎矢",
-  typhoeus_float: "点射浮空猎矢",
   liino_high_song: "禁中止保终幕",
   liino_sing: "驻唱全队攻刃",
 };
@@ -341,24 +326,8 @@ export const STANCE_DIRECTIVE_LABELS: Record<string, string> = {
 export function formatCueHint(
   cueHintKey: string,
   cueHintSec?: number,
-  fallbackCtx?: {
-    operatorId?: string;
-    action?: InstructionActionKind;
-    formId?: string;
-  },
 ): string {
-  if (!cueHintKey) {
-    if (fallbackCtx?.formId === "liino_cancel") {
-      return CUE_HINT_LABELS.cancel_sing_stance;
-    }
-    if (fallbackCtx?.action === "ultimate" && fallbackCtx.operatorId) {
-      const opId = resolveOperatorId(fallbackCtx.operatorId);
-      if (opId && EMPTY_ULT_HINT_BY_OPERATOR[opId]) {
-        return EMPTY_ULT_HINT_BY_OPERATOR[opId]!;
-      }
-    }
-    return "";
-  }
+  if (!cueHintKey) return "";
   if (cueHintKey === "hold_duration" && cueHintSec !== undefined) {
     return `${cueHintSec}s`;
   }

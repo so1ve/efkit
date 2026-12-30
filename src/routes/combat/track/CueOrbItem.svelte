@@ -116,11 +116,7 @@
     !effectiveNote && !isChargeRow ? formatUltBuffDurationNote(cue, buffSpans) : "",
   );
   const displayNote = $derived(effectiveNote || ultBuffNote);
-  const effect = $derived(formatCueHint(cue.cueHintKey, cue.cueHintSec, {
-    operatorId: cue.operatorId,
-    action: cue.action,
-    formId: cue.formId,
-  }));
+  const effect = $derived(formatCueHint(cue.cueHintKey, cue.cueHintSec));
   const comboHint = $derived(
     cue.action === "combo"
       ? resolveInterpolatedTriggerHint(

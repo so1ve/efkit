@@ -393,14 +393,10 @@ export function resolveCueSkillIcon(
       case "battle":
         return op.skills.battle.icon;
       case "battle_sub1":
-      case "battle_sub_1":
-      case "battle_alt":
         return battleSubIcon(1);
       case "battle_sub2":
-      case "battle_sub_2":
         return battleSubIcon(2);
       case "combo":
-      case "combo_icon":
         return op.skills.combo.icon;
       case "ult":
       case "ultimate":
