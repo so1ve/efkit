@@ -242,6 +242,7 @@
           {subLabel}
           surface="subtle"
           borderless={false}
+          showMiniStrip={false}
           onSelectSuit={handleSelectSuit}
         />
 

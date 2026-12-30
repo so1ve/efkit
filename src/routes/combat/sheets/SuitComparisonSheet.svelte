@@ -2,9 +2,10 @@
   import EquipMiniStrip from "#lib/components/game/EquipMiniStrip.svelte";
   import EnhancedImg from "#lib/components/ui/EnhancedImg.svelte";
   import type { SuitTableRowReport } from "#lib/domains/combat/api.gen";
-  import { resolveSuitIcon } from "#lib/domains/combat/catalog";
+  import { getCombatOperator, resolveSuitIcon } from "#lib/domains/combat/catalog";
   import type { ResolvedSlotLoadout } from "#lib/domains/combat/types";
-  import { formatSuitDisplayName } from "#lib/i18n/combat-reports";
+  import { ATTR_KEY_LABELS } from "#lib/i18n/combat-core";
+  import { formatEquipNames, formatSuitDisplayName } from "#lib/i18n/combat-reports";
   import { combatStore } from "#lib/stores/combat.svelte";
   import { getEquipPicture } from "#lib/utils/assets/equips";
   import { formatWan } from "#lib/utils/format";
@@ -30,11 +31,15 @@
     Math.max(110, ...rows.map((x) => (metricBasis === "personal" ? x.relPersonalPct : x.relTeamPct))),
   );
   const forge = $derived(focusSlot.equipForge ?? 3);
+  const focusOp = $derived(getCombatOperator(focusSlot.operatorId));
+  const mainLabel = $derived(focusOp ? ATTR_KEY_LABELS[focusOp.mainAttr] : "主能力");
+  const subLabel = $derived(focusOp ? ATTR_KEY_LABELS[focusOp.subAttr] : "副能力");
 
   function suitMeta(s: SuitTableRowReport) {
     const suitName = formatSuitDisplayName(s.suitId, "散搭极品 (无套装)");
     const equipSummary = s.chargePieces > 0 ? `含 ${s.chargePieces} 件充能部位` : "全直伤输出部位";
-    return { suitName, equipSummary };
+    const equipNames = formatEquipNames(s.equipIds);
+    return { suitName, equipSummary, equipNames };
   }
 
   function applySuit(s: SuitTableRowReport) {
@@ -57,9 +62,10 @@
               {#if s.isCurrent}<span class="ef-badge ef-badge--solid-accent">当前</span>{/if}
             </div>
             <div class="scs-strip">
-              <EquipMiniStrip equipIds={s.equipIds} activeSuitId={s.suitId} {forge} size="xs" />
+              <EquipMiniStrip equipIds={s.equipIds} activeSuitId={s.suitId} {forge} {mainLabel} {subLabel} size="xs" />
               <span class="ef-trunc scs-sum">{meta.equipSummary}</span>
             </div>
+            <div class="ef-trunc scs-names" title={meta.equipNames.join(" / ")}>{meta.equipNames.join(" / ")}</div>
           </div>
           {#if s.isCurrent}
             <span class="scs-using">使用中</span>
@@ -114,9 +120,10 @@
                 {#if s.isCurrent}<span class="ef-badge ef-badge--solid-accent">当前</span>{/if}
               </div>
               <div class="scs-strip">
-                <EquipMiniStrip equipIds={s.equipIds} activeSuitId={s.suitId} {forge} size="xs" />
+                <EquipMiniStrip equipIds={s.equipIds} activeSuitId={s.suitId} {forge} {mainLabel} {subLabel} size="xs" />
                 <span class="scs-dsum">{meta.equipSummary}</span>
               </div>
+              <div class="scs-names">{meta.equipNames.join(" / ")}</div>
             </td>
             <td class="is-num scs-sec">{Math.round(s.panelAtk).toLocaleString()}</td>
             <td class="is-num">
@@ -155,6 +162,7 @@
   .scs-title :global(.scs-sicon) { height: 1.5rem; width: 1.5rem; flex-shrink: 0; border-radius: var(--radius-xs); border: 1px solid var(--border); background: var(--surface-subtle); object-fit: contain; padding: 2px; pointer-events: none; }
   .scs-strip { margin-top: 0.25rem; display: flex; flex-wrap: wrap; align-items: center; gap: 0.375rem; }
   .scs-sum, .scs-dsum { font-size: 0.6875rem; color: var(--ink-muted); }
+  .scs-names { margin-top: 2px; font-size: 0.6875rem; color: var(--ink-secondary); }
   .scs-using { flex-shrink: 0; font-size: 0.6875rem; font-weight: 600; color: var(--ink-muted); }
   .scs-bar { margin-top: 0.5rem; }
   .scs-mfoot { margin-top: 0.375rem; display: flex; align-items: center; justify-content: space-between; font-size: 0.6875rem; color: var(--ink-secondary); }

@@ -1,8 +1,9 @@
 <script lang="ts">
+  import Tooltip from "#lib/components/ui/Tooltip.svelte";
   import { getEquipById } from "#lib/domains/combat/catalog";
   import type { GearOverrideSource } from "#lib/domains/combat/types";
-  import { getEquipStatChips } from "./equip-helpers";
   import EquipThumb from "./EquipThumb.svelte";
+  import EquipTooltipContent from "./EquipTooltipContent.svelte";
 
   const PART_MAP = [0, 1, 2, 2] as const;
 
@@ -31,28 +32,36 @@
   {#each equipIds.slice(0, 4) as eid, idx (`${eid}-${idx}`)}
     {const eq = $derived(getEquipById(eid))}
     {const part = $derived(PART_MAP[idx] ?? 2)}
-    {const chips = $derived(getEquipStatChips(eq, forge, mainLabel, subLabel))}
-    {const statText = $derived(chips.map((c) => `${c.label}${c.value}`).join(" "))}
     {const inSuit = $derived(Boolean(activeSuitId && eq?.suitId && eq.suitId === activeSuitId))}
     {const isPieceLocked = $derived(equipSources?.[idx] === "locked")}
-    {const modeNote = $derived(
-      isAutoScope ? (isPieceLocked ? " [手动锁定]" : " [自动推荐]") : "",
-    )}
-    <span
-      class="ems-item"
-      title={eq ? `${eq.name}${statText ? ` (${statText})` : ""}${modeNote}` : "未装备"}
-    >
-      <EquipThumb
-        equipOrId={eq}
-        {part}
-        {size}
-        inActiveSuit={inSuit}
-        locked={isAutoScope && isPieceLocked}
-      />
-      {#if isAutoScope && isPieceLocked}
-        <span class="ems-lock-dot" aria-hidden="true"></span>
-      {/if}
-    </span>
+    <Tooltip side="top" delayDuration={150}>
+      {#snippet child({ props })}
+        <span {...props} class="ems-item">
+          <EquipThumb
+            equipOrId={eq}
+            {part}
+            {size}
+            inActiveSuit={inSuit}
+            locked={isAutoScope && isPieceLocked}
+          />
+          {#if isAutoScope && isPieceLocked}
+            <span class="ems-lock-dot" aria-hidden="true"></span>
+          {/if}
+        </span>
+      {/snippet}
+      {#snippet content()}
+        <EquipTooltipContent
+          {eq}
+          slotIndex={idx}
+          {activeSuitId}
+          {forge}
+          {mainLabel}
+          {subLabel}
+          {isAutoScope}
+          isLocked={isPieceLocked}
+        />
+      {/snippet}
+    </Tooltip>
   {/each}
 </span>
 

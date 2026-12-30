@@ -6,6 +6,7 @@
     getActiveT4Suits,
     getCombatCatalog,
     isCombatCatalogLoaded,
+    resolveEquipIcon,
     resolveSuitIcon,
     type CombatEquipSuit,
   } from "#lib/domains/combat/catalog";
@@ -30,6 +31,7 @@
     subLabel,
     surface,
     borderless,
+    showMiniStrip = true,
     onSelectSuit,
     onOpenPieceGrid,
   }: {
@@ -44,6 +46,7 @@
     subLabel: string;
     surface?: "raised" | "subtle";
     borderless?: boolean;
+    showMiniStrip?: boolean;
     onSelectSuit: (suitId: string | null) => void;
     onOpenPieceGrid?: () => void;
   } = $props();
@@ -59,6 +62,13 @@
     currentSuitId !== "__custom__" && isCombatCatalogLoaded()
       ? getCombatCatalog().suits[currentSuitId]
       : undefined,
+  );
+  const triggerPic = $derived(
+    activeSuit
+      ? getEquipPicture(resolveSuitIcon(activeSuit.id))
+      : equipIds[0]
+        ? getEquipPicture(resolveEquipIcon(equipIds[0], 0))
+        : null,
   );
   const hasAnyEquip = $derived(equipIds.some((id) => Boolean(id)));
   const hasAnyOverride = $derived(
@@ -122,16 +132,20 @@
         ]}
       >
         <span class="slp-inner">
-          <EquipMiniStrip
-            {equipIds}
-            {equipSources}
-            {isAutoScope}
-            activeSuitId={activeSuit?.id}
-            {forge}
-            {mainLabel}
-            {subLabel}
-            size="xs"
-          />
+          {#if showMiniStrip}
+            <EquipMiniStrip
+              {equipIds}
+              {equipSources}
+              {isAutoScope}
+              activeSuitId={activeSuit?.id}
+              {forge}
+              {mainLabel}
+              {subLabel}
+              size="xs"
+            />
+          {:else if triggerPic}
+            <EnhancedImg picture={triggerPic} alt="" class="slp-trig-icon" />
+          {/if}
           <span class="ef-trunc slp-name">
             {activeSuit ? `${activeSuit.name} 3件` : hasAnyEquip ? "散件混搭" : "未配金装"}
           </span>
@@ -201,6 +215,9 @@
   .slp-trigger:hover:not(.is-borderless) { border-color: var(--border-strong); }
   .slp-trigger.is-borderless { border: 0; background: transparent; padding: 0 0.375rem; }
   .slp-inner { display: flex; min-width: 0; align-items: center; gap: 0.375rem; }
+  :global(.slp-trig-icon) {
+    width: 18px; height: 18px; flex-shrink: 0; object-fit: contain; pointer-events: none;
+  }
   .slp-name { font-weight: 600; }
   .slp-chev { display: inline-flex; flex-shrink: 0; color: var(--ink-muted); transition: transform 0.14s ease; }
   .slp-chev.is-open { transform: rotate(180deg); }
