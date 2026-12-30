@@ -4,12 +4,13 @@ use crate::api::{
     ProgramInstruction as Inst, ScenarioMode, SectionKind as Section, TierKey,
 };
 use crate::engine::scheduler::SimStepper;
-use crate::operators::{FormId, MoveBlock, MoveList};
+use crate::operators::{FormId, MoveBlock, MoveList, SimMoveList};
 use crate::plan::beam::{
     ActionSpace, allows_burst_ultimate, cast_edge, make_program_instruction,
     pure_support_wastes_link,
 };
 use rustc_hash::FxHashSet;
+use smallvec::SmallVec;
 
 use super::eval::{Search, Selection, Trial, segment};
 use super::finalize::{is_clean_report, is_periodic_report};
@@ -17,6 +18,7 @@ use super::finalize::{is_clean_report, is_periodic_report};
 const WIDTH: usize = 4;
 
 struct Shortlist {
+    repeat_repairs: Vec<Trial>,
     main: Vec<Trial>,
     charge_repairs: Vec<Trial>,
 }
@@ -24,6 +26,7 @@ struct Shortlist {
 impl Shortlist {
     fn new() -> Self {
         Self {
+            repeat_repairs: Vec::new(),
             main: Vec::new(),
             charge_repairs: Vec::new(),
         }
@@ -45,13 +48,49 @@ impl Shortlist {
         }
     }
 
+    fn insert_repeat_repair(&mut self, candidate: Trial) {
+        Self::push_capped(&mut self.repeat_repairs, 8, candidate);
+    }
+
     fn into_iter(self) -> impl Iterator<Item = Trial> {
-        self.main.into_iter().chain(self.charge_repairs)
+        self.repeat_repairs
+            .into_iter()
+            .chain(self.main)
+            .chain(self.charge_repairs)
     }
 }
 
 impl Search<'_> {
     fn consider(&mut self, program: &mut Vec<Inst>, shortlist: &mut Shortlist, best: &Selection) {
+        self.consider_with_mode(program, shortlist, best, true, false);
+    }
+
+    fn consider_structural(
+        &mut self,
+        program: &mut Vec<Inst>,
+        shortlist: &mut Shortlist,
+        best: &Selection,
+    ) {
+        self.consider_with_mode(program, shortlist, best, false, false);
+    }
+
+    fn consider_repeat_repair(
+        &mut self,
+        program: &mut Vec<Inst>,
+        shortlist: &mut Shortlist,
+        best: &Selection,
+    ) {
+        self.consider_with_mode(program, shortlist, best, false, true);
+    }
+
+    fn consider_with_mode(
+        &mut self,
+        program: &mut Vec<Inst>,
+        shortlist: &mut Shortlist,
+        best: &Selection,
+        enforce_periodic_template: bool,
+        repeat_repair: bool,
+    ) {
         if program.is_empty() || self.steps_left == 0 {
             return;
         }
@@ -68,10 +107,11 @@ impl Search<'_> {
         }
         // Honor each round's setup priority and the periodic template in Easy.
         if eq.ctx.req.scenario == ScenarioMode::Sustained {
-            if (eq.tier == TierKey::Easy
-                || eq.tier == TierKey::Standard
-                    && (self.eq.ctx.req.gear_scope == GearScope::LockedOnly
-                        || best.report.charge_repeat_count == 2))
+            if enforce_periodic_template
+                && (eq.tier == TierKey::Easy
+                    || eq.tier == TierKey::Standard
+                        && (self.eq.ctx.req.gear_scope == GearScope::LockedOnly
+                            || best.report.charge_repeat_count == 2))
                 && is_periodic_report(&best.report)
             {
                 let original = old
@@ -142,18 +182,22 @@ impl Search<'_> {
         {
             return;
         }
-        if let Some(candidate) = self.score(cut, program, Some(best)) {
-            let seam = best
-                .report
-                .program
-                .partition_point(|p| p.section != Section::BurstPayoff);
-            let charge_repair = !best.valid && self.focus == 0 && cut < seam;
-            shortlist.insert(candidate, charge_repair);
+        if let Some(candidate) = self.score(cut, program, Some(best), repeat_repair) {
+            if repeat_repair {
+                shortlist.insert_repeat_repair(candidate);
+            } else {
+                let seam = best
+                    .report
+                    .program
+                    .partition_point(|p| p.section != Section::BurstPayoff);
+                let charge_repair = !best.valid && self.focus == 0 && cut < seam;
+                shortlist.insert(candidate, charge_repair);
+            }
         }
     }
 
     fn edges(&self, sim: &SimStepper<'_>, next: Option<&Inst>, rebuilding: bool) -> Vec<Inst> {
-        let mut moves = MoveList::default();
+        let mut moves = SimMoveList::default();
         let mut edges = Vec::new();
         let space = ActionSpace::at(sim, &mut moves);
         let section = next.map_or(Section::BurstPayoff, |p| p.section);
@@ -169,7 +213,7 @@ impl Search<'_> {
                 if section == Section::BurstPayoff
                     && mv.form == FormId::ULTIMATE
                     && raw.preferred_policy.is_none()
-                    && pure_support_wastes_link(sim.squad(), i, sim.world.link_stacks, mv.form)
+                    && pure_support_wastes_link(sim, i, mv.form)
                 {
                     continue;
                 }
@@ -263,6 +307,10 @@ impl Search<'_> {
                 && i >= seam.saturating_sub(3)
                 && (st.has_pending_active_cues() || i == p.len())
             {
+                let (dest_section, dest_round) =
+                    p.get(i).map_or((Section::BurstPayoff, 0), |next| {
+                        (next.section, next.loop_round)
+                    });
                 for slot in st.squad() {
                     for action in [Action::Battle, Action::Combo] {
                         edges.push(Inst {
@@ -274,8 +322,8 @@ impl Search<'_> {
                             form_id: None,
                             hold_kind: None,
                             hold_ms: None,
-                            section: Section::BurstPayoff,
-                            loop_round: 0,
+                            section: dest_section,
+                            loop_round: dest_round,
                         });
                     }
                 }
@@ -390,8 +438,9 @@ impl Search<'_> {
                 cues.push((Cue::Immediate, 0));
             }
             if let Some(slot) = sim.squad().iter().position(|s| s.slot == inst.slot) {
-                sim.describe_slot_moves(slot, true, &mut self.moves);
-                for mv in self.moves.iter().filter(|m| {
+                let mut probe_moves = SimMoveList::default();
+                sim.describe_slot_moves(slot, true, &mut probe_moves);
+                for mv in probe_moves.iter().filter(|m| {
                     m.action() == inst.action
                         && m.form.explicit().map(|f| sim.squad()[slot].kit.form_key(f))
                             == inst.form_id.as_deref()
@@ -409,6 +458,572 @@ impl Search<'_> {
                 trial[i].cue = cue;
                 trial[i].cue_value = v;
                 self.consider(&mut trial, shortlist, best);
+            }
+        }
+    }
+
+    fn collect_unlocked_followups(
+        &self,
+        baseline: &SimStepper<'_>,
+        after: &SimStepper<'_>,
+        dest_section: Section,
+        dest_round: u8,
+        moves: &mut SimMoveList,
+    ) -> SmallVec<[Inst; 4]> {
+        let base_space = ActionSpace::at(baseline, moves);
+        let mut out: SmallVec<[Inst; 4]> = SmallVec::new();
+        let push_from = |st: &SimStepper<'_>,
+                         from_preview: bool,
+                         moves: &mut SimMoveList,
+                         out: &mut SmallVec<[Inst; 4]>| {
+            for d in 0..st.squad().len().min(4) {
+                st.describe_slot_moves(d, st.world.has_plunge_field(), moves);
+                for mv in moves.iter() {
+                    if mv.form != FormId::COMBO && mv.form.explicit().is_none() {
+                        continue;
+                    }
+                    let bit = mv.form.mask_bit(d as u8);
+                    if base_space.ready_forms_mask & bit != 0 {
+                        continue;
+                    }
+                    let ready_now = mv.block.is_none()
+                        || matches!(
+                            mv.block,
+                            Some(MoveBlock::ActorBusy { .. })
+                                | Some(MoveBlock::NeedsFinalStrikes {
+                                    remaining: 1..=2,
+                                    ..
+                                })
+                        );
+                    if !ready_now {
+                        continue;
+                    }
+                    let Some(raw) = cast_edge(st, d, mv, dest_section, &self.policies) else {
+                        continue;
+                    };
+                    let mut inst = make_program_instruction(st.squad(), &raw, dest_round);
+                    if from_preview && inst.cue == Cue::Immediate {
+                        inst.cue = Cue::OnReady;
+                        inst.cue_value = 0;
+                    }
+                    if !out.iter().any(|existing| {
+                        existing.slot == inst.slot
+                            && existing.action == inst.action
+                            && existing.form_id == inst.form_id
+                    }) {
+                        out.push(inst);
+                        if out.len() >= 4 {
+                            return;
+                        }
+                    }
+                }
+            }
+        };
+
+        push_from(after, false, moves, &mut out);
+        if out.len() < 4 && after.has_pending_active_cues() {
+            let mut preview = after.clone();
+            preview.advance_by_combat_ms(1_000);
+            push_from(&preview, true, moves, &mut out);
+            if out.len() < 4 && preview.has_pending_active_cues() {
+                preview.advance_by_combat_ms(1_200);
+                push_from(&preview, true, moves, &mut out);
+            }
+        }
+        out
+    }
+
+    /// Atomically inserts 2-to-3 step causal chains (`setup -> unlocked follow-up / combo`,
+    /// including setups that unlock a delayed combo only after existing trigger steps execute)
+    /// so LNS can discover or recover delayed-payoff chains that look negative step-by-step.
+    fn insert_causal_chain(&mut self, best: &Selection, shortlist: &mut Shortlist) {
+        let p = &best.report.program;
+        let n = p.len();
+        if n == 0 || self.steps_left <= n + 4 {
+            return;
+        }
+        let seam = p
+            .iter()
+            .position(|inst| inst.section == Section::BurstPayoff)
+            .unwrap_or(n);
+
+        let mut positions: SmallVec<[usize; 12]> = SmallVec::new();
+        let mut push_pos = |idx: usize| -> bool {
+            if idx >= self.focus && idx <= n && !positions.contains(&idx) && positions.len() < 10 {
+                positions.push(idx);
+            }
+            positions.len() < 10
+        };
+        if self.eq.ctx.req.scenario == ScenarioMode::Sustained
+            && let Some(from) = p[..seam]
+                .iter()
+                .position(|s| s.section == Section::ChargeLoop)
+        {
+            let end_r1 = p[from..seam]
+                .iter()
+                .position(|s| s.loop_round != 1)
+                .map_or(seam, |off| from + off);
+            for idx in from..=end_r1.min(from + 4) {
+                push_pos(idx);
+            }
+        }
+        for idx in (seam.saturating_sub(2)..=seam).rev() {
+            push_pos(idx);
+        }
+        let burst_len = n.saturating_sub(seam);
+        let burst_stride = if burst_len > 6 { 2 } else { 1 };
+        let mut idx = seam;
+        while idx <= n {
+            if !push_pos(idx) {
+                break;
+            }
+            idx += burst_stride;
+        }
+        push_pos(n);
+
+        let mut probes_left = if self.refine { 28usize } else { 16usize };
+        let mut local_moves = MoveList::default();
+        let mut probe_moves = SimMoveList::default();
+        for i in positions {
+            if probes_left == 0 || self.steps_left <= n + 4 {
+                break;
+            }
+            let (dest_sec, dest_round) = p.get(i).map_or((Section::BurstPayoff, 0), |next| {
+                (next.section, next.loop_round)
+            });
+            let parent = self.tape.checkpoints[i].clone();
+            let setup_edges: SmallVec<[Inst; 6]> = self
+                .edges(&parent, p.get(i), false)
+                .into_iter()
+                .filter(|inst| inst.action == Action::Battle)
+                .filter(|inst| {
+                    !p.get(i).is_some_and(|cur| {
+                        cur.slot == inst.slot
+                            && cur.action == inst.action
+                            && cur.form_id == inst.form_id
+                    }) && !(i > 0
+                        && p[i - 1].slot == inst.slot
+                        && p[i - 1].action == inst.action
+                        && p[i - 1].form_id == inst.form_id)
+                })
+                .take(6)
+                .collect();
+
+            for s1 in setup_edges {
+                if probes_left == 0 || self.steps_left <= n + 4 {
+                    break;
+                }
+                probes_left -= 1;
+                let mut sim1 = parent.clone();
+                if !sim1.step_instruction(i, &s1, &mut local_moves) || sim1.any_blocked {
+                    continue;
+                }
+
+                // Case A: `s1` directly (or via its delayed active cues) unlocks followups `s2 [-> s3]`.
+                let direct = self.collect_unlocked_followups(
+                    &parent,
+                    &sim1,
+                    dest_sec,
+                    dest_round,
+                    &mut probe_moves,
+                );
+                for s2 in direct.iter().take(2) {
+                    let mut trial = p.clone();
+                    trial.insert(i, s1.clone());
+                    trial.insert(i + 1, s2.clone());
+                    self.consider(&mut trial, shortlist, best);
+
+                    let mut sim2 = sim1.clone();
+                    if sim2.step_instruction(i + 1, s2, &mut local_moves) && !sim2.any_blocked {
+                        let third = self.collect_unlocked_followups(
+                            &sim1,
+                            &sim2,
+                            dest_sec,
+                            dest_round,
+                            &mut probe_moves,
+                        );
+                        if let Some(s3) = third.first() {
+                            let mut trial3 = p.clone();
+                            trial3.insert(i, s1.clone());
+                            trial3.insert(i + 1, s2.clone());
+                            trial3.insert(i + 2, s3.clone());
+                            self.consider(&mut trial3, shortlist, best);
+                        }
+                    }
+                }
+
+                // Case B: `s1` establishes a field/device/state whose payoff combo is triggered
+                // by 1..=3 existing steps `p[i..i+k]` in the same section & round.
+                if i < n {
+                    let mut sim_k = sim1;
+                    for k in 1..=3usize {
+                        if i + k > n {
+                            break;
+                        }
+                        let existing = &p[i + k - 1];
+                        if existing.section != dest_sec || existing.loop_round != dest_round {
+                            break;
+                        }
+                        if !sim_k.step_instruction(i + k, existing, &mut local_moves)
+                            || sim_k.any_blocked
+                        {
+                            break;
+                        }
+                        let baseline_k = self.tape.checkpoints[i + k].clone();
+                        let triggered = self.collect_unlocked_followups(
+                            &baseline_k,
+                            &sim_k,
+                            dest_sec,
+                            dest_round,
+                            &mut probe_moves,
+                        );
+                        if triggered.is_empty() {
+                            continue;
+                        }
+                        for s2 in triggered.iter().take(2) {
+                            if p.get(i + k).is_some_and(|next| {
+                                next.slot == s2.slot
+                                    && next.action == s2.action
+                                    && next.form_id == s2.form_id
+                            }) {
+                                continue;
+                            }
+                            let mut trial = p.clone();
+                            trial.insert(i + k, s2.clone());
+                            trial.insert(i, s1.clone());
+                            self.consider(&mut trial, shortlist, best);
+
+                            let mut sim2 = sim_k.clone();
+                            if sim2.step_instruction(i + k + 1, s2, &mut local_moves)
+                                && !sim2.any_blocked
+                            {
+                                let third = self.collect_unlocked_followups(
+                                    &sim_k,
+                                    &sim2,
+                                    dest_sec,
+                                    dest_round,
+                                    &mut probe_moves,
+                                );
+                                if let Some(s3) = third.first() {
+                                    let mut trial3 = p.clone();
+                                    trial3.insert(i + k, s3.clone());
+                                    trial3.insert(i + k, s2.clone());
+                                    trial3.insert(i, s1.clone());
+                                    self.consider(&mut trial3, shortlist, best);
+                                }
+                            }
+                        }
+                        break;
+                    }
+                }
+            }
+        }
+    }
+
+    /// Explores periodic `charge_repeat_count ± 1` round adjustments so LNS is not locked
+    /// into an initial sub-optimal charge round count.
+    fn adjust_periodic_rounds(&mut self, best: &Selection, shortlist: &mut Shortlist) {
+        if self.eq.ctx.req.scenario != ScenarioMode::Sustained {
+            return;
+        }
+        let p = &best.report.program;
+        let seam = p
+            .iter()
+            .position(|inst| inst.section == Section::BurstPayoff)
+            .unwrap_or(p.len());
+        let Some(from) = p[..seam]
+            .iter()
+            .position(|s| s.section == Section::ChargeLoop)
+        else {
+            return;
+        };
+        if p[from..seam]
+            .iter()
+            .any(|s| s.section != Section::ChargeLoop || s.loop_round == 0)
+        {
+            return;
+        }
+        let end_r1 = p[from..seam]
+            .iter()
+            .position(|s| s.loop_round != 1)
+            .map_or(seam, |off| from + off);
+        if end_r1 <= from {
+            return;
+        }
+        let r1 = &p[from..end_r1];
+        let cur_rounds = p[from..seam]
+            .iter()
+            .map(|s| s.loop_round)
+            .max()
+            .unwrap_or(1);
+        let build = |template: &[Inst], rounds: u8| -> Vec<Inst> {
+            let mut out =
+                Vec::with_capacity(from + template.len() * usize::from(rounds) + (p.len() - seam));
+            out.extend_from_slice(&p[..from]);
+            for r in 1..=rounds {
+                out.extend(template.iter().cloned().map(|mut step| {
+                    step.section = Section::ChargeLoop;
+                    step.loop_round = r;
+                    step
+                }));
+            }
+            out.extend_from_slice(&p[seam..]);
+            out
+        };
+
+        if cur_rounds >= 2 {
+            let mut fewer = build(r1, cur_rounds - 1);
+            self.consider_structural(&mut fewer, shortlist, best);
+
+            // Also test shortening by 1 round while enriching round 1 with 1 additional
+            // battle skill (+ its unlocked follow-up if any), e.g., 4 thin rounds -> 3 richer rounds.
+            let r1_end_st = self.tape.checkpoints[end_r1].clone();
+            let mut local_moves = MoveList::default();
+            let mut probe_moves = SimMoveList::default();
+            let extra_battles: SmallVec<[Inst; 4]> = self
+                .edges(&r1_end_st, r1.last(), false)
+                .into_iter()
+                .filter(|inst| {
+                    inst.action == Action::Battle
+                        && !r1.last().is_some_and(|last| {
+                            last.slot == inst.slot
+                                && last.action == inst.action
+                                && last.form_id == inst.form_id
+                        })
+                })
+                .take(4)
+                .collect();
+            for mut extra in extra_battles {
+                if self.steps_left <= p.len() + 4 {
+                    break;
+                }
+                extra.section = Section::ChargeLoop;
+                extra.loop_round = 1;
+                let mut rich_r1 = r1.to_vec();
+                rich_r1.push(extra.clone());
+                let mut trial = build(&rich_r1, cur_rounds - 1);
+                self.consider_structural(&mut trial, shortlist, best);
+
+                let mut sim_extra = r1_end_st.clone();
+                if sim_extra.step_instruction(end_r1, &extra, &mut local_moves)
+                    && !sim_extra.any_blocked
+                {
+                    let followups = self.collect_unlocked_followups(
+                        &r1_end_st,
+                        &sim_extra,
+                        Section::ChargeLoop,
+                        1,
+                        &mut probe_moves,
+                    );
+                    if let Some(f1) = followups.first() {
+                        rich_r1.push(f1.clone());
+                        let mut chain_trial = build(&rich_r1, cur_rounds - 1);
+                        self.consider_structural(&mut chain_trial, shortlist, best);
+                    }
+                }
+            }
+        }
+        if cur_rounds < 5 {
+            let mut more = build(r1, cur_rounds + 1);
+            self.consider_structural(&mut more, shortlist, best);
+        }
+    }
+
+    /// Targeted repeatability-repair neighborhood for M12 Cycle-2 blocks.
+    /// When Cycle 2 stalls at `best.blocked == Some(bi)` (e.g. a trailing BurstPayoff
+    /// Combo/Battle leaves `p[bi].slot` on cooldown or conflicts at Cycle-2 start),
+    /// directly tries deleting/relocating late BurstPayoff casts on that slot and
+    /// trimming trailing non-ult casts, routing candidates into `repeat_repairs` so
+    /// slightly lower Cycle-1 scores are never evicted before `self.select()` checks
+    /// real Cycle-2 repeatability.
+    fn repair_repeatability(&mut self, best: &Selection, shortlist: &mut Shortlist) {
+        let Some(bi) = best.blocked else {
+            return;
+        };
+        let p = &best.report.program;
+        let n = p.len();
+        if n <= 1 || self.steps_left == 0 {
+            return;
+        }
+        let seam = p
+            .iter()
+            .position(|inst| inst.section == Section::BurstPayoff)
+            .unwrap_or(n);
+        let blocked_slot = p.get(bi).map(|s| s.slot);
+
+        let try_delete_idx = |search: &mut Self, idx: usize, shortlist: &mut Shortlist| {
+            if idx >= n || p[idx].is_base_ult() {
+                return;
+            }
+            if let Some((key, false)) = search.tape.steps.get(idx).and_then(|s| s.policy)
+                && let Some(open) = search.tape.steps[..idx]
+                    .iter()
+                    .rposition(|s| s.policy.is_some_and(|(k, _)| k == key))
+                && search.tape.steps[open].policy == Some((key, true))
+            {
+                let mut trial = p.clone();
+                trial.remove(idx);
+                trial.remove(open);
+                search.consider_repeat_repair(&mut trial, shortlist, best);
+            } else if let Some((key, true)) = search.tape.steps.get(idx).and_then(|s| s.policy)
+                && let Some(close_off) = search.tape.steps[idx + 1..]
+                    .iter()
+                    .position(|s| s.policy == Some((key, false)))
+            {
+                let mut trial = p.clone();
+                trial.remove(idx + 1 + close_off);
+                trial.remove(idx);
+                search.consider_repeat_repair(&mut trial, shortlist, best);
+            }
+            let mut trial = p.clone();
+            trial.remove(idx);
+            search.consider_repeat_repair(&mut trial, shortlist, best);
+        };
+
+        // 1. Target late BurstPayoff casts on the slot that blocked in Cycle 2.
+        if let Some(bslot) = blocked_slot {
+            let mut late_indices: SmallVec<[usize; 6]> = SmallVec::new();
+            for idx in (seam..n).rev() {
+                if p[idx].slot == bslot && !p[idx].is_base_ult() {
+                    late_indices.push(idx);
+                    if late_indices.len() >= 4 {
+                        break;
+                    }
+                }
+            }
+            for &idx in &late_indices {
+                try_delete_idx(self, idx, shortlist);
+                // Shifting a late BurstPayoff cast earlier gives its CD more time before Cycle 2.
+                if idx > seam {
+                    for shift in 1..=4usize {
+                        if idx < seam + shift {
+                            break;
+                        }
+                        let dst = idx - shift;
+                        let mut trial = p.clone();
+                        trial[dst..=idx].rotate_right(1);
+                        for (inst, old) in trial[dst..=idx].iter_mut().zip(&p[dst..=idx]) {
+                            inst.section = old.section;
+                            inst.loop_round = old.loop_round;
+                        }
+                        self.consider_repeat_repair(&mut trial, shortlist, best);
+                    }
+                }
+            }
+            // If two late BurstPayoff casts on `bslot` both block Cycle 2, drop both together.
+            let late_burst: SmallVec<[usize; 2]> = late_indices.iter().copied().take(2).collect();
+            if late_burst.len() == 2 {
+                let mut trial = p.clone();
+                trial.remove(late_burst[0]);
+                trial.remove(late_burst[1]);
+                self.consider_repeat_repair(&mut trial, shortlist, best);
+            }
+        }
+
+        // 2. Trim 1..=3 trailing non-ult BurstPayoff casts after the last Ultimate/Plunge,
+        //    and also test dropping non-ult BurstPayoff Combos atomically (resolves
+        //    multi-slot Cycle-2 Combo CD conflicts in one move).
+        let last_anchor = p
+            .iter()
+            .rposition(|s| matches!(s.action, Action::Ultimate | Action::Plunge));
+        if let Some(anchor) = last_anchor
+            && anchor + 1 < n
+        {
+            for trim_start in (anchor + 1..n).rev().take(3) {
+                let mut trial = p[..trim_start].to_vec();
+                trial.extend(
+                    p[trim_start..]
+                        .iter()
+                        .filter(|s| s.action == Action::SwitchController)
+                        .cloned(),
+                );
+                self.consider_repeat_repair(&mut trial, shortlist, best);
+            }
+        }
+        let tail_start = n.saturating_sub(6).max(seam);
+        for combo_start in [tail_start, seam] {
+            if combo_start >= n {
+                continue;
+            }
+            let mut drop_combos: Vec<Inst> = p[..combo_start].to_vec();
+            let mut dropped = 0usize;
+            for inst in &p[combo_start..] {
+                if inst.action == Action::Combo && inst.form_id.is_none() {
+                    dropped += 1;
+                } else {
+                    drop_combos.push(inst.clone());
+                }
+            }
+            if dropped >= 2 {
+                self.consider_repeat_repair(&mut drop_combos, shortlist, best);
+            }
+        }
+
+        // 3. Delete or delay the blocked Cycle-2 step `bi` itself if it is non-ult,
+        //    plus atomic cross-round / cross-boundary cleanup when `bi` is inside ChargeLoop.
+        if bi < n && !p[bi].is_base_ult() {
+            try_delete_idx(self, bi, shortlist);
+            for shift in 1..=2usize {
+                if bi + shift >= n || p[bi + shift].section != p[bi].section {
+                    break;
+                }
+                let mut trial = p.clone();
+                trial[bi..=bi + shift].rotate_left(1);
+                for (inst, old) in trial[bi..=bi + shift].iter_mut().zip(&p[bi..=bi + shift]) {
+                    inst.section = old.section;
+                    inst.loop_round = old.loop_round;
+                }
+                self.consider_repeat_repair(&mut trial, shortlist, best);
+            }
+            if bi < seam {
+                let bslot = p[bi].slot;
+                let baction = p[bi].action;
+                let repeat_charge: SmallVec<[usize; 6]> = (bi..seam)
+                    .filter(|&i| {
+                        p[i].slot == bslot && p[i].action == baction && !p[i].is_base_ult()
+                    })
+                    .collect();
+                if repeat_charge.len() >= 2 {
+                    let mut drop_all_same: Vec<Inst> = p
+                        .iter()
+                        .enumerate()
+                        .filter(|(i, _)| !repeat_charge.contains(i))
+                        .map(|(_, inst)| inst.clone())
+                        .collect();
+                    self.consider_repeat_repair(&mut drop_all_same, shortlist, best);
+                }
+                let has_burst_combo = p[seam..]
+                    .iter()
+                    .any(|inst| inst.action == Action::Combo && inst.form_id.is_none());
+                if has_burst_combo {
+                    let mut drop_bi_and_burst_combos: Vec<Inst> = p
+                        .iter()
+                        .enumerate()
+                        .filter(|&(i, inst)| {
+                            i != bi
+                                && !(i >= seam
+                                    && inst.action == Action::Combo
+                                    && inst.form_id.is_none())
+                        })
+                        .map(|(_, inst)| inst.clone())
+                        .collect();
+                    self.consider_repeat_repair(&mut drop_bi_and_burst_combos, shortlist, best);
+
+                    if repeat_charge.len() >= 2 {
+                        let mut drop_coupled: Vec<Inst> = p
+                            .iter()
+                            .enumerate()
+                            .filter(|&(i, inst)| {
+                                !repeat_charge.contains(&i)
+                                    && !(i >= seam
+                                        && inst.action == Action::Combo
+                                        && inst.form_id.is_none())
+                            })
+                            .map(|(_, inst)| inst.clone())
+                            .collect();
+                        self.consider_repeat_repair(&mut drop_coupled, shortlist, best);
+                    }
+                }
             }
         }
     }
@@ -462,7 +1077,15 @@ impl Search<'_> {
                             }
                             let mut trial = p.clone();
                             for (i, j) in [a, b, c, 6 - a - b - c].into_iter().enumerate() {
+                                let dest_section = p[start + i].section;
+                                let dest_round = p[start + i].loop_round;
                                 trial[start + i] = p[start + j].clone();
+                                trial[start + i].section = dest_section;
+                                trial[start + i].loop_round = dest_round;
+                                if trial[start + i].action == Action::Ultimate {
+                                    trial[start + i].cue = Cue::OnReady;
+                                    trial[start + i].cue_value = 0;
+                                }
                             }
                             self.consider(&mut trial, shortlist, best);
                         }
@@ -473,6 +1096,13 @@ impl Search<'_> {
         let mut spans = Vec::new();
         if let Some(i) = best.blocked {
             spans.push((i.saturating_sub(2), (i + 3).min(n)));
+            if let Some(bslot) = p.get(i).map(|s| s.slot)
+                && let Some(last_idx) = p
+                    .iter()
+                    .rposition(|s| s.slot == bslot && s.section == Section::BurstPayoff)
+            {
+                spans.push((last_idx.saturating_sub(2), (last_idx + 2).min(n)));
+            }
         }
         spans.extend([
             (seam.saturating_sub(2), (seam + 3).min(n)),
@@ -486,7 +1116,10 @@ impl Search<'_> {
             for depth in 0..5 {
                 let mut children = Vec::new();
                 for (_, sim, path) in &beam {
-                    let next = p.get(start + depth).filter(|_| start + depth < end);
+                    let next = p
+                        .get(start + depth)
+                        .filter(|_| start + depth < end)
+                        .or_else(|| p.get(end));
                     let mut edges = self.edges(sim, next, true);
                     if let Some(original) = next
                         && !edges.contains(original)
@@ -534,7 +1167,7 @@ impl Search<'_> {
     pub(super) fn improve(
         &mut self,
         mut best: Selection,
-        mut alternative: Option<Vec<Inst>>,
+        mut alternatives: Vec<Vec<Inst>>,
     ) -> Selection {
         let mut changed = true;
         let repair_first = self.eq.tier == TierKey::Easy
@@ -543,27 +1176,36 @@ impl Search<'_> {
                 || self.refine && best.report.charge_repeat_count == 2);
         while changed && self.steps_left > 0 {
             changed = false;
-            let order = if repair_first {
+            let order: [fn(&mut Self, &Selection, &mut Shortlist); 8] = if repair_first {
                 [
-                    Self::destroy_and_repair as fn(&mut Self, &Selection, &mut Shortlist),
+                    Self::repair_repeatability,
+                    Self::adjust_periodic_rounds,
+                    Self::destroy_and_repair,
                     Self::delete_step,
                     Self::swap_or_relocate,
+                    Self::insert_causal_chain,
                     Self::insert_unlocked,
                     Self::refine_wait,
                 ]
             } else if self.eq.tier == TierKey::Standard {
                 if !is_clean_report(&best.report) {
                     [
-                        Self::swap_or_relocate as fn(&mut Self, &Selection, &mut Shortlist),
+                        Self::repair_repeatability,
+                        Self::adjust_periodic_rounds,
+                        Self::swap_or_relocate,
                         Self::delete_step,
+                        Self::insert_causal_chain,
                         Self::insert_unlocked,
                         Self::destroy_and_repair,
                         Self::refine_wait,
                     ]
                 } else {
                     [
-                        Self::delete_step as fn(&mut Self, &Selection, &mut Shortlist),
+                        Self::repair_repeatability,
+                        Self::adjust_periodic_rounds,
+                        Self::delete_step,
                         Self::swap_or_relocate,
+                        Self::insert_causal_chain,
                         Self::insert_unlocked,
                         Self::destroy_and_repair,
                         Self::refine_wait,
@@ -571,6 +1213,9 @@ impl Search<'_> {
                 }
             } else {
                 [
+                    Self::repair_repeatability,
+                    Self::adjust_periodic_rounds,
+                    Self::insert_causal_chain,
                     Self::insert_unlocked,
                     Self::delete_step,
                     Self::swap_or_relocate,
@@ -583,15 +1228,25 @@ impl Search<'_> {
                     break;
                 }
                 let mut shortlist = Shortlist::new();
-                if let Some(mut p) = alternative.take() {
-                    self.consider(&mut p, &mut shortlist, &best);
+                if !alternatives.is_empty() {
+                    for mut p in std::mem::take(&mut alternatives) {
+                        self.consider_structural(&mut p, &mut shortlist, &best);
+                    }
                 }
                 neighborhood(self, &best, &mut shortlist);
                 for trial in shortlist.into_iter() {
                     let cut = trial.cut;
                     let candidate = self.select(trial);
+                    // For invalid candidates blocked on Cycle-2 repeatability, rank by
+                    // Cycle-2 progress (`blocked` index, `None == usize::MAX`) so multi-step
+                    // cooldown/prompt repairs can climb monotonically to `valid == true`.
                     let rank = |s: &Selection| {
-                        (s.valid, s.score, std::cmp::Reverse(s.report.program.len()))
+                        (
+                            s.valid,
+                            s.blocked.unwrap_or(usize::MAX),
+                            s.score,
+                            std::cmp::Reverse(s.report.program.len()),
+                        )
                     };
                     if rank(&candidate) > rank(&best) {
                         self.tape

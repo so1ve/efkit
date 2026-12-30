@@ -18,6 +18,7 @@ use crate::plan::contract::{
 pub(super) struct PreparedHypothesis {
     pub seed_squad: Vec<SquadSlotStatic>,
     pub tactical_seed: Option<Vec<SquadSlotStatic>>,
+    pub tactical_seed_inputs: Option<Vec<SlotLoadoutInput>>,
     pub envelopes: [SlotChargeEnvelope; 4],
     pub ctrl_candidates: Vec<u8>,
 }
@@ -116,6 +117,13 @@ impl<'a> SolveContext<'a> {
                                 (max_potion_charge_bonus() - current).max(0.0),
                             );
                         }
+                        if !input.prebattle_potion_locked
+                            && let Some(cdr) = best_cdr_potion()
+                            && input.prebattle_potion_id.as_deref() != Some(cdr)
+                        {
+                            input.prebattle_potion_id = Some(cdr.to_owned());
+                            changed = true;
+                        }
                         if !input.tactical_item_locked
                             && member.accepts_sp_convert
                             && let Some(id) =
@@ -132,17 +140,14 @@ impl<'a> SolveContext<'a> {
                     }
                 }
                 let tactical_seed = changed.then(|| {
-                    for input in &mut tactical_inputs {
-                        if !input.prebattle_potion_locked {
-                            input.prebattle_potion_id = best_cdr_potion().map(str::to_owned);
-                        }
-                    }
                     squad_template
                         .instantiate_with_roles(&compute_squad_panels(&tactical_inputs), &hyp.roles)
                 });
+                let tactical_seed_inputs = changed.then_some(tactical_inputs);
                 PreparedHypothesis {
                     seed_squad,
                     tactical_seed,
+                    tactical_seed_inputs,
                     envelopes,
                     ctrl_candidates,
                 }

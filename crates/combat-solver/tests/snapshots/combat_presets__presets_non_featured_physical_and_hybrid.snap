@@ -4,40 +4,40 @@ expression: snaps
 ---
 hybrid_arcane_argent_flow_rossi_si:
   easy:
-    main_control: argent_flow
+    main_control: rossi
     cycle_kind: multi_charge_burst
     charge_repeats: 2
-    elapsed_sec: 47.1
-    elapsed_dps_k: 102
-    button_presses: 24
+    elapsed_sec: 50.2
+    elapsed_dps_k: 113.4
+    button_presses: 25
   standard:
     main_control: rossi
     cycle_kind: multi_charge_burst
     charge_repeats: 2
-    elapsed_sec: 57.6
-    elapsed_dps_k: 116.3
-    button_presses: 27
+    elapsed_sec: 50.2
+    elapsed_dps_k: 113.7
+    button_presses: 25
   limit:
     main_control: rossi
     cycle_kind: multi_charge_burst
     charge_repeats: 2
-    elapsed_sec: 57.6
-    elapsed_dps_k: 116.3
-    button_presses: 27
+    elapsed_sec: 50.2
+    elapsed_dps_k: 113.7
+    button_presses: 25
   std_loadout:
-    - "rossi: wpn_sword_0022 / suit_phy01"
+    - "rossi: wpn_sword_0022 / suit_criti01"
     - "si: wpn_claym_0018 / suit_atk02"
     - "argent_flow: wpn_sword_0025 / suit_pulse_cryst01"
     - "arcane: wpn_funnel_0016 / suit_usp02 (arcane_will)"
   std_mastery:
-    - "rossi: battle = ultimate > attack = combo"
-    - "si: combo = battle > ultimate"
+    - "rossi: ultimate = attack > combo > battle"
+    - "si: battle = combo > ultimate"
     - "argent_flow: battle = ultimate > combo"
     - "arcane: combo"
   std_steps:
     - "#1 si battle"
     - "#2 arcane combo"
-    - "#3 argent_flow battle"
+    - "#3 rossi battle"
     - "#4 argent_flow combo"
     - "#5 si combo"
     - "#6 rossi battle"
@@ -51,518 +51,536 @@ hybrid_arcane_argent_flow_rossi_si:
     - "#14 arcane ultimate"
     - "#15 rossi rossi_combo_p2"
     - "#16 si combo"
-    - "#17 rossi battle"
-    - "#18 argent_flow combo"
-    - "#19 arcane combo"
-    - "#20 si ultimate"
-    - "#21 argent_flow argent_flow_benting"
-    - "#22 rossi ultimate"
-    - "#23 argent_flow ultimate"
-    - "#24 arcane arcane_ult_p2"
-    - "#25 si combo"
-    - "#26 si si_ink_open"
-    - "#27 si si_ink_close"
+    - "#17 argent_flow ultimate"
+    - "#18 si ultimate"
+    - "#19 rossi ultimate"
+    - "#20 arcane combo"
+    - "#21 argent_flow combo"
+    - "#22 si si_ink_open"
+    - "#23 argent_flow argent_flow_benting"
+    - "#24 si si_ink_close"
+    - "#25 arcane arcane_ult_p2"
 hybrid_rossi_endmin_argent_flow_gilberta:
   easy:
     main_control: rossi
     cycle_kind: multi_charge_burst
     charge_repeats: 2
-    elapsed_sec: 36.4
-    elapsed_dps_k: 95.3
-    button_presses: 20
+    elapsed_sec: 35.6
+    elapsed_dps_k: 92.3
+    button_presses: 17
   standard:
-    main_control: argent_flow
+    main_control: endministrator
     cycle_kind: multi_charge_burst
     charge_repeats: 2
-    elapsed_sec: 32.9
-    elapsed_dps_k: 96
-    button_presses: 19
+    elapsed_sec: 29.3
+    elapsed_dps_k: 97.3
+    button_presses: 17
   limit:
-    main_control: argent_flow
+    main_control: endministrator
     cycle_kind: multi_charge_burst
     charge_repeats: 2
-    elapsed_sec: 32.9
-    elapsed_dps_k: 96
-    button_presses: 19
+    elapsed_sec: 29.3
+    elapsed_dps_k: 97.3
+    button_presses: 17
   std_loadout:
     - "rossi: wpn_sword_0022 / suit_criti01"
-    - "endministrator: wpn_sword_0021 / suit_crush_fracture"
+    - "endministrator: wpn_sword_0021 / suit_combo_cd01"
     - "argent_flow: wpn_sword_0025 / suit_pulse_cryst01"
     - "gilberta: wpn_funnel_0011 / suit_usp02"
   std_mastery:
-    - "rossi: ultimate > combo"
-    - "endministrator: combo = battle"
-    - "argent_flow: ultimate > attack > battle > combo"
-    - "gilberta: ultimate > combo"
+    - "rossi: ultimate > combo > battle"
+    - "endministrator: ultimate > attack > combo"
+    - "argent_flow: combo > ultimate > battle"
+    - "gilberta: combo = ultimate"
   std_steps:
     - "#1 rossi battle"
     - "#2 argent_flow combo"
-    - "#3 argent_flow argent_flow_benting"
-    - "#4 rossi combo"
+    - "#3 endministrator combo"
+    - "#4 argent_flow argent_flow_benting"
     - "#5 gilberta combo"
-    - "#6 endministrator combo"
-    - "#7 rossi rossi_combo_p2"
-    - "#8 rossi battle"
-    - "#9 endministrator battle"
-    - "#10 endministrator battle"
-    - "#11 argent_flow combo"
-    - "#12 argent_flow argent_flow_benting"
-    - "#13 gilberta combo"
-    - "#14 gilberta ultimate"
-    - "#15 rossi combo"
-    - "#16 rossi rossi_combo_p2"
-    - "#17 endministrator combo"
-    - "#18 rossi ultimate"
-    - "#19 argent_flow ultimate"
+    - "#6 rossi battle"
+    - "#7 rossi battle"
+    - "#8 argent_flow combo"
+    - "#9 argent_flow argent_flow_benting"
+    - "#10 gilberta combo"
+    - "#11 endministrator combo"
+    - "#12 gilberta ultimate"
+    - "#13 rossi combo"
+    - "#14 endministrator ultimate"
+    - "#15 rossi rossi_combo_p2"
+    - "#16 rossi ultimate"
+    - "#17 argent_flow ultimate"
 hybrid_rossi_si_typhoeus_kay:
   easy:
     main_control: rossi
     cycle_kind: sustained_loop
     charge_repeats: 1
-    elapsed_sec: 36.6
-    elapsed_dps_k: 66.5
+    elapsed_sec: 30.6
+    elapsed_dps_k: 63.5
     button_presses: 17
   standard:
     main_control: rossi
     cycle_kind: sustained_loop
     charge_repeats: 1
-    elapsed_sec: 36.6
-    elapsed_dps_k: 66.5
+    elapsed_sec: 30.6
+    elapsed_dps_k: 63.9
     button_presses: 17
   limit:
     main_control: rossi
     cycle_kind: sustained_loop
     charge_repeats: 1
-    elapsed_sec: 36.6
-    elapsed_dps_k: 66.5
+    elapsed_sec: 30.6
+    elapsed_dps_k: 64
     button_presses: 17
   std_loadout:
     - "rossi: wpn_sword_0022 / suit_criti01"
     - "si: wpn_claym_0018 / suit_usp02"
-    - "typhoeus: wpn_funnel_0019 / suit_spellburst"
+    - "typhoeus: wpn_funnel_0019 / suit_atk02"
     - "kay: wpn_lance_0017 / suit_atb01"
   std_mastery:
-    - "rossi: ultimate > attack = combo > battle"
+    - "rossi: ultimate > combo > attack > battle"
     - "si: ultimate > battle = combo"
-    - "typhoeus: combo > battle"
-    - "kay: combo > battle"
+    - "typhoeus: none"
+    - "kay: none"
   std_steps:
     - "#1 rossi battle"
-    - "#2 rossi battle"
-    - "#3 si battle"
-    - "#4 kay battle"
-    - "#5 kay combo"
-    - "#6 si combo"
-    - "#7 kay battle"
-    - "#8 kay combo"
-    - "#9 kay battle"
-    - "#10 kay combo"
-    - "#11 rossi combo"
-    - "#12 typhoeus combo"
-    - "#13 rossi rossi_combo_p2"
-    - "#14 typhoeus battle"
-    - "#15 si ultimate"
-    - "#16 kay combo"
-    - "#17 rossi ultimate"
+    - "#2 si battle"
+    - "#3 rossi combo"
+    - "#4 rossi rossi_combo_p2"
+    - "#5 si combo"
+    - "#6 rossi battle"
+    - "#7 rossi ultimate"
+    - "#8 rossi battle"
+    - "#9 rossi combo"
+    - "#10 rossi rossi_combo_p2"
+    - "#11 si combo"
+    - "#12 si ultimate"
+    - "#13 rossi battle"
+    - "#14 kay kay_pickup"
+    - "#15 rossi ultimate"
+    - "#16 rossi combo"
+    - "#17 rossi rossi_combo_p2"
 phys_budget_mimino_purrchena:
   easy:
     main_control: purrchena
     cycle_kind: multi_charge_burst
     charge_repeats: 2
-    elapsed_sec: 57.1
-    elapsed_dps_k: 41.6
-    button_presses: 24
+    elapsed_sec: 40.4
+    elapsed_dps_k: 45.3
+    button_presses: 20
   standard:
     main_control: purrchena
     cycle_kind: multi_charge_burst
     charge_repeats: 2
-    elapsed_sec: 62.5
-    elapsed_dps_k: 44.4
-    button_presses: 26
+    elapsed_sec: 40.4
+    elapsed_dps_k: 45.3
+    button_presses: 20
   limit:
     main_control: purrchena
     cycle_kind: multi_charge_burst
     charge_repeats: 2
-    elapsed_sec: 62.5
-    elapsed_dps_k: 44.4
-    button_presses: 26
+    elapsed_sec: 40.4
+    elapsed_dps_k: 45.3
+    button_presses: 20
   std_loadout:
     - "endministrator: wpn_sword_0021 / suit_crush_fracture"
-    - "chen_qianyu: wpn_sword_0011 / suit_attri01"
+    - "chen_qianyu: wpn_sword_0011 / suit_poise01"
     - "mimino: wpn_pistol_0013 / suit_usp02"
     - "purrchena: wpn_sword_0023 / suit_atk02"
   std_mastery:
-    - "endministrator: ultimate > battle > combo"
+    - "endministrator: combo > battle > ultimate"
     - "chen_qianyu: combo > ultimate > battle"
-    - "mimino: battle = ultimate > combo"
+    - "mimino: combo > battle = ultimate"
     - "purrchena: attack"
   std_steps:
-    - "#1 chen_qianyu battle"
-    - "#2 chen_qianyu combo"
-    - "#3 endministrator combo"
-    - "#4 endministrator battle"
-    - "#5 mimino mimino_deploy"
+    - "#1 mimino mimino_deploy"
+    - "#2 chen_qianyu battle"
+    - "#3 chen_qianyu combo"
+    - "#4 endministrator combo"
+    - "#5 mimino combo"
     - "#6 endministrator battle"
     - "#7 chen_qianyu battle"
-    - "#8 mimino combo"
-    - "#9 endministrator combo"
-    - "#10 endministrator battle"
-    - "#11 chen_qianyu battle"
-    - "#12 chen_qianyu combo"
+    - "#8 mimino mimino_deploy"
+    - "#9 chen_qianyu battle"
+    - "#10 chen_qianyu combo"
+    - "#11 endministrator combo"
+    - "#12 mimino combo"
     - "#13 endministrator battle"
-    - "#14 mimino mimino_deploy"
-    - "#15 endministrator battle"
+    - "#14 chen_qianyu battle"
+    - "#15 mimino ultimate"
     - "#16 chen_qianyu combo"
     - "#17 endministrator combo"
-    - "#18 endministrator battle"
-    - "#19 mimino combo"
-    - "#20 mimino ultimate"
-    - "#21 chen_qianyu battle"
-    - "#22 chen_qianyu combo"
-    - "#23 endministrator battle"
-    - "#24 endministrator combo"
-    - "#25 chen_qianyu ultimate"
-    - "#26 endministrator ultimate"
+    - "#18 chen_qianyu ultimate"
+    - "#19 endministrator battle"
+    - "#20 endministrator ultimate"
 phys_da_pan_mimino_slam:
   easy:
+    main_control: pogranichnik
+    cycle_kind: multi_charge_burst
+    charge_repeats: 3
+    elapsed_sec: 69.8
+    elapsed_dps_k: 57.3
+    button_presses: 35
+  standard:
     main_control: da_pan
     cycle_kind: multi_charge_burst
-    charge_repeats: 2
-    elapsed_sec: 70.4
-    elapsed_dps_k: 55
-    button_presses: 32
-  standard:
-    main_control: chen_qianyu
-    cycle_kind: multi_charge_burst
-    charge_repeats: 3
-    elapsed_sec: 42.3
-    elapsed_dps_k: 55.5
-    button_presses: 24
+    charge_repeats: 4
+    elapsed_sec: 67.1
+    elapsed_dps_k: 59.4
+    button_presses: 35
   limit:
-    main_control: chen_qianyu
+    main_control: da_pan
     cycle_kind: multi_charge_burst
-    charge_repeats: 3
-    elapsed_sec: 42.3
-    elapsed_dps_k: 55.5
-    button_presses: 24
+    charge_repeats: 4
+    elapsed_sec: 67.1
+    elapsed_dps_k: 59.4
+    button_presses: 35
   std_loadout:
     - "da_pan: wpn_claym_0004 / suit_crush_fracture"
-    - "chen_qianyu: wpn_sword_0011 / suit_attri01"
+    - "chen_qianyu: wpn_sword_0011 / suit_phy01"
     - "mimino: wpn_pistol_0013 / suit_usp02"
     - "pogranichnik: wpn_sword_0016 / suit_atb01"
   std_mastery:
-    - "da_pan: combo > battle = ultimate"
-    - "chen_qianyu: ultimate > attack > combo"
+    - "da_pan: combo = attack > battle = ultimate"
+    - "chen_qianyu: ultimate > combo > battle"
     - "mimino: battle = ultimate > combo"
-    - "pogranichnik: ultimate > battle > combo"
+    - "pogranichnik: ultimate = combo > battle"
   std_steps:
-    - "#1 da_pan battle"
-    - "#2 mimino mimino_deploy"
+    - "#1 mimino mimino_deploy"
+    - "#2 da_pan battle"
     - "#3 chen_qianyu combo"
-    - "#4 da_pan battle"
-    - "#5 mimino combo"
+    - "#4 mimino combo"
+    - "#5 da_pan battle"
     - "#6 da_pan combo"
     - "#7 pogranichnik combo"
-    - "#8 da_pan battle"
+    - "#8 pogranichnik battle"
     - "#9 da_pan battle"
     - "#10 chen_qianyu combo"
-    - "#11 pogranichnik battle"
-    - "#12 pogranichnik combo"
-    - "#13 mimino mimino_deploy"
-    - "#14 pogranichnik battle"
-    - "#15 mimino ultimate"
-    - "#16 pogranichnik ultimate"
+    - "#11 da_pan battle"
+    - "#12 da_pan combo"
+    - "#13 pogranichnik combo"
+    - "#14 mimino mimino_deploy"
+    - "#15 pogranichnik battle"
+    - "#16 chen_qianyu combo"
     - "#17 mimino combo"
-    - "#18 chen_qianyu combo"
-    - "#19 da_pan combo"
-    - "#20 chen_qianyu ultimate"
+    - "#18 mimino mimino_deploy"
+    - "#19 chen_qianyu battle"
+    - "#20 da_pan combo"
     - "#21 pogranichnik combo"
-    - "#22 da_pan battle"
-    - "#23 pogranichnik battle"
-    - "#24 da_pan ultimate"
+    - "#22 mimino mimino_cancel"
+    - "#23 chen_qianyu combo"
+    - "#24 mimino mimino_deploy"
+    - "#25 pogranichnik battle"
+    - "#26 mimino ultimate"
+    - "#27 da_pan ultimate"
+    - "#28 pogranichnik ultimate"
+    - "#29 mimino combo"
+    - "#30 chen_qianyu combo"
+    - "#31 pogranichnik combo"
+    - "#32 da_pan battle"
+    - "#33 chen_qianyu battle"
+    - "#34 da_pan combo"
+    - "#35 chen_qianyu ultimate"
 phys_endmin_argent_flow_chen_pograni:
-  easy:
-    main_control: endministrator
-    cycle_kind: multi_charge_burst
-    charge_repeats: 2
-    elapsed_sec: 65.4
-    elapsed_dps_k: 73.6
-    button_presses: 31
-  standard:
-    main_control: endministrator
-    cycle_kind: multi_charge_burst
-    charge_repeats: 2
-    elapsed_sec: 37
-    elapsed_dps_k: 80.8
-    button_presses: 20
-  limit:
-    main_control: endministrator
-    cycle_kind: multi_charge_burst
-    charge_repeats: 2
-    elapsed_sec: 37
-    elapsed_dps_k: 80.8
-    button_presses: 20
-  std_loadout:
-    - "endministrator: wpn_sword_0021 / suit_attri01"
-    - "argent_flow: wpn_sword_0025 / suit_pulse_cryst01"
-    - "chen_qianyu: wpn_sword_0011 / suit_atk02"
-    - "pogranichnik: wpn_sword_0016 / suit_atb01"
-  std_mastery:
-    - "endministrator: combo > ultimate = attack > battle"
-    - "argent_flow: combo > ultimate = battle"
-    - "chen_qianyu: ultimate > combo"
-    - "pogranichnik: combo > battle"
-  std_steps:
-    - "#1 chen_qianyu battle"
-    - "#2 argent_flow combo"
-    - "#3 argent_flow argent_flow_benting"
-    - "#4 endministrator combo"
-    - "#5 chen_qianyu combo"
-    - "#6 argent_flow battle"
-    - "#7 pogranichnik battle"
-    - "#8 pogranichnik combo"
-    - "#9 pogranichnik battle"
-    - "#10 endministrator combo"
-    - "#11 argent_flow combo"
-    - "#12 argent_flow argent_flow_benting"
-    - "#13 chen_qianyu combo"
-    - "#14 endministrator battle"
-    - "#15 pogranichnik combo"
-    - "#16 chen_qianyu ultimate"
-    - "#17 endministrator combo"
-    - "#18 endministrator ultimate"
-    - "#19 argent_flow ultimate"
-    - "#20 argent_flow combo"
-phys_mifu_argent_flow_chen_gilberta:
   easy:
     main_control: argent_flow
     cycle_kind: multi_charge_burst
     charge_repeats: 2
-    elapsed_sec: 63.4
-    elapsed_dps_k: 79.4
-    button_presses: 33
+    elapsed_sec: 53.8
+    elapsed_dps_k: 70.5
+    button_presses: 27
+  standard:
+    main_control: endministrator
+    cycle_kind: multi_charge_burst
+    charge_repeats: 3
+    elapsed_sec: 63.3
+    elapsed_dps_k: 77.6
+    button_presses: 31
+  limit:
+    main_control: endministrator
+    cycle_kind: multi_charge_burst
+    charge_repeats: 3
+    elapsed_sec: 63.3
+    elapsed_dps_k: 78.3
+    button_presses: 31
+  std_loadout:
+    - "endministrator: wpn_sword_0021 / suit_crush_fracture"
+    - "argent_flow: wpn_sword_0025 / suit_pulse_cryst01"
+    - "chen_qianyu: wpn_sword_0011 / suit_phy01"
+    - "pogranichnik: wpn_sword_0016 / suit_atb01"
+  std_mastery:
+    - "endministrator: attack > combo = ultimate > battle"
+    - "argent_flow: combo > battle > ultimate"
+    - "chen_qianyu: ultimate > combo"
+    - "pogranichnik: battle = ultimate > combo"
+  std_steps:
+    - "#1 pogranichnik battle"
+    - "#2 argent_flow combo"
+    - "#3 argent_flow argent_flow_benting"
+    - "#4 endministrator combo"
+    - "#5 chen_qianyu combo"
+    - "#6 pogranichnik battle"
+    - "#7 pogranichnik combo"
+    - "#8 pogranichnik battle"
+    - "#9 chen_qianyu battle"
+    - "#10 argent_flow combo"
+    - "#11 argent_flow argent_flow_benting"
+    - "#12 chen_qianyu combo"
+    - "#13 pogranichnik battle"
+    - "#14 pogranichnik combo"
+    - "#15 endministrator combo"
+    - "#16 pogranichnik battle"
+    - "#17 argent_flow combo"
+    - "#18 chen_qianyu battle"
+    - "#19 chen_qianyu combo"
+    - "#20 pogranichnik ultimate"
+    - "#21 argent_flow argent_flow_benting"
+    - "#22 pogranichnik battle"
+    - "#23 argent_flow ultimate"
+    - "#24 argent_flow combo"
+    - "#25 argent_flow argent_flow_benting"
+    - "#26 endministrator combo"
+    - "#27 chen_qianyu ultimate"
+    - "#28 pogranichnik combo"
+    - "#29 chen_qianyu combo"
+    - "#30 endministrator battle"
+    - "#31 endministrator ultimate"
+phys_mifu_argent_flow_chen_gilberta:
+  easy:
+    main_control: mifu
+    cycle_kind: multi_charge_burst
+    charge_repeats: 2
+    elapsed_sec: 33.8
+    elapsed_dps_k: 100.3
+    button_presses: 21
   standard:
     main_control: mifu
     cycle_kind: multi_charge_burst
     charge_repeats: 2
-    elapsed_sec: 35.8
-    elapsed_dps_k: 84.5
-    button_presses: 20
+    elapsed_sec: 33.8
+    elapsed_dps_k: 100.3
+    button_presses: 21
   limit:
     main_control: mifu
     cycle_kind: multi_charge_burst
     charge_repeats: 2
-    elapsed_sec: 35.8
-    elapsed_dps_k: 84.5
-    button_presses: 20
+    elapsed_sec: 33.8
+    elapsed_dps_k: 100.3
+    button_presses: 21
   std_loadout:
-    - "argent_flow: wpn_sword_0025 / suit_attri01"
+    - "argent_flow: wpn_sword_0025 / suit_pulse_cryst01"
     - "chen_qianyu: wpn_sword_0011 / suit_atk02"
     - "mifu: wpn_claym_0017 / suit_crush_fracture"
     - "gilberta: wpn_funnel_0011 / suit_usp02"
   std_mastery:
     - "argent_flow: ultimate > battle > combo"
-    - "chen_qianyu: ultimate > combo"
-    - "mifu: attack > battle > ultimate = combo"
+    - "chen_qianyu: combo > ultimate"
+    - "mifu: battle = attack > ultimate = combo"
     - "gilberta: ultimate > combo"
   std_steps:
     - "#1 argent_flow battle"
     - "#2 argent_flow combo"
     - "#3 argent_flow argent_flow_benting"
-    - "#4 chen_qianyu combo"
+    - "#4 gilberta combo"
     - "#5 mifu combo"
-    - "#6 gilberta combo"
+    - "#6 chen_qianyu combo"
     - "#7 mifu mifu_s2"
-    - "#8 chen_qianyu battle"
-    - "#9 mifu mifu_s3"
-    - "#10 chen_qianyu battle"
+    - "#8 mifu mifu_s3"
+    - "#9 chen_qianyu battle"
+    - "#10 chen_qianyu combo"
     - "#11 argent_flow combo"
     - "#12 argent_flow argent_flow_benting"
     - "#13 mifu combo"
-    - "#14 gilberta ultimate"
-    - "#15 chen_qianyu combo"
-    - "#16 mifu mifu_s2"
-    - "#17 gilberta combo"
+    - "#14 gilberta combo"
+    - "#15 mifu mifu_s2"
+    - "#16 mifu mifu_s3"
+    - "#17 gilberta ultimate"
     - "#18 chen_qianyu ultimate"
-    - "#19 argent_flow ultimate"
-    - "#20 mifu ultimate"
+    - "#19 mifu ultimate"
+    - "#20 argent_flow ultimate"
+    - "#21 chen_qianyu combo"
 phys_mifu_chen_mimino_pogranichnik:
   easy:
     main_control: mifu
     cycle_kind: multi_charge_burst
-    charge_repeats: 3
-    elapsed_sec: 64.9
-    elapsed_dps_k: 66.9
-    button_presses: 35
+    charge_repeats: 2
+    elapsed_sec: 40.5
+    elapsed_dps_k: 74
+    button_presses: 26
   standard:
     main_control: mifu
     cycle_kind: multi_charge_burst
-    charge_repeats: 3
-    elapsed_sec: 61.2
-    elapsed_dps_k: 70.6
-    button_presses: 34
+    charge_repeats: 2
+    elapsed_sec: 40.5
+    elapsed_dps_k: 74
+    button_presses: 26
   limit:
     main_control: mifu
     cycle_kind: multi_charge_burst
-    charge_repeats: 3
-    elapsed_sec: 61.2
-    elapsed_dps_k: 70.6
-    button_presses: 34
+    charge_repeats: 2
+    elapsed_sec: 40.5
+    elapsed_dps_k: 74
+    button_presses: 26
   std_loadout:
     - "mifu: wpn_claym_0017 / suit_crush_fracture"
-    - "chen_qianyu: wpn_sword_0011 / suit_phy01"
+    - "chen_qianyu: wpn_sword_0011 / suit_atk02"
     - "mimino: wpn_pistol_0013 / suit_usp02"
     - "pogranichnik: wpn_sword_0016 / suit_atb01"
   std_mastery:
-    - "mifu: battle = attack > ultimate = combo"
-    - "chen_qianyu: combo > ultimate > battle"
-    - "mimino: combo > battle > ultimate"
+    - "mifu: combo > battle > attack > ultimate"
+    - "chen_qianyu: combo > ultimate"
+    - "mimino: battle = combo > ultimate"
     - "pogranichnik: ultimate > combo = battle"
   std_steps:
     - "#1 mimino mimino_deploy"
-    - "#2 pogranichnik battle"
+    - "#2 chen_qianyu battle"
     - "#3 chen_qianyu combo"
     - "#4 mimino combo"
     - "#5 mifu combo"
     - "#6 mifu mifu_s2"
-    - "#7 mifu mifu_s3"
-    - "#8 pogranichnik combo"
-    - "#9 pogranichnik battle"
+    - "#7 pogranichnik combo"
+    - "#8 pogranichnik battle"
+    - "#9 mifu mifu_s3"
     - "#10 mimino mimino_deploy"
     - "#11 chen_qianyu battle"
     - "#12 chen_qianyu combo"
     - "#13 mimino combo"
     - "#14 mifu combo"
     - "#15 mifu mifu_s2"
-    - "#16 mifu mifu_s3"
-    - "#17 pogranichnik combo"
-    - "#18 pogranichnik battle"
-    - "#19 mimino mimino_deploy"
-    - "#20 chen_qianyu battle"
-    - "#21 chen_qianyu combo"
-    - "#22 mimino combo"
-    - "#23 mifu combo"
+    - "#16 pogranichnik combo"
+    - "#17 pogranichnik battle"
+    - "#18 mifu mifu_s3"
+    - "#19 pogranichnik ultimate"
+    - "#20 mimino ultimate"
+    - "#21 mifu ultimate"
+    - "#22 chen_qianyu combo"
+    - "#23 chen_qianyu ultimate"
     - "#24 mifu mifu_s2"
-    - "#25 mifu mifu_s3"
-    - "#26 pogranichnik combo"
-    - "#27 pogranichnik ultimate"
-    - "#28 mimino ultimate"
-    - "#29 chen_qianyu battle"
-    - "#30 mifu ultimate"
-    - "#31 chen_qianyu combo"
-    - "#32 mifu mifu_s2"
-    - "#33 chen_qianyu ultimate"
-    - "#34 mifu mifu_s3"
+    - "#25 pogranichnik combo"
+    - "#26 mifu mifu_s3"
 phys_mifu_lifeng_standard:
   easy:
     main_control: lifeng
     cycle_kind: multi_charge_burst
     charge_repeats: 3
-    elapsed_sec: 51.2
-    elapsed_dps_k: 74.2
-    button_presses: 31
+    elapsed_sec: 60.2
+    elapsed_dps_k: 75.4
+    button_presses: 34
   standard:
     main_control: lifeng
     cycle_kind: multi_charge_burst
     charge_repeats: 3
-    elapsed_sec: 51.2
-    elapsed_dps_k: 74.2
-    button_presses: 31
+    elapsed_sec: 59.4
+    elapsed_dps_k: 75.5
+    button_presses: 34
   limit:
     main_control: lifeng
     cycle_kind: multi_charge_burst
     charge_repeats: 3
-    elapsed_sec: 51.2
-    elapsed_dps_k: 74.2
-    button_presses: 31
+    elapsed_sec: 59.4
+    elapsed_dps_k: 75.5
+    button_presses: 34
   std_loadout:
     - "mifu: wpn_claym_0017 / suit_crush_fracture"
     - "lifeng: wpn_lance_0012 / suit_phy01"
-    - "chen_qianyu: wpn_sword_0011 / suit_phy01"
+    - "chen_qianyu: wpn_sword_0011 / suit_attri01"
     - "pogranichnik: wpn_sword_0016 / suit_atb01"
   std_mastery:
     - "mifu: battle > combo > ultimate"
-    - "lifeng: attack = battle > ultimate = combo"
-    - "chen_qianyu: combo = ultimate > battle"
-    - "pogranichnik: ultimate > combo"
+    - "lifeng: battle = combo > attack > ultimate"
+    - "chen_qianyu: combo > ultimate"
+    - "pogranichnik: combo > ultimate"
   std_steps:
     - "#1 lifeng battle"
-    - "#2 chen_qianyu combo"
-    - "#3 chen_qianyu battle"
-    - "#4 mifu combo"
-    - "#5 mifu mifu_s2"
-    - "#6 pogranichnik combo"
-    - "#7 mifu mifu_s3"
-    - "#8 lifeng combo"
+    - "#2 lifeng combo"
+    - "#3 lifeng battle"
+    - "#4 chen_qianyu combo"
+    - "#5 mifu combo"
+    - "#6 mifu mifu_s2"
+    - "#7 pogranichnik combo"
+    - "#8 mifu mifu_s3"
     - "#9 lifeng battle"
-    - "#10 chen_qianyu combo"
-    - "#11 chen_qianyu battle"
-    - "#12 mifu combo"
-    - "#13 mifu mifu_s2"
-    - "#14 pogranichnik combo"
-    - "#15 mifu mifu_s3"
-    - "#16 lifeng combo"
+    - "#10 lifeng combo"
+    - "#11 lifeng battle"
+    - "#12 chen_qianyu combo"
+    - "#13 mifu combo"
+    - "#14 mifu mifu_s2"
+    - "#15 pogranichnik combo"
+    - "#16 mifu mifu_s3"
     - "#17 lifeng battle"
-    - "#18 chen_qianyu combo"
-    - "#19 chen_qianyu battle"
-    - "#20 mifu combo"
-    - "#21 mifu mifu_s2"
-    - "#22 pogranichnik combo"
-    - "#23 mifu mifu_s3"
-    - "#24 lifeng combo"
-    - "#25 pogranichnik ultimate"
-    - "#26 lifeng ultimate"
-    - "#27 mifu ultimate"
-    - "#28 chen_qianyu combo"
-    - "#29 mifu mifu_s2"
-    - "#30 chen_qianyu ultimate"
-    - "#31 mifu mifu_s3"
+    - "#18 lifeng combo"
+    - "#19 chen_qianyu combo"
+    - "#20 lifeng battle"
+    - "#21 pogranichnik ultimate"
+    - "#22 mifu combo"
+    - "#23 mifu mifu_s2"
+    - "#24 pogranichnik combo"
+    - "#25 mifu mifu_s3"
+    - "#26 lifeng battle"
+    - "#27 lifeng combo"
+    - "#28 mifu ultimate"
+    - "#29 lifeng ultimate"
+    - "#30 chen_qianyu combo"
+    - "#31 mifu mifu_s2"
+    - "#32 chen_qianyu ultimate"
+    - "#33 pogranichnik combo"
+    - "#34 mifu mifu_s3"
 phys_starter_catcher_guard:
   easy:
     main_control: endministrator
     cycle_kind: multi_charge_burst
-    charge_repeats: 2
-    elapsed_sec: 40.6
-    elapsed_dps_k: 31.6
-    button_presses: 17
+    charge_repeats: 3
+    elapsed_sec: 68
+    elapsed_dps_k: 32.8
+    button_presses: 26
   standard:
     main_control: endministrator
     cycle_kind: multi_charge_burst
     charge_repeats: 3
-    elapsed_sec: 39.2
-    elapsed_dps_k: 35.9
-    button_presses: 16
+    elapsed_sec: 68
+    elapsed_dps_k: 34.8
+    button_presses: 26
   limit:
     main_control: endministrator
     cycle_kind: multi_charge_burst
     charge_repeats: 3
-    elapsed_sec: 39.2
-    elapsed_dps_k: 35.9
-    button_presses: 16
+    elapsed_sec: 68
+    elapsed_dps_k: 34.8
+    button_presses: 26
   std_loadout:
     - "endministrator: wpn_sword_0021 / suit_crush_fracture"
     - "chen_qianyu: wpn_sword_0011 / suit_poise01"
-    - "catcher: wpn_claym_0006 / suit_usp02"
+    - "catcher: wpn_claym_0006 / suit_phy01"
     - "akekuri: wpn_sword_0012 / suit_atb01"
   std_mastery:
-    - "endministrator: ultimate = attack > battle > combo"
-    - "chen_qianyu: ultimate > battle > combo"
+    - "endministrator: attack > ultimate = combo > battle"
+    - "chen_qianyu: combo = ultimate > battle"
     - "catcher: ultimate"
-    - "akekuri: combo"
+    - "akekuri: ultimate = combo"
   std_steps:
-    - "#1 endministrator battle"
+    - "#1 chen_qianyu battle"
     - "#2 chen_qianyu combo"
     - "#3 endministrator combo"
     - "#4 endministrator battle"
     - "#5 chen_qianyu battle"
     - "#6 chen_qianyu battle"
-    - "#7 chen_qianyu combo"
+    - "#7 akekuri battle"
     - "#8 chen_qianyu battle"
-    - "#9 chen_qianyu battle"
-    - "#10 akekuri combo"
-    - "#11 catcher ultimate"
-    - "#12 chen_qianyu combo"
-    - "#13 endministrator battle"
-    - "#14 endministrator combo"
-    - "#15 chen_qianyu ultimate"
-    - "#16 endministrator ultimate"
+    - "#9 akekuri combo"
+    - "#10 chen_qianyu combo"
+    - "#11 endministrator combo"
+    - "#12 endministrator battle"
+    - "#13 chen_qianyu battle"
+    - "#14 chen_qianyu battle"
+    - "#15 chen_qianyu combo"
+    - "#16 endministrator combo"
+    - "#17 akekuri ultimate"
+    - "#18 endministrator ultimate"
+    - "#19 endministrator battle"
+    - "#20 catcher ultimate"
+    - "#21 chen_qianyu battle"
+    - "#22 chen_qianyu combo"
+    - "#23 endministrator combo"
+    - "#24 akekuri combo"
+    - "#25 endministrator battle"
+    - "#26 chen_qianyu ultimate"

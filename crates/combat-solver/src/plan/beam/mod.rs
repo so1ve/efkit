@@ -33,22 +33,19 @@ use self::state::{
 pub(super) use self::state::{
     build_policy_map, squad_opening_setup_priorities, squad_supports_plunge,
 };
-use crate::api::{DerivedMovePolicyMode, Elem};
-use crate::operators::{MoveFlags, MoveList, StartView};
+use crate::api::DerivedMovePolicyMode;
+use crate::operators::{MoveFlags, SimMoveList, StartView};
 use rustc_hash::{FxHashMap, FxHashSet};
 
 pub(super) fn pool_settlement_policy_keys(
     squad: &[SquadSlotStatic],
     derived_policies: &[DerivedPolicyEntry],
 ) -> FxHashSet<&'static str> {
-    let slot0_elem = squad
-        .iter()
-        .find(|s| s.slot == 0)
-        .map_or(Elem::Physical, |s| s.panel.report.element);
-    let mut moves = MoveList::default();
+    let slot0_elem = state::slot0_elem(squad);
+    let mut moves = SimMoveList::default();
     let mut keys = FxHashSet::default();
     for (idx, slot) in squad.iter().enumerate().take(4) {
-        slot.kit.describe_moves(
+        slot.kit.describe_moves_only(
             &slot.kit.initial_state(StartView { hot_start: false }),
             slot.probe_world_view(idx as u8, slot0_elem),
             &mut moves,
@@ -77,18 +74,13 @@ pub(super) fn pool_settlement_policy_keys(
 }
 
 pub(super) fn tier_policy_map<'a>(
-    squad: &[SquadSlotStatic],
+    _squad: &[SquadSlotStatic],
     entries: &'a [DerivedPolicyEntry],
-    tier: TierKey,
+    _tier: TierKey,
 ) -> FxHashMap<&'a str, DerivedMovePolicyMode> {
-    let mut policies = build_policy_map(entries);
-    if tier == TierKey::Easy {
-        // The periodic generator leaves optional pool management to natural settlement.
-        for key in pool_settlement_policy_keys(squad, entries) {
-            policies.insert(key, DerivedMovePolicyMode::Forbid);
-        }
-    }
-    policies
+    // Respect explicit user policies across all tiers without blanket-forbidding
+    // pool-settlement derived moves in Easy; complexity vs. DPS is weighed by scoring.
+    build_policy_map(entries)
 }
 
 pub struct BeamSearchInput<'a> {
@@ -157,8 +149,8 @@ pub fn synthesize_beam_programs(input: &BeamSearchInput<'_>) -> Vec<SynthesizedP
     let core_mask = {
         let mut m = 0u8;
         for (i, slot) in input.squad.iter().enumerate().take(n_slots) {
-            if slot.role == ResolvedRole::PrimaryCore
-                || calib.slot_ult_value[i] > calib.burst_total_dmg * 0.06
+            if slot.role != ResolvedRole::PureSupport
+                || calib.slot_ult_value[i] > calib.burst_total_dmg * 0.04
             {
                 m |= 1u8 << i;
             }
@@ -282,11 +274,13 @@ fn sanitize_candidate_inner<S: SimSink>(
                 }
                 if all_ok {
                     let mut extra = Vec::new();
+                    let mut probe_scratch = None;
                     if append_sustained_controller_closure(
                         &mut repair_st,
                         program.len(),
                         |raw| extra.push(make_program_instruction(squad, &raw, 0)),
                         &mut mscratch,
+                        &mut probe_scratch,
                     ) && !extra.is_empty()
                     {
                         program.extend(extra);
@@ -328,8 +322,9 @@ fn sanitize_candidate_inner<S: SimSink>(
                         |s| s.operator_id,
                     )
                 {
-                    probe_st.describe_slot_moves(si, false, &mut mscratch);
-                    let remaining = mscratch.iter().find_map(|m| {
+                    let mut pscratch = crate::operators::SimMoveList::default();
+                    probe_st.describe_slot_moves(si, false, &mut pscratch);
+                    let remaining = pscratch.iter().find_map(|m| {
                         (m.is_derived_ult()
                             && inst.form_id.as_deref() == Some(squad[si].kit.form_key(m.form)))
                         .then_some(m.block)

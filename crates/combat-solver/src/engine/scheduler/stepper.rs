@@ -13,12 +13,12 @@ use crate::engine::observers::{NoopSink, SimEvent, SimSink, Source, StatusChange
 use crate::engine::world::{CastContext, SquadSlotStatic, WorldState};
 use crate::operators::{
     CombatFact, EffectEmitter, EnergySourceTag, HitOrder, HitSkillKind, LocalCueEnum, MoveList,
-    StateTags,
+    SimMoveList, StateTags,
 };
 
 use super::SimulationResult;
 use super::effects::CueEffectBatch;
-use super::instruction::{apply_world_move_blocks, plunge_move, switch_controller_move};
+use super::instruction::{apply_world_sim_move_blocks, plunge_move, switch_controller_move};
 
 const ENEMY_ATTACK_PERIOD_MS: u64 = 3_000;
 const FINISHER_DURATION_MS: u64 = 950;
@@ -1196,12 +1196,35 @@ impl<'a> SchedulerCtx<'a> {
     ) -> bool {
         self.ensure_controller_attacking(world);
         self.fire_due_events_at_now(world, sink);
-        self.advance_to_next_event(world, max_combat_ms, sink)
+        self.advance_to_next_event_inner::<true, S>(world, max_combat_ms, sink)
+    }
+
+    /// Advance only across real simulation events (queued hits/cues/expiries,
+    /// burning ticks, forced-controller expiry, controller busy-end for the
+    /// next basic swing, and tactical items), skipping button-wait timestamps.
+    pub(super) fn step_forward_world_until_next_event<S: SimSink>(
+        &mut self,
+        world: &mut WorldState,
+        max_combat_ms: u64,
+        sink: &mut S,
+    ) -> bool {
+        self.ensure_controller_attacking(world);
+        self.fire_due_events_at_now(world, sink);
+        self.advance_to_next_event_inner::<false, S>(world, max_combat_ms, sink)
     }
 
     // The instruction resolver has already run the current events before
     // inspecting its cue. Advance without processing that timestamp again.
     pub(super) fn advance_to_next_event<S: SimSink>(
+        &mut self,
+        world: &mut WorldState,
+        max_combat_ms: u64,
+        sink: &mut S,
+    ) -> bool {
+        self.advance_to_next_event_inner::<true, S>(world, max_combat_ms, sink)
+    }
+
+    fn advance_to_next_event_inner<const WAIT_INPUT: bool, S: SimSink>(
         &mut self,
         world: &mut WorldState,
         max_combat_ms: u64,
@@ -1226,60 +1249,75 @@ impl<'a> SchedulerCtx<'a> {
         if let Some(top) = self.queue.peek() {
             target_ms = target_ms.min(top.at_combat_ms);
         }
-        if world.clock.elapsed_ms < self.next_input_ready_elapsed_ms {
-            let need_elapsed = self.next_input_ready_elapsed_ms - world.clock.elapsed_ms;
-            target_ms = target_ms.min(now + need_elapsed);
-        }
-        if world.controller_switch_ready_ms > 0 {
-            let ready_at = u64::from(world.controller_switch_ready_ms);
-            if ready_at > now {
-                target_ms = target_ms.min(ready_at);
-            }
-        }
         if let Some(until) = world.control_until_ms() {
             target_ms = target_ms.min(until);
         }
-        let tactical_items = world.tactical_items();
-        for (i, sw) in world.active_slots().iter().enumerate() {
-            if let Some(items) = tactical_items
-                && self.squad[i].panel.tactical_item.is_some()
+        if WAIT_INPUT {
+            if world.clock.elapsed_ms < self.next_input_ready_elapsed_ms {
+                let need_elapsed = self.next_input_ready_elapsed_ms - world.clock.elapsed_ms;
+                target_ms = target_ms.min(now + need_elapsed);
+            }
+            if world.controller_switch_ready_ms > 0 {
+                let ready_at = u64::from(world.controller_switch_ready_ms);
+                if ready_at > now {
+                    target_ms = target_ms.min(ready_at);
+                }
+            }
+        } else if !self.controller_swing_in_flight {
+            let ctrl = world.current_controller_slot() as usize;
+            if let Some(sw) = world.active_slots().get(ctrl)
+                && sw.actor_busy_until_ms > now
             {
-                let rt = &items[i];
-                if rt.charges_left == 0 {
-                    let recover_at = u64::from(rt.recover_at_ms);
-                    if recover_at > now {
-                        target_ms = target_ms.min(recover_at);
-                    }
-                } else if !rt.in_flight {
-                    for ready_at in [u64::from(rt.cooldown_until_ms), sw.energy_lock_until_ms] {
-                        if ready_at > now {
-                            target_ms = target_ms.min(ready_at);
+                target_ms = target_ms.min(sw.actor_busy_until_ms);
+            }
+        }
+        let tactical_items = world.tactical_items();
+        if WAIT_INPUT || tactical_items.is_some() {
+            for (i, sw) in world.active_slots().iter().enumerate() {
+                if let Some(items) = tactical_items
+                    && self.squad[i].panel.tactical_item.is_some()
+                {
+                    let rt = &items[i];
+                    if rt.charges_left == 0 {
+                        let recover_at = u64::from(rt.recover_at_ms);
+                        if recover_at > now {
+                            target_ms = target_ms.min(recover_at);
+                        }
+                    } else if !rt.in_flight {
+                        for ready_at in [u64::from(rt.cooldown_until_ms), sw.energy_lock_until_ms] {
+                            if ready_at > now {
+                                target_ms = target_ms.min(ready_at);
+                            }
                         }
                     }
                 }
-            }
-            if sw.energy_lock_until_ms < target_ms
-                && world.enhanced_form_until_ms(i, self.squad).is_some()
-            {
-                target_ms = sw.energy_lock_until_ms;
-            }
-            if sw.actor_busy_until_ms > now {
-                target_ms = target_ms.min(sw.actor_busy_until_ms);
-            }
-            if sw.ult_cd_until_ms > now {
-                target_ms = target_ms.min(sw.ult_cd_until_ms);
-            }
-            let cd_rem = world.combo_cd_remain_ms(i);
-            if cd_rem > 0 {
-                target_ms = target_ms.min(now + cd_rem);
+                if WAIT_INPUT {
+                    if sw.energy_lock_until_ms < target_ms
+                        && world.enhanced_form_until_ms(i, self.squad).is_some()
+                    {
+                        target_ms = sw.energy_lock_until_ms;
+                    }
+                    if sw.actor_busy_until_ms > now {
+                        target_ms = target_ms.min(sw.actor_busy_until_ms);
+                    }
+                    if sw.ult_cd_until_ms > now {
+                        target_ms = target_ms.min(sw.ult_cd_until_ms);
+                    }
+                    let cd_rem = world.combo_cd_remain_ms(i);
+                    if cd_rem > 0 {
+                        target_ms = target_ms.min(now + cd_rem);
+                    }
+                }
             }
         }
-        for sp_mark in [15_000, 25_000, 50_000, 100_000, 200_000, 300_000] {
-            if world.sp_milli < sp_mark {
-                let deficit = sp_mark - world.sp_milli;
-                let ms_needed = (deficit + 7) / 8;
-                target_ms = target_ms.min(now + (ms_needed as u64).max(1));
-                break;
+        if WAIT_INPUT {
+            for sp_mark in [15_000, 25_000, 50_000, 100_000, 200_000, 300_000] {
+                if world.sp_milli < sp_mark {
+                    let deficit = sp_mark - world.sp_milli;
+                    let ms_needed = (deficit + 7) / 8;
+                    target_ms = target_ms.min(now + (ms_needed as u64).max(1));
+                    break;
+                }
             }
         }
         if target_ms <= now {
@@ -1438,6 +1476,28 @@ impl<'a> SimStepper<'a> {
         self.ctx.has_pending_active_cues()
     }
 
+    pub fn next_pending_active_cue_offset_ms(&self, max_delta_ms: u64) -> Option<u64> {
+        let now = self.world.clock.combat_ms;
+        let deadline = now.saturating_add(max_delta_ms);
+        self.ctx
+            .queue
+            .iter()
+            .filter(|ev| {
+                ev.at_combat_ms > now
+                    && ev.at_combat_ms <= deadline
+                    && matches!(
+                        ev.payload,
+                        EventPayload::OperatorCue {
+                            drains_tail: true,
+                            ..
+                        } | EventPayload::PlungeHit { .. }
+                    )
+                    && self.ctx.is_event_live(&ev.payload)
+            })
+            .map(|ev| ev.at_combat_ms - now)
+            .min()
+    }
+
     pub fn pending_active_cue_offsets_ms(&self, max_delta_ms: u64) -> smallvec::SmallVec<[u64; 3]> {
         let now = self.world.clock.combat_ms;
         let mut offsets: smallvec::SmallVec<[u64; 8]> = self
@@ -1573,7 +1633,7 @@ impl<'a> SimStepper<'a> {
         while self.world.clock.combat_ms < cap {
             if !self
                 .ctx
-                .step_forward_until_next_event(&mut self.world, cap, &mut sink)
+                .step_forward_world_until_next_event(&mut self.world, cap, &mut sink)
             {
                 break;
             }
@@ -1581,18 +1641,23 @@ impl<'a> SimStepper<'a> {
         self.flush_now();
     }
 
-    pub fn describe_slot_moves(&self, slot_idx: usize, include_plunge: bool, list: &mut MoveList) {
+    pub fn describe_slot_moves(
+        &self,
+        slot_idx: usize,
+        include_plunge: bool,
+        list: &mut SimMoveList,
+    ) {
         list.items.clear();
-        let view = self.world.make_world_view(slot_idx, self.ctx.squad);
-        self.ctx.squad[slot_idx].kit.describe_moves(
+        let view = self.world.make_move_world_view(slot_idx, self.ctx.squad);
+        self.ctx.squad[slot_idx].kit.describe_moves_only(
             &self.world.active_slots()[slot_idx].local_state,
             view,
             list,
         );
         if include_plunge {
-            list.items.push(plunge_move(&self.world, slot_idx));
+            list.items.push(plunge_move(&self.world, slot_idx).mv);
         }
-        apply_world_move_blocks(&self.world, &self.ctx, slot_idx, list);
+        apply_world_sim_move_blocks(&self.world, &self.ctx, slot_idx, list);
         self.ctx.squad[slot_idx].filter_forms(list);
     }
 
@@ -1620,7 +1685,7 @@ impl<'a> SimStepper<'a> {
                 while self.world.clock.combat_ms < h {
                     if !self
                         .ctx
-                        .step_forward_until_next_event(&mut self.world, h, sink)
+                        .step_forward_world_until_next_event(&mut self.world, h, sink)
                     {
                         break;
                     }
@@ -1678,7 +1743,7 @@ impl<'a> SimStepper<'a> {
                     }
                     if !self
                         .ctx
-                        .step_forward_until_next_event(&mut self.world, cap, sink)
+                        .step_forward_world_until_next_event(&mut self.world, cap, sink)
                     {
                         break;
                     }

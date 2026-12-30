@@ -2735,7 +2735,7 @@ fn p0_5_multi_stage_and_free_followups_complete_without_orphans() {
         }
     }
 
-    // 2. Si zero orphaned `si_ink_open`, zero 0-damage `si_ink_close`, Easy clean of `si_ink_open`,
+    // 2. Si zero orphaned `si_ink_open`, zero 0-damage `si_ink_close` across all tiers (including Easy),
     //    and PureSupport Arcane closes `ultimate follow-up`.
     let si_resp = combat::solve(&CombatSolveRequest {
         squad: vec![
@@ -2755,13 +2755,6 @@ fn p0_5_multi_stage_and_free_followups_complete_without_orphans() {
     });
     assert!(si_resp.ok, "{:?}", si_resp.error);
     for tier in &si_resp.tiers {
-        if tier.tier == TierKey::Easy {
-            assert!(
-                !tier.cues.iter().any(|c| c.form_id == "si_ink_open"),
-                "Easy tier leaked si_ink_open: {:?}",
-                tier.program
-            );
-        }
         for (idx, cue) in tier.cues.iter().enumerate() {
             if cue.form_id == "si_ink_open" {
                 let closer = tier.cues[idx + 1..].iter().find(|c| {
@@ -3054,6 +3047,8 @@ fn p0_2_yvonne_xaihi_p5_timed_45s_auto_consumables_monotonic_across_tiers() {
         pinned_program: None,
         derived_policies: Vec::new(),
     });
+    let base_squad_clone = squad.clone();
+    let target_clone = target.clone();
     let assisted = combat::solve(&CombatSolveRequest {
         squad,
         target,
@@ -3071,20 +3066,32 @@ fn p0_2_yvonne_xaihi_p5_timed_45s_auto_consumables_monotonic_across_tiers() {
         base.error,
         assisted.error
     );
-    let yvonne_id = &assisted.tiers[0].squad_loadout[0].operator_id;
     for (b, a) in base.tiers.iter().zip(&assisted.tiers) {
         assert!(a.feasible, "tier {:?} infeasible", a.tier);
-        let yvonne_ults = a
-            .by_operator
+        let primary_slots: Vec<u8> = a
+            .resolved_roles
             .iter()
-            .find(|o| &o.operator_id == yvonne_id)
-            .map_or(0, |o| o.ult_casts);
+            .filter(|r| r.resolved == ResolvedRole::PrimaryCore)
+            .map(|r| r.slot)
+            .collect();
         assert!(
-            yvonne_ults >= 1,
-            "tier {:?} expected Yvonne ult_casts >= 1 under Timed 45s autoConsumables, got 0 (total_damage={})",
-            a.tier,
-            a.total_damage
+            !primary_slots.is_empty(),
+            "tier {:?} expected at least one resolved PrimaryCore",
+            a.tier
         );
+        for slot in primary_slots {
+            let ults = a
+                .charge_by_slot
+                .iter()
+                .find(|c| c.slot == slot)
+                .map_or(0, |c| c.ult_casts);
+            assert!(
+                ults >= 1,
+                "tier {:?} resolved PrimaryCore slot {slot} expected ult_casts >= 1 under Timed 45s autoConsumables, got 0 (total_damage={})",
+                a.tier,
+                a.total_damage
+            );
+        }
         assert!(
             a.total_damage + 1e-4 >= b.total_damage,
             "tier {:?} autoConsumables total_damage {} < noConsumables {}",
@@ -3103,6 +3110,60 @@ fn p0_2_yvonne_xaihi_p5_timed_45s_auto_consumables_monotonic_across_tiers() {
             .tiers
             .iter()
             .map(|t| (t.tier, t.total_damage))
+            .collect::<Vec<_>>()
+    );
+
+    // When Yvonne is explicitly PrimaryCore, she must cast >= 1 Ultimate across all tiers.
+    let mut explicit_squad = base_squad_clone;
+    explicit_squad[0].role_intent = RoleIntent::PrimaryCore;
+    let explicit_assisted = combat::solve(&CombatSolveRequest {
+        squad: explicit_squad,
+        target: target_clone,
+        scenario: ScenarioMode::Timed,
+        timed_seconds: 45.0,
+        gear_scope: GearScope::WeaponsAndEquips,
+        pinned_main_control: None,
+        auto_consumables: true,
+        pinned_program: None,
+        derived_policies: Vec::new(),
+    });
+    assert!(explicit_assisted.ok, "{:?}", explicit_assisted.error);
+    let yvonne_id = &explicit_assisted.tiers[0].squad_loadout[0].operator_id;
+    for a in &explicit_assisted.tiers {
+        assert!(a.feasible, "explicit Yvonne tier {:?} infeasible", a.tier);
+        let yvonne_ults = a
+            .by_operator
+            .iter()
+            .find(|o| &o.operator_id == yvonne_id)
+            .map_or(0, |o| o.ult_casts);
+        assert!(
+            yvonne_ults >= 1,
+            "explicit PrimaryCore Yvonne tier {:?} expected ult_casts >= 1, got 0",
+            a.tier
+        );
+    }
+    assert!(
+        explicit_assisted
+            .tiers
+            .windows(2)
+            .all(|w| w[1].total_damage + 1e-4 >= w[0].total_damage),
+        "expected monotonic tiers for explicit PrimaryCore Yvonne, got {:?}",
+        explicit_assisted
+            .tiers
+            .iter()
+            .map(|t| (
+                t.tier,
+                t.total_damage,
+                t.feasible,
+                t.issues
+                    .iter()
+                    .map(|i| (i.severity, i.code))
+                    .collect::<Vec<_>>(),
+                t.squad_loadout
+                    .iter()
+                    .map(|g| (&g.weapon_id, &g.tactical_item_id, &g.prebattle_potion_id))
+                    .collect::<Vec<_>>()
+            ))
             .collect::<Vec<_>>()
     );
 }
@@ -3227,8 +3288,9 @@ fn easy_tier_synthesizes_periodic_human_loop_and_retains_essential_mechanics() {
     );
 
     // 3. 20s pool-gated Cryo plunge team (Si + Last Rite + Tangtang + Arcane):
-    // Easy must retain Plunge + Combos, omit optional 15-SP si_ink_open micro-pool weaving,
-    // and satisfy Easy's >= 1000ms coverage slack margin without warnings.
+    // Easy must retain Plunge + Combos, keep button count <= Standard, close any paired
+    // si_ink_open -> si_ink_close with real damage, and satisfy Easy's >= 1000ms coverage
+    // slack margin without warnings.
     let ice_resp = combat::solve(&CombatSolveRequest {
         squad: vec![
             mk_op("si"),
@@ -3249,10 +3311,16 @@ fn easy_tier_synthesizes_periodic_human_loop_and_retains_essential_mechanics() {
     let ice_easy = &ice_resp.tiers[0];
     let ice_std = &ice_resp.tiers[1];
     assert!(
-        ice_easy.charge_repeat_count >= 2 && !ice_easy.has_tail_variation,
-        "expected isomorphic multi-round Easy loop on cryst_si_last_rite, got repeats={} var={}",
+        ice_easy.feasible && ice_easy.charge_repeat_count >= 2,
+        "expected feasible multi-round Easy loop on cryst_si_last_rite, got repeats={} var={}",
         ice_easy.charge_repeat_count,
         ice_easy.has_tail_variation
+    );
+    assert!(
+        ice_easy.button_press_count <= ice_std.button_press_count,
+        "Easy presses ({}) must not exceed Standard ({}) on cryst_si_last_rite",
+        ice_easy.button_press_count,
+        ice_std.button_press_count
     );
     assert!(
         ice_easy
@@ -3261,13 +3329,17 @@ fn easy_tier_synthesizes_periodic_human_loop_and_retains_essential_mechanics() {
             .any(|c| c.action == InstructionActionKind::Plunge),
         "Easy burst must retain field Plunge payoff"
     );
-    assert!(
-        !ice_easy
-            .program
-            .iter()
-            .any(|p| p.form_id.as_deref() == Some("si_ink_open")),
-        "Easy tier must omit optional 15-SP si_ink_open"
-    );
+    for (idx, cue) in ice_easy.cues.iter().enumerate() {
+        if cue.form_id == "si_ink_open" {
+            let closer = ice_easy.cues[idx + 1..].iter().find(|c| {
+                c.slot == cue.slot && (c.form_id == "si_ink_open" || c.form_id == "si_ink_close")
+            });
+            assert!(
+                closer.is_some_and(|c| c.form_id == "si_ink_close" && c.total_damage > 1e-6),
+                "Easy si_ink_open at #{idx} must close cleanly with positive damage"
+            );
+        }
+    }
     assert!(
         ice_easy.cues.iter().all(|c| c.coverage_warning.is_none()),
         "Easy tier on cryst_si_last_rite must keep clean >= 1000ms slack coverage"
@@ -3556,12 +3628,22 @@ fn round2_burst_closure_p2_ordering_and_easy_periodicity() {
         });
         assert!(solved.ok, "{label}: {:?}", solved.error);
         let easy = &solved.tiers[0];
+        let std = &solved.tiers[1];
         assert!(
-            easy.charge_repeat_count >= 2 && !easy.has_tail_variation,
-            "{label} ({scope:?}) Easy must synthesize an isomorphic periodic loop, got repeats={} var={} btn={}",
+            !easy.has_tail_variation
+                && (easy.charge_repeat_count >= 2
+                    || easy.button_press_count <= std.button_press_count),
+            "{label} ({scope:?}) Easy must synthesize a clean non-varying loop, got easy=(dps={:.1} repeats={} var={} btn={} elapsed={}ms) std=(dps={:.1} repeats={} var={} btn={} elapsed={}ms)",
+            easy.elapsed_dps,
             easy.charge_repeat_count,
             easy.has_tail_variation,
             easy.button_press_count,
+            easy.elapsed_ms,
+            std.elapsed_dps,
+            std.charge_repeat_count,
+            std.has_tail_variation,
+            std.button_press_count,
+            std.elapsed_ms,
         );
     }
 

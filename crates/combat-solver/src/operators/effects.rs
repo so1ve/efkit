@@ -697,3 +697,73 @@ pub enum CombatFact {
         source_slot: u8,
     },
 }
+
+#[repr(u8)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum CombatFactKind {
+    AttackEvaded = 0,
+    EnemyCharging = 1,
+    TargetDefeated = 2,
+    Healed = 3,
+    EnhancedAttackImpact = 4,
+    FinisherImpact = 5,
+    Shattered = 6,
+    AttachmentApplied = 7,
+    AmplifiedSkillHit = 8,
+    FinalStrikeImpact = 9,
+    PlungeImpact = 10,
+    FieldExpired = 11,
+    ArtsInflictionApplied = 12,
+    SpellBurstTriggered = 13,
+    ArtsInflictionConsumed = 14,
+    ArtsAnomalyApplied = 15,
+    ArtsAnomalyConsumed = 16,
+    PhysAnomalyApplied = 17,
+    TargetControlApplied = 18,
+    TargetLaunched = 19,
+    TargetStaggered = 20,
+    StaggerNodeReached = 21,
+    ControllerAttacked = 22,
+    LinkGained = 23,
+    AttachmentConsumed = 24,
+    AllyComboExecuted = 25,
+}
+
+impl CombatFact {
+    #[inline]
+    pub const fn kind(&self) -> CombatFactKind {
+        match self {
+            Self::AttackEvaded { .. } => CombatFactKind::AttackEvaded,
+            Self::EnemyCharging => CombatFactKind::EnemyCharging,
+            Self::TargetDefeated => CombatFactKind::TargetDefeated,
+            Self::Healed { .. } => CombatFactKind::Healed,
+            Self::EnhancedAttackImpact { .. } => CombatFactKind::EnhancedAttackImpact,
+            Self::FinisherImpact => CombatFactKind::FinisherImpact,
+            Self::Shattered { .. } => CombatFactKind::Shattered,
+            Self::AttachmentApplied { .. } => CombatFactKind::AttachmentApplied,
+            Self::AmplifiedSkillHit { .. } => CombatFactKind::AmplifiedSkillHit,
+            Self::FinalStrikeImpact { .. } => CombatFactKind::FinalStrikeImpact,
+            Self::PlungeImpact { .. } => CombatFactKind::PlungeImpact,
+            Self::FieldExpired { .. } => CombatFactKind::FieldExpired,
+            Self::ArtsInflictionApplied { .. } => CombatFactKind::ArtsInflictionApplied,
+            Self::SpellBurstTriggered { .. } => CombatFactKind::SpellBurstTriggered,
+            Self::ArtsInflictionConsumed { .. } => CombatFactKind::ArtsInflictionConsumed,
+            Self::ArtsAnomalyApplied { .. } => CombatFactKind::ArtsAnomalyApplied,
+            Self::ArtsAnomalyConsumed { .. } => CombatFactKind::ArtsAnomalyConsumed,
+            Self::PhysAnomalyApplied { .. } => CombatFactKind::PhysAnomalyApplied,
+            Self::TargetControlApplied => CombatFactKind::TargetControlApplied,
+            Self::TargetLaunched => CombatFactKind::TargetLaunched,
+            Self::TargetStaggered => CombatFactKind::TargetStaggered,
+            Self::StaggerNodeReached => CombatFactKind::StaggerNodeReached,
+            Self::ControllerAttacked { .. } => CombatFactKind::ControllerAttacked,
+            Self::LinkGained { .. } => CombatFactKind::LinkGained,
+            Self::AttachmentConsumed { .. } => CombatFactKind::AttachmentConsumed,
+            Self::AllyComboExecuted { .. } => CombatFactKind::AllyComboExecuted,
+        }
+    }
+
+    #[inline]
+    pub const fn bit(&self) -> u32 {
+        1u32 << (self.kind() as u8)
+    }
+}

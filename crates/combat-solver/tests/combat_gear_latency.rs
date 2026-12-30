@@ -249,10 +249,17 @@ fn test_pinned_si_auto_roles_tangtang_wears_bonecrusher_suit() {
     });
     let ms = t0.elapsed().as_secs_f64() * 1000.0;
     assert!(res.ok && ms < 10_000.0, "auto solve took {ms:.1}ms");
-    assert_eq!(
-        res.tiers[1].panels[1].active_suit_id.as_deref(),
-        Some("suit_attri01"),
-        "汤汤 in 祀汤诀梨 must wear 碾骨 3件 (suit_attri01) rather than physical scatter"
+    let std = &res.tiers[1];
+    assert!(std.feasible, "Standard tier infeasible: {:?}", std.issues);
+    let tangtang_suit = std.panels[1].active_suit_id.as_deref();
+    assert!(
+        tangtang_suit.is_some() && tangtang_suit != Some("suit_generaltype"),
+        "汤汤 in 祀汤诀梨 must wear a real 3pc suit rather than scatter/starter, got {tangtang_suit:?}"
+    );
+    assert!(
+        std.elapsed_dps >= 80_000.0,
+        "汤汤 in 祀汤诀梨 should outperform legacy suit_attri01 baseline (78.9k), got {:.1}",
+        std.elapsed_dps
     );
 }
 

@@ -4,6 +4,7 @@ use crate::api::{
     ChargeStatusCode, GearScope, ProgramInstruction, ResolvedRole, ScenarioMode, SlotLoadoutInput,
     StanceId, TargetInput,
 };
+use crate::build::domain::consumables::max_potion_charge_bonus;
 use crate::build::domain::{
     HillClimbCtx, PreCompiledSquadTemplate, ShortlistQuery, SlotEquipUniverse, count_charge_pieces,
     hill_climb_equips_exact, panel_satisfies_suit_constraint, weapon_has_wisd_will_threshold,
@@ -11,6 +12,7 @@ use crate::build::domain::{
 use crate::build::panel::{
     CompiledSlotPanel, collect_team_panel_auras, compute_single_slot_panel, compute_squad_panels,
 };
+use crate::catalog::CATALOG;
 use crate::engine::damage::SlotDamageSensitivity;
 use crate::engine::observers::SensitivitySink;
 use crate::engine::scheduler::{
@@ -24,12 +26,13 @@ use crate::plan::beam::{
     sustained_controller_closed,
 };
 use crate::plan::contract::TacticalHypothesis;
-use crate::report::energy::{charge_target, program_charge_intervals, tight_charge_factor};
+use crate::report::energy::{charge_target, program_charge_intervals};
 
 use super::consumables::{
     ConsumableBudget, consumable_tie_bonus, is_threshold_tactical_item,
     squad_has_threshold_tactical_item,
 };
+use super::finalize::slot_charge_risk_factor;
 
 pub(super) type LoadoutOptOutcome = (Vec<SlotLoadoutInput>, Vec<ProgramInstruction>, f64);
 
@@ -237,34 +240,32 @@ fn score_real_sim_with(
         scoring.require_primary_ult_closure(),
     );
     let mut complete = !sim.any_blocked;
-    let mut tight = 0;
+    let mut charge_risk = 1.0_f64;
     let mut negative_gap = 0.0;
     for ((_, state, charge), &scheduled) in charges.zip(sched_ults) {
-        complete &= charge.status != ChargeStatusCode::Deficit
-            && state.stats.ult_casts >= scheduled
-            && (!req.auto_consumables || scheduled == 0 || !charge.status.is_shortfall());
-        tight += u8::from(charge.status == ChargeStatusCode::Tight);
+        complete &=
+            charge.status != ChargeStatusCode::Deficit && state.stats.ult_casts >= scheduled;
+        charge_risk *= slot_charge_risk_factor(
+            charge.status,
+            charge.actual_eff,
+            charge.required_eff,
+            req.charge_cushion,
+        );
         negative_gap += (charge.actual_eff - charge.required_eff).min(0.0);
     }
     if !scoring.exact_program {
         let missing_primary = req.scenario == ScenarioMode::Sustained
-            && sq.iter().any(|s| s.role == ResolvedRole::PrimaryCore)
-            && !sq
-                .iter()
-                .zip(sim.world.active_slots())
-                .any(|(s, state)| s.role == ResolvedRole::PrimaryCore && state.stats.ult_casts > 0);
+            && sq.iter().zip(sim.world.active_slots()).any(|(s, state)| {
+                s.role == ResolvedRole::PrimaryCore && state.stats.ult_casts == 0
+            });
         let unclosed_ctrl =
             req.scenario == ScenarioMode::Sustained && !sustained_controller_closed(&sim.world);
-        if !req.auto_consumables && (!complete || missing_primary || unclosed_ctrl) {
-            return None;
-        }
         complete &= !missing_primary && !unclosed_ctrl;
     }
     let base_metric = req
         .scenario
         .primary_metric(sim.world.total_damage, sim.world.clock.elapsed_ms);
-    let gear_score = base_metric * tight_charge_factor(tight, req.charge_cushion)
-        + squad_micro_tie_bonus(sq, inputs, sim);
+    let gear_score = base_metric * charge_risk + squad_micro_tie_bonus(sq, inputs, sim);
     let consumable_tie = if req.auto_consumables {
         consumable_tie_bonus(sq, inputs)
     } else {
@@ -390,7 +391,7 @@ impl<'a> LoadoutState<'a> {
         }
 
         // Candidate zero is independent of charge seeding and gear shortlists. The
-        // original request already satisfies its individual item and weapon locks.
+        // original request must satisfy this hypothesis's stance, suit lock, and weapon group.
         let incumbent_panels = compute_squad_panels(req.incumbent_loadout);
         let incumbent_score = incumbent_panels
             .iter()
@@ -403,6 +404,11 @@ impl<'a> LoadoutState<'a> {
                             &req.incumbent_loadout[i],
                             p,
                         )
+                        && req.hyp.universes[i].as_deref().is_some_and(|u| {
+                            u.weapon_ids
+                                .iter()
+                                .any(|wid| wid == &req.incumbent_loadout[i].weapon_id)
+                        })
                 })
             })
             .then(|| {
@@ -430,12 +436,29 @@ impl<'a> LoadoutState<'a> {
             })
             .flatten();
 
-        // Virtual-charge probe on realistic 0-charge 3pc baseline to extract exact per-slot
-        // `required_eff` and full-trajectory hit sensitivity Jacobian (`SlotDamageSensitivity`).
+        // Virtual-charge probe bounded by each slot's real hypothesis charge envelope
+        // (plus achievable potion charge when auto_consumables is enabled) to extract
+        // per-slot `required_eff` and hit sensitivity Jacobian (`SlotDamageSensitivity`).
         let base_panels = compute_squad_panels(&best_inputs);
         let base_sq = req
             .squad_template
             .instantiate_with_roles(&base_panels, &req.hyp.roles);
+        let mut probe_max_effs = [1.0_f64; 4];
+        for (d_idx, s) in base_sq.iter().enumerate().take(4) {
+            let sidx = s.slot as usize;
+            let mut cap = req.hyp.universes[sidx]
+                .as_deref()
+                .map_or(s.panel.report.ult_charge_eff, |u| u.charge_envelope.max_eff);
+            if req.auto_consumables && !best_inputs[sidx].prebattle_potion_locked {
+                let cur_pot = best_inputs[sidx]
+                    .prebattle_potion_id
+                    .as_deref()
+                    .and_then(|id| CATALOG.prebattle_potion_by_id(id))
+                    .map_or(0.0, |p| p.ult_charge_eff);
+                cap += (max_potion_charge_bonus() - cur_pot).max(0.0);
+            }
+            probe_max_effs[d_idx] = (cap + 1e-4).max(1.0);
+        }
         *sims_counter += 1;
         let (probe_sim, probe_sens) = probe_program_with_virtual_charge(
             &base_sq,
@@ -444,7 +467,7 @@ impl<'a> LoadoutState<'a> {
             req.horizon_ms,
             req.controller_slot,
             req.raw_program,
-            [3.0; 4],
+            probe_max_effs,
         );
         let probe_charge = program_charge_intervals(
             &base_sq,
@@ -522,31 +545,19 @@ impl<'a> LoadoutState<'a> {
             .instantiate_with_roles(&init_panels, &req.hyp.roles);
         *state.sims_counter += 1;
         let mut init_sens = [SlotDamageSensitivity::default(); 4];
-        let (active_prog, mut init_sim) =
-            if req.auto_consumables || scoring.exact_program || seed_mode == SeedMode::WarmOnly {
-                (
-                    req.raw_program.to_vec(),
-                    execute_program_observed(
-                        &init_sq,
-                        req.target,
-                        req.scenario,
-                        req.horizon_ms,
-                        req.controller_slot,
-                        req.raw_program,
-                        &mut SensitivitySink(&mut init_sens),
-                    ),
-                )
-            } else {
-                sanitize_candidate_with_sensitivity(
-                    &init_sq,
-                    req.target,
-                    req.scenario,
-                    req.horizon_ms,
-                    req.controller_slot,
-                    req.raw_program.to_vec(),
-                    &mut init_sens,
-                )
-            };
+        // Keep the original un-sanitized program intact so gear/weapon/consumable
+        // optimization can supply the charge needed to make every step feasible.
+        // Only fall back to sanitizing steps that remain infeasible afterwards.
+        let active_prog = req.raw_program.to_vec();
+        let mut init_sim = execute_program_observed(
+            &init_sq,
+            req.target,
+            req.scenario,
+            req.horizon_ms,
+            req.controller_slot,
+            &active_prog,
+            &mut SensitivitySink(&mut init_sens),
+        );
 
         state.sched_ults = scheduled_ults_for(&init_sq, &active_prog);
         state.active_prog = active_prog;
@@ -661,16 +672,31 @@ impl<'a> LoadoutState<'a> {
             {
                 continue;
             }
+            let base_slot = self.best_inputs[slot_idx].clone();
             let query = self.shortlist_query(
                 slot_idx,
-                &self.best_inputs[slot_idx],
+                &base_slot,
                 self.req_charge_effs[slot_idx],
                 false,
                 &team_auras,
                 1,
             );
             if let Some(equips) = univ.seed_tuple_by_sensitivity(&query) {
-                self.best_inputs[slot_idx].equip_ids = equips;
+                let mut chosen = equips;
+                // `seed_tuple_by_sensitivity` stops at the first suit bucket; if that
+                // bucket fell short of `req_charge_effs`, scan all buckets so charge-
+                // dependent steps are feasible before gear ascent starts.
+                if self.req_charge_effs[slot_idx] > 1.0005 {
+                    let mut check = base_slot.clone();
+                    check.equip_ids.clone_from(&chosen);
+                    if compute_single_slot_panel(&check, &team_auras).is_none_or(|p| {
+                        p.report.ult_charge_eff + 1e-4 < self.req_charge_effs[slot_idx]
+                    }) && let Some(full_equips) = univ.best_tuple_by_sensitivity(&query)
+                    {
+                        chosen = full_equips;
+                    }
+                }
+                self.best_inputs[slot_idx].equip_ids = chosen;
             }
         }
     }
@@ -946,6 +972,7 @@ impl<'a> LoadoutState<'a> {
 
             let req = self.req;
             let scoring = self.scoring;
+            let already_complete = matches!(self.best_score, LoadoutScore::Complete { .. });
             let req_eff = self.req_charge_effs[slot_idx];
             let active_prog = &self.active_prog;
             let sched_ults = &self.sched_ults;
@@ -997,7 +1024,8 @@ impl<'a> LoadoutState<'a> {
                         p,
                         equips_unchanged,
                     ) || p.report.stance_id != req.hyp.stances[slot_idx]
-                        || (!threshold_tactical
+                        || (already_complete
+                            && !threshold_tactical
                             && !scoring.exact_program
                             && p.report.ult_charge_eff + 1e-4 < req_eff - req.charge_cushion)
                     {
@@ -1049,6 +1077,62 @@ impl<'a> LoadoutState<'a> {
         }
 
         changed
+    }
+
+    /// Last-resort fallback after gear, weapon, and consumable optimization have
+    /// tried to satisfy the full original program. Never runs if the incumbent
+    /// loadout already completed the full un-sanitized program.
+    fn fallback_sanitize_if_blocked(&mut self, rebalance_ascent_passes: usize) -> bool {
+        if self.scoring.exact_program
+            || matches!(self.best_score, LoadoutScore::Complete { .. })
+            || matches!(self.incumbent_score, Some(LoadoutScore::Complete { .. }))
+        {
+            return false;
+        }
+        let panels = compute_squad_panels(&self.best_inputs);
+        let squad = self
+            .req
+            .squad_template
+            .instantiate_with_roles(&panels, &self.req.hyp.roles);
+        *self.sims_counter += 1;
+        let check = execute_program(
+            &squad,
+            self.req.target,
+            self.req.scenario,
+            self.req.horizon_ms,
+            self.req.controller_slot,
+            &self.active_prog,
+        );
+        if !check.any_blocked {
+            return false;
+        }
+        let mut sens = [SlotDamageSensitivity::default(); 4];
+        *self.sims_counter += 1;
+        let (program, sim) = sanitize_candidate_with_sensitivity(
+            &squad,
+            self.req.target,
+            self.req.scenario,
+            self.req.horizon_ms,
+            self.req.controller_slot,
+            std::mem::take(&mut self.active_prog),
+            &mut sens,
+        );
+        self.active_prog = program;
+        self.sched_ults = scheduled_ults_for(&squad, &self.active_prog);
+        if let Some(sc) = self.score_real_sim(
+            &self.best_inputs,
+            &squad,
+            &self.active_prog,
+            &sim,
+            &self.sched_ults,
+        ) {
+            self.best_score = sc;
+        }
+        self.refresh_from_sim(&squad, &sim, &sens);
+        if rebalance_ascent_passes > 0 && self.req.gear_scope != GearScope::LockedOnly {
+            self.run_coordinate_ascent_passes(rebalance_ascent_passes, 1);
+        }
+        true
     }
 
     fn finish_consumables_and_rebalance(
@@ -1134,7 +1218,7 @@ pub(super) fn screen_loadout(
         mut state,
         init_sq,
         init_sim,
-        borrowed_charge_weapon,
+        mut borrowed_charge_weapon,
     } = match LoadoutState::prepare(
         req,
         ScoringPolicy {
@@ -1153,17 +1237,30 @@ pub(super) fn screen_loadout(
         &init_sim,
         ConsumableBudget::Compact,
         req.gear_scope == GearScope::LockedOnly,
-        true,
     );
     if req.gear_scope == GearScope::LockedOnly {
         if !optimized {
             state.optimize_consumables(ConsumableBudget::Compact);
         }
+        state.fallback_sanitize_if_blocked(0);
         return (state.finalize_and_validate(false), false);
     }
 
     state.run_coordinate_ascent_passes(1, 1);
+    if req.gear_scope == GearScope::WeaponsAndEquips
+        && !matches!(state.best_score, LoadoutScore::Complete { .. })
+    {
+        state.refresh_sensitivities();
+        if state.upgrade_weapons_pass(false) {
+            borrowed_charge_weapon = true;
+            state.refresh_sensitivities();
+            state.run_coordinate_ascent_passes(1, 1);
+        }
+    }
     state.finish_consumables_and_rebalance(optimized, ConsumableBudget::Compact, false);
+    if state.fallback_sanitize_if_blocked(1) && req.auto_consumables {
+        state.optimize_consumables(ConsumableBudget::Compact);
+    }
     (state.finalize_and_validate(false), borrowed_charge_weapon)
 }
 
@@ -1186,7 +1283,7 @@ pub(super) fn optimize_full_loadout(
         mut state,
         init_sq,
         init_sim,
-        borrowed_charge_weapon,
+        mut borrowed_charge_weapon,
     } = match LoadoutState::prepare(
         req,
         ScoringPolicy {
@@ -1200,11 +1297,12 @@ pub(super) fn optimize_full_loadout(
         PrepareResult::Ready(prep) => *prep,
     };
 
-    let optimized = state.recover_blocked_with_consumables(&init_sq, &init_sim, budget, true, true);
+    let optimized = state.recover_blocked_with_consumables(&init_sq, &init_sim, budget, true);
     if req.gear_scope == GearScope::LockedOnly {
         if !optimized {
             state.optimize_consumables(budget);
         }
+        state.fallback_sanitize_if_blocked(0);
         return (state.finalize_and_validate(true), false);
     }
 
@@ -1212,9 +1310,13 @@ pub(super) fn optimize_full_loadout(
     let ascent_passes = if warm_start || defer_ascent { 1 } else { 2 };
     state.run_coordinate_ascent_passes(ascent_passes, 2);
 
-    if !warm_start && req.gear_scope == GearScope::WeaponsAndEquips && borrowed_charge_weapon {
+    if req.gear_scope == GearScope::WeaponsAndEquips
+        && ((!warm_start && borrowed_charge_weapon)
+            || !matches!(state.best_score, LoadoutScore::Complete { .. }))
+    {
         state.refresh_sensitivities();
         if state.upgrade_weapons_pass(false) {
+            borrowed_charge_weapon = true;
             state.refresh_sensitivities();
             state.run_coordinate_ascent_passes(2, 2);
             state.run_hill_climb();
@@ -1222,6 +1324,9 @@ pub(super) fn optimize_full_loadout(
     }
 
     state.finish_consumables_and_rebalance(optimized, budget, true);
+    if state.fallback_sanitize_if_blocked(1) && req.auto_consumables {
+        state.optimize_consumables(budget);
+    }
     (state.finalize_and_validate(true), borrowed_charge_weapon)
 }
 
@@ -1247,13 +1352,8 @@ pub(super) fn polish_equips(
         PrepareResult::Ready(prep) => *prep,
     };
 
-    let optimized = state.recover_blocked_with_consumables(
-        &init_sq,
-        &init_sim,
-        ConsumableBudget::Full,
-        true,
-        true,
-    );
+    let optimized =
+        state.recover_blocked_with_consumables(&init_sq, &init_sim, ConsumableBudget::Full, true);
     if req.gear_scope == GearScope::LockedOnly {
         if !optimized {
             state.optimize_consumables(ConsumableBudget::Full);
@@ -1289,8 +1389,7 @@ pub(super) fn upgrade_weapons(
     };
 
     let budget = ConsumableBudget::CompactIfComplete;
-    let optimized =
-        state.recover_blocked_with_consumables(&init_sq, &init_sim, budget, true, false);
+    let optimized = state.recover_blocked_with_consumables(&init_sq, &init_sim, budget, true);
     if req.gear_scope == GearScope::LockedOnly {
         if !optimized {
             state.optimize_consumables(budget);
@@ -1351,8 +1450,7 @@ pub(super) fn optimize_exact_program(
     };
 
     let budget = ConsumableBudget::Full;
-    let optimized =
-        state.recover_blocked_with_consumables(&init_sq, &init_sim, budget, true, false);
+    let optimized = state.recover_blocked_with_consumables(&init_sq, &init_sim, budget, true);
     if req.gear_scope == GearScope::LockedOnly {
         if !optimized {
             state.optimize_consumables(budget);
@@ -1380,4 +1478,261 @@ pub(super) fn optimize_exact_program(
         state.run_hill_climb();
     }
     state.finalize_and_validate(true)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::api::{
+        CombatSolveRequest, CueConditionKind, InstructionActionKind, RoleIntent, SectionKind,
+        TargetInput,
+    };
+    use crate::plan::solve::context::SolveContext;
+
+    fn test_slot(
+        op_name: &str,
+        weapon_id: Option<&str>,
+        role_intent: RoleIntent,
+    ) -> SlotLoadoutInput {
+        let cat = &*CATALOG;
+        let op = cat
+            .raw
+            .operators
+            .values()
+            .find(|o| o.id == op_name || o.slug == op_name)
+            .expect("operator exists");
+        let wid = weapon_id.map(str::to_owned).unwrap_or_else(|| {
+            cat.raw
+                .weapons
+                .values()
+                .find(|w| w.weapon_type == op.weapon_type)
+                .expect("weapon exists")
+                .id
+                .clone()
+        });
+        let eq0 = &cat.raw.t4_equips[cat.equips_by_part[0][0]].id;
+        let eq1 = &cat.raw.t4_equips[cat.equips_by_part[1][0]].id;
+        let eq2 = &cat.raw.t4_equips[cat.equips_by_part[2][0]].id;
+        SlotLoadoutInput {
+            operator_id: op.id.clone(),
+            level: 90,
+            elite: 4,
+            potential: 0,
+            skill_levels: [12, 12, 12, 12],
+            weapon_id: wid,
+            weapon_level: 90,
+            weapon_ranks: [9, 9, 9],
+            equip_ids: [eq0.clone(), eq1.clone(), eq2.clone(), eq2.clone()],
+            equip_forge: 3,
+            role_intent,
+            weapon_locked: false,
+            locked_suit_id: None,
+            tactical_item_id: None,
+            tactical_item_locked: false,
+            prebattle_potion_id: None,
+            prebattle_potion_locked: false,
+            equip_locked: [false; 4],
+            extra_atk_pct: 0.0,
+            extra_elem_dmg: 0.0,
+            extra_crit_rate: 0.0,
+            extra_crit_dmg: 0.0,
+            extra_ult_charge: 0.0,
+            extra_arts_intensity: 0.0,
+        }
+    }
+
+    #[test]
+    fn m16_incumbent_weapon_outside_hypothesis_is_not_returned() {
+        let cat = &*CATALOG;
+        let kay_op = cat
+            .raw
+            .operators
+            .values()
+            .find(|o| o.id == "kay" || o.slug == "kay")
+            .expect("kay exists");
+        let non_jet_lance = cat
+            .raw
+            .weapons
+            .values()
+            .find(|w| w.weapon_type == kay_op.weapon_type && w.id != "wpn_lance_0011")
+            .expect("non-JET lance exists")
+            .id
+            .clone();
+        let squad = vec![
+            test_slot("typhoeus", None, RoleIntent::Auto),
+            test_slot("kay", Some(&non_jet_lance), RoleIntent::Auto),
+        ];
+        let req = CombatSolveRequest {
+            squad,
+            target: TargetInput::default(),
+            scenario: ScenarioMode::HotBurst,
+            timed_seconds: 10.0,
+            gear_scope: GearScope::WeaponsAndEquips,
+            pinned_main_control: None,
+            derived_policies: Vec::new(),
+            auto_consumables: false,
+            pinned_program: None,
+        };
+        let ctx = SolveContext::build(&req).unwrap();
+        let jet_hyp = ctx
+            .hypotheses
+            .iter()
+            .find(|h| {
+                h.universes[1]
+                    .as_deref()
+                    .is_some_and(|u| !u.weapon_ids.iter().any(|w| w == &non_jet_lance))
+            })
+            .expect("flex-to-core hypothesis excludes non-JET weapon");
+        let allowed = &jet_hyp.universes[1].as_deref().unwrap().weapon_ids;
+        let prog = vec![ProgramInstruction {
+            slot: 0,
+            operator_id: req.squad[0].operator_id.clone(),
+            action: InstructionActionKind::Battle,
+            cue: CueConditionKind::OnReady,
+            cue_value: 0,
+            form_id: None,
+            hold_kind: None,
+            hold_ms: None,
+            section: SectionKind::BurstPayoff,
+            loop_round: 0,
+        }];
+        let mut sims = 0;
+        let ((chosen_inputs, _, _), _) = screen_loadout(
+            &LoadoutOptRequest {
+                incumbent_loadout: &req.squad,
+                squad_template: &ctx.squad_template,
+                hyp: jet_hyp,
+                gear_scope: req.gear_scope,
+                auto_consumables: false,
+                target: &req.target,
+                scenario: req.scenario,
+                horizon_ms: ctx.horizon_ms,
+                controller_slot: 0,
+                raw_program: &prog,
+                charge_cushion: 0.0,
+            },
+            &mut sims,
+        );
+        assert!(
+            allowed.iter().any(|w| w == &chosen_inputs[1].weapon_id),
+            "loadout_opt returned weapon {} outside hypothesis weapon_ids {:?}",
+            chosen_inputs[1].weapon_id,
+            allowed
+        );
+    }
+
+    #[test]
+    fn h9_gear_opt_rescues_energy_blocked_program_without_sanitizing_ult() {
+        let squad = vec![test_slot("endministrator", None, RoleIntent::PrimaryCore)];
+        let op_id = squad[0].operator_id.clone();
+        let req = CombatSolveRequest {
+            squad,
+            target: TargetInput::default(),
+            scenario: ScenarioMode::Sustained,
+            timed_seconds: 0.0,
+            gear_scope: GearScope::KeepWeapons,
+            pinned_main_control: None,
+            derived_policies: Vec::new(),
+            auto_consumables: false,
+            pinned_program: None,
+        };
+        let ctx = SolveContext::build(&req).unwrap();
+        let hyp = &ctx.hypotheses[0];
+        let base_panels = compute_squad_panels(&hyp.seed_inputs);
+        let base_sq = ctx
+            .squad_template
+            .instantiate_with_roles(&base_panels, &hyp.roles);
+        let max_eff = hyp.universes[0].as_deref().unwrap().charge_envelope.max_eff;
+        let base_eff = base_sq[0].panel.report.ult_charge_eff;
+        assert!(max_eff > base_eff + 0.10, "expected charge gear headroom");
+
+        // Find a battle-cast count whose Ultimate is blocked at 0-charge baseline
+        // yet feasible with real charge gear in this hypothesis.
+        let mut target_prog = None;
+        for battles in 4..=14 {
+            let mut prog: Vec<ProgramInstruction> = (0..battles)
+                .map(|r| ProgramInstruction {
+                    slot: 0,
+                    operator_id: op_id.clone(),
+                    action: InstructionActionKind::Battle,
+                    cue: CueConditionKind::OnReady,
+                    cue_value: 0,
+                    form_id: None,
+                    hold_kind: None,
+                    hold_ms: None,
+                    section: SectionKind::ChargeLoop,
+                    loop_round: (r as u8) + 1,
+                })
+                .collect();
+            prog.push(ProgramInstruction {
+                slot: 0,
+                operator_id: op_id.clone(),
+                action: InstructionActionKind::Ultimate,
+                cue: CueConditionKind::OnReady,
+                cue_value: 0,
+                form_id: None,
+                hold_kind: None,
+                hold_ms: None,
+                section: SectionKind::BurstPayoff,
+                loop_round: 0,
+            });
+            let sim_base = execute_program(
+                &base_sq,
+                &req.target,
+                req.scenario,
+                ctx.horizon_ms,
+                0,
+                &prog,
+            );
+            if !sim_base.any_blocked {
+                continue;
+            }
+            let (sim_max, _) = probe_program_with_virtual_charge(
+                &base_sq,
+                &req.target,
+                req.scenario,
+                ctx.horizon_ms,
+                0,
+                &prog,
+                [max_eff, 1.0, 1.0, 1.0],
+            );
+            if !sim_max.any_blocked {
+                target_prog = Some(prog);
+                break;
+            }
+        }
+        let raw_prog = target_prog.expect("found charge-gear-gated program");
+        let mut sims = 0;
+        let ((chosen_inputs, out_prog, _), _) = optimize_full_loadout(
+            &LoadoutOptRequest {
+                incumbent_loadout: &req.squad,
+                squad_template: &ctx.squad_template,
+                hyp,
+                gear_scope: req.gear_scope,
+                auto_consumables: false,
+                target: &req.target,
+                scenario: req.scenario,
+                horizon_ms: ctx.horizon_ms,
+                controller_slot: 0,
+                raw_program: &raw_prog,
+                charge_cushion: 0.0,
+            },
+            false,
+            &mut sims,
+        );
+        assert_eq!(
+            out_prog.len(),
+            raw_prog.len(),
+            "H9: gear optimization must rescue the full original program instead of sanitizing away the Ultimate"
+        );
+        let panels = compute_squad_panels(&chosen_inputs);
+        let sq = ctx
+            .squad_template
+            .instantiate_with_roles(&panels, &hyp.roles);
+        let fin = execute_program(&sq, &req.target, req.scenario, ctx.horizon_ms, 0, &out_prog);
+        assert!(
+            !fin.any_blocked && sq[0].panel.report.ult_charge_eff > base_eff,
+            "H9: rescued loadout must execute full program cleanly with supplied charge gear"
+        );
+    }
 }

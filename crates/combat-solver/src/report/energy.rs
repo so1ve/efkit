@@ -17,16 +17,6 @@ pub fn charge_target(required: f64, cushion: f64) -> f64 {
     }
 }
 
-pub fn reserve_factor(charges: &[SlotChargeReport], cushion: f64) -> f64 {
-    tight_charge_factor(
-        charges
-            .iter()
-            .filter(|cr| cr.status == ChargeStatusCode::Tight)
-            .count() as u8,
-        cushion,
-    )
-}
-
 pub fn tight_charge_factor(count: u8, cushion: f64) -> f64 {
     let penalty = if cushion > 0.04 { 0.88_f64 } else { 0.94_f64 };
     penalty.powi(i32::from(count))

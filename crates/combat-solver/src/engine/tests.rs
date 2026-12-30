@@ -60,11 +60,12 @@ fn compile(inputs: &[SlotLoadoutInput]) -> Vec<SquadSlotStatic> {
 
 #[test]
 fn static_move_forms_are_unique_and_in_bounds_in_default_and_active_states() {
-    let mut moves = MoveList::default();
+    let mut moves = SimMoveList::default();
+    let mut exec = MoveList::default();
     for op in OperatorId::ALL {
         let team = squad(&[op.as_slug()]);
         let mut seen = std::collections::HashMap::new();
-        let mut inspect = |step: &SimStepper<'_>, moves: &mut MoveList| {
+        let mut inspect = |step: &SimStepper<'_>, moves: &mut SimMoveList| {
             step.describe_slot_moves(0, true, moves);
             let mut mask = 0;
             for mv in moves.iter() {
@@ -93,7 +94,7 @@ fn static_move_forms_are_unique_and_in_bounds_in_default_and_active_states() {
                     None,
                 );
             }
-            if active.step_instruction(0, &press(0, action), &mut moves) {
+            if active.step_instruction(0, &press(0, action), &mut exec) {
                 active.advance_by_combat_ms(1000);
                 inspect(&active, &mut moves);
             }
@@ -142,7 +143,7 @@ fn sim_move_layout() {
 
 #[test]
 fn move_scratch_describes_only_the_current_slot() {
-    let mut moves = MoveList::default();
+    let mut moves = SimMoveList::default();
     for op in OperatorId::ALL {
         let team = squad(&[op.as_slug()]);
         let step = SimStepper::new(&team, &target(), HotBurst, None, 0);

@@ -4,7 +4,7 @@ use crate::equipment::suits::CompiledSuitPassive;
 use crate::equipment::tactical_item::CompiledTacticalItem;
 use crate::equipment::weapons::CompiledWeaponPassive;
 use crate::operators::{
-    CompileView, CompiledKitEnum, MoveList, OperatorId, TeamStaticView, WorldView,
+    CompileView, CompiledKitEnum, OperatorId, SimMoveList, TeamStaticView, WorldView,
     compile_discovered_kit, instruction_id_matches_operator,
 };
 
@@ -58,11 +58,11 @@ pub struct SquadSlotStatic {
 }
 
 impl SquadSlotStatic {
-    pub fn filter_forms(&self, moves: &mut MoveList) {
+    pub fn filter_forms(&self, moves: &mut SimMoveList) {
         if self.excluded_forms != 0 {
             moves
                 .items
-                .retain(|entry| self.excluded_forms & entry.mv.form.local_bit() == 0);
+                .retain(|mv| self.excluded_forms & mv.form.local_bit() == 0);
         }
     }
 

@@ -148,8 +148,14 @@ impl<'a> SchedulerCtx<'a> {
         pending_facts: &mut PendingFacts,
         sink: &mut S,
     ) {
+        let fact_bit = fact.bit();
         for listener_idx in 0..self.squad.len() {
-            if self.squad[listener_idx].kit.reacts_immediately(fact) != immediate {
+            let kit = &self.squad[listener_idx].kit;
+            if (kit.fact_interest_mask() & fact_bit) == 0 {
+                continue;
+            }
+            let reacts_now = kit.has_immediate_fact_reaction() && kit.reacts_immediately(fact);
+            if reacts_now != immediate {
                 continue;
             }
             let mut listener_fx = crate::operators::EffectList::new();

@@ -535,6 +535,20 @@ function generateRust() {
   lines.push("    }");
   lines.push("");
   lines.push(
+    "    pub(crate) fn describe_moves_only(&self, state: &LocalStateEnum, view: WorldView<'_>, out: &mut SimMoveList) {"
+  );
+  lines.push("        match (self, state) {");
+  for (const op of operators) {
+    lines.push(`            (Self::${op.pascal}(k), LocalStateEnum::${op.pascal}(s)) => {`);
+    lines.push("                let mut local = LocalMoveBuilder::new_moves_only(out);");
+    lines.push("                k.describe_moves(s, view, &mut local);");
+    lines.push("            }");
+  }
+  lines.push('            _ => unreachable!("mismatched kit/state variant"),');
+  lines.push("        }");
+  lines.push("    }");
+  lines.push("");
+  lines.push(
     "    pub(crate) fn resolve_cue(&self, state: &mut LocalStateEnum, cue: LocalCueEnum, view: WorldView<'_>, fx: &mut EffectEmitter<'_>) {"
   );
   lines.push("        match (self, state, cue) {");
@@ -548,6 +562,87 @@ function generateRust() {
   }
   lines.push('            _ => unreachable!("mismatched kit/state/cue variant"),');
   lines.push("        }");
+  lines.push("    }");
+  lines.push("");
+  const effectsRs = fs.readFileSync(
+    path.join(ROOT, "crates/combat-solver/src/operators/effects.rs"),
+    "utf8",
+  );
+  const factEnumMatch = /pub enum CombatFactKind \{([\s\S]*?)\}/.exec(effectsRs);
+  if (!factEnumMatch) {
+    throw new Error("Missing `pub enum CombatFactKind` in crates/combat-solver/src/operators/effects.rs");
+  }
+  const knownFactVariants = new Set(
+    [...factEnumMatch[1].matchAll(/^\s*([A-Z][A-Za-z0-9_]*)\s*=/gm)].map((m) => m[1]),
+  );
+  const opFactMeta = operators.map((op) => {
+    const src = fs.readFileSync(
+      path.join(ROOT, `crates/combat-solver/src/operators/${op.slug}.rs`),
+      "utf8",
+    );
+    const hasOnFact = /\bfn\s+on_fact\s*\(/.test(src);
+    const hasImmediate = /\bfn\s+reacts_immediately\s*\(/.test(src);
+    const hasPrecise = /\bprecise_subwindow_ms\b/.test(src);
+    const hasFsEffects = /\bfn\s+controller_final_strike_effects\s*\(/.test(src);
+    const importsFactVariants = /\buse\s+[^;]*\bCombatFact::/.test(src);
+    const variants = [
+      ...new Set([...src.matchAll(/\bCombatFact::([A-Z][A-Za-z0-9_]*)\b/g)].map((m) => m[1])),
+    ].sort();
+    for (const v of variants) {
+      if (!knownFactVariants.has(v)) {
+        throw new Error(`Unknown CombatFact variant ${v} referenced in ${op.slug}.rs`);
+      }
+    }
+    return { op, hasOnFact, hasImmediate, hasPrecise, hasFsEffects, importsFactVariants, variants };
+  });
+  lines.push("    #[inline]");
+  lines.push("    pub(crate) const fn fact_interest_mask(&self) -> u32 {");
+  lines.push("        use CombatFactKind as K;");
+  lines.push("        match self {");
+  for (const { op, hasOnFact, importsFactVariants, variants } of opFactMeta) {
+    let expr;
+    if (!hasOnFact) {
+      expr = "0";
+    } else if (importsFactVariants || variants.length === 0) {
+      expr = "u32::MAX";
+    } else if (variants.length === 1) {
+      expr = `1u32 << (K::${variants[0]} as u8)`;
+    } else {
+      expr = variants.map((v) => `(1u32 << (K::${v} as u8))`).join(" | ");
+    }
+    lines.push(`            Self::${op.pascal}(_) => ${expr},`);
+  }
+  lines.push("        }");
+  lines.push("    }");
+  lines.push("");
+  lines.push("    #[inline]");
+  lines.push("    pub(crate) const fn has_immediate_fact_reaction(&self) -> bool {");
+  const immediateOps = opFactMeta.filter((m) => m.hasImmediate).map((m) => `Self::${m.op.pascal}(_)`);
+  if (immediateOps.length === 0) {
+    lines.push("        false");
+  } else {
+    lines.push(`        matches!(self, ${immediateOps.join(" | ")})`);
+  }
+  lines.push("    }");
+  lines.push("");
+  lines.push("    #[inline]");
+  lines.push("    pub(crate) const fn has_precise_followup(&self) -> bool {");
+  const preciseOps = opFactMeta.filter((m) => m.hasPrecise).map((m) => `Self::${m.op.pascal}(_)`);
+  if (preciseOps.length === 0) {
+    lines.push("        false");
+  } else {
+    lines.push(`        matches!(self, ${preciseOps.join(" | ")})`);
+  }
+  lines.push("    }");
+  lines.push("");
+  lines.push("    #[inline]");
+  lines.push("    pub(crate) const fn has_controller_final_strike_effects(&self) -> bool {");
+  const fsOps = opFactMeta.filter((m) => m.hasFsEffects).map((m) => `Self::${m.op.pascal}(_)`);
+  if (fsOps.length === 0) {
+    lines.push("        false");
+  } else {
+    lines.push(`        matches!(self, ${fsOps.join(" | ")})`);
+  }
   lines.push("    }");
   lines.push("");
   lines.push("    pub(crate) fn reacts_immediately(&self, fact: &CombatFact) -> bool {");

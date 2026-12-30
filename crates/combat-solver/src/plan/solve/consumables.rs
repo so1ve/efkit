@@ -16,10 +16,9 @@ use crate::engine::observers::SensitivitySink;
 use crate::engine::scheduler::{SimulationResult, execute_program, execute_program_observed};
 use crate::engine::world::SquadSlotStatic;
 use crate::operators::{TeamPanelAura, resolve_instruction_slot};
-use crate::plan::beam::sanitize_candidate_with_sensitivity;
 use crate::report::energy::{charge_target, program_charge_intervals};
 
-use super::loadout_opt::{LoadoutScore, LoadoutState, scheduled_ults_for};
+use super::loadout_opt::{LoadoutScore, LoadoutState};
 
 #[derive(Clone, Copy, PartialEq, Eq)]
 pub(super) enum ConsumableBudget {
@@ -227,49 +226,16 @@ impl LoadoutState<'_> {
         init_sim: &SimulationResult,
         budget: ConsumableBudget,
         optimize_immediately: bool,
-        allow_sanitize: bool,
     ) -> bool {
         if !self.req.auto_consumables || !init_sim.any_blocked {
             return false;
         }
         self.seed_blocked_program(init_sq, init_sim);
-        let mut optimized = false;
         if optimize_immediately {
             self.optimize_consumables(budget);
-            optimized = true;
+            return true;
         }
-        if !matches!(self.best_score, LoadoutScore::Complete { .. }) && allow_sanitize {
-            let panels = compute_squad_panels(&self.best_inputs);
-            let squad = self
-                .req
-                .squad_template
-                .instantiate_with_roles(&panels, &self.req.hyp.roles);
-            let mut sens = [SlotDamageSensitivity::default(); 4];
-            let (program, sim) = sanitize_candidate_with_sensitivity(
-                &squad,
-                self.req.target,
-                self.req.scenario,
-                self.req.horizon_ms,
-                self.req.controller_slot,
-                std::mem::take(&mut self.active_prog),
-                &mut sens,
-            );
-            *self.sims_counter += 1;
-            self.active_prog = program;
-            self.sched_ults = scheduled_ults_for(&squad, &self.active_prog);
-            self.best_score = self
-                .score_real_sim(
-                    &self.best_inputs,
-                    &squad,
-                    &self.active_prog,
-                    &sim,
-                    &self.sched_ults,
-                )
-                .expect("auto consumables score incomplete programs");
-            self.refresh_from_sim(&squad, &sim, &sens);
-            optimized = false;
-        }
-        optimized
+        false
     }
 
     fn seed_blocked_program(&mut self, squad: &[SquadSlotStatic], sim: &SimulationResult) {
@@ -301,6 +267,7 @@ impl LoadoutState<'_> {
         let mut changed = false;
         let mut team_changed = false;
         let mut low_charge_changed = false;
+        let mut shortfall_slots = smallvec::SmallVec::<[usize; 4]>::new();
         for (d_idx, (member, _, charge)) in charges.into_iter().enumerate() {
             let slot = member.slot as usize;
             let input = &mut inputs[slot];
@@ -348,6 +315,9 @@ impl LoadoutState<'_> {
                                 |s| s.operator_id,
                             ) == Some(d_idx)
                     });
+            if charge.status.is_shortfall() {
+                shortfall_slots.push(slot);
+            }
             let potion = if blocked_combo && cdr.is_some() {
                 cdr
             } else if charge.status.is_shortfall() {
@@ -392,8 +362,41 @@ impl LoadoutState<'_> {
         if low_charge_changed {
             keep_better_consumable_trial(
                 &mut best,
-                self.evaluate_consumable_trial(low_charge_inputs, squad, &auras, &mut sims),
+                self.evaluate_consumable_trial(low_charge_inputs.clone(), squad, &auras, &mut sims),
             );
+        }
+        // Threshold tactical items (<50% energy) are non-monotonic in charge efficiency:
+        // 0% charge can leave a slot short while max charge can cross 50% early and lose
+        // a trigger. Try intermediate charge-potion tiers alongside lowest-charge gear.
+        if !shortfall_slots.is_empty() && squad_has_threshold_tactical_item(&low_charge_inputs) {
+            let max_eff = max_charge.map_or(f64::INFINITY, |p| p.ult_charge_eff);
+            let mut mid_potions: smallvec::SmallVec<[&str; 4]> = CATALOG
+                .raw
+                .prebattle_potions
+                .iter()
+                .filter(|p| p.ult_charge_eff > 0.0 && p.ult_charge_eff + 1e-6 < max_eff)
+                .map(|p| p.id.as_str())
+                .collect();
+            mid_potions.sort_unstable();
+            mid_potions.dedup();
+            for pid in mid_potions {
+                let mut mid_inputs = low_charge_inputs.clone();
+                let mut any_set = false;
+                for &slot in &shortfall_slots {
+                    if !mid_inputs[slot].prebattle_potion_locked
+                        && mid_inputs[slot].prebattle_potion_id.as_deref() != Some(pid)
+                    {
+                        mid_inputs[slot].prebattle_potion_id = Some(pid.to_owned());
+                        any_set = true;
+                    }
+                }
+                if any_set {
+                    keep_better_consumable_trial(
+                        &mut best,
+                        self.evaluate_consumable_trial(mid_inputs, squad, &auras, &mut sims),
+                    );
+                }
+            }
         }
         *self.sims_counter += sims;
         self.accept_consumable_trial(best);
@@ -443,7 +446,6 @@ impl LoadoutState<'_> {
                     reps.push(Some(id));
                 }
                 if (any_slot_needs_energy || screen_team_tactical_trials < 1)
-                    && screen_team_tactical_trials < 2
                     && let Some(id) = screen_team_tactical
                     && !reps.contains(&Some(id))
                 {
@@ -505,10 +507,8 @@ impl LoadoutState<'_> {
                 }
                 // Threshold tactical items (<50% energy) can fail to trigger when charge
                 // gear or a charge potion pushes energy above 50% too early. Test dropping
-                // charge alongside the tactical item as well.
-                if (!is_screen || !matches!(self.best_score, LoadoutScore::Complete { .. }))
-                    && is_threshold_tactical_item(id)
-                {
+                // charge alongside the tactical item across both screen and full passes.
+                if is_threshold_tactical_item(id) {
                     let is_team = id
                         .and_then(|tid| CATALOG.tactical_item_by_id(tid))
                         .is_some_and(|item| item.is_team);
@@ -560,8 +560,10 @@ impl LoadoutState<'_> {
             potion_query.force_stance = Some(self.req.hyp.stances[slot]);
             let stat_potions = rank_stat_potions(&potion_query, &ids);
             let stat_cap = if is_screen { 1 } else { 2 };
+            let threshold_active = squad_has_threshold_tactical_item(&self.best_inputs);
             let slot_needs_charge = self.req_charge_effs[slot] > 1.0005
-                || !matches!(self.best_score, LoadoutScore::Complete { .. });
+                || !matches!(self.best_score, LoadoutScore::Complete { .. })
+                || (threshold_active && is_charge_potion(input.prebattle_potion_id.as_deref()));
             let slot_casts_combo = self
                 .active_prog
                 .iter()
@@ -590,7 +592,14 @@ impl LoadoutState<'_> {
                     };
                     if is_screen {
                         stat_potions.iter().take(stat_cap).any(|&sid| sid == p.id)
-                            || (slot_needs_charge && screen_max_charge == Some(p.id.as_str()))
+                            || (slot_needs_charge
+                                && if threshold_active {
+                                    // Preserve lower and higher charge-potion tiers across
+                                    // low-energy tactical item thresholds.
+                                    p.ult_charge_eff > 0.0
+                                } else {
+                                    screen_max_charge == Some(p.id.as_str())
+                                })
                             || (slot_casts_combo && screen_best_cdr == Some(p.id.as_str()))
                             || (slot_has_threshold_stance
                                 && top_all_attrs_id == Some(p.id.as_str()))
@@ -613,10 +622,11 @@ impl LoadoutState<'_> {
                 let mut best =
                     self.evaluate_consumable_trial(inputs.clone(), &squad, &auras, &mut sims);
                 let mut adapted_inputs = inputs.clone();
+                let is_charge_or_attr = id
+                    .and_then(|id| CATALOG.prebattle_potion_by_id(id))
+                    .is_some_and(|p| p.ult_charge_eff > 0.0 || p.all_attrs > 0.0);
                 let adapted = self.req.gear_scope != GearScope::LockedOnly
-                    && id
-                        .and_then(|id| CATALOG.prebattle_potion_by_id(id))
-                        .is_some_and(|p| p.ult_charge_eff > 0.0 || p.all_attrs > 0.0)
+                    && is_charge_or_attr
                     && self.adapt_consumable_equips(
                         &mut adapted_inputs,
                         slot,
@@ -629,9 +639,11 @@ impl LoadoutState<'_> {
                         self.evaluate_consumable_trial(adapted_inputs, &squad, &auras, &mut sims),
                     );
                 }
-                if !is_screen
-                    && self.req.gear_scope != GearScope::LockedOnly
+                if self.req.gear_scope != GearScope::LockedOnly
                     && squad_has_threshold_tactical_item(&inputs)
+                    && (!is_screen
+                        || is_charge_or_attr
+                        || !matches!(self.best_score, LoadoutScore::Complete { .. }))
                     && self.adapt_lowest_charge_equips(&mut inputs, slot, &auras)
                 {
                     keep_better_consumable_trial(

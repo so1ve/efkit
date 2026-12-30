@@ -10,8 +10,8 @@ use crate::engine::reactions::on_skill_cast_start;
 use crate::engine::world::{CastContext, NATURAL_SP_PER_COMBAT_MS, SquadSlotStatic, WorldState};
 use crate::operators::{
     ActionButton, BlockDisposition, DerivedPolicyFormMeta, FormId, HitSkillKind, MoveBlock,
-    MoveEntry, MoveFlags, MoveList, MovePresentation, SimCommand, SimMove, StateTags, UnlockEvent,
-    resolve_instruction_slot,
+    MoveEntry, MoveFlags, MoveList, MovePresentation, SimCommand, SimMove, SimMoveList, StateTags,
+    UnlockEvent, resolve_instruction_slot,
 };
 
 use super::hold::{snapshot_covered_buffs, snapshot_enemy_badges, snapshot_ult_pct};
@@ -76,11 +76,11 @@ pub(super) fn plunge_move(world: &WorldState, slot_idx: usize) -> MoveEntry {
     entry
 }
 
-pub(super) fn apply_world_move_blocks(
+fn apply_world_move_blocks_iter<'a>(
     world: &WorldState,
     ctx: &SchedulerCtx<'_>,
     slot_idx: usize,
-    list: &mut MoveList,
+    moves: impl Iterator<Item = &'a mut SimMove>,
 ) {
     let squad = ctx.squad;
     let ctrl = usize::from(world.current_controller_slot());
@@ -89,8 +89,7 @@ pub(super) fn apply_world_move_blocks(
         StateTags::LOCK_SWITCH,
         ctrl != slot_idx && world.control_tags().contains(StateTags::LOCK_SWITCH),
     );
-    for entry in &mut list.items {
-        let mv = &mut entry.mv;
+    for mv in moves {
         if mv.allowed_by(tags)
             || matches!(
                 mv.block,
@@ -112,6 +111,29 @@ pub(super) fn apply_world_move_blocks(
         };
         mv.block = Some(MoveBlock::AlreadyInStance { key });
     }
+}
+
+pub(super) fn apply_world_move_blocks(
+    world: &WorldState,
+    ctx: &SchedulerCtx<'_>,
+    slot_idx: usize,
+    list: &mut MoveList,
+) {
+    apply_world_move_blocks_iter(
+        world,
+        ctx,
+        slot_idx,
+        list.items.iter_mut().map(|entry| &mut entry.mv),
+    );
+}
+
+pub(super) fn apply_world_sim_move_blocks(
+    world: &WorldState,
+    ctx: &SchedulerCtx<'_>,
+    slot_idx: usize,
+    list: &mut SimMoveList,
+) {
+    apply_world_move_blocks_iter(world, ctx, slot_idx, list.items.iter_mut());
 }
 
 fn move_key(slot: &SquadSlotStatic, mv: &SimMove) -> &'static str {
@@ -169,7 +191,7 @@ fn find_matching_move(
         SimCommand::Cast { button, form, .. } => (button, form),
         SimCommand::Wait(_) => unreachable!("wait has no move"),
     };
-    let view = world.make_world_view(slot_idx, squad);
+    let view = world.make_move_world_view(slot_idx, squad);
     squad[slot_idx]
         .kit
         .describe_moves(&world.active_slots()[slot_idx].local_state, view, list);
@@ -310,7 +332,7 @@ impl<'a> SimStepper<'a> {
         let squad = self.ctx.squad;
         let n = squad.len().min(4);
         let mut mask = 0u8;
-        let mut moves = MoveList::default();
+        let mut moves = SimMoveList::default();
         for v in 0..n {
             if v == cast_slot
                 || self.world.active_prompt_for_slot(v as u8).is_none()
@@ -318,13 +340,13 @@ impl<'a> SimStepper<'a> {
             {
                 continue;
             }
-            let view = self.world.make_world_view(v, squad);
-            squad[v].kit.describe_moves(
+            let view = self.world.make_move_world_view(v, squad);
+            squad[v].kit.describe_moves_only(
                 &self.world.active_slots()[v].local_state,
                 view,
                 &mut moves,
             );
-            apply_world_move_blocks(&self.world, &self.ctx, v, &mut moves);
+            apply_world_sim_move_blocks(&self.world, &self.ctx, v, &mut moves);
             let competes = moves.iter().any(|mv| {
                 mv.button == ActionButton::Combo
                     && mv.flags.contains(MoveFlags::CONSUMES_COMBO_PROMPT)

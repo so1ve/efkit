@@ -522,6 +522,7 @@ pub struct WorldState {
     pub slot0_elem: Elem,
     slots: [SlotWorldState; 4],
     slot_count: u8,
+    pub has_competing_shared_aura: bool,
     pub next_combo_trigger_seq: u16,
     tactical_items: Option<[TacticalItemRuntime; 4]>,
     pub combo_prompts: [Option<ComboOpportunityInstance>; 4],
@@ -558,6 +559,7 @@ impl Clone for WorldState {
             slot0_elem: self.slot0_elem,
             slots: [a.clone(), b.clone(), c.clone(), d.clone()],
             slot_count: self.slot_count,
+            has_competing_shared_aura: self.has_competing_shared_aura,
             next_combo_trigger_seq: self.next_combo_trigger_seq,
             tactical_items: self.tactical_items,
             combo_prompts: self.combo_prompts,
@@ -593,6 +595,7 @@ impl Clone for WorldState {
             slot.clone_from(source);
         }
         self.slot_count = source.slot_count;
+        self.has_competing_shared_aura = source.has_competing_shared_aura;
         self.next_combo_trigger_seq = source.next_combo_trigger_seq;
         self.tactical_items = source.tactical_items;
         self.combo_prompts = source.combo_prompts;
@@ -783,6 +786,7 @@ impl WorldState {
             slot0_elem,
             slots,
             slot_count,
+            has_competing_shared_aura: false,
             next_combo_trigger_seq: 1,
             tactical_items: squad
                 .iter()
@@ -929,7 +933,10 @@ impl WorldState {
         };
         let mut caps = FinalStrikeCapability::empty();
         for (i, member) in squad.iter().enumerate() {
-            let view = self.make_world_view(i, squad);
+            if !member.kit.has_controller_final_strike_effects() {
+                continue;
+            }
+            let view = self.make_move_world_view(i, squad);
             caps = caps.union(
                 member
                     .kit
@@ -965,7 +972,14 @@ impl WorldState {
         if !has_fs_in_chain {
             return false;
         }
-        let view = self.make_world_view(ctrl, squad);
+        if trigger == ComboTriggerKind::FinalStrike {
+            return true;
+        }
+        let view = if trigger == ComboTriggerKind::FinalStrikePhysVulnOrFracture {
+            self.make_world_view(ctrl, squad)
+        } else {
+            self.make_move_world_view(ctrl, squad)
+        };
         let caps = self.controller_final_strike_effects(squad);
         caps.can_satisfy_combo_trigger(trigger, &view)
     }
@@ -1314,31 +1328,89 @@ impl WorldState {
         slot_idx: usize,
         squad: &[SquadSlotStatic],
     ) -> WorldView<'a> {
+        self.make_world_view_inner::<true>(slot_idx, squad)
+    }
+
+    /// Lightweight `WorldView` for `describe_moves` / move availability queries,
+    /// which only inspect cooldowns, resources, prompts, target states, fields,
+    /// and damage pools — never runtime buff-derived stats or health.
+    pub fn make_move_world_view<'a>(
+        &'a self,
+        slot_idx: usize,
+        squad: &[SquadSlotStatic],
+    ) -> WorldView<'a> {
+        self.make_world_view_inner::<false>(slot_idx, squad)
+    }
+
+    #[inline]
+    fn make_world_view_inner<'a, const FULL: bool>(
+        &'a self,
+        slot_idx: usize,
+        squad: &[SquadSlotStatic],
+    ) -> WorldView<'a> {
         let now = self.clock.combat_ms;
         let sw = &self.active_slots()[slot_idx];
         use crate::api::AttrKey;
-        let stats = self.view_stats(slot_idx, squad);
         let my_pool = self
             .target
             .damage_pools
             .iter()
             .find(|p| p.owner_slot == slot_idx as u8 && p.expires_combat_ms > now);
         let panel = &squad[slot_idx].panel;
-        let ctrl = self.current_controller_slot() as usize;
-        let health = self.health(slot_idx);
+        let ctrl = self.current_controller_slot();
+        let (
+            runtime_str,
+            runtime_agi,
+            defense,
+            controller_hp_ratio,
+            shielded,
+            target_vuln_elem_mask,
+            runtime_wisd,
+            runtime_will,
+            runtime_crit_rate,
+            runtime_arts_intensity,
+        ) = if FULL {
+            let stats = self.view_stats(slot_idx, squad);
+            let health = self.health(slot_idx);
+            (
+                panel.runtime_attr(AttrKey::Str, stats.attr_pct),
+                panel.runtime_attr(AttrKey::Agi, stats.attr_pct),
+                (f64::from(panel.report.def) * (1.0 + stats.defense_pct)).round() as i32,
+                1.0 - self.health(ctrl as usize).missing_hp
+                    / f64::from(squad[ctrl as usize].panel.report.hp),
+                health.shield_until_ms > now && health.shield > 0.0,
+                stats.vuln_mask,
+                panel.runtime_attr(AttrKey::Wisd, stats.attr_pct),
+                panel.runtime_attr(AttrKey::Will, stats.attr_pct),
+                stats.crit_rate,
+                stats.arts_intensity,
+            )
+        } else {
+            (
+                panel.report.str_val,
+                panel.report.agi_val,
+                panel.report.def,
+                1.0,
+                false,
+                0,
+                panel.report.wisd_val,
+                panel.report.will_val,
+                panel.report.crit_rate,
+                panel.arts_intensity_f64,
+            )
+        };
         WorldView {
-            runtime_str: panel.runtime_attr(AttrKey::Str, stats.attr_pct),
-            runtime_agi: panel.runtime_attr(AttrKey::Agi, stats.attr_pct),
-            defense: (f64::from(panel.report.def) * (1.0 + stats.defense_pct)).round() as i32,
+            runtime_str,
+            runtime_agi,
+            defense,
             max_hp: panel.report.hp,
             target_charging: self.target.charging,
-            controller_hp_ratio: 1.0
-                - self.health(ctrl).missing_hp / f64::from(squad[ctrl].panel.report.hp),
-            shielded: health.shield_until_ms > now && health.shield > 0.0,
-            target_vuln_elem_mask: stats.vuln_mask,
+            controller_hp_ratio,
+            shielded,
+            target_vuln_elem_mask,
             target_airborne: self.target.airborne_until_ms > now,
             my_slot: slot_idx as u8,
-            controller_slot: self.current_controller_slot(),
+            controller_slot: ctrl,
             slot0_elem: self.slot0_elem,
             combat_ms: now,
             sp_milli: self.sp_milli,
@@ -1347,10 +1419,10 @@ impl WorldState {
             my_combo_cd_remain_ms: self.combo_cd_remain_ms(slot_idx),
             my_ult_cd_remain_ms: sw.ult_cd_until_ms.saturating_sub(now),
             my_actor_busy_remain_ms: sw.actor_busy_until_ms.saturating_sub(now),
-            runtime_wisd: panel.runtime_attr(AttrKey::Wisd, stats.attr_pct),
-            runtime_will: panel.runtime_attr(AttrKey::Will, stats.attr_pct),
-            runtime_crit_rate: stats.crit_rate,
-            runtime_arts_intensity: stats.arts_intensity,
+            runtime_wisd,
+            runtime_will,
+            runtime_crit_rate,
+            runtime_arts_intensity,
             target_count: self.target.target_count,
             conditions: self.target.conditions,
             link_stacks: self.link_stacks,

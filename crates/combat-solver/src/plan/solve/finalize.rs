@@ -1,17 +1,66 @@
+use rustc_hash::FxHashSet;
+
 use crate::api::{
-    AuditSeverity, CycleSummaryKind, ProgramInstruction, ResolvedRole, RoleIntent, ScenarioMode,
+    AuditSeverity, ChargeStatusCode, CueLinkageKind, CycleSummaryKind, InstructionActionKind,
+    ProgramInstruction, ResolvedRole, RoleIntent, ScenarioMode, SectionKind, SlotChargeReport,
     SlotLoadoutInput, TierKey, TierSolutionReport,
 };
 use crate::build::panel::compute_squad_panels;
-use crate::report::energy::reserve_factor;
+use crate::report::energy::charge_target;
 use crate::report::replay::role_reports_for_squad;
 use crate::report::trace::{TierReportInput, build_tier_solution_report};
 
 use super::context::SolveContext;
 pub(super) const EASY_DPS_FLOOR: f64 = 0.85;
-pub(super) const EASY_PERIODIC_DPS_FLOOR: f64 = 0.72;
 pub(super) const EASY_PRESS_COST: f64 = 0.002;
+pub(super) const EASY_NON_SUSTAINED_PRESS_COST: f64 = 0.00045;
+pub(super) const STANDARD_PRESS_COST: f64 = 0.00015;
 pub(super) const ALL_TIERS: [TierKey; 3] = [TierKey::Easy, TierKey::Standard, TierKey::Limit];
+
+/// Unified scale-invariant button-press cost shared by fast screening, LNS, and
+/// final tier ranking. Limit (`cost == 0.0`) applies zero press penalty.
+pub(super) fn apply_tier_press_cost(
+    tier: TierKey,
+    scenario: ScenarioMode,
+    value: f64,
+    presses: u32,
+) -> f64 {
+    let cost = match tier {
+        TierKey::Easy if scenario == ScenarioMode::Sustained => EASY_PRESS_COST,
+        TierKey::Easy => EASY_NON_SUSTAINED_PRESS_COST,
+        TierKey::Standard => STANDARD_PRESS_COST,
+        TierKey::Limit => 0.0,
+    };
+    if cost == 0.0 {
+        value
+    } else {
+        value / (1.0 + cost * f64::from(presses))
+    }
+}
+
+/// Continuous per-slot tight-charge risk factor in `(0.0, 1.0]` shared by loadout
+/// optimization (`loadout_opt.rs`) and final tier ranking (`finalize.rs`).
+/// Limit (`cushion == 0.0`) always returns `1.0`.
+pub(super) fn slot_charge_risk_factor(
+    status: ChargeStatusCode,
+    actual_eff: f64,
+    required_eff: f64,
+    cushion: f64,
+) -> f64 {
+    if cushion <= 0.0 || status != ChargeStatusCode::Tight || required_eff <= 1.0005 {
+        return 1.0;
+    }
+    let target = charge_target(required_eff, cushion);
+    let shortfall = ((target - actual_eff) / cushion).clamp(0.0, 1.0);
+    let max_penalty_base = if cushion > 0.04 { 0.94_f64 } else { 0.97_f64 };
+    max_penalty_base.powf(shortfall)
+}
+
+pub(super) fn squad_charge_risk_factor(charges: &[SlotChargeReport], cushion: f64) -> f64 {
+    charges.iter().fold(1.0, |acc, cr| {
+        acc * slot_charge_risk_factor(cr.status, cr.actual_eff, cr.required_eff, cushion)
+    })
+}
 
 #[derive(Clone, Debug, PartialEq, Eq, Hash)]
 pub(super) struct ProgSigKey {
@@ -78,6 +127,10 @@ pub(super) fn is_clean_report(rep: &TierSolutionReport) -> bool {
             .any(|i| matches!(i.severity, AuditSeverity::Warn | AuditSeverity::Error))
 }
 
+pub(super) fn is_valid_clean(w: &WinningNative) -> bool {
+    w.valid && is_clean_report(&w.report)
+}
+
 pub(super) fn explicit_subcore_ult_count(report: &TierSolutionReport) -> usize {
     report
         .resolved_roles
@@ -96,7 +149,9 @@ pub(super) fn explicit_subcore_multiplier(tier: TierKey, count: usize) -> f64 {
     if tier == TierKey::Limit {
         1.0
     } else {
-        1.0 + 0.14 * count as f64
+        // Modest preference honoring explicit SubCore intent without overriding
+        // large real DPS losses.
+        1.0 + 0.05 * count.min(2) as f64
     }
 }
 
@@ -109,6 +164,89 @@ pub(super) fn tier_selection_metric(
         * explicit_subcore_multiplier(tier, explicit_subcore_ult_count(report))
 }
 
+/// Measurable execution-burden metrics used by Easy scoring and cross-tier
+/// reconciliation (actual button presses, pace, memorized steps, distinct moves,
+/// tail variation, controller switches, tight/precise windows, and charge margin).
+#[derive(Clone, Copy, Debug)]
+pub(super) struct EasyExecutionBurden {
+    pub button_presses: u32,
+    pub presses_per_min: f64,
+    pub memorized_charge_steps: u32,
+    pub distinct_charge_moves: u32,
+    pub is_periodic: bool,
+    pub has_tail_variation: bool,
+    pub switch_count: u32,
+    pub tight_window_count: u32,
+    pub precise_followup_count: u32,
+}
+
+fn memorized_charge_complexity(program: &[ProgramInstruction], is_periodic: bool) -> (u32, u32) {
+    let mut memorized = 0u32;
+    let mut distinct = FxHashSet::default();
+    for p in program {
+        if p.action == InstructionActionKind::Hold {
+            continue;
+        }
+        let in_scope = if is_periodic {
+            p.section == SectionKind::Opener
+                || (p.section == SectionKind::ChargeLoop && p.loop_round == 1)
+        } else {
+            matches!(
+                p.section,
+                SectionKind::Opener | SectionKind::ChargeLoop | SectionKind::ChargeTail
+            )
+        };
+        if in_scope {
+            memorized += 1;
+            distinct.insert((p.slot, p.action, p.form_id.as_deref()));
+        }
+    }
+    (memorized, distinct.len() as u32)
+}
+
+impl EasyExecutionBurden {
+    pub(super) fn from_report(report: &TierSolutionReport) -> Self {
+        let is_periodic = is_periodic_report(report);
+        let (memorized_charge_steps, distinct_charge_moves) =
+            memorized_charge_complexity(&report.program, is_periodic);
+        let presses_per_min =
+            f64::from(report.button_press_count) * 60_000.0 / (report.elapsed_ms.max(1000) as f64);
+        let switch_count = report
+            .program
+            .iter()
+            .filter(|p| p.action == InstructionActionKind::SwitchController)
+            .count() as u32;
+        let easy_margin = TierKey::Easy.safety_margin_ms() as u32;
+        let mut tight_window_count = 0u32;
+        let mut precise_followup_count = 0u32;
+        for cue in &report.cues {
+            if cue.coverage_warning.is_some() || cue.slack_ms.is_some_and(|ms| ms < easy_margin) {
+                tight_window_count += 1;
+            }
+            if matches!(
+                cue.linkage,
+                Some(CueLinkageKind::DerivedFollowUp {
+                    is_precise_timing: true,
+                    ..
+                })
+            ) {
+                precise_followup_count += 1;
+            }
+        }
+        Self {
+            button_presses: report.button_press_count,
+            presses_per_min,
+            memorized_charge_steps,
+            distinct_charge_moves,
+            is_periodic,
+            has_tail_variation: report.has_tail_variation,
+            switch_count,
+            tight_window_count,
+            precise_followup_count,
+        }
+    }
+}
+
 pub(super) fn easy_sustained_tier_multiplier(
     program: &[ProgramInstruction],
     charge_repeat_count: u8,
@@ -116,21 +254,95 @@ pub(super) fn easy_sustained_tier_multiplier(
     ctrl_is_pure_support_uncountered: bool,
     uncast_subcore_count: usize,
 ) -> f64 {
-    let mut mult = if !is_memorizable_easy_charge(program, charge_repeat_count, has_tail_variation)
-    {
-        0.82
-    } else if !is_isomorphic_easy_loop(program, charge_repeat_count, has_tail_variation) {
-        0.94
-    } else {
+    let is_periodic = is_isomorphic_easy_loop(program, charge_repeat_count, has_tail_variation);
+    let mut mult = if is_periodic {
         1.0
+    } else if is_memorizable_easy_charge(program, charge_repeat_count, has_tail_variation) {
+        0.95
+    } else {
+        0.89
     };
+    let (memorized_steps, distinct_moves) = memorized_charge_complexity(program, is_periodic);
+    mult /= 1.0 + 0.004 * f64::from(memorized_steps.saturating_sub(6));
+    mult /= 1.0 + 0.003 * f64::from(distinct_moves.saturating_sub(5));
+    let switch_count = program
+        .iter()
+        .filter(|p| p.action == InstructionActionKind::SwitchController)
+        .count();
+    if switch_count > 0 {
+        mult *= 0.97_f64.powi(switch_count.min(4) as i32);
+    }
     if ctrl_is_pure_support_uncountered {
-        mult *= 0.82;
+        mult *= 0.88;
     }
     if uncast_subcore_count > 0 {
-        mult *= 0.90_f64.powi(uncast_subcore_count as i32);
+        mult *= 0.92_f64.powi(uncast_subcore_count as i32);
     }
     mult
+}
+
+/// Principled Easy-vs-Standard adoption decision during cross-tier reconciliation.
+/// Guarantees Easy never keeps a lower-DPS route that also requires MORE button
+/// presses than a clean, valid Easy-retiered Standard route.
+pub(super) fn should_easy_adopt_standard(
+    scenario: ScenarioMode,
+    easy: &WinningNative,
+    adapted: &WinningNative,
+) -> bool {
+    if !is_valid_clean(adapted) {
+        return false;
+    }
+    if !is_valid_clean(easy) {
+        return true;
+    }
+    let easy_metric = scenario.report_primary_metric(&easy.report);
+    let std_metric = scenario.report_primary_metric(&adapted.report);
+    if std_metric <= easy_metric {
+        return false;
+    }
+    let easy_b = EasyExecutionBurden::from_report(&easy.report);
+    let std_b = EasyExecutionBurden::from_report(&adapted.report);
+
+    // 1. Strict no-inversion: never prefer a lower-DPS route with MORE button presses.
+    if easy_b.button_presses > std_b.button_presses {
+        return true;
+    }
+    // 2. Pareto dominance on DPS + Easy burden: Standard has <= presses, is at
+    //    least as simple structurally, and is no worse on switches, tight windows,
+    //    or Easy charge cushion.
+    let easy_tight_chg = easy
+        .report
+        .charge_by_slot
+        .iter()
+        .filter(|c| c.status == ChargeStatusCode::Tight)
+        .count();
+    let std_tight_chg = adapted
+        .report
+        .charge_by_slot
+        .iter()
+        .filter(|c| c.status == ChargeStatusCode::Tight)
+        .count();
+    let std_at_least_as_simple = (!easy_b.is_periodic && scenario == ScenarioMode::Sustained)
+        || (std_b.is_periodic && easy_b.is_periodic)
+        || (scenario == ScenarioMode::Sustained
+            && !std_b.has_tail_variation
+            && std_b.memorized_charge_steps <= easy_b.memorized_charge_steps
+            && std_b.distinct_charge_moves <= easy_b.distinct_charge_moves);
+    if std_at_least_as_simple
+        && std_b.button_presses <= easy_b.button_presses
+        && std_b.switch_count <= easy_b.switch_count
+        && std_b.tight_window_count <= easy_b.tight_window_count
+        && std_tight_chg <= easy_tight_chg
+    {
+        return true;
+    }
+    // 3. DPS floor: never sacrifice > 15% DPS for periodicity (no 72% loophole).
+    if easy_metric < std_metric * EASY_DPS_FLOOR {
+        return true;
+    }
+    // 4. Principled trade-off on Easy's full measurable execution-burden objective.
+    preference_score(adapted.obj, adapted.preferred_count)
+        > preference_score(easy.obj, easy.preferred_count)
 }
 
 fn same_charge_step(a: &ProgramInstruction, b: &ProgramInstruction) -> bool {
@@ -259,22 +471,20 @@ pub(super) fn tier_objective_score(
     free_gear: bool,
 ) -> f64 {
     let mut score = tier_selection_metric(tier, scenario, report);
-    if scenario == ScenarioMode::Sustained
-        && report
-            .resolved_roles
-            .iter()
-            .any(|r| r.resolved == ResolvedRole::PrimaryCore)
-        && !report.resolved_roles.iter().any(|r| {
+    if scenario == ScenarioMode::Sustained {
+        let primary_missing_ult = report.resolved_roles.iter().any(|r| {
             r.resolved == ResolvedRole::PrimaryCore
-                && report
+                && !report
                     .by_operator
                     .iter()
                     .any(|o| o.slot == r.slot && o.ult_casts > 0)
-        })
-    {
-        score *= 0.25;
+        });
+        if primary_missing_ult {
+            score *= 0.25;
+        }
     }
-    if free_gear
+    if tier != TierKey::Limit
+        && free_gear
         && scenario == ScenarioMode::Sustained
         && report
             .by_operator
@@ -313,11 +523,11 @@ pub(super) fn tier_objective_score(
     {
         score *= 0.12;
     }
-    if scenario == ScenarioMode::Sustained {
+    if tier != TierKey::Limit && scenario == ScenarioMode::Sustained {
         let mut seen_primary_ult = false;
         let mut unconsumed_post_primary_link_ults = 0i32;
         for (idx, cue) in report.cues.iter().enumerate() {
-            if cue.section != crate::api::SectionKind::BurstPayoff
+            if cue.section != SectionKind::BurstPayoff
                 || !cue.is_base_ult()
                 || cue.blocked_reason.is_some()
             {
@@ -346,9 +556,8 @@ pub(super) fn tier_objective_score(
                         && ((later.slot == cue.slot && later.is_derived_ult())
                             || ((matches!(
                                 later.action,
-                                crate::api::InstructionActionKind::Ultimate
-                                    | crate::api::InstructionActionKind::Plunge
-                            ) || (later.action == crate::api::InstructionActionKind::Battle
+                                InstructionActionKind::Ultimate | InstructionActionKind::Plunge
+                            ) || (later.action == InstructionActionKind::Battle
                                 && later.active_stance_owner_slot.is_some()))
                                 && report.resolved_roles.iter().any(|r| {
                                     r.slot == later.slot && r.resolved != ResolvedRole::PureSupport
@@ -362,54 +571,55 @@ pub(super) fn tier_objective_score(
             score *= 0.90_f64.powi(unconsumed_post_primary_link_ults);
         }
     }
-    score *= reserve_factor(&report.charge_by_slot, tier.charge_cushion()).powf(0.15);
-    match tier {
-        TierKey::Easy => {
-            if scenario == ScenarioMode::Sustained {
-                let has_core_slot = report
+    score *= squad_charge_risk_factor(&report.charge_by_slot, tier.charge_cushion());
+    if tier == TierKey::Easy {
+        let burden = EasyExecutionBurden::from_report(report);
+        if scenario == ScenarioMode::Sustained {
+            let has_core_slot = report
+                .resolved_roles
+                .iter()
+                .any(|r| r.resolved != ResolvedRole::PureSupport);
+            let ctrl_is_pure_support = has_core_slot
+                && report
                     .resolved_roles
                     .iter()
-                    .any(|r| r.resolved != ResolvedRole::PureSupport);
-                let ctrl_is_pure_support = has_core_slot
-                    && report
-                        .resolved_roles
-                        .iter()
-                        .find(|r| r.slot == report.main_control_slot)
-                        .is_some_and(|r| {
-                            r.resolved == ResolvedRole::PureSupport
-                                && r.intent != RoleIntent::PrimaryCore
-                        });
-                let uncast_subcores = report
-                    .resolved_roles
-                    .iter()
-                    .filter(|r| {
-                        r.resolved == ResolvedRole::SubCore
-                            && !report
-                                .by_operator
-                                .iter()
-                                .any(|o| o.slot == r.slot && o.ult_casts > 0)
-                    })
-                    .count();
-                score *= easy_sustained_tier_multiplier(
-                    &report.program,
-                    report.charge_repeat_count,
-                    report.has_tail_variation,
-                    ctrl_is_pure_support && !counters_attack(report),
-                    uncast_subcores,
-                );
-            }
-            // In a repeating loop a successful guard also covers an enemy attack.
-            if counters_attack(report) {
-                score *= 1.10;
-            }
-            score *= 1.0 / (1.0 + EASY_PRESS_COST * f64::from(report.button_press_count));
+                    .find(|r| r.slot == report.main_control_slot)
+                    .is_some_and(|r| {
+                        r.resolved == ResolvedRole::PureSupport
+                            && r.intent != RoleIntent::PrimaryCore
+                    });
+            let uncast_subcores = report
+                .resolved_roles
+                .iter()
+                .filter(|r| {
+                    r.resolved == ResolvedRole::SubCore
+                        && !report
+                            .by_operator
+                            .iter()
+                            .any(|o| o.slot == r.slot && o.ult_casts > 0)
+                })
+                .count();
+            score *= easy_sustained_tier_multiplier(
+                &report.program,
+                report.charge_repeat_count,
+                report.has_tail_variation,
+                ctrl_is_pure_support && !counters_attack(report),
+                uncast_subcores,
+            );
+            score /= 1.0 + 0.0015 * (burden.presses_per_min - 30.0).max(0.0);
         }
-        TierKey::Standard => {
-            score -= (report.button_press_count as f64) * 18.0;
+        if burden.tight_window_count > 0 {
+            score *= 0.985_f64.powi(burden.tight_window_count.min(6) as i32);
         }
-        TierKey::Limit => {}
+        if burden.precise_followup_count > 0 {
+            score *= 0.98_f64.powi(burden.precise_followup_count.min(4) as i32);
+        }
+        // In a repeating loop a successful guard also covers an enemy attack.
+        if counters_attack(report) {
+            score *= 1.10;
+        }
     }
-    score
+    apply_tier_press_cost(tier, scenario, score, report.button_press_count)
 }
 
 pub(super) fn build_final_tier_report(
@@ -437,4 +647,291 @@ pub(super) fn build_final_tier_report(
         include_details: true,
         require_primary_ult_closure: true,
     })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::api::{
+        CueConditionKind, Elem, MultiLaneReport, OperatorContributionReport, SlotRoleReport,
+    };
+
+    fn dummy_inst(slot: u8, section: SectionKind, loop_round: u8) -> ProgramInstruction {
+        ProgramInstruction {
+            slot,
+            operator_id: format!("op_{slot}"),
+            action: InstructionActionKind::Battle,
+            form_id: None,
+            cue: CueConditionKind::OnReady,
+            cue_value: 0,
+            hold_kind: None,
+            hold_ms: None,
+            section,
+            loop_round,
+        }
+    }
+
+    fn dummy_report(
+        tier: TierKey,
+        dps: f64,
+        elapsed_ms: u64,
+        presses: u32,
+        charge_repeat_count: u8,
+        has_tail_variation: bool,
+        program: Vec<ProgramInstruction>,
+    ) -> TierSolutionReport {
+        let total_damage = dps * (elapsed_ms as f64 / 1000.0);
+        TierSolutionReport {
+            tier,
+            feasible: true,
+            infeasible_reason: None,
+            cycle_kind: CycleSummaryKind::SustainedLoop,
+            main_control_slot: 0,
+            main_control_operator_id: "op_0".into(),
+            combo_priority_slots: Vec::new(),
+            combo_priority_constrained: false,
+            resolved_roles: vec![
+                SlotRoleReport {
+                    slot: 0,
+                    operator_id: "op_0".into(),
+                    intent: RoleIntent::Auto,
+                    resolved: ResolvedRole::PrimaryCore,
+                    badge: None,
+                    combo_trigger: crate::api::ComboTriggerKind::FinalStrike,
+                },
+                SlotRoleReport {
+                    slot: 1,
+                    operator_id: "op_1".into(),
+                    intent: RoleIntent::Auto,
+                    resolved: ResolvedRole::PureSupport,
+                    badge: None,
+                    combo_trigger: crate::api::ComboTriggerKind::FinalStrike,
+                },
+                SlotRoleReport {
+                    slot: 2,
+                    operator_id: "op_2".into(),
+                    intent: RoleIntent::Auto,
+                    resolved: ResolvedRole::PureSupport,
+                    badge: None,
+                    combo_trigger: crate::api::ComboTriggerKind::FinalStrike,
+                },
+            ],
+            squad_loadout: Vec::new(),
+            panels: Vec::new(),
+            charge_by_slot: Vec::new(),
+            tactical_item_events: Vec::new(),
+            elapsed_ms,
+            combat_ms: elapsed_ms,
+            total_damage,
+            burst_damage: total_damage * 0.5,
+            elapsed_dps: dps,
+            combat_dps: dps,
+            burst_elapsed_dps: dps,
+            enemy_hp: 1.0,
+            hp_cut_pct: 100.0,
+            sp_consumed_total: 0.0,
+            sp_recovered_total: 0.0,
+            expected_extra_sp: 0.0,
+            sp_overflow_total: 0.0,
+            button_press_count: presses,
+            charge_repeat_count,
+            has_tail_variation,
+            tightest_slack_ms: Some(1500),
+            program,
+            sections: Vec::new(),
+            cues: Vec::new(),
+            multi_lane: MultiLaneReport {
+                total_elapsed_ms: elapsed_ms,
+                total_combat_ms: elapsed_ms,
+                controller_chains: Vec::new(),
+                actor_spans: Vec::new(),
+                cinematic_spans: Vec::new(),
+                hits: Vec::new(),
+                buff_spans: Vec::new(),
+                combo_prompt_spans: Vec::new(),
+                controller_spans: Vec::new(),
+                stance_spans: Vec::new(),
+            },
+            by_operator: vec![
+                OperatorContributionReport {
+                    slot: 0,
+                    operator_id: "op_0".into(),
+                    element: Elem::Physical,
+                    direct_damage: total_damage,
+                    reaction_damage: 0.0,
+                    true_damage: 0.0,
+                    total_damage,
+                    share_pct: 100.0,
+                    attack_chains: 1,
+                    battle_casts: 1,
+                    combo_casts: 1,
+                    ult_casts: 1,
+                },
+                OperatorContributionReport {
+                    slot: 1,
+                    operator_id: "op_1".into(),
+                    element: Elem::Physical,
+                    direct_damage: 0.0,
+                    reaction_damage: 0.0,
+                    true_damage: 0.0,
+                    total_damage: 0.0,
+                    share_pct: 0.0,
+                    attack_chains: 0,
+                    battle_casts: 0,
+                    combo_casts: 0,
+                    ult_casts: 0,
+                },
+                OperatorContributionReport {
+                    slot: 2,
+                    operator_id: "op_2".into(),
+                    element: Elem::Physical,
+                    direct_damage: 0.0,
+                    reaction_damage: 0.0,
+                    true_damage: 0.0,
+                    total_damage: 0.0,
+                    share_pct: 0.0,
+                    attack_chains: 0,
+                    battle_casts: 0,
+                    combo_casts: 0,
+                    ult_casts: 0,
+                },
+            ],
+            resistance_curve: Vec::new(),
+            mastery_by_slot: Vec::new(),
+            issues: Vec::new(),
+            tail_span: None,
+        }
+    }
+
+    fn winning(report: TierSolutionReport) -> WinningNative {
+        let obj = tier_objective_score(report.tier, ScenarioMode::Sustained, &report, true);
+        WinningNative {
+            preferred_count: 0,
+            obj,
+            valid: true,
+            report,
+            hyp_idx: 0,
+            ctrl_slot: 0,
+            inputs: Vec::new(),
+        }
+    }
+
+    #[test]
+    fn slot_charge_risk_factor_is_continuous_and_zero_for_limit() {
+        assert_eq!(
+            slot_charge_risk_factor(ChargeStatusCode::Tight, 1.40, 1.40, 0.0),
+            1.0
+        );
+        assert_eq!(
+            slot_charge_risk_factor(ChargeStatusCode::Surplus, 1.44, 1.40, 0.04),
+            1.0
+        );
+        let std_zero = slot_charge_risk_factor(ChargeStatusCode::Tight, 1.40, 1.40, 0.04);
+        let std_half = slot_charge_risk_factor(ChargeStatusCode::Tight, 1.42, 1.40, 0.04);
+        let std_near = slot_charge_risk_factor(ChargeStatusCode::Tight, 1.439, 1.40, 0.04);
+        assert!((std_zero - 0.97).abs() < 1e-9);
+        assert!(std_zero < std_half && std_half < std_near && std_near < 1.0);
+        let easy_zero = slot_charge_risk_factor(ChargeStatusCode::Tight, 1.40, 1.40, 0.09);
+        assert!((easy_zero - 0.94).abs() < 1e-9);
+        assert!(easy_zero < std_zero);
+    }
+
+    #[test]
+    fn limit_objective_has_no_non_dps_distortions() {
+        // Two support slots with 0 ult_casts + 40 button presses must not distort Limit.
+        let rep = dummy_report(TierKey::Limit, 120_000.0, 50_000, 40, 2, true, Vec::new());
+        let lim = tier_objective_score(TierKey::Limit, ScenarioMode::Sustained, &rep, true);
+        assert!((lim - 120_000.0).abs() < 1e-6, "got {lim}");
+    }
+
+    #[test]
+    fn easy_never_wins_with_lower_dps_and_more_button_presses() {
+        let periodic_prog = vec![
+            dummy_inst(0, SectionKind::ChargeLoop, 1),
+            dummy_inst(0, SectionKind::ChargeLoop, 2),
+        ];
+        // Even +1 extra button press (33 vs 32) with lower DPS must adopt Standard.
+        let easy = winning(dummy_report(
+            TierKey::Easy,
+            46_100.0,
+            72_500,
+            33,
+            4,
+            false,
+            periodic_prog.clone(),
+        ));
+        let adapted = winning(dummy_report(
+            TierKey::Easy,
+            52_500.0,
+            66_800,
+            32,
+            3,
+            true,
+            vec![dummy_inst(0, SectionKind::ChargeLoop, 1)],
+        ));
+        assert!(should_easy_adopt_standard(
+            ScenarioMode::Sustained,
+            &easy,
+            &adapted
+        ));
+
+        // 72% loophole is gone: periodic Easy at 80% DPS must adopt Standard.
+        let low_easy = winning(dummy_report(
+            TierKey::Easy,
+            80_000.0,
+            60_000,
+            24,
+            2,
+            false,
+            periodic_prog.clone(),
+        ));
+        let high_std = winning(dummy_report(
+            TierKey::Easy,
+            100_000.0,
+            60_000,
+            26,
+            2,
+            true,
+            vec![dummy_inst(0, SectionKind::ChargeLoop, 1); 18],
+        ));
+        assert!(should_easy_adopt_standard(
+            ScenarioMode::Sustained,
+            &low_easy,
+            &high_std
+        ));
+
+        // Genuine simplicity win: clean compact periodic Easy at 93% DPS with 11 fewer presses stays.
+        let clean_easy = winning(dummy_report(
+            TierKey::Easy,
+            105_000.0,
+            60_000,
+            32,
+            2,
+            false,
+            vec![
+                dummy_inst(0, SectionKind::ChargeLoop, 1),
+                dummy_inst(1, SectionKind::ChargeLoop, 1),
+                dummy_inst(2, SectionKind::ChargeLoop, 1),
+                dummy_inst(0, SectionKind::ChargeLoop, 2),
+                dummy_inst(1, SectionKind::ChargeLoop, 2),
+                dummy_inst(2, SectionKind::ChargeLoop, 2),
+            ],
+        ));
+        let complex_std = winning(dummy_report(
+            TierKey::Easy,
+            113_000.0,
+            68_000,
+            43,
+            3,
+            true,
+            (0..24)
+                .map(|i| dummy_inst((i % 3) as u8, SectionKind::ChargeLoop, 1))
+                .collect(),
+        ));
+        assert!(!should_easy_adopt_standard(
+            ScenarioMode::Sustained,
+            &clean_easy,
+            &complex_std
+        ));
+    }
 }

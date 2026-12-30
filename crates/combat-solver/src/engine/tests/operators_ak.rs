@@ -278,7 +278,8 @@ fn arcane_locks_energy_and_blocks_first_ultimate_through_pending_second_ultimate
     let array_end = step.world.active_slots()[0].energy_lock_until_ms;
     assert!(array_end > step.world.clock.combat_ms);
 
-    let assert_locked = |step: &mut SimStepper<'_>, moves: &mut MoveList| {
+    let mut probe_moves = SimMoveList::default();
+    let assert_locked = |step: &mut SimStepper<'_>, moves: &mut SimMoveList| {
         step.world
             .grant_energy(0, &team, 10_000, EnergySourceTag::TalentFlat);
         assert_eq!(step.world.effective_energy_milli(0), 0);
@@ -291,7 +292,7 @@ fn arcane_locks_energy_and_blocks_first_ultimate_through_pending_second_ultimate
             })
         ));
     };
-    assert_locked(&mut step, &mut moves);
+    assert_locked(&mut step, &mut probe_moves);
 
     // Interrupt the opening attack chains so P2 remains pending after the array expires.
     for i in 1..=2 {
@@ -299,11 +300,11 @@ fn arcane_locks_energy_and_blocks_first_ultimate_through_pending_second_ultimate
         assert!(step.step_instruction(i, &press(1, Battle), &mut moves));
     }
     step.advance_by_combat_ms(array_end - step.world.clock.combat_ms);
-    step.describe_slot_moves(0, false, &mut moves);
-    assert!(moves.iter().any(|m| {
+    step.describe_slot_moves(0, false, &mut probe_moves);
+    assert!(probe_moves.iter().any(|m| {
         m.is_derived_ult() && team[0].kit.form_key(m.form) == "ult_p2" && m.block.is_none()
     }));
-    assert_locked(&mut step, &mut moves);
+    assert_locked(&mut step, &mut probe_moves);
 
     let lock_end = step.world.active_slots()[0].energy_lock_until_ms;
     assert!(lock_end > array_end);
@@ -311,9 +312,9 @@ fn arcane_locks_energy_and_blocks_first_ultimate_through_pending_second_ultimate
     step.world
         .grant_energy(0, &team, 10_000, EnergySourceTag::TalentFlat);
     assert_eq!(step.world.effective_energy_milli(0), 10_000);
-    step.describe_slot_moves(0, false, &mut moves);
+    step.describe_slot_moves(0, false, &mut probe_moves);
     assert!(matches!(
-        moves
+        probe_moves
             .iter()
             .find(|m| m.form == FormId::ULTIMATE)
             .unwrap()

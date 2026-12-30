@@ -158,8 +158,7 @@ pub fn deal_hit_damage<S: SimSink>(
             source_slot: slot_u8,
         });
     }
-    let attr_pct = world.runtime_all_attr_pct(slot_idx);
-    let ability_scalar = panel.ability_scalar(attr_pct);
+    let ability_scalar = panel.ability_scalar(zones.all_attr_pct);
     let runtime_atk = (((r.base_atk_total as f64) * (1.0 + zones.runtime_atk_pct) + r.flat_atk)
         * (1.0 + ability_scalar))
         .max(0.0);
@@ -170,7 +169,7 @@ pub fn deal_hit_damage<S: SimSink>(
         DamageKind::Physical => 1.0 + level / 392.0,
     };
     let arts_mult = if is_reaction {
-        1.0 + world.runtime_arts_intensity(slot_idx, squad) / 100.0
+        1.0 + world.arts_intensity_with_bonus(slot_idx, squad, zones.arts_intensity_bonus) / 100.0
     } else {
         1.0
     };

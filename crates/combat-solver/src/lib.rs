@@ -93,6 +93,22 @@ pub(crate) fn par_map<T: Sync, R: Send, F: Fn(&T) -> R + Sync + Send>(items: &[T
     items.par_iter().map(f).collect()
 }
 
+pub(crate) fn par_map_with_init<T, S, R, Init, F>(items: Vec<T>, init: Init, f: F) -> Vec<R>
+where
+    T: Send,
+    R: Send,
+    Init: Fn() -> S + Sync + Send,
+    F: Fn(&mut S, T) -> R + Sync + Send,
+{
+    use rayon::prelude::*;
+
+    if items.len() <= 1 || !parallel_enabled() {
+        let mut state = init();
+        return items.into_iter().map(|item| f(&mut state, item)).collect();
+    }
+    items.into_par_iter().map_init(init, f).collect()
+}
+
 fn json_ffi<Req, Resp>(
     input_json: &str,
     handler: impl FnOnce(&Req) -> Resp,

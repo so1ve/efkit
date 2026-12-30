@@ -122,6 +122,15 @@ pub fn upsert_buff<S: SimSink>(
     } else {
         assert_ne!(req.stack_mode, BuffStackMode::Recalculate);
         eff_value = req.value;
+        if req.stack_mode == BuffStackMode::SharedAura
+            && !world.has_competing_shared_aura
+            && world
+                .buffs
+                .iter()
+                .any(|other| other.owner_slot != owner_slot && other.key == req.key)
+        {
+            world.has_competing_shared_aura = true;
+        }
         world.buffs.push(BuffEntry {
             key: req.key,
             owner_slot,
@@ -166,6 +175,8 @@ pub(super) struct HitZoneTrace {
 
 pub(super) struct HitZoneTotals {
     pub(super) runtime_atk_pct: f64,
+    pub(super) all_attr_pct: f64,
+    pub(super) arts_intensity_bonus: f64,
     pub(super) extra_crit_rate: f64,
     pub(super) extra_crit_dmg: f64,
     pub(super) dmg_bonus: f64,
@@ -208,6 +219,8 @@ pub(super) fn accumulate_hit_zones(
 
     let mut totals = HitZoneTotals {
         runtime_atk_pct,
+        all_attr_pct: 0.0,
+        arts_intensity_bonus: 0.0,
         extra_crit_rate,
         extra_crit_dmg,
         dmg_bonus,
@@ -531,13 +544,17 @@ fn accumulate_buff_zones(
                     trace.active_coverages.push(b.key.to_string());
                 }
             }
+            BuffStat::AllAttrPct => {
+                totals.all_attr_pct += b.value;
+            }
+            BuffStat::ArtsIntensity => {
+                totals.arts_intensity_bonus += b.value;
+            }
             BuffStat::Amp
             | BuffStat::Vuln
             | BuffStat::IgnoreRes
             | BuffStat::FinalStrike { .. }
             | BuffStat::BurstTaken
-            | BuffStat::ArtsIntensity
-            | BuffStat::AllAttrPct
             | BuffStat::DefensePct
             | BuffStat::HealOutput
             | BuffStat::Shelter

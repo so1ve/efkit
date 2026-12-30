@@ -746,35 +746,72 @@ fn charge_reserve_is_a_tier_target_for_locked_and_optimized_gear() {
     for scope in [GearScope::LockedOnly, GearScope::KeepWeapons] {
         req.gear_scope = scope;
         let result = solve(&req);
-        // The solver can now choose different charge sequences per tier.
-        // Compare the same interval against each tier's reserve target.
+        // The solver can choose tighter or looser charge loops per tier.
+        // Verify the solved interval against all three tier reserve thresholds (0pp / 4pp / 9pp).
         let easy = &result.tiers[0];
-        let mut squad = req.squad.clone();
-        squad[0]
+        let mut base_squad = req.squad.clone();
+        base_squad[0]
             .weapon_id
             .clone_from(&easy.squad_loadout[0].weapon_id);
-        for (tier, expected) in [
-            (TierKey::Easy, ChargeStatusCode::Tight),
-            (TierKey::Standard, ChargeStatusCode::Surplus),
-            (TierKey::Limit, ChargeStatusCode::Surplus),
-        ] {
-            let report = combat::replay(&CombatReplayRequest {
-                tier: Some(tier),
-                resolved_roles: None,
-                squad: squad.clone(),
-                target: req.target.clone(),
-                scenario: req.scenario,
-                timed_seconds: req.timed_seconds,
-                main_control_operator_id: easy.main_control_operator_id.clone(),
-                program: easy.program.clone(),
-                benchmark_program: None,
-            })
-            .report
-            .unwrap();
-            let charge = &report.charge_by_slot[0];
-            assert!(report.feasible && charge.ult_casts > 0);
-            assert!((4.0..9.0).contains(&charge.margin_pct_points));
-            assert_eq!(charge.status, expected, "{scope:?} {tier:?}");
+        let base_margin = easy.charge_by_slot[0].margin_pct_points;
+        assert!(easy.feasible && easy.charge_by_slot[0].ult_casts > 0);
+        // Shift extra_ult_charge so we deterministically exercise both the (0..4)pp and (4..9)pp
+        // reserve bands regardless of whether the optimal route sits at 2.98pp or 6pp.
+        let band_cases = [
+            (
+                (2.0 - base_margin).max(0.0),
+                0.0..4.0,
+                [
+                    (TierKey::Easy, ChargeStatusCode::Tight),
+                    (TierKey::Standard, ChargeStatusCode::Tight),
+                    (TierKey::Limit, ChargeStatusCode::Surplus),
+                ],
+            ),
+            (
+                (6.5 - base_margin).max(0.0),
+                4.0..9.0,
+                [
+                    (TierKey::Easy, ChargeStatusCode::Tight),
+                    (TierKey::Standard, ChargeStatusCode::Surplus),
+                    (TierKey::Limit, ChargeStatusCode::Surplus),
+                ],
+            ),
+            (
+                (11.0 - base_margin).max(0.0),
+                9.0..40.0,
+                [
+                    (TierKey::Easy, ChargeStatusCode::Surplus),
+                    (TierKey::Standard, ChargeStatusCode::Surplus),
+                    (TierKey::Limit, ChargeStatusCode::Surplus),
+                ],
+            ),
+        ];
+        for (delta_pp, range, expectations) in band_cases {
+            let mut squad = base_squad.clone();
+            squad[0].extra_ult_charge += delta_pp;
+            for (tier, expected) in expectations {
+                let report = combat::replay(&CombatReplayRequest {
+                    tier: Some(tier),
+                    resolved_roles: None,
+                    squad: squad.clone(),
+                    target: req.target.clone(),
+                    scenario: req.scenario,
+                    timed_seconds: req.timed_seconds,
+                    main_control_operator_id: easy.main_control_operator_id.clone(),
+                    program: easy.program.clone(),
+                    benchmark_program: None,
+                })
+                .report
+                .unwrap();
+                let charge = &report.charge_by_slot[0];
+                assert!(report.feasible && charge.ult_casts > 0);
+                assert!(
+                    range.contains(&charge.margin_pct_points),
+                    "{scope:?} {tier:?} margin={:.2} not in {range:?}",
+                    charge.margin_pct_points
+                );
+                assert_eq!(charge.status, expected, "{scope:?} {tier:?}");
+            }
         }
     }
 }
@@ -1392,23 +1429,64 @@ fn comparison_has_no_percentage_for_new_damage() {
 
 #[test]
 fn long_solo_templates_keep_exact_rounds_on_replay() {
-    for (op, count) in [("rossi", 5), ("mifu", 12)] {
+    for (op, expected_rounds) in [("rossi", Some(4u8)), ("mifu", None)] {
         let req = request(&[op], TRAINING);
         let t = &solve(&req).tiers[0];
         assert!(t.feasible);
+        assert!(
+            t.charge_repeat_count >= 2,
+            "{op}: {}",
+            t.charge_repeat_count
+        );
+        if let Some(count) = expected_rounds {
+            assert_eq!(t.charge_repeat_count, count, "{op}");
+        }
+        let expected = t.charge_repeat_count;
+        let expected_var = t.has_tail_variation;
         for report in [t, &replay(&req, op, &t.program)] {
-            assert_eq!(report.charge_repeat_count, count);
-            assert!(!report.has_tail_variation);
+            assert_eq!(report.charge_repeat_count, expected, "{op}");
+            assert_eq!(report.has_tail_variation, expected_var, "{op}");
+            if expected_rounds.is_some() {
+                assert!(!report.has_tail_variation, "{op}");
+            }
             let rounds = &report.sections[0].round_program_indices;
-            assert_eq!(rounds.len(), count as usize);
+            assert_eq!(rounds.len(), expected as usize, "{op}");
             for (i, round) in rounds.iter().enumerate() {
                 assert!(
                     round
                         .iter()
-                        .all(|&idx| report.cues[idx].loop_round as usize == i + 1)
+                        .all(|&idx| report.cues[idx].loop_round as usize == i + 1),
+                    "{op} round {i}"
                 );
             }
         }
+    }
+    // Also verify an explicit 12-round solo template keeps all 12 exact rounds on replay.
+    let mifu_req = request(&["mifu"], TRAINING);
+    let mut long_prog = Vec::with_capacity(13);
+    for round in 1..=12u8 {
+        long_prog.push(ProgramInstruction {
+            section: SectionKind::ChargeLoop,
+            loop_round: round,
+            ..step(0, Battle)
+        });
+    }
+    long_prog.push(ProgramInstruction {
+        section: SectionKind::BurstPayoff,
+        loop_round: 0,
+        ..step(0, Ultimate)
+    });
+    let rep = replay(&mifu_req, "mifu", &long_prog);
+    assert_eq!(rep.charge_repeat_count, 12);
+    assert!(!rep.has_tail_variation);
+    let rounds = &rep.sections[0].round_program_indices;
+    assert_eq!(rounds.len(), 12);
+    for (i, round) in rounds.iter().enumerate() {
+        assert!(
+            round
+                .iter()
+                .all(|&idx| rep.cues[idx].loop_round as usize == i + 1)
+        );
     }
 }
 
@@ -1654,25 +1732,37 @@ fn hot_burst_short_window_vuln_covers_payoff_ultimates() {
             gilb_span.start_combat_ms,
             gilb_span.end_combat_ms
         );
-        let gilb_ult_idx = t
-            .cues
+        let rossi_ult_hits: Vec<_> = t
+            .multi_lane
+            .hits
             .iter()
-            .position(|c| c.slot == 2 && c.is_base_ult())
-            .unwrap();
-        let rossi_ult_idx = t
-            .cues
-            .iter()
-            .position(|c| c.slot == 3 && c.is_base_ult())
-            .unwrap();
-        let wasted_p2_between = t.cues[gilb_ult_idx..rossi_ult_idx]
-            .iter()
-            .any(|c| c.form_id == "rossi_combo_p2");
+            .filter(|h| h.program_index == Some(rossi_ult.program_index) && !h.is_reaction)
+            .collect();
         assert!(
-            !wasted_p2_between,
-            "tier {:?} wasted Gilberta vuln window on rossi_combo_p2 before Rossi Ult",
+            !rossi_ult_hits.is_empty(),
+            "tier {:?} missing Rossi Ultimate hit ticks",
             t.tier
         );
+        assert!(
+            rossi_ult_hits.iter().all(|h| {
+                h.active_coverages
+                    .iter()
+                    .any(|k| k.starts_with("gilberta_gravity_vuln"))
+            }),
+            "tier {:?} Rossi Ultimate hits missed gilberta_gravity_vuln coverage: {:?}",
+            t.tier,
+            rossi_ult_hits
+                .iter()
+                .map(|h| (h.combat_ms, &h.hit_key, &h.active_coverages))
+                .collect::<Vec<_>>()
+        );
     }
+    assert!(
+        result.tiers[2].total_damage + 1e-3 >= result.tiers[1].total_damage,
+        "Limit ({:.1}) must not lose total_damage to Standard ({:.1})",
+        result.tiers[2].total_damage,
+        result.tiers[1].total_damage
+    );
 }
 
 #[test]

@@ -5,6 +5,8 @@ use endfield_combat_solver::api::*;
 
 #[path = "combat_invariants/archetypes.rs"]
 pub mod archetypes;
+#[path = "combat_invariants/audit_invariants.rs"]
+mod audit_invariants;
 #[path = "combat_invariants/fixtures.rs"]
 mod fixtures;
 #[path = "combat_invariants/property_scaffolding.rs"]

@@ -986,8 +986,10 @@ impl SlotEquipUniverse {
             .map(|v| v[PieceAxis::ULT_CHARGE] > 1e-6)
             .collect();
 
+        let is_pos_locked: [bool; 4] =
+            std::array::from_fn(|pos| slot.equip_locked[pos] && !slot.equip_ids[pos].is_empty());
         let locked_opt = |pos: usize| -> Option<&str> {
-            if (is_fully_locked || slot.equip_locked[pos]) && !slot.equip_ids[pos].is_empty() {
+            if (is_fully_locked || is_pos_locked[pos]) && !slot.equip_ids[pos].is_empty() {
                 Some(slot.equip_ids[pos].as_str())
             } else {
                 None
@@ -1099,7 +1101,7 @@ impl SlotEquipUniverse {
         }
 
         let mut free_0chg_eff = 1.0_f64;
-        let mut max_eff = 1.0_f64;
+        let mut max_eff = f64::NEG_INFINITY;
         let mut seed_weapon_max_eff = 1.0_f64;
         let mut max_3pc_eff = 1.0_f64;
         let mut baseline = None;
@@ -1111,11 +1113,7 @@ impl SlotEquipUniverse {
             if is_fully_locked || slot.equip_locked.contains(&true) {
                 let panel = compute_single_slot_panel(&trial, team_auras)?;
                 if panel.report.stance_id == stance
-                    && panel_satisfies_suit_constraint(
-                        &trial,
-                        &panel,
-                        gear_scope == GearScope::LockedOnly,
-                    )
+                    && panel_satisfies_suit_constraint(&trial, &panel, is_fully_locked)
                 {
                     if panel.report.ult_charge_eff > max_eff {
                         max_eff = panel.report.ult_charge_eff;
@@ -1126,6 +1124,9 @@ impl SlotEquipUniverse {
                     }
                     if baseline.is_none() {
                         seed_weapon_max_eff = panel.report.ult_charge_eff;
+                        if is_fully_locked {
+                            free_0chg_eff = panel.report.ult_charge_eff;
+                        }
                         baseline = Some(trial.clone());
                     }
                 }
@@ -1144,6 +1145,7 @@ impl SlotEquipUniverse {
             let mut best_base_score = f64::NEG_INFINITY;
             let mut best_base_arr = None;
             let mut max_arr = None;
+            let mut seed_min_eff = f64::INFINITY;
             if seed_weapon {
                 free_0chg_eff = fast_base.pre.ult_charge_eff.max(1.0);
             }
@@ -1167,17 +1169,20 @@ impl SlotEquipUniverse {
                     }
                     if seed_weapon {
                         seed_weapon_max_eff = seed_weapon_max_eff.max(panel.ult_charge_eff);
+                        seed_min_eff = seed_min_eff.min(panel.ult_charge_eff);
                     }
                     if panel.ult_charge_eff > max_eff {
                         max_eff = panel.ult_charge_eff;
                         max_arr = Some(*arr);
                     }
-                    let cp = (piece_is_charge[arr[0] as usize] as u8)
-                        + (piece_is_charge[arr[1] as usize] as u8)
-                        + (piece_is_charge[arr[2] as usize] as u8)
-                        + (piece_is_charge[arr[3] as usize] as u8);
+                    // Count only voluntarily chosen (unlocked) charge pieces so locked
+                    // charge pieces contribute to the free baseline rather than looking borrowed.
+                    let unlocked_cp = (!is_pos_locked[0] && piece_is_charge[arr[0] as usize]) as u8
+                        + (!is_pos_locked[1] && piece_is_charge[arr[1] as usize]) as u8
+                        + (!is_pos_locked[2] && piece_is_charge[arr[2] as usize]) as u8
+                        + (!is_pos_locked[3] && piece_is_charge[arr[3] as usize]) as u8;
                     if seed_weapon
-                        && cp == 0
+                        && unlocked_cp == 0
                         && is_role_fit_3pc
                         && panel.ult_charge_eff > free_0chg_eff
                     {
@@ -1186,7 +1191,7 @@ impl SlotEquipUniverse {
                     let counts_as_mild_3pc = if role == ResolvedRole::PureSupport {
                         has_3pc
                     } else {
-                        is_role_fit_3pc && cp <= 1
+                        is_role_fit_3pc && unlocked_cp <= 1
                     };
                     if seed_weapon && counts_as_mild_3pc && panel.ult_charge_eff > max_3pc_eff {
                         max_3pc_eff = panel.ult_charge_eff;
@@ -1210,14 +1215,21 @@ impl SlotEquipUniverse {
                         sc *= 1.15;
                     }
                     let base_pref = if role == ResolvedRole::PureSupport && has_3pc {
-                        sc - (cp as f64) * (sc * 0.02)
+                        sc - (unlocked_cp as f64) * (sc * 0.02)
                     } else {
-                        sc - (cp as f64) * (sc * 0.09)
+                        sc - (unlocked_cp as f64) * (sc * 0.09)
                     };
                     if base_pref > best_base_score {
                         best_base_score = base_pref;
                         best_base_arr = Some(*arr);
                     }
+                }
+            }
+            if seed_weapon {
+                if seed_min_eff.is_finite() {
+                    free_0chg_eff = free_0chg_eff.max(seed_min_eff);
+                } else if baseline.as_ref().is_some_and(|b| b.weapon_id == *wid) {
+                    free_0chg_eff = free_0chg_eff.max(seed_weapon_max_eff);
                 }
             }
             let with_equips = |arr: [u16; 4]| {
@@ -1561,5 +1573,215 @@ mod tests {
                 }
             }
         }
+    }
+
+    fn charge_value_of(eq: &CatalogEquip, forge_idx: usize) -> f64 {
+        eq.compiled_mods
+            .iter()
+            .filter(|m| m.kind == EquipStatKind::UltChargeEff)
+            .map(|m| m.values[forge_idx.min(3)])
+            .sum()
+    }
+
+    fn find_part_equip(
+        part: usize,
+        wants_charge: bool,
+        avoid_suits: &[&str],
+    ) -> &'static CatalogEquip {
+        let catalog = &*CATALOG;
+        catalog.equips_by_part[part]
+            .iter()
+            .map(|&idx| &catalog.raw.t4_equips[idx])
+            .find(|eq| {
+                let has_chg = charge_value_of(eq, 3) > 1e-6;
+                has_chg == wants_charge
+                    && !crate::equipment::suits::is_starter_suit_id(&eq.suit_id)
+                    && !avoid_suits.contains(&eq.suit_id.as_str())
+            })
+            .expect("catalog should contain matching piece")
+    }
+
+    fn test_slot(op_key: &str, equip_ids: [String; 4]) -> SlotLoadoutInput {
+        let op = CATALOG.resolve_operator(op_key).unwrap();
+        SlotLoadoutInput {
+            operator_id: op.id.clone(),
+            level: 90,
+            elite: 4,
+            potential: 0,
+            skill_levels: [12, 12, 12, 12],
+            weapon_id: op.default_weapon_id.clone(),
+            weapon_level: 90,
+            weapon_ranks: [9, 9, 4],
+            equip_ids,
+            equip_forge: 3,
+            role_intent: RoleIntent::Auto,
+            weapon_locked: false,
+            equip_locked: [false; 4],
+            locked_suit_id: None,
+            tactical_item_id: None,
+            tactical_item_locked: false,
+            prebattle_potion_id: None,
+            prebattle_potion_locked: false,
+            extra_atk_pct: 0.0,
+            extra_elem_dmg: 0.0,
+            extra_crit_rate: 0.0,
+            extra_crit_dmg: 0.0,
+            extra_ult_charge: 0.0,
+            extra_arts_intensity: 0.0,
+        }
+    }
+
+    #[test]
+    fn fully_locked_slot_sets_free_charge_to_true_locked_efficiency() {
+        let body = find_part_equip(0, true, &[]);
+        let hand = find_part_equip(1, true, &[]);
+        let acc1 = find_part_equip(2, true, &[]);
+        let acc2 = find_part_equip(2, false, &[]);
+        let equips = [
+            body.id.clone(),
+            hand.id.clone(),
+            acc1.id.clone(),
+            acc2.id.clone(),
+        ];
+
+        let mut slot = test_slot("endministrator", equips);
+        let panel = compute_single_slot_panel(&slot, &[]).unwrap();
+        let locked_eff = panel.report.ult_charge_eff;
+        assert!(
+            locked_eff > 1.20,
+            "expected locked gear to provide >120% charge, got {locked_eff}"
+        );
+
+        // Case 1: GearScope::LockedOnly
+        let u_locked_scope = SlotEquipUniverse::build(
+            &slot,
+            ResolvedRole::PrimaryCore,
+            GearScope::LockedOnly,
+            &[],
+            StanceId::Default,
+            vec![slot.weapon_id.clone()],
+        )
+        .unwrap();
+        assert!(u_locked_scope.is_fully_locked);
+        assert!(
+            (u_locked_scope.charge_envelope.free_0chg_eff - locked_eff).abs() < 1e-9,
+            "LockedOnly free_0chg_eff={} expected={locked_eff}",
+            u_locked_scope.charge_envelope.free_0chg_eff
+        );
+        assert_eq!(
+            u_locked_scope.charge_envelope.max_eff,
+            u_locked_scope.charge_envelope.free_0chg_eff
+        );
+        assert_eq!(
+            u_locked_scope.charge_envelope.max_3pc_eff,
+            u_locked_scope.charge_envelope.free_0chg_eff
+        );
+
+        // Case 2: All 4 equip_locked = true under KeepWeapons
+        slot.equip_locked = [true; 4];
+        let u_all_locked = SlotEquipUniverse::build(
+            &slot,
+            ResolvedRole::PrimaryCore,
+            GearScope::KeepWeapons,
+            &[],
+            StanceId::Default,
+            vec![slot.weapon_id.clone()],
+        )
+        .unwrap();
+        assert!(u_all_locked.is_fully_locked);
+        assert!(
+            (u_all_locked.charge_envelope.free_0chg_eff - locked_eff).abs() < 1e-9,
+            "all_equips_locked free_0chg_eff={} expected={locked_eff}",
+            u_all_locked.charge_envelope.free_0chg_eff
+        );
+        assert_eq!(
+            u_all_locked.charge_envelope.max_eff,
+            u_all_locked.charge_envelope.free_0chg_eff
+        );
+    }
+
+    #[test]
+    fn partially_locked_slot_free_charge_reflects_locked_pieces_without_inflating_unlocked() {
+        let locked_body = find_part_equip(0, true, &[]);
+        let body_chg = charge_value_of(locked_body, 3);
+        let unlocked_hand_chg = find_part_equip(1, true, &[]);
+        let hand_chg = charge_value_of(unlocked_hand_chg, 3);
+        let acc1 = find_part_equip(2, false, &[]);
+        let acc2 = find_part_equip(2, false, &[]);
+
+        // Incumbent wears charge on both body (locked) and hand (unlocked).
+        let mut slot = test_slot(
+            "endministrator",
+            [
+                locked_body.id.clone(),
+                unlocked_hand_chg.id.clone(),
+                acc1.id.clone(),
+                acc2.id.clone(),
+            ],
+        );
+        slot.equip_locked = [true, false, false, false];
+        let op = CATALOG.resolve_operator(slot.operator_key()).unwrap();
+        let pre = SlotPreGearBase::from_slot(op, &slot, &slot.weapon_id, &[]).unwrap();
+        let expected_floor = (pre.ult_charge_eff + body_chg).max(1.0);
+
+        let u = SlotEquipUniverse::build(
+            &slot,
+            ResolvedRole::PrimaryCore,
+            GearScope::KeepWeapons,
+            &[],
+            StanceId::Default,
+            vec![slot.weapon_id.clone()],
+        )
+        .unwrap();
+        assert!(!u.is_fully_locked);
+        assert!(
+            u.charge_envelope.free_0chg_eff + 1e-9 >= expected_floor,
+            "partial lock understated free_0chg_eff={} < locked floor {expected_floor}",
+            u.charge_envelope.free_0chg_eff
+        );
+        // Unlocked hand charge piece must not be treated as mandatory free charge
+        // when non-charge unlocked pieces exist.
+        assert!(
+            u.charge_envelope.free_0chg_eff + 1e-6 < expected_floor + hand_chg,
+            "partial lock overstated free_0chg_eff={} with unlocked piece charge",
+            u.charge_envelope.free_0chg_eff
+        );
+        assert!(
+            u.charge_envelope.max_eff > u.charge_envelope.free_0chg_eff + 1e-4,
+            "unlocked pieces should still allow raising charge above free baseline"
+        );
+
+        // 3 locked pieces from 3 distinct suits (forced scatter, no 3pc suit possible):
+        // free_0chg_eff must still include all locked pieces' charge.
+        let s0 = locked_body.suit_id.as_str();
+        let locked_hand = find_part_equip(1, true, &[s0]);
+        let s1 = locked_hand.suit_id.as_str();
+        let locked_acc1 = find_part_equip(2, false, &[s0, s1]);
+        let mut scatter_slot = test_slot(
+            "endministrator",
+            [
+                locked_body.id.clone(),
+                locked_hand.id.clone(),
+                locked_acc1.id.clone(),
+                acc2.id.clone(),
+            ],
+        );
+        scatter_slot.equip_locked = [true, true, true, false];
+        let scatter_floor =
+            (pre.ult_charge_eff + body_chg + charge_value_of(locked_hand, 3)).max(1.0);
+        let u_scatter = SlotEquipUniverse::build(
+            &scatter_slot,
+            ResolvedRole::PrimaryCore,
+            GearScope::KeepWeapons,
+            &[],
+            StanceId::Default,
+            vec![scatter_slot.weapon_id.clone()],
+        )
+        .unwrap();
+        assert!(
+            u_scatter.charge_envelope.free_0chg_eff + 1e-9 >= scatter_floor,
+            "forced-scatter partial lock understated free_0chg_eff={} < {scatter_floor}",
+            u_scatter.charge_envelope.free_0chg_eff
+        );
     }
 }

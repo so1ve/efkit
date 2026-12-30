@@ -171,6 +171,11 @@ pub(crate) trait OperatorKit: Sized {
 include!("registry_gen.rs");
 
 impl CompiledKitEnum {
+    #[inline]
+    pub fn has_derived_forms(&self) -> bool {
+        !self.derived_forms().is_empty()
+    }
+
     pub fn form_key(&self, form: FormId) -> &'static str {
         match form {
             FormId::BATTLE => "battle",

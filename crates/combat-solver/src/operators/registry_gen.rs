@@ -1226,6 +1226,156 @@ impl CompiledKitEnum {
         }
     }
 
+    pub(crate) fn describe_moves_only(&self, state: &LocalStateEnum, view: WorldView<'_>, out: &mut SimMoveList) {
+        match (self, state) {
+            (Self::Endministrator(k), LocalStateEnum::Endministrator(s)) => {
+                let mut local = LocalMoveBuilder::new_moves_only(out);
+                k.describe_moves(s, view, &mut local);
+            }
+            (Self::Perlica(k), LocalStateEnum::Perlica(s)) => {
+                let mut local = LocalMoveBuilder::new_moves_only(out);
+                k.describe_moves(s, view, &mut local);
+            }
+            (Self::ChenQianyu(k), LocalStateEnum::ChenQianyu(s)) => {
+                let mut local = LocalMoveBuilder::new_moves_only(out);
+                k.describe_moves(s, view, &mut local);
+            }
+            (Self::Wulfgard(k), LocalStateEnum::Wulfgard(s)) => {
+                let mut local = LocalMoveBuilder::new_moves_only(out);
+                k.describe_moves(s, view, &mut local);
+            }
+            (Self::Arclight(k), LocalStateEnum::Arclight(s)) => {
+                let mut local = LocalMoveBuilder::new_moves_only(out);
+                k.describe_moves(s, view, &mut local);
+            }
+            (Self::Ember(k), LocalStateEnum::Ember(s)) => {
+                let mut local = LocalMoveBuilder::new_moves_only(out);
+                k.describe_moves(s, view, &mut local);
+            }
+            (Self::Xaihi(k), LocalStateEnum::Xaihi(s)) => {
+                let mut local = LocalMoveBuilder::new_moves_only(out);
+                k.describe_moves(s, view, &mut local);
+            }
+            (Self::Avywenna(k), LocalStateEnum::Avywenna(s)) => {
+                let mut local = LocalMoveBuilder::new_moves_only(out);
+                k.describe_moves(s, view, &mut local);
+            }
+            (Self::Gilberta(k), LocalStateEnum::Gilberta(s)) => {
+                let mut local = LocalMoveBuilder::new_moves_only(out);
+                k.describe_moves(s, view, &mut local);
+            }
+            (Self::Snowshine(k), LocalStateEnum::Snowshine(s)) => {
+                let mut local = LocalMoveBuilder::new_moves_only(out);
+                k.describe_moves(s, view, &mut local);
+            }
+            (Self::Lifeng(k), LocalStateEnum::Lifeng(s)) => {
+                let mut local = LocalMoveBuilder::new_moves_only(out);
+                k.describe_moves(s, view, &mut local);
+            }
+            (Self::Laevatain(k), LocalStateEnum::Laevatain(s)) => {
+                let mut local = LocalMoveBuilder::new_moves_only(out);
+                k.describe_moves(s, view, &mut local);
+            }
+            (Self::Yvonne(k), LocalStateEnum::Yvonne(s)) => {
+                let mut local = LocalMoveBuilder::new_moves_only(out);
+                k.describe_moves(s, view, &mut local);
+            }
+            (Self::DaPan(k), LocalStateEnum::DaPan(s)) => {
+                let mut local = LocalMoveBuilder::new_moves_only(out);
+                k.describe_moves(s, view, &mut local);
+            }
+            (Self::Akekuri(k), LocalStateEnum::Akekuri(s)) => {
+                let mut local = LocalMoveBuilder::new_moves_only(out);
+                k.describe_moves(s, view, &mut local);
+            }
+            (Self::Catcher(k), LocalStateEnum::Catcher(s)) => {
+                let mut local = LocalMoveBuilder::new_moves_only(out);
+                k.describe_moves(s, view, &mut local);
+            }
+            (Self::Estella(k), LocalStateEnum::Estella(s)) => {
+                let mut local = LocalMoveBuilder::new_moves_only(out);
+                k.describe_moves(s, view, &mut local);
+            }
+            (Self::Fluorite(k), LocalStateEnum::Fluorite(s)) => {
+                let mut local = LocalMoveBuilder::new_moves_only(out);
+                k.describe_moves(s, view, &mut local);
+            }
+            (Self::Antal(k), LocalStateEnum::Antal(s)) => {
+                let mut local = LocalMoveBuilder::new_moves_only(out);
+                k.describe_moves(s, view, &mut local);
+            }
+            (Self::Alesh(k), LocalStateEnum::Alesh(s)) => {
+                let mut local = LocalMoveBuilder::new_moves_only(out);
+                k.describe_moves(s, view, &mut local);
+            }
+            (Self::Ardelia(k), LocalStateEnum::Ardelia(s)) => {
+                let mut local = LocalMoveBuilder::new_moves_only(out);
+                k.describe_moves(s, view, &mut local);
+            }
+            (Self::LastRite(k), LocalStateEnum::LastRite(s)) => {
+                let mut local = LocalMoveBuilder::new_moves_only(out);
+                k.describe_moves(s, view, &mut local);
+            }
+            (Self::Tangtang(k), LocalStateEnum::Tangtang(s)) => {
+                let mut local = LocalMoveBuilder::new_moves_only(out);
+                k.describe_moves(s, view, &mut local);
+            }
+            (Self::Rossi(k), LocalStateEnum::Rossi(s)) => {
+                let mut local = LocalMoveBuilder::new_moves_only(out);
+                k.describe_moves(s, view, &mut local);
+            }
+            (Self::Pogranichnik(k), LocalStateEnum::Pogranichnik(s)) => {
+                let mut local = LocalMoveBuilder::new_moves_only(out);
+                k.describe_moves(s, view, &mut local);
+            }
+            (Self::ZhuangFangyi(k), LocalStateEnum::ZhuangFangyi(s)) => {
+                let mut local = LocalMoveBuilder::new_moves_only(out);
+                k.describe_moves(s, view, &mut local);
+            }
+            (Self::Mifu(k), LocalStateEnum::Mifu(s)) => {
+                let mut local = LocalMoveBuilder::new_moves_only(out);
+                k.describe_moves(s, view, &mut local);
+            }
+            (Self::Arcane(k), LocalStateEnum::Arcane(s)) => {
+                let mut local = LocalMoveBuilder::new_moves_only(out);
+                k.describe_moves(s, view, &mut local);
+            }
+            (Self::Camille(k), LocalStateEnum::Camille(s)) => {
+                let mut local = LocalMoveBuilder::new_moves_only(out);
+                k.describe_moves(s, view, &mut local);
+            }
+            (Self::Typhoeus(k), LocalStateEnum::Typhoeus(s)) => {
+                let mut local = LocalMoveBuilder::new_moves_only(out);
+                k.describe_moves(s, view, &mut local);
+            }
+            (Self::Liino(k), LocalStateEnum::Liino(s)) => {
+                let mut local = LocalMoveBuilder::new_moves_only(out);
+                k.describe_moves(s, view, &mut local);
+            }
+            (Self::Si(k), LocalStateEnum::Si(s)) => {
+                let mut local = LocalMoveBuilder::new_moves_only(out);
+                k.describe_moves(s, view, &mut local);
+            }
+            (Self::ArgentFlow(k), LocalStateEnum::ArgentFlow(s)) => {
+                let mut local = LocalMoveBuilder::new_moves_only(out);
+                k.describe_moves(s, view, &mut local);
+            }
+            (Self::Purrchena(k), LocalStateEnum::Purrchena(s)) => {
+                let mut local = LocalMoveBuilder::new_moves_only(out);
+                k.describe_moves(s, view, &mut local);
+            }
+            (Self::Mimino(k), LocalStateEnum::Mimino(s)) => {
+                let mut local = LocalMoveBuilder::new_moves_only(out);
+                k.describe_moves(s, view, &mut local);
+            }
+            (Self::Kay(k), LocalStateEnum::Kay(s)) => {
+                let mut local = LocalMoveBuilder::new_moves_only(out);
+                k.describe_moves(s, view, &mut local);
+            }
+            _ => unreachable!("mismatched kit/state variant"),
+        }
+    }
+
     pub(crate) fn resolve_cue(&self, state: &mut LocalStateEnum, cue: LocalCueEnum, view: WorldView<'_>, fx: &mut EffectEmitter<'_>) {
         match (self, state, cue) {
             (Self::Endministrator(k), LocalStateEnum::Endministrator(s), LocalCueEnum::Endministrator(c)) => {
@@ -1374,6 +1524,64 @@ impl CompiledKitEnum {
             }
             _ => unreachable!("mismatched kit/state/cue variant"),
         }
+    }
+
+    #[inline]
+    pub(crate) const fn fact_interest_mask(&self) -> u32 {
+        use CombatFactKind as K;
+        match self {
+            Self::Endministrator(_) => (1u32 << (K::AllyComboExecuted as u8)) | (1u32 << (K::AttachmentConsumed as u8)),
+            Self::Perlica(_) => (1u32 << (K::ArtsAnomalyApplied as u8)) | (1u32 << (K::FinalStrikeImpact as u8)),
+            Self::ChenQianyu(_) => 1u32 << (K::PhysAnomalyApplied as u8),
+            Self::Wulfgard(_) => (1u32 << (K::ArtsAnomalyApplied as u8)) | (1u32 << (K::ArtsInflictionApplied as u8)),
+            Self::Arclight(_) => (1u32 << (K::ArtsAnomalyApplied as u8)) | (1u32 << (K::ArtsAnomalyConsumed as u8)),
+            Self::Ember(_) => 1u32 << (K::ControllerAttacked as u8),
+            Self::Xaihi(_) => 1u32 << (K::FinalStrikeImpact as u8),
+            Self::Avywenna(_) => 1u32 << (K::FinalStrikeImpact as u8),
+            Self::Gilberta(_) => (1u32 << (K::ArtsAnomalyApplied as u8)) | (1u32 << (K::PhysAnomalyApplied as u8)) | (1u32 << (K::TargetLaunched as u8)),
+            Self::Snowshine(_) => 1u32 << (K::ControllerAttacked as u8),
+            Self::Lifeng(_) => (1u32 << (K::FinalStrikeImpact as u8)) | (1u32 << (K::PhysAnomalyApplied as u8)),
+            Self::Laevatain(_) => (1u32 << (K::ArtsAnomalyApplied as u8)) | (1u32 << (K::ControllerAttacked as u8)) | (1u32 << (K::EnhancedAttackImpact as u8)) | (1u32 << (K::FinalStrikeImpact as u8)) | (1u32 << (K::FinisherImpact as u8)) | (1u32 << (K::TargetDefeated as u8)),
+            Self::Yvonne(_) => (1u32 << (K::EnhancedAttackImpact as u8)) | (1u32 << (K::FinalStrikeImpact as u8)),
+            Self::DaPan(_) => 1u32 << (K::PhysAnomalyApplied as u8),
+            Self::Akekuri(_) => (1u32 << (K::StaggerNodeReached as u8)) | (1u32 << (K::TargetStaggered as u8)),
+            Self::Catcher(_) => (1u32 << (K::ControllerAttacked as u8)) | (1u32 << (K::EnemyCharging as u8)),
+            Self::Estella(_) => (1u32 << (K::ArtsAnomalyApplied as u8)) | (1u32 << (K::Shattered as u8)),
+            Self::Fluorite(_) => (1u32 << (K::ArtsInflictionApplied as u8)) | (1u32 << (K::AttackEvaded as u8)) | (1u32 << (K::TargetDefeated as u8)),
+            Self::Antal(_) => (1u32 << (K::AmplifiedSkillHit as u8)) | (1u32 << (K::ArtsInflictionApplied as u8)) | (1u32 << (K::AttackEvaded as u8)) | (1u32 << (K::PhysAnomalyApplied as u8)) | (1u32 << (K::TargetDefeated as u8)),
+            Self::Alesh(_) => (1u32 << (K::ArtsAnomalyApplied as u8)) | (1u32 << (K::ArtsAnomalyConsumed as u8)) | (1u32 << (K::AttachmentApplied as u8)) | (1u32 << (K::AttachmentConsumed as u8)),
+            Self::Ardelia(_) => 1u32 << (K::FinalStrikeImpact as u8),
+            Self::LastRite(_) => (1u32 << (K::ArtsInflictionApplied as u8)) | (1u32 << (K::FinalStrikeImpact as u8)),
+            Self::Tangtang(_) => (1u32 << (K::ArtsInflictionApplied as u8)) | (1u32 << (K::FieldExpired as u8)) | (1u32 << (K::PlungeImpact as u8)) | (1u32 << (K::SpellBurstTriggered as u8)),
+            Self::Rossi(_) => (1u32 << (K::ArtsInflictionApplied as u8)) | (1u32 << (K::PhysAnomalyApplied as u8)),
+            Self::Pogranichnik(_) => 1u32 << (K::PhysAnomalyApplied as u8),
+            Self::ZhuangFangyi(_) => (1u32 << (K::AttackEvaded as u8)) | (1u32 << (K::FinalStrikeImpact as u8)) | (1u32 << (K::FinisherImpact as u8)),
+            Self::Mifu(_) => 1u32 << (K::PhysAnomalyApplied as u8),
+            Self::Arcane(_) => (1u32 << (K::ArtsInflictionApplied as u8)) | (1u32 << (K::FinalStrikeImpact as u8)) | (1u32 << (K::FinisherImpact as u8)),
+            Self::Camille(_) => (1u32 << (K::ArtsInflictionConsumed as u8)) | (1u32 << (K::Healed as u8)),
+            Self::Typhoeus(_) => (1u32 << (K::ControllerAttacked as u8)) | (1u32 << (K::SpellBurstTriggered as u8)),
+            Self::Liino(_) => (1u32 << (K::ArtsAnomalyApplied as u8)) | (1u32 << (K::ArtsAnomalyConsumed as u8)),
+            Self::Si(_) => (1u32 << (K::ArtsInflictionConsumed as u8)) | (1u32 << (K::TargetDefeated as u8)),
+            Self::ArgentFlow(_) => (1u32 << (K::ArtsAnomalyApplied as u8)) | (1u32 << (K::PhysAnomalyApplied as u8)),
+            Self::Purrchena(_) => 1u32 << (K::ControllerAttacked as u8),
+            Self::Mimino(_) => 1u32 << (K::TargetControlApplied as u8),
+            Self::Kay(_) => (1u32 << (K::ArtsAnomalyApplied as u8)) | (1u32 << (K::ArtsInflictionApplied as u8)) | (1u32 << (K::SpellBurstTriggered as u8)) | (1u32 << (K::StaggerNodeReached as u8)) | (1u32 << (K::TargetStaggered as u8)),
+        }
+    }
+
+    #[inline]
+    pub(crate) const fn has_immediate_fact_reaction(&self) -> bool {
+        matches!(self, Self::Gilberta(_))
+    }
+
+    #[inline]
+    pub(crate) const fn has_precise_followup(&self) -> bool {
+        matches!(self, Self::Rossi(_))
+    }
+
+    #[inline]
+    pub(crate) const fn has_controller_final_strike_effects(&self) -> bool {
+        matches!(self, Self::Laevatain(_) | Self::LastRite(_))
     }
 
     pub(crate) fn reacts_immediately(&self, fact: &CombatFact) -> bool {

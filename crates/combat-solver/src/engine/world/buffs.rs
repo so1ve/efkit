@@ -422,7 +422,8 @@ impl WorldState {
         let now = self.clock.combat_ms;
         b.expires_combat_ms > now
             && b.target.applies_to_slot(b.owner_slot, slot)
-            && (b.stack_mode != BuffStackMode::SharedAura
+            && (!self.has_competing_shared_aura
+                || b.stack_mode != BuffStackMode::SharedAura
                 || !self.buffs.iter().any(|other| {
                     other.owner_slot != b.owner_slot
                         && other.expires_combat_ms > now
@@ -518,7 +519,7 @@ impl WorldState {
         )
     }
 
-    fn arts_intensity_with_bonus(
+    pub(crate) fn arts_intensity_with_bonus(
         &self,
         slot_idx: usize,
         squad: &[SquadSlotStatic],

@@ -13,12 +13,54 @@ use crate::catalog::CATALOG;
 use crate::engine::world::{SquadSlotStatic, compile_squad_static, find_slot_by_operator_key};
 use crate::operators::{MoveFlags, MoveList, PaletteExtraMove, StartView, TeamStaticView};
 
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+pub struct TacticalWeaponFamily<'a> {
+    pub stances: [StanceId; 4],
+    pub weapon_groups: [Option<&'a [String]>; 4],
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+pub struct TacticalBeamIdentity<'a> {
+    pub stances: [StanceId; 4],
+    pub roles: [ResolvedRole; 4],
+    pub weapon_groups: [Option<&'a [String]>; 4],
+}
+
 #[derive(Clone)]
 pub struct TacticalHypothesis {
     pub roles: [ResolvedRole; 4],
     pub stances: [StanceId; 4],
     pub seed_inputs: Vec<SlotLoadoutInput>,
     pub universes: [Option<Arc<SlotEquipUniverse>>; 4],
+}
+
+impl TacticalHypothesis {
+    pub fn weapon_family(&self) -> TacticalWeaponFamily<'_> {
+        TacticalWeaponFamily {
+            stances: self.stances,
+            weapon_groups: std::array::from_fn(|i| {
+                self.universes[i]
+                    .as_deref()
+                    .map(|u| u.weapon_ids.as_slice())
+            }),
+        }
+    }
+
+    pub fn beam_identity(&self) -> TacticalBeamIdentity<'_> {
+        TacticalBeamIdentity {
+            stances: self.stances,
+            roles: self.roles,
+            weapon_groups: std::array::from_fn(|i| {
+                self.universes[i]
+                    .as_deref()
+                    .map(|u| u.weapon_ids.as_slice())
+            }),
+        }
+    }
+
+    pub fn same_weapon_family(&self, other: &Self) -> bool {
+        self.weapon_family() == other.weapon_family()
+    }
 }
 
 /// Each branch fixes a reachable stance and the role implied by its weapons.
@@ -91,7 +133,7 @@ pub fn enumerate_tactical_hypotheses(
         }
     }
 
-    let built_universes: rustc_hash::FxHashMap<
+    let mut built_universes: rustc_hash::FxHashMap<
         (usize, StanceId, ResolvedRole, Vec<String>),
         Arc<SlotEquipUniverse>,
     > = crate::par_map(&build_jobs, |(idx, sid, role, ids)| {
@@ -154,42 +196,7 @@ pub fn enumerate_tactical_hypotheses(
         .take(4)
         .any(|inp| !inp.is_empty_slot() && inp.role_intent == RoleIntent::PrimaryCore);
 
-    let mut promoted_jobs: Vec<(usize, StanceId, Vec<String>)> = Vec::new();
-    if !explicit_primary && !auto.is_empty() {
-        for hyp in &combos {
-            let orig_roles = hyp.roles;
-            let mut sub_roles = hyp.roles;
-            for idx in select_auto_primaries(&mut sub_roles, &auto, &has_core_stance) {
-                if orig_roles[idx] != ResolvedRole::PrimaryCore
-                    && let Some(prev_u) = hyp.universes[idx].as_deref()
-                {
-                    let key = (idx, hyp.stances[idx], prev_u.weapon_ids.clone());
-                    if !promoted_jobs.contains(&key) {
-                        promoted_jobs.push(key);
-                    }
-                }
-            }
-        }
-    }
-    let promoted_universes: rustc_hash::FxHashMap<
-        (usize, StanceId, Vec<String>),
-        Arc<SlotEquipUniverse>,
-    > = crate::par_map(&promoted_jobs, |(idx, sid, wids)| {
-        SlotEquipUniverse::build(
-            &raw_inputs[*idx],
-            ResolvedRole::PrimaryCore,
-            gear_scope,
-            &team_auras,
-            *sid,
-            wids.clone(),
-        )
-        .map(|u| ((*idx, *sid, wids.clone()), Arc::new(u)))
-    })
-    .into_iter()
-    .flatten()
-    .collect();
-
-    let mut out = Vec::new();
+    let mut pending: Vec<(TacticalHypothesis, [ResolvedRole; 4])> = Vec::new();
     for mut hyp in combos {
         let orig_roles = hyp.roles;
         if explicit_primary || auto.is_empty() {
@@ -198,22 +205,73 @@ pub fn enumerate_tactical_hypotheses(
                     hyp.roles[idx] = ResolvedRole::SubCore;
                 }
             }
-            out.push(hyp);
+            pending.push((hyp, orig_roles));
             continue;
         }
         for idx in select_auto_primaries(&mut hyp.roles, &auto, &has_core_stance) {
             let mut branch = hyp.clone();
             branch.roles[idx] = ResolvedRole::PrimaryCore;
-            if orig_roles[idx] != ResolvedRole::PrimaryCore
-                && let Some(prev_u) = branch.universes[idx].as_deref()
-                && let Some(rebuilt) =
-                    promoted_universes.get(&(idx, branch.stances[idx], prev_u.weapon_ids.clone()))
-            {
+            pending.push((branch, orig_roles));
+        }
+    }
+
+    let mut role_change_jobs: Vec<(usize, StanceId, ResolvedRole, Vec<String>)> = Vec::new();
+    for (branch, orig_roles) in &pending {
+        for idx in 0..4 {
+            if branch.roles[idx] == orig_roles[idx] {
+                continue;
+            }
+            let Some(prev_u) = branch.universes[idx].as_deref() else {
+                continue;
+            };
+            let key = (
+                idx,
+                branch.stances[idx],
+                branch.roles[idx],
+                prev_u.weapon_ids.clone(),
+            );
+            if !built_universes.contains_key(&key) && !role_change_jobs.contains(&key) {
+                role_change_jobs.push(key);
+            }
+        }
+    }
+
+    if !role_change_jobs.is_empty() {
+        let rebuilt = crate::par_map(&role_change_jobs, |(idx, sid, role, wids)| {
+            SlotEquipUniverse::build(
+                &raw_inputs[*idx],
+                *role,
+                gear_scope,
+                &team_auras,
+                *sid,
+                wids.clone(),
+            )
+            .map(|u| ((*idx, *sid, *role, wids.clone()), Arc::new(u)))
+        });
+        built_universes.extend(rebuilt.into_iter().flatten());
+    }
+
+    let mut out = Vec::with_capacity(pending.len());
+    for (mut branch, orig_roles) in pending {
+        for idx in 0..4 {
+            if branch.roles[idx] == orig_roles[idx] {
+                continue;
+            }
+            let Some(prev_u) = branch.universes[idx].as_deref() else {
+                continue;
+            };
+            let key = (
+                idx,
+                branch.stances[idx],
+                branch.roles[idx],
+                prev_u.weapon_ids.clone(),
+            );
+            if let Some(rebuilt) = built_universes.get(&key) {
                 branch.seed_inputs[idx].clone_from(&rebuilt.baseline_0charge_loadout);
                 branch.universes[idx] = Some(Arc::clone(rebuilt));
             }
-            out.push(branch);
         }
+        out.push(branch);
     }
     out
 }
@@ -362,4 +420,167 @@ pub fn select_controller_candidates(
     }
 
     (0..squad.len() as u8).collect()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::build::panel::compute_squad_panels;
+
+    fn make_slot(op_key: &str, role_intent: RoleIntent) -> SlotLoadoutInput {
+        let op = CATALOG.resolve_operator(op_key).unwrap();
+        SlotLoadoutInput {
+            operator_id: op.id.clone(),
+            level: 90,
+            elite: 4,
+            potential: 0,
+            skill_levels: [12, 12, 12, 12],
+            weapon_id: op.default_weapon_id.clone(),
+            weapon_level: 90,
+            weapon_ranks: [9, 9, 4],
+            equip_ids: [String::new(), String::new(), String::new(), String::new()],
+            equip_forge: 3,
+            role_intent,
+            weapon_locked: false,
+            equip_locked: [false; 4],
+            locked_suit_id: None,
+            tactical_item_id: None,
+            tactical_item_locked: false,
+            prebattle_potion_id: None,
+            prebattle_potion_locked: false,
+            extra_atk_pct: 0.0,
+            extra_elem_dmg: 0.0,
+            extra_crit_rate: 0.0,
+            extra_crit_dmg: 0.0,
+            extra_ult_charge: 0.0,
+            extra_arts_intensity: 0.0,
+        }
+    }
+
+    #[test]
+    fn demoted_primary_rebuilds_universe_for_subcore_in_auto_and_explicit_paths() {
+        // Two default PrimaryCore operators in Auto: each branch demotes the other to SubCore.
+        let inputs = vec![
+            make_slot("rossi", RoleIntent::Auto),
+            make_slot("endministrator", RoleIntent::Auto),
+        ];
+        let panels = compute_squad_panels(&inputs);
+        let tmpl = PreCompiledSquadTemplate::build(&inputs, &panels);
+        let hyps = enumerate_tactical_hypotheses(&tmpl, &inputs, GearScope::KeepWeapons);
+        assert_eq!(hyps.len(), 2);
+
+        let team_auras = collect_team_panel_auras(&inputs);
+        for hyp in &hyps {
+            for idx in 0..2 {
+                let u = hyp.universes[idx].as_deref().unwrap();
+                let direct = SlotEquipUniverse::build(
+                    &inputs[idx],
+                    hyp.roles[idx],
+                    GearScope::KeepWeapons,
+                    &team_auras,
+                    hyp.stances[idx],
+                    u.weapon_ids.clone(),
+                )
+                .unwrap();
+                assert_eq!(
+                    hyp.seed_inputs[idx].weapon_id,
+                    u.baseline_0charge_loadout.weapon_id
+                );
+                assert_eq!(
+                    hyp.seed_inputs[idx].equip_ids,
+                    u.baseline_0charge_loadout.equip_ids
+                );
+                assert_eq!(u.charge_envelope, direct.charge_envelope);
+                assert_eq!(
+                    u.baseline_0charge_loadout.equip_ids,
+                    direct.baseline_0charge_loadout.equip_ids
+                );
+                assert_eq!(
+                    u.max_charge_loadout.equip_ids,
+                    direct.max_charge_loadout.equip_ids
+                );
+                match hyp.roles[idx] {
+                    ResolvedRole::PrimaryCore => {
+                        assert_eq!(u.charge_envelope.mild_slope, 0.28);
+                        assert_eq!(u.charge_envelope.steep_slope, 0.85);
+                    }
+                    ResolvedRole::SubCore => {
+                        assert_eq!(
+                            u.charge_envelope.mild_slope, 0.12,
+                            "demoted slot {idx} must use SubCore mild_slope"
+                        );
+                        assert_eq!(
+                            u.charge_envelope.steep_slope, 0.38,
+                            "demoted slot {idx} must use SubCore steep_slope"
+                        );
+                    }
+                    ResolvedRole::PureSupport => panic!("unexpected PureSupport"),
+                }
+            }
+        }
+        assert_ne!(hyps[0].beam_identity(), hyps[1].beam_identity());
+        assert!(hyps[0].same_weapon_family(&hyps[1]));
+
+        // Explicit PrimaryCore on slot 1 forces Auto default PrimaryCore on slot 0 to demote.
+        let explicit_inputs = vec![
+            make_slot("rossi", RoleIntent::Auto),
+            make_slot("perlica", RoleIntent::PrimaryCore),
+        ];
+        let exp_panels = compute_squad_panels(&explicit_inputs);
+        let exp_tmpl = PreCompiledSquadTemplate::build(&explicit_inputs, &exp_panels);
+        let exp_hyps =
+            enumerate_tactical_hypotheses(&exp_tmpl, &explicit_inputs, GearScope::KeepWeapons);
+        assert_eq!(exp_hyps.len(), 1);
+        assert_eq!(exp_hyps[0].roles[0], ResolvedRole::SubCore);
+        assert_eq!(exp_hyps[0].roles[1], ResolvedRole::PrimaryCore);
+        let u0 = exp_hyps[0].universes[0].as_deref().unwrap();
+        let exp_auras = collect_team_panel_auras(&explicit_inputs);
+        let direct_u0 = SlotEquipUniverse::build(
+            &explicit_inputs[0],
+            ResolvedRole::SubCore,
+            GearScope::KeepWeapons,
+            &exp_auras,
+            exp_hyps[0].stances[0],
+            u0.weapon_ids.clone(),
+        )
+        .unwrap();
+        assert_eq!(u0.charge_envelope, direct_u0.charge_envelope);
+        assert_eq!(u0.charge_envelope.mild_slope, 0.12);
+        assert_eq!(u0.charge_envelope.steep_slope, 0.38);
+        assert_eq!(
+            exp_hyps[0].seed_inputs[0].weapon_id,
+            u0.baseline_0charge_loadout.weapon_id
+        );
+        assert_eq!(
+            exp_hyps[0].seed_inputs[0].equip_ids,
+            u0.baseline_0charge_loadout.equip_ids
+        );
+        assert_eq!(
+            u0.baseline_0charge_loadout.equip_ids,
+            direct_u0.baseline_0charge_loadout.equip_ids
+        );
+    }
+
+    #[test]
+    fn beam_identity_and_weapon_family_distinguish_weapon_induced_roles_with_same_stances() {
+        let inputs = vec![
+            make_slot("typhoeus", RoleIntent::Auto),
+            make_slot("kay", RoleIntent::Auto),
+        ];
+        let panels = compute_squad_panels(&inputs);
+        let tmpl = PreCompiledSquadTemplate::build(&inputs, &panels);
+        let hyps = enumerate_tactical_hypotheses(&tmpl, &inputs, GearScope::WeaponsAndEquips);
+        let support_hyp = hyps
+            .iter()
+            .find(|h| h.roles[1] == ResolvedRole::PureSupport)
+            .expect("expected PureSupport weapon branch");
+        let subcore_hyp = hyps
+            .iter()
+            .find(|h| h.roles[1] == ResolvedRole::SubCore)
+            .expect("expected SubCore weapon branch");
+
+        assert_eq!(support_hyp.stances, subcore_hyp.stances);
+        assert_ne!(support_hyp.beam_identity(), subcore_hyp.beam_identity());
+        assert!(!support_hyp.same_weapon_family(subcore_hyp));
+    }
 }

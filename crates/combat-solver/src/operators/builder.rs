@@ -220,28 +220,60 @@ impl MoveList {
     }
 }
 
+/// Compact move-availability list without cue payloads, for read-only move queries.
+#[derive(Default)]
+pub struct SimMoveList {
+    pub items: ArrayVec<SimMove, 8>,
+}
+
+impl SimMoveList {
+    #[inline]
+    pub fn iter(&self) -> std::slice::Iter<'_, SimMove> {
+        self.items.iter()
+    }
+}
+
+enum MoveOut<'a, C: Copy> {
+    Full {
+        out: &'a mut MoveList,
+        wrap: fn(C) -> LocalCueEnum,
+    },
+    MovesOnly(&'a mut SimMoveList),
+}
+
 pub struct LocalMoveBuilder<'a, C: Copy> {
-    out: &'a mut MoveList,
-    wrap: fn(C) -> LocalCueEnum,
+    out: MoveOut<'a, C>,
 }
 
 impl<'a, C: Copy> LocalMoveBuilder<'a, C> {
     pub fn new(out: &'a mut MoveList, wrap: fn(C) -> LocalCueEnum) -> Self {
         // A probe describes one slot, even when the caller reuses squad scratch.
         out.items.clear();
-        Self { out, wrap }
+        Self {
+            out: MoveOut::Full { out, wrap },
+        }
+    }
+
+    pub fn new_moves_only(out: &'a mut SimMoveList) -> Self {
+        out.items.clear();
+        Self {
+            out: MoveOut::MovesOnly(out),
+        }
     }
 
     #[inline]
     pub fn push(&mut self, entry: MoveEntry<C>) {
-        self.out.items.push(MoveEntry {
-            mv: entry.mv,
-            cues: entry
-                .cues
-                .into_iter()
-                .map(|(offset, cue)| (offset, (self.wrap)(cue)))
-                .collect(),
-            counter: entry.counter.map(self.wrap),
-        });
+        match &mut self.out {
+            MoveOut::MovesOnly(out) => out.items.push(entry.mv),
+            MoveOut::Full { out, wrap } => out.items.push(MoveEntry {
+                mv: entry.mv,
+                cues: entry
+                    .cues
+                    .into_iter()
+                    .map(|(offset, cue)| (offset, (*wrap)(cue)))
+                    .collect(),
+                counter: entry.counter.map(*wrap),
+            }),
+        }
     }
 }
