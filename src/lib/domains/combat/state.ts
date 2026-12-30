@@ -1,4 +1,9 @@
-import { OPERATOR_ID, resolveOperatorId, type OperatorId } from "#lib/domains/operators/operators.gen";
+import {
+  defaultWeaponForOperator,
+  OPERATOR_ID,
+  resolveOperatorId,
+  type OperatorId,
+} from "#lib/domains/operators/operators.gen";
 import {
   clampEquipForge,
   clampPotential,
@@ -34,6 +39,7 @@ import type {
   CombatRosterEntry,
   CombatSolveRequest,
   CombatTablesRequest,
+  CombatWeaponMap,
   CueConditionKind,
   DerivedMovePolicyMode,
   EnemyTargetConfig,
@@ -147,11 +153,62 @@ export function resolveTargetForEnemy(
 
 export const defaultTargetConfig = (): EnemyTargetConfig => resolveTargetForEnemy();
 
+export function resolveEffectiveRosterWeaponId(
+  slot: Pick<SlotUserInput, "operatorId" | "weaponOverride">,
+  rosterEntry?: CombatRosterEntry | null,
+): string {
+  return (
+    slot.weaponOverride ??
+    resolveValidRosterWeaponId(slot.operatorId, rosterEntry) ??
+    defaultWeaponForOperator(slot.operatorId)
+  );
+}
+
+function defaultBaselineWeaponRanks(weaponId: string): [number, number, number] {
+  if (weaponId && isCombatCatalogLoaded()) {
+    const wpn = getCombatCatalog().weapons[weaponId];
+    if (wpn && wpn.rarity <= 3) {
+      return [9, 9, 1];
+    }
+  }
+  return [9, 9, 4];
+}
+
+function resolveRosterWeaponStats(
+  slot: Pick<SlotUserInput, "operatorId" | "weaponOverride">,
+  rosterEntry: CombatRosterEntry | undefined,
+  weapons?: CombatWeaponMap,
+): { weaponLevel: number; weaponRanks: [number, number, number] } {
+  const effectiveWeaponId = resolveEffectiveRosterWeaponId(slot, rosterEntry);
+  const defaultRanks = defaultBaselineWeaponRanks(effectiveWeaponId);
+  const armoryEntry = effectiveWeaponId ? weapons?.[effectiveWeaponId] : undefined;
+  if (armoryEntry?.owned) {
+    return {
+      weaponLevel: clampInt(armoryEntry.level, 1, 90, 90),
+      weaponRanks: clampWeaponRanks(armoryEntry.ranks, defaultRanks),
+    };
+  }
+  if (
+    slot.weaponOverride === null &&
+    rosterEntry?.owned &&
+    resolveValidRosterWeaponId(slot.operatorId, rosterEntry) !== null
+  ) {
+    return {
+      weaponLevel: clampInt(rosterEntry.weaponLevel, 1, 90, 90),
+      weaponRanks: clampWeaponRanks(rosterEntry.weaponRanks, defaultRanks),
+    };
+  }
+  return {
+    weaponLevel: 90,
+    weaponRanks: defaultRanks,
+  };
+}
+
 export function applyProgressionSourceToSquad(
   squad: CombatPlannerState["squad"],
   source: ProgressionSource,
   roster?: Readonly<Partial<Record<OperatorId, CombatRosterEntry>>>,
-  opts?: { materializeRosterWeapon?: boolean },
+  opts?: { materializeRosterWeapon?: boolean; weapons?: CombatWeaponMap },
 ): CombatPlannerState["squad"] {
   if (source === "custom") {
     return mapTuple4(squad, (s) => ({ ...s }));
@@ -159,6 +216,7 @@ export function applyProgressionSourceToSquad(
   if (source === "roster") {
     return mapTuple4(squad, (slot) => {
       const r = roster?.[slot.operatorId];
+      const { weaponLevel, weaponRanks } = resolveRosterWeaponStats(slot, r, opts?.weapons);
       if (!r?.owned) {
         return {
           ...slot,
@@ -166,8 +224,8 @@ export function applyProgressionSourceToSquad(
           level: 90,
           potential: 0,
           skillLevels: [12, 12, 12, 12],
-          weaponLevel: 90,
-          weaponRanks: [9, 9, 4],
+          weaponLevel,
+          weaponRanks,
           equipForge: 3,
         };
       }
@@ -188,8 +246,8 @@ export function applyProgressionSourceToSquad(
         level,
         potential: clampPotential(r.potential, 0),
         skillLevels: clampSkillsForElite(r.skills, elite, 12),
-        weaponLevel: clampInt(r.weaponLevel, 1, 90, 90),
-        weaponRanks: clampWeaponRanks(r.weaponRanks, [9, 9, 4]),
+        weaponLevel,
+        weaponRanks,
         equipForge: clampEquipForge(r.equipForge, 3),
         ...(rosterWeapon ? { weaponOverride: rosterWeapon } : {}),
         ...(rosterEquips ? { equipOverrides: rosterEquips } : {}),
@@ -207,6 +265,35 @@ export function applyProgressionSourceToSquad(
     weaponRanks: weaponRanksFromRefine(is56 ? 6 : 1),
     equipForge: 3,
   }));
+}
+
+export function countSquadRosterDiffs(
+  state: CombatPlannerState,
+  workingSquad: CombatPlannerState["squad"],
+  roster?: Readonly<Partial<Record<OperatorId, CombatRosterEntry>>>,
+  weapons?: CombatWeaponMap,
+): number {
+  if (state.progressionSource === "roster" || !roster) return 0;
+  const rosterSquad = applyProgressionSourceToSquad(state.squad, "roster", roster, { weapons });
+  let diffCount = 0;
+  for (let i = 0; i < 4; i += 1) {
+    const slot = state.squad[i];
+    const cur = workingSquad[i];
+    const ros = rosterSquad[i];
+    const curWpnId = slot.weaponOverride ?? defaultWeaponForOperator(slot.operatorId);
+    const rosWpnId = resolveEffectiveRosterWeaponId(slot, roster[slot.operatorId]);
+    const hasDiff =
+      cur.potential !== ros.potential ||
+      cur.level !== ros.level ||
+      cur.elite !== ros.elite ||
+      cur.equipForge !== ros.equipForge ||
+      cur.weaponLevel !== ros.weaponLevel ||
+      cur.skillLevels.some((lv, k) => lv !== ros.skillLevels[k]) ||
+      cur.weaponRanks.some((rk, k) => rk !== ros.weaponRanks[k]) ||
+      (slot.weaponOverride === null && curWpnId !== rosWpnId);
+    if (hasDiff) diffCount += 1;
+  }
+  return diffCount;
 }
 
 /**
@@ -417,9 +504,11 @@ function buildExecBase(
 export function buildCombatSolveRequest(
   state: CombatPlannerState,
   roster?: Readonly<Partial<Record<OperatorId, CombatRosterEntry>>>,
-  options?: { pinCurrentProgram?: boolean },
+  options?: { pinCurrentProgram?: boolean; weapons?: CombatWeaponMap },
 ): CombatSolveRequest {
-  const workingSquad = applyProgressionSourceToSquad(state.squad, state.progressionSource, roster);
+  const workingSquad = applyProgressionSourceToSquad(state.squad, state.progressionSource, roster, {
+    weapons: options?.weapons,
+  });
   const useRosterWeapons = state.progressionSource === "roster" && Boolean(roster);
   return {
     squad: workingSquad.map((slot) => {
@@ -492,6 +581,7 @@ export function buildCombatTablesRequest(
 
 export function createDefaultCombatState(
   roster?: Readonly<Partial<Record<OperatorId, CombatRosterEntry>>>,
+  opts?: { defaultToRoster?: boolean },
 ): CombatPlannerState {
   const preset = isCombatPresetsLoaded() ? getCombatPresets()[0] : undefined;
   const squad: CombatPlannerState["squad"] = preset
@@ -509,7 +599,7 @@ export function createDefaultCombatState(
     hotBurstSeconds: 20,
     timedSeconds: 45,
     activeTier: "standard",
-    progressionSource: "benchmark_01",
+    progressionSource: opts?.defaultToRoster ? "roster" : "benchmark_01",
     gearScope: "keep_weapons",
     pinnedMainControl: null,
     squad,

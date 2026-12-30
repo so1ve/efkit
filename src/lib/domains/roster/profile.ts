@@ -1,5 +1,5 @@
 import { getCombatCatalog, isCombatCatalogLoaded } from "#lib/domains/combat/catalog";
-import type { CombatRosterEntry } from "#lib/domains/combat/types";
+import type { CombatRosterEntry, CombatWeaponEntry } from "#lib/domains/combat/types";
 import {
   getShipCatalogOperator,
   isShipCatalogLoaded,
@@ -27,6 +27,7 @@ import {
 import { isPlainObject, isSafeRecordKey } from "#lib/utils/json";
 import { clampInt } from "#lib/utils/math";
 import {
+  defaultWeaponRanksFor,
   resolveWeaponProgress,
   sanitizeWeaponId,
   type WeaponProgressEntry,
@@ -257,6 +258,72 @@ export function projectProfileToCombatRoster(
     };
   }
   return out;
+}
+
+export function projectWeaponsToCombatMap(
+  weapons: Readonly<WeaponProgressMap>,
+): Record<string, CombatWeaponEntry> {
+  const out: Record<string, CombatWeaponEntry> = {};
+  for (const [weaponId, entry] of Object.entries(weapons)) {
+    if (!entry) continue;
+    out[weaponId] = {
+      owned: entry.owned,
+      level: entry.level,
+      ranks: entry.ranks,
+    };
+  }
+  return out;
+}
+
+/**
+ * Returns true when the user's roster or weapon armory diverges from the
+ * untouched factory "maxed" baseline (e.g. after Skland sync or manual edits).
+ */
+export function hasPersonalRosterData(
+  roster: Readonly<ProfileRosterMap>,
+  weapons: Readonly<WeaponProgressMap>,
+): boolean {
+  const defaultWeaponIds = new Set<string>();
+  for (const id of ALL_OPERATOR_IDS) {
+    const defaultWpn = defaultWeaponForOperator(id);
+    if (defaultWpn) defaultWeaponIds.add(defaultWpn);
+    const entry = roster[id];
+    if (!entry) continue;
+    if (
+      !entry.owned ||
+      entry.elite !== 4 ||
+      entry.level !== 90 ||
+      entry.potential !== 0 ||
+      entry.equipForge !== 3 ||
+      entry.weaponId !== defaultWpn ||
+      Boolean(entry.equipIds) ||
+      entry.skills.some((lv) => lv !== 12)
+    ) {
+      return true;
+    }
+  }
+
+  for (const [weaponId, w] of Object.entries(weapons)) {
+    if (!w) continue;
+    const isDefault = defaultWeaponIds.has(weaponId);
+    if (!isDefault) {
+      if (w.owned) return true;
+      continue;
+    }
+    const baseRanks = defaultWeaponRanksFor(weaponId, "flawless");
+    if (
+      !w.owned ||
+      w.breakStage !== 4 ||
+      w.level !== 90 ||
+      w.ranks[0] !== baseRanks[0] ||
+      w.ranks[1] !== baseRanks[1] ||
+      w.ranks[2] !== baseRanks[2]
+    ) {
+      return true;
+    }
+  }
+
+  return false;
 }
 
 export function profileRosterToSolverEntries(

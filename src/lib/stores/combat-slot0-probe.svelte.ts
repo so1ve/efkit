@@ -21,6 +21,7 @@ import {
 import type {
   CombatPlannerState,
   CombatRosterEntry,
+  CombatWeaponMap,
   ResolvedSlotLoadout,
 } from "#lib/domains/combat/types";
 import type { OperatorId } from "#lib/domains/operators/operators.gen";
@@ -39,6 +40,7 @@ export interface Slot0ProbeContext {
   isCustom: boolean;
   state: CombatPlannerState;
   roster: Readonly<Partial<Record<OperatorId, CombatRosterEntry>>>;
+  weapons?: CombatWeaponMap;
   resolvedSquad: readonly ResolvedSlotLoadout[];
   activeAutoSolution: TierSolutionReport | null;
   solveResponse: CombatSolveResponse | null;
@@ -141,7 +143,7 @@ export class Slot0ProbeController {
 
     const gen = ctx.wasmGeneration;
     const cur = snapshotClone(ctx.state);
-    const curReq = buildCombatSolveRequest(cur, ctx.roster);
+    const curReq = buildCombatSolveRequest(cur, ctx.roster, { weapons: ctx.weapons });
     const curSig = solveContextSignature(cur, curReq);
     this.cacheResponse(gen, curSig, curRes);
 
@@ -155,7 +157,7 @@ export class Slot0ProbeController {
       const opId = cur.squad[idx]?.operatorId;
       if (!opId) continue;
       const swapped = buildSwappedSlot0State(cur, idx);
-      const swappedReq = buildCombatSolveRequest(swapped, ctx.roster);
+      const swappedReq = buildCombatSolveRequest(swapped, ctx.roster, { weapons: ctx.weapons });
       const swappedSig = solveContextSignature(swapped, swappedReq);
       targets.push({ slotIndex: idx, operatorId: opId, signature: swappedSig, req: swappedReq });
     }

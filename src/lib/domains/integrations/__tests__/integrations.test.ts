@@ -607,7 +607,7 @@ describe("skland-parser", () => {
       ranks: [6, 6, 2],
     });
 
-    const { snapshot } = applySklandPreviewToSnapshot(base, preview, {
+    const { snapshot, summary } = applySklandPreviewToSnapshot(base, preview, {
       syncOperators: true,
       replaceUnlistedOperators: true,
       syncWeapons: true,
@@ -618,6 +618,18 @@ describe("skland-parser", () => {
     expect(snapshot.roster[OPERATOR_ID.endministrator].owned).toBe(true);
     expect(snapshot.roster[OPERATOR_ID.perlica].owned).toBe(true);
     expect(snapshot.roster[OPERATOR_ID.laevatain].owned).toBe(false);
+    // Syncing operators/weapons switches combat progressionSource to "roster"
+    expect(snapshot.combat.progressionSource).toBe("roster");
+    expect(summary).toContain("排轴已切至我的名册");
+    // Inventory/facilities-only sync leaves combat progressionSource untouched
+    const invOnly = applySklandPreviewToSnapshot(base, preview, {
+      syncOperators: false,
+      replaceUnlistedOperators: false,
+      syncWeapons: false,
+      syncInventory: true,
+      syncFacilities: true,
+    });
+    expect(invOnly.snapshot.combat.progressionSource).toBe("benchmark_01");
     // Potential updated to 2 while keeping transitional essence ([6, 6, 2] + 2 -> [6, 6, 4])
     expect(snapshot.weapons.wpn_sword_0006.ranks).toEqual([6, 6, 4]);
     expect(snapshot.weapons.wpn_sword_0006.level).toBe(80);

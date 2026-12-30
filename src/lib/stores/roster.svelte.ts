@@ -1,4 +1,4 @@
-import type { CombatRosterEntry } from "#lib/domains/combat/types";
+import type { CombatRosterEntry, CombatWeaponEntry } from "#lib/domains/combat/types";
 import {
   getShipCatalogOperator,
   isShipCatalogLoaded,
@@ -25,8 +25,10 @@ import {
 } from "#lib/domains/operators/progression";
 import {
   createDefaultProfileRoster,
+  hasPersonalRosterData,
   mergeSolverEntriesIntoProfile,
   projectProfileToCombatRoster,
+  projectWeaponsToCombatMap,
   resolveOperatorBuild,
   sanitizeEquipIds,
   sanitizeProfileEntry,
@@ -280,6 +282,10 @@ class RosterStore {
     return resolveOperatorBuild(entry, this.weaponsSlice.current, graduatedWeaponIds);
   }
 
+  readonly hasPersonalData = $derived(
+    hasPersonalRosterData(this.rosterSlice.current, this.weaponsSlice.current),
+  );
+
   toCombatRoster(
     graduatedWeaponIds?: readonly string[],
   ): Record<OperatorId, CombatRosterEntry> {
@@ -288,6 +294,10 @@ class RosterStore {
       this.weaponsSlice.current,
       graduatedWeaponIds,
     );
+  }
+
+  toCombatWeapons(): Record<string, CombatWeaponEntry> {
+    return projectWeaponsToCombatMap(this.weaponsSlice.current);
   }
 
   updateEntry(id: OperatorId, patch: Partial<OperatorProfileEntry>): TxId | null {

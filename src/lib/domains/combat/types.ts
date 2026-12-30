@@ -30,6 +30,14 @@ export interface CombatRosterEntry {
   readonly equipIds?: readonly [string, string, string, string];
   readonly equipForge?: EquipForgeLevel;
 }
+
+export interface CombatWeaponEntry {
+  readonly owned: boolean;
+  readonly level: number;
+  readonly ranks: readonly [number, number, number];
+}
+
+export type CombatWeaponMap = Readonly<Partial<Record<string, CombatWeaponEntry>>>;
 export interface SlotUserInput {
   operatorId: OperatorId;
   level: number;

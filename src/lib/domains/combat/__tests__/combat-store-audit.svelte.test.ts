@@ -767,4 +767,60 @@ describe("CombatStore audit regression suite", () => {
     expect(rosterStore.weapons["wpn_claym_0008"]?.ranks).toEqual([9, 9, 7]);
     expect(essenceStore.graduatedWeaponIds).toContain("wpn_claym_0008");
   });
+
+  it("dynamically reads armory weapon potential/level for weaponOverride in roster mode and exposes personalRosterPrompt", async () => {
+    const store = await loadStore();
+    const { rosterStore } = await import("#lib/stores/roster.svelte");
+
+    const state = stateForPreset("cryst_si_last_rite");
+    const opId = state.squad[0].operatorId;
+    rosterStore.applyMaxedAll();
+    expect(rosterStore.hasPersonalData).toBe(false);
+
+    rosterStore.updateEntry(opId, {
+      owned: true,
+      elite: 4,
+      level: 90,
+      potential: 3,
+      weaponId: "wpn_claym_0008",
+    });
+    rosterStore.updateWeaponProgress("wpn_claym_0008", {
+      owned: true,
+      breakStage: 4,
+      level: 90,
+      ranks: [9, 9, 4],
+    });
+    rosterStore.updateWeaponProgress("wpn_claym_0004", {
+      owned: true,
+      breakStage: 3,
+      level: 78,
+      ranks: [9, 9, 7], // 3潜
+    });
+
+    expect(rosterStore.hasPersonalData).toBe(true);
+    store.replaceState({ ...state, progressionSource: "benchmark_01" });
+    expect(store.personalRosterPrompt).toEqual({
+      diffCount: 1,
+      currentSource: "benchmark_01",
+    });
+
+    // Switching to "roster" clears prompt and adopts operator potential
+    store.setProgressionSource("roster");
+    expect(store.personalRosterPrompt).toBeNull();
+    expect(store.resolvedSquad[0].potential).toBe(3);
+    expect(store.resolvedSquad[0].weaponId).toBe("wpn_claym_0008");
+    expect(store.resolvedSquad[0].weaponRanks).toEqual([9, 9, 4]);
+
+    // Switching slot weaponOverride dynamically reads wpn_claym_0004's armory level & potential
+    store.setSlotWeaponOverride(0, "wpn_claym_0004");
+    expect(store.resolvedSquad[0].weaponId).toBe("wpn_claym_0004");
+    expect(store.resolvedSquad[0].weaponLevel).toBe(78);
+    expect(store.resolvedSquad[0].weaponRanks).toEqual([9, 9, 7]);
+
+    // Updating wpn_claym_0004 in weapon armory reactively updates resolvedSquad & stateSignature
+    const prevSig = store.stateSignature;
+    rosterStore.setWeaponRanks("wpn_claym_0004", [9, 9, 8]);
+    expect(store.resolvedSquad[0].weaponRanks).toEqual([9, 9, 8]);
+    expect(store.stateSignature).not.toBe(prevSig);
+  });
 });

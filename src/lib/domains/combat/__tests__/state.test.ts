@@ -6,6 +6,8 @@ import {
   buildCombatSolveRequest,
   areTierSolutionsIdentical,
   countActiveSceneConditions,
+  countSquadRosterDiffs,
+  createDefaultCombatState,
   DEFAULT_PICKUP_FOOTWORK_MS,
   EXTRA_STAT_BOUNDS,
   getTierAvailability,
@@ -14,7 +16,7 @@ import {
   solveContextSignature,
 } from "#lib/domains/combat/state";
 import { deleteProgramInstruction, insertProgramInstruction } from "#lib/domains/combat/timeline-editor";
-import type { CombatPlannerState, CombatRosterEntry } from "#lib/domains/combat/types";
+import type { CombatPlannerState, CombatRosterEntry, CombatWeaponMap } from "#lib/domains/combat/types";
 import { OPERATOR_ID } from "#lib/domains/operators/operators.gen";
 import { makeSyntheticSolution, replayCombatSync, stateForPreset } from "./test-helpers";
 
@@ -297,5 +299,62 @@ describe("extra stat clamping and roster weapon adoption", () => {
 
     const twoActive = sanitizeConditions({ enemyAttacks: true, pickupFootworkMs: 1800 });
     expect(countActiveSceneConditions(twoActive)).toBe(2);
+  });
+
+  it("resolves weapon level and potential dynamically by selected weaponId in roster mode and detects personal roster diffs", () => {
+    const state = stateForPreset("cryst_si_last_rite");
+    state.progressionSource = "roster";
+    const siId = OPERATOR_ID.si;
+    const roster: Partial<Record<typeof siId, CombatRosterEntry>> = {
+      [siId]: {
+        owned: true,
+        elite: 4,
+        level: 90,
+        potential: 2,
+        skills: [12, 12, 12, 12],
+        weaponId: "wpn_claym_0008",
+        weaponLevel: 90,
+        weaponRanks: [9, 9, 4],
+        equipForge: 3,
+      },
+    };
+    const weapons: CombatWeaponMap = {
+      wpn_claym_0008: { owned: true, level: 90, ranks: [9, 9, 4] },
+      wpn_claym_0004: { owned: true, level: 75, ranks: [9, 9, 7] },
+      wpn_claym_0003: { owned: false, level: 1, ranks: [1, 1, 1] },
+    };
+
+    // No override -> uses roster-equipped weapon's armory stats
+    const baseReq = buildCombatSolveRequest(state, roster, { weapons });
+    expect(baseReq.squad[0].weaponId).toBe("wpn_claym_0008");
+    expect(baseReq.squad[0].weaponLevel).toBe(90);
+    expect(baseReq.squad[0].weaponRanks).toEqual([9, 9, 4]);
+
+    // Switching weaponOverride to another owned armory weapon dynamically pulls its level & potential
+    state.squad[0].weaponOverride = "wpn_claym_0004";
+    const swappedReq = buildCombatSolveRequest(state, roster, { weapons });
+    expect(swappedReq.squad[0].weaponId).toBe("wpn_claym_0004");
+    expect(swappedReq.squad[0].weaponLevel).toBe(75);
+    expect(swappedReq.squad[0].weaponRanks).toEqual([9, 9, 7]);
+
+    // Switching weaponOverride to an unowned weapon falls back cleanly to Lv.90 0-potential baseline
+    state.squad[0].weaponOverride = "wpn_claym_0003";
+    const unownedReq = buildCombatSolveRequest(state, roster, { weapons });
+    expect(unownedReq.squad[0].weaponId).toBe("wpn_claym_0003");
+    expect(unownedReq.squad[0].weaponLevel).toBe(90);
+    expect(unownedReq.squad[0].weaponRanks).toEqual([9, 9, 4]);
+
+    // Default combat state respects defaultToRoster flag
+    expect(createDefaultCombatState(roster).progressionSource).toBe("benchmark_01");
+    expect(createDefaultCombatState(roster, { defaultToRoster: true }).progressionSource).toBe("roster");
+
+    // countSquadRosterDiffs detects potential/weapon differences under benchmark_01 and returns 0 under roster
+    state.squad[0].weaponOverride = "wpn_claym_0004";
+    state.progressionSource = "benchmark_01";
+    const benchWorking = applyProgressionSourceToSquad(state.squad, "benchmark_01", roster, { weapons });
+    expect(countSquadRosterDiffs(state, benchWorking, roster, weapons)).toBeGreaterThanOrEqual(1);
+    state.progressionSource = "roster";
+    const rosterWorking = applyProgressionSourceToSquad(state.squad, "roster", roster, { weapons });
+    expect(countSquadRosterDiffs(state, rosterWorking, roster, weapons)).toBe(0);
   });
 });

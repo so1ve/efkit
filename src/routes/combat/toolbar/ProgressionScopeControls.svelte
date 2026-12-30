@@ -8,7 +8,7 @@
   import AutoConsumablesPopover from "./AutoConsumablesPopover.svelte";
 
   const PROGRESSION_OPTIONS: readonly { value: ProgressionSource; label: string; title: string }[] = [
-    { value: "roster", label: PROGRESSION_SOURCE_LABELS.roster, title: "读取干员名册中已录入的个人等级、专精与武器" },
+    { value: "roster", label: PROGRESSION_SOURCE_LABELS.roster, title: "读取干员名册与武器库中的个人潜能、等级、专精与武器" },
     { value: "benchmark_01", label: PROGRESSION_SOURCE_LABELS.benchmark_01, title: "全员 0潜 + 武器0潜（毕业基质）+ 精四 Lv.90 全专三 + 精锻+3" },
     { value: "benchmark_56", label: PROGRESSION_SOURCE_LABELS.benchmark_56, title: "全员满潜 + 武器满潜（毕业基质）+ 精四 Lv.90 全专三 + 精锻+3" },
     { value: "custom", label: PROGRESSION_SOURCE_LABELS.custom, title: "按各干员卡片手动输入的潜能、基质与技能等级计算" },

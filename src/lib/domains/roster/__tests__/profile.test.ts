@@ -7,6 +7,7 @@ import {
   OPERATOR_META,
 } from "#lib/domains/operators/operators.gen";
 import {
+  createDefaultWeaponProgressMap,
   isWeaponOwned,
   sanitizeWeaponProgressEntry,
   type WeaponProgressEntry,
@@ -14,6 +15,7 @@ import {
 } from "#lib/domains/roster/weapons";
 import {
   createDefaultProfileRoster,
+  hasPersonalRosterData,
   mergeSolverEntriesIntoProfile,
   profileRosterToSolverEntries,
   sanitizeProfileEntry,
@@ -233,5 +235,32 @@ describe("canonical OperatorId profile roster", () => {
     expect(isWeaponOwned("wpn_sword_0006", legacyMap)).toBe(true);
     expect(isWeaponOwned("wpn_sword_0014", legacyMap)).toBe(false);
     expect(isWeaponOwned("wpn_sword_9999", legacyMap)).toBe(false);
+  });
+
+  it("distinguishes untouched factory maxed defaults from personal roster/weapon data", () => {
+    const maxedRoster = createDefaultProfileRoster("maxed");
+    const maxedWeapons = createDefaultWeaponProgressMap("maxed");
+    expect(hasPersonalRosterData(maxedRoster, maxedWeapons)).toBe(false);
+
+    // Operator potential change counts as personal data
+    const potRoster = {
+      ...maxedRoster,
+      [OPERATOR_ID.endministrator]: {
+        ...maxedRoster[OPERATOR_ID.endministrator],
+        potential: 2 as const,
+      },
+    };
+    expect(hasPersonalRosterData(potRoster, maxedWeapons)).toBe(true);
+
+    // Weapon potential change counts as personal data
+    const defaultEndminWpn = defaultWeaponForOperator(OPERATOR_ID.endministrator);
+    const potWeapons = {
+      ...maxedWeapons,
+      [defaultEndminWpn]: {
+        ...maxedWeapons[defaultEndminWpn],
+        ranks: [9, 9, 6] as [number, number, number],
+      },
+    };
+    expect(hasPersonalRosterData(maxedRoster, potWeapons)).toBe(true);
   });
 });

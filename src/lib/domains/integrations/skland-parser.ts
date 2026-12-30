@@ -3,6 +3,7 @@
  * Shared identically by live online sync and raw JSON file/text import.
  */
 
+import type { CombatPlannerState } from "#lib/domains/combat/types";
 import {
   clampGrowAllocation,
   filterLocksByOwnedOperators,
@@ -820,6 +821,7 @@ export interface SklandSnapshotTarget {
   weapons: WeaponProgressMap;
   inventory: Record<string, number>;
   dijiang: DijiangConfig;
+  combat?: CombatPlannerState;
 }
 
 /**
@@ -830,14 +832,16 @@ export function applySklandPreviewToSnapshot<T extends SklandSnapshotTarget>(
   preview: SklandSyncPreview,
   options: SklandApplyOptions,
 ): {
-  snapshot: Omit<T, keyof SklandSnapshotTarget> & SklandSnapshotTarget;
+  snapshot: T;
   summary: string;
 } {
   const nextRoster: ProfileRosterMap = { ...current.roster };
   const nextWeapons: WeaponProgressMap = { ...current.weapons };
   let nextInventory = current.inventory;
   let nextDijiang = current.dijiang;
+  let nextCombat = current.combat;
   const appliedParts: string[] = [];
+  let syncedCombatRelevant = false;
 
   if (options.syncOperators && preview.operators.length > 0) {
     const incomingById = new Map(preview.operators.map((op) => [op.id, op]));
@@ -870,6 +874,7 @@ export function applySklandPreviewToSnapshot<T extends SklandSnapshotTarget>(
       }
     }
     appliedParts.push(`${preview.operators.length} 名干员`);
+    syncedCombatRelevant = true;
   }
 
   if (options.syncWeapons && preview.weapons.length > 0) {
@@ -886,6 +891,7 @@ export function applySklandPreviewToSnapshot<T extends SklandSnapshotTarget>(
       });
     }
     appliedParts.push(`${preview.weapons.length} 把武器`);
+    syncedCombatRelevant = true;
   }
 
   if (options.syncInventory && preview.inventoryItemCount > 0) {
@@ -927,9 +933,18 @@ export function applySklandPreviewToSnapshot<T extends SklandSnapshotTarget>(
     locks: filterLocksByOwnedOperators(nextDijiang.locks, ownedShip),
   };
 
+  let switchedCombatToRoster = false;
+  if (syncedCombatRelevant && nextCombat && nextCombat.progressionSource !== "roster") {
+    nextCombat = {
+      ...nextCombat,
+      progressionSource: "roster",
+    };
+    switchedCombatToRoster = true;
+  }
+
   const summary =
     appliedParts.length > 0
-      ? `已从森空岛同步：${appliedParts.join("、")}`
+      ? `已从森空岛同步：${appliedParts.join("、")}${switchedCombatToRoster ? "（排轴已切至我的名册）" : ""}`
       : "未勾选需要同步的数据分区";
 
   return {
@@ -939,7 +954,8 @@ export function applySklandPreviewToSnapshot<T extends SklandSnapshotTarget>(
       weapons: nextWeapons,
       inventory: nextInventory,
       dijiang: nextDijiang,
-    },
+      ...(nextCombat !== undefined ? { combat: nextCombat } : {}),
+    } as T,
     summary,
   };
 }

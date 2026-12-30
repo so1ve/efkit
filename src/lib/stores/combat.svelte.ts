@@ -67,11 +67,13 @@ import {
   clearAllConsumablesInState,
   clearManualConsumablesInState,
   countActiveSceneConditions,
+  countSquadRosterDiffs,
   createDefaultCombatState,
   getTierAvailability,
   haveConsumablesChanged,
   hydrateCombatStateWithCatalog,
   resetCombatOverridesToAuto,
+  resolveEffectiveRosterWeaponId,
   resolveTargetForEnemy,
   sanitizeCombatState,
   solveContextSignature,
@@ -382,7 +384,9 @@ class CombatStore {
     defaultLabel: "修改战斗排轴",
     initial: createDefaultCombatState(),
     fallback: () =>
-      createDefaultCombatState(rosterStore.toCombatRoster(essenceStore.graduatedWeaponIds)),
+      createDefaultCombatState(rosterStore.toCombatRoster(essenceStore.graduatedWeaponIds), {
+        defaultToRoster: rosterStore.hasPersonalData,
+      }),
     sanitize: (raw) =>
       sanitizeCombatState(raw, rosterStore.toCombatRoster(essenceStore.graduatedWeaponIds)),
     onAfterWrite: (next, prev, reason) => this.handleSliceWrite(next, prev, reason),
@@ -392,11 +396,16 @@ class CombatStore {
     rosterStore.toCombatRoster(essenceStore.graduatedWeaponIds),
   );
 
+  readonly combatWeapons = $derived(rosterStore.toCombatWeapons());
+
   private readonly currentSolveSignature = $derived.by(() => {
     void this.catalogReady;
     if (!isCombatCatalogLoaded()) return "";
     const state = this.slice.current;
-    return solveContextSignature(state, buildCombatSolveRequest(state, this.combatRoster));
+    return solveContextSignature(
+      state,
+      buildCombatSolveRequest(state, this.combatRoster, { weapons: this.combatWeapons }),
+    );
   });
 
   readonly solveResponse = $derived.by(() => {
@@ -409,21 +418,26 @@ class CombatStore {
       state.progressionSource === "roster"
         ? state.squad.map((slot) => {
             const entry = this.combatRoster[slot.operatorId];
-            return entry?.owned
-              ? [
-                  entry.elite,
-                  entry.level,
-                  entry.potential,
-                  entry.skills,
-                  entry.weaponId,
-                  entry.weaponLevel,
-                  entry.weaponRanks,
-                  entry.equipIds ?? null,
-                  entry.equipForge,
-                  resolveValidRosterWeaponId(slot.operatorId, entry),
-                  resolveValidRosterEquipIds(entry),
-                ]
-              : null;
+            const effectiveWeaponId = resolveEffectiveRosterWeaponId(slot, entry);
+            const weaponEntry = effectiveWeaponId ? this.combatWeapons[effectiveWeaponId] : undefined;
+            return [
+              entry?.owned
+                ? [
+                    entry.elite,
+                    entry.level,
+                    entry.potential,
+                    entry.skills,
+                    entry.weaponId,
+                    entry.weaponLevel,
+                    entry.weaponRanks,
+                    entry.equipIds ?? null,
+                    entry.equipForge,
+                    resolveValidRosterWeaponId(slot.operatorId, entry),
+                    resolveValidRosterEquipIds(entry),
+                  ]
+                : null,
+              weaponEntry?.owned ? [effectiveWeaponId, weaponEntry.level, weaponEntry.ranks] : null,
+            ];
           })
         : null;
     return JSON.stringify([state, rosterSlice]);
@@ -494,7 +508,22 @@ class CombatStore {
         s.squad,
         s.progressionSource,
         this.combatRoster,
+        { weapons: this.combatWeapons },
       );
+    },
+  );
+
+  readonly personalRosterPrompt = $derived.by(
+    (): { diffCount: number; currentSource: Exclude<ProgressionSource, "roster"> } | null => {
+      const s = this.slice.current;
+      if (s.progressionSource === "roster" || !rosterStore.hasPersonalData) return null;
+      const diffCount = countSquadRosterDiffs(
+        s,
+        this.workingSquad,
+        this.combatRoster,
+        this.combatWeapons,
+      );
+      return diffCount > 0 ? { diffCount, currentSource: s.progressionSource } : null;
     },
   );
 
@@ -845,6 +874,7 @@ class CombatStore {
         isCustom: this.isCustom,
         state: this.slice.current,
         roster: this.combatRoster,
+        weapons: this.combatWeapons,
         resolvedSquad: this.resolvedSquad,
         activeAutoSolution: this.activeAutoSolution,
         solveResponse: this.solveResponse,
@@ -887,7 +917,7 @@ class CombatStore {
       const cur = this.slice.current;
       const expectedSig = solveContextSignature(
         cur,
-        buildCombatSolveRequest(cur, this.combatRoster),
+        buildCombatSolveRequest(cur, this.combatRoster, { weapons: this.combatWeapons }),
       );
       if (targetEval.signature === expectedSig) {
         this.lastSolve = {
@@ -905,7 +935,9 @@ class CombatStore {
     const seq = ++this.solveDispatchSeq;
     const gen = this.wasmGeneration;
     const cur = snapshotClone(this.slice.current);
-    const req = buildCombatSolveRequest(cur, this.combatRoster);
+    const req = buildCombatSolveRequest(cur, this.combatRoster, {
+      weapons: this.combatWeapons,
+    });
     const signature = solveContextSignature(cur, req);
     const isStale = () =>
       seq !== this.solveDispatchSeq || this.isCustom || gen !== this.wasmGeneration;
@@ -996,6 +1028,7 @@ class CombatStore {
     const cur = snapshotClone(this.slice.current);
     const req = buildCombatSolveRequest(cur, this.combatRoster, {
       pinCurrentProgram: true,
+      weapons: this.combatWeapons,
     });
     const isStale = () =>
       optSeq !== this.customOptimizeDispatchSeq ||
@@ -1118,7 +1151,7 @@ class CombatStore {
             prev.squad,
             prev.progressionSource,
             this.combatRoster,
-            { materializeRosterWeapon: true },
+            { materializeRosterWeapon: true, weapons: this.combatWeapons },
           );
           return { ...prev, progressionSource: "custom", squad: materialized };
         }
@@ -1254,7 +1287,7 @@ class CombatStore {
               prev.squad,
               prev.progressionSource,
               this.combatRoster,
-              { materializeRosterWeapon: true },
+              { materializeRosterWeapon: true, weapons: this.combatWeapons },
             )
           : prev.squad;
         return {

@@ -1,7 +1,7 @@
 <script lang="ts">
-  import { AlertCircle, ChevronDown, Loader2, Sliders } from "@lucide/svelte";
+  import { AlertCircle, ChevronDown, Loader2, Sliders, UserCheck, X } from "@lucide/svelte";
   import { CONSUMABLE_LABELS } from "#lib/i18n/combat-consumables";
-  import { SCENARIO_LABELS } from "#lib/i18n/combat-core";
+  import { PROGRESSION_SOURCE_LABELS, SCENARIO_LABELS } from "#lib/i18n/combat-core";
   import { combatStore } from "#lib/stores/combat.svelte";
   import { formatWan } from "#lib/utils/format";
   import FeaturedPresetBar from "../squad/FeaturedPresetBar.svelte";
@@ -15,6 +15,11 @@
   } = $props();
 
   let showMobileConfig = $state(false);
+  let dismissedRosterPrompt = $state(false);
+
+  const rosterPrompt = $derived(
+    dismissedRosterPrompt ? null : combatStore.personalRosterPrompt,
+  );
 
   const solution = $derived(combatStore.activeSolution);
   const conditionCount = $derived(combatStore.activeConditionCount);
@@ -92,6 +97,35 @@
     <ScenarioEnemyBar layout="inline" />
   </div>
 
+  {#if rosterPrompt}
+    <div class="ef-banner ef-banner--accent ef-banner--center cpt-roster-hint" role="status">
+      <span class="cpt-rh-copy">
+        <UserCheck size={13} />
+        <span>
+          名册中有 <strong>{rosterPrompt.diffCount}</strong> 名当前队伍干员的个人练度/潜能（当前为「{PROGRESSION_SOURCE_LABELS[rosterPrompt.currentSource]}」）
+        </span>
+      </span>
+      <span class="cpt-rh-actions">
+        <button
+          type="button"
+          class="ef-btn ef-btn--sm ef-btn--primary"
+          onclick={() => combatStore.setProgressionSource("roster")}
+        >
+          切至我的名册
+        </button>
+        <button
+          type="button"
+          class="ef-btn ef-btn--sm ef-btn--ghost cpt-rh-close"
+          aria-label="暂不提示"
+          title="暂不提示"
+          onclick={() => (dismissedRosterPrompt = true)}
+        >
+          <X size={13} />
+        </button>
+      </span>
+    </div>
+  {/if}
+
   {#if combatStore.solveError}
     <div role="alert" class="ef-banner ef-banner--danger ef-banner--center">
       <AlertCircle size={14} />
@@ -138,5 +172,26 @@
   .cpt-mob-panel { display: flex; flex-direction: column; gap: 0.5rem; padding: 0.625rem; }
   @media (min-width: 768px) { .cpt-mob-panel { display: none; } }
   .cpt-row2 { display: none; flex-wrap: wrap; align-items: center; gap: 0.375rem 0.625rem; }
+  .cpt-roster-hint {
+    justify-content: space-between;
+    flex-wrap: wrap;
+    gap: 0.375rem 0.625rem;
+    padding: 0.35rem 0.6rem;
+    font-size: 0.75rem;
+  }
+  .cpt-rh-copy {
+    display: inline-flex;
+    align-items: center;
+    gap: 0.375rem;
+    min-width: 0;
+  }
+  .cpt-rh-copy strong { font-weight: 700; color: var(--ink); }
+  .cpt-rh-actions {
+    display: inline-flex;
+    align-items: center;
+    gap: 0.25rem;
+    flex-shrink: 0;
+  }
+  .cpt-rh-close { padding-inline: 0.3rem; }
   @media (min-width: 768px) { .cpt-row2 { display: flex; } }
 </style>
