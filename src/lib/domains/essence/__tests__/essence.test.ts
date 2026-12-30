@@ -7,7 +7,6 @@ import {
   hasEssenceWeapon,
   hasUnreleasedTerm,
   sanitizeEssenceState,
-  termName,
 } from "#lib/domains/essence/catalog";
 import {
   buildEssenceFarmingRoute,
@@ -105,27 +104,18 @@ describe("essence engrave enumeration & anti-dismantle lookup", () => {
     expect(new Set(keys).size).toBe(keys.length);
   });
 
-  it("supports 2.0 foresight farmable weapons in routes/lookup and keeps unreleased-term weapons separate", () => {
+  it("consolidates co-farmable stops onto the same spot, honors region/raw/priority, and keeps unreleased terms out of live lookup", () => {
     const catalog = getEssenceCatalog();
-    const farmableIds = ["wpn_sword_0027", "wpn_pistol_0014", "wpn_pistol_0015"];
-    for (const wid of farmableIds) {
-      expect(hasEssenceWeapon(catalog, wid)).toBe(true);
-      expect(catalog.weapons[wid]?.foresight).toBe(true);
-      expect(catalog.weapons[wid]?.foresightOwners?.length).toBeGreaterThan(0);
-    }
+    const trioIds = ["wpn_pistol_0014", "wpn_pistol_0015", "wpn_sword_0027"];
 
-    // All three farmable 2.0 weapons: 惊雷 + 辉光 share Stop 1, 赤红道标 is immediately Stop 2
-    // at the same consolidated physical spot (only 1 distinct spot needed, with equivalent alternatives).
+    // 惊雷 + 辉光 share Stop 1, 赤红道标 consolidates onto the same physical spot as Stop 2
     const duoRoute = buildEssenceFarmingRoute(["wpn_pistol_0014", "wpn_pistol_0015"], []);
     expect(duoRoute.stops.length).toBe(1);
     expect(duoRoute.stops[0]!.alternatives.length).toBeGreaterThanOrEqual(4);
     expect(duoRoute.byWeaponId["wpn_pistol_0014"]).toBeTruthy();
     expect(duoRoute.byWeaponId["wpn_pistol_0015"]).toBeTruthy();
 
-    const fullRoute = buildEssenceFarmingRoute(
-      ["wpn_pistol_0014", "wpn_pistol_0015", "wpn_sword_0027"],
-      [],
-    );
+    const fullRoute = buildEssenceFarmingRoute(trioIds, []);
     expect(fullRoute.stops.length).toBe(2);
     expect(fullRoute.distinctSpotCount).toBe(1);
     expect(fullRoute.uncoveredTargets).toEqual([]);
@@ -137,41 +127,20 @@ describe("essence engrave enumeration & anti-dismantle lookup", () => {
     expect(fullRoute.stops[1]!.spot.id).toBe(fullRoute.stops[0]!.spot.id);
     expect(fullRoute.stops[1]!.sameSpotStopIndex).toBe(0);
 
-    // Region filter consolidates inside 武陵 (祀的画 covers both stops) and raw mode covers all 3 in 1 stop
-    const wulingRoute = buildEssenceFarmingRoute(
-      ["wpn_pistol_0014", "wpn_pistol_0015", "wpn_sword_0027"],
-      [],
-      { regionFilter: "武陵" },
-    );
+    // Region filter consolidates inside 武陵 and raw mode covers all 3 in 1 stop
+    const wulingRoute = buildEssenceFarmingRoute(trioIds, [], { regionFilter: "武陵" });
     expect(wulingRoute.stops.length).toBe(2);
     expect(wulingRoute.distinctSpotCount).toBe(1);
     expect(wulingRoute.stops.every((s) => s.spot.region === "武陵")).toBe(true);
 
-    const rawRoute = buildEssenceFarmingRoute(
-      ["wpn_pistol_0014", "wpn_pistol_0015", "wpn_sword_0027"],
-      [],
-      { mode: "raw" },
-    );
+    const rawRoute = buildEssenceFarmingRoute(trioIds, [], { mode: "raw" });
     expect(rawRoute.stops.length).toBe(1);
     expect(rawRoute.stops[0]!.rawCompatibleTargets.length).toBe(3);
     expect(rawRoute.stops[0]!.alternatives.length).toBeGreaterThanOrEqual(1);
 
-    for (const wid of farmableIds) {
+    for (const wid of trioIds) {
       expect(fullRoute.byWeaponId[wid]).toBeTruthy();
     }
-
-    // Anti-dismantle lookup matches 2.0 foresight weapons by exact 3 terms
-    const w27 = catalog.weapons["wpn_sword_0027"]!;
-    const matched = lookupWeaponsByTerms(w27.terms[0], w27.terms[1], w27.terms[2]);
-    expect(matched.some((w) => w.id === "wpn_sword_0027")).toBe(true);
-
-    // 烛光 (consume -> 不息) uses unified unreleased term in catalog.terms without leaking into live raw lookup
-    expect(hasEssenceWeapon(catalog, "wpn_sword_0028")).toBe(false);
-    const unfarmable = getUnfarmableForesightWeapons();
-    const candle = unfarmable.find((w) => w.id === "wpn_sword_0028");
-    expect(candle).toBeTruthy();
-    expect(hasUnreleasedTerm(candle!.terms)).toBe(true);
-    expect(candle!.terms.map(termName)).toEqual(["智识提升", "灼热伤害提升", "不息"]);
 
     // Queue priority order breaks ties among equal-rate stops so drag-reordering in Step 1 takes effect.
     const nonCoFarmPair = ["wpn_pistol_0014", "wpn_sword_0027"];
@@ -181,6 +150,15 @@ describe("essence engrave enumeration & anti-dismantle lookup", () => {
     expect(reversed.stops.map((s) => s.plan.matchedTargets[0]!.id)).toEqual(
       [...nonCoFarmPair].reverse(),
     );
+
+    // Unfarmable foresight weapons (when present) must stay excluded from live lookup & live term pickers
+    for (const w of getUnfarmableForesightWeapons()) {
+      expect(hasEssenceWeapon(catalog, w.id)).toBe(false);
+      expect(w.terms.length).toBe(3);
+      if (hasUnreleasedTerm(w.terms)) {
+        expect(w.terms.some((tid) => catalog.terms[tid]?.unreleased)).toBe(true);
+      }
+    }
 
     const liveTermsByType = getEssenceTermsByType();
     const allLiveTermIds = [

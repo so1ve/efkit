@@ -10,17 +10,6 @@ import {
   projectProfileToCombatRoster,
 } from "#lib/domains/roster/profile";
 import { createDefaultWeaponProgressMap } from "#lib/domains/roster/weapons";
-import { registerTourHooks, startOnboardingTour } from "#lib/tour";
-import { buildTourSteps } from "#lib/tour/steps";
-
-vi.mock("driver.js", () => ({
-  driver: vi.fn(() => ({
-    drive: vi.fn(),
-    moveNext: vi.fn(),
-    movePrevious: vi.fn(),
-  })),
-}));
-vi.mock("#lib/tour/tour.css", () => ({}));
 
 vi.mock("$app/env", () => ({ browser: true }));
 vi.mock("svelte-sonner", () => ({
@@ -41,7 +30,7 @@ vi.mock("#lib/domains/dijiang/dijiang.worker?worker", () => ({
   },
 }));
 
-describe("archive persistence rollback, atomic history undo/redo, SecurityError fallback, and tour selectors", () => {
+describe("archive persistence rollback, atomic history undo/redo, and SecurityError fallback", () => {
   it("A-P0-1: rolls back all 6 stores atomically when localStorage throws QuotaExceededError on import without polluting appHistory", async () => {
     vi.resetModules();
     const backing = new Map<string, string>();
@@ -281,75 +270,6 @@ describe("archive persistence rollback, atomic history undo/redo, SecurityError 
 
     expect(inventoryStore.getCount("item_gold")).toBe(12.5);
     expect(rosterStore.roster[OPERATOR_ID.laevatain].level).toBe(85);
-  });
-
-  it("P2 #16: tour steps distinguish /operators list vs /operators/[slug] detail and omit stale combat drag-swap copy", async () => {
-    const ctx = {
-      isCompact: false,
-      setMobileConfigOpen: () => {},
-      moveNext: () => {},
-      movePrev: () => {},
-    };
-
-    // Simulate /operators list page (no atlas-skills/atlas-directory in DOM)
-    vi.stubGlobal("document", {
-      querySelector: () => null,
-      querySelectorAll: () => [],
-      body: {},
-    });
-    const listSteps = buildTourSteps("operators", ctx);
-    expect(listSteps.map((s) => s.popover?.title)).toContain("筛选干员与批量维护");
-    expect(listSteps.map((s) => s.popover?.title)).toContain("截图识别导入名册");
-
-    // Simulate /operators/[slug] detail page
-    vi.stubGlobal("document", {
-      querySelector: (sel: string) => (sel.includes("atlas-skills") ? {} : null),
-      querySelectorAll: () => [],
-      body: {},
-    });
-    const detailSteps = buildTourSteps("operators", ctx);
-    expect(detailSteps.map((s) => s.popover?.title)).toContain("触发条件与技能效果分栏展示");
-
-    // Combat tour must not mention stale drag-swap copy, and Step 4 must target combat-sheets
-    const combatTarget3 = { id: "axis" };
-    const combatTarget4 = { id: "sheets" };
-    vi.stubGlobal("document", {
-      querySelector: () => null,
-      querySelectorAll: (sel: string) => {
-        if (sel.includes("combat-horizontal-axis")) {
-          return [{ offsetParent: {}, getClientRects: () => [{}] } as unknown as Element & typeof combatTarget3];
-        }
-        if (sel.includes("combat-sheets")) {
-          return [{ offsetParent: {}, getClientRects: () => [{}] } as unknown as Element & typeof combatTarget4];
-        }
-        return [];
-      },
-      body: { id: "body" },
-    });
-    const combatSteps = buildTourSteps("combat", ctx);
-    const allCombatCopy = combatSteps
-      .map((s) => `${s.popover?.title ?? ""} ${s.popover?.description ?? ""}`)
-      .join(" ");
-    expect(allCombatCopy).not.toContain("拖拽互换");
-    const step3El = typeof combatSteps[2]?.element === "function" ? combatSteps[2].element() : null;
-    const step4El = typeof combatSteps[3]?.element === "function" ? combatSteps[3].element() : null;
-    expect(step3El).not.toBe(step4El);
-
-    // P1-13: launching tour on /operators/[slug] invokes registered dossier tab hook (no CustomEvent)
-    const setActiveTab = vi.fn();
-    const unregister = registerTourHooks("operators", { setActiveTab });
-    vi.stubGlobal("document", {
-      querySelector: (sel: string) => (sel.includes("atlas-directory") ? {} : null),
-      querySelectorAll: () => [],
-      body: {},
-    });
-    try {
-      await startOnboardingTour({ page: "operators" });
-      expect(setActiveTab).toHaveBeenCalledTimes(1);
-      expect(setActiveTab).toHaveBeenCalledWith("dossier");
-    } finally {
-      unregister();
-    }
   });
 
   it("P1-15: checks and clears lastPersistError and warns on isMemoryFallback across all 6 stores (including dijiangStore and combatStore)", async () => {

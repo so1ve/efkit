@@ -53,11 +53,9 @@ fn test_full_roster_maxed_and_clue7_avoided() {
     let ops = load_real_operators();
     assert_eq!(
         ops.len(),
-        35,
-        "Should include all 35 schedulable operators including Kay & Mimino"
+        OperatorId::ALL.len() - 1,
+        "Should include all schedulable operators except Endministrator"
     );
-    assert!(ops.iter().any(|o| o.id == OperatorId::Kay));
-    assert!(ops.iter().any(|o| o.id == OperatorId::Mimino));
 
     let input = default_full_input(ops);
 

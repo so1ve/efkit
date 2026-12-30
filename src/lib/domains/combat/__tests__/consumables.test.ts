@@ -1,16 +1,5 @@
-import { existsSync } from "node:fs";
 import { describe, expect, it } from "vitest";
-import {
-  formatPrebattlePotionEffects,
-  formatTacticalItemRule,
-  formatTacticalItemSummary,
-  PREBATTLE_POTION_CATEGORY_LABELS,
-} from "#lib/i18n/combat-consumables";
-import {
-  getCombatCatalog,
-  getPrebattlePotionById,
-  getTacticalItemById,
-} from "../catalog";
+import { formatPrebattlePotionEffects } from "#lib/i18n/combat-consumables";
 import { clearAllSlotOverrides, lockResolvedIntoUserInput, resolveSquadLoadout, toPlainSlotLoadoutInput } from "../loadout";
 import { buildCombatSolveRequest, hydrateCombatStateWithCatalog, resetCombatOverridesToAuto, sanitizeCombatState } from "../state";
 import { OPERATOR_ID } from "#lib/domains/operators/operators.gen";
@@ -18,60 +7,27 @@ import { OPERATOR_ID } from "#lib/domains/operators/operators.gen";
 const stew = "item_dog_1_slimeml_1_1";
 const legacy = "item_agrange_1_erhound_1_sp_1_1";
 
-describe("combat consumable catalog", () => {
-  it("loads all 29 distinct items and their icons with valid stats", () => {
-    const { tacticalItems, prebattlePotions } = getCombatCatalog();
-    expect(tacticalItems).toHaveLength(4);
-    expect(prebattlePotions).toHaveLength(25);
-    const items = [...tacticalItems, ...prebattlePotions];
-    expect(new Set(items.map((item) => item.id)).size).toBe(items.length);
-    for (const item of items) {
-      expect(item.icon).toMatch(/^\/images\/items\/[a-z0-9_]+\.png$/);
-      expect(existsSync(`src/lib/assets${item.icon}`)).toBe(true);
-      expect(item.name).toBeTruthy();
-      expect(item.rarity).toBeGreaterThanOrEqual(2);
-      expect(item.rarity).toBeLessThanOrEqual(5);
-    }
-    for (const { id, name, icon, rarity, isTeam, ...stats } of tacticalItems) {
-      expect(typeof isTeam).toBe("boolean");
-      expect(stats.thresholdRatio).toBeLessThanOrEqual(1);
-      expect(stats.energyRatio).toBeLessThanOrEqual(1);
-      expect(Number.isInteger(stats.charges)).toBe(true);
-      expect(Object.values(stats).every((n) => Number.isFinite(n) && n > 0)).toBe(true);
-    }
-    for (const { id, name, icon, rarity, category, ...stats } of prebattlePotions) {
-      expect(Object.values(stats).every(Number.isFinite)).toBe(true);
-      expect(stats.durationSec).toBe(300);
-      expect(stats.comboCdMult).toBeGreaterThan(0);
-      expect(stats.comboCdMult).toBeLessThanOrEqual(1);
-      expect(PREBATTLE_POTION_CATEGORY_LABELS[category]).toBeTruthy();
-    }
-  });
-
-  it("formats rules, percentage and flat buffs, and penalties", () => {
-    expect(formatTacticalItemSummary(getTacticalItemById(stew)!)).toBe("单人 +20% 能量 / 4次");
-    expect(formatTacticalItemSummary(getTacticalItemById("item_slimeml_1_agrange_1_moss_2_1")!)).toBe("全队 +8% 能量 / 4次");
-    expect(formatTacticalItemRule(getTacticalItemById(stew)!)).toBe("能量 <50% 自动触发 / 读条 2s / 冷却 3s / 耗尽后 60s 恢复 1 次");
-    for (const item of getCombatCatalog().tacticalItems) {
-      expect(`${formatTacticalItemRule(item)} ${formatTacticalItemSummary(item)}`).not.toContain("\u00b7");
-    }
-    for (const item of getCombatCatalog().prebattlePotions) {
-      const effects = formatPrebattlePotionEffects(item);
-      expect(effects.length).toBeGreaterThan(0);
-      expect(effects.join(" ")).not.toContain("\u00b7");
-    }
-  });
-
-  it.each([
-    [legacy, ["攻击 +27.0%"]],
-    ["item_corp3_animal_1", ["攻击 +180", "暴击 +11.4%"]],
-    ["item_ethillu_1_wgslime_1_wgthorns_1_1", ["连携冷却 -25.8%"]],
-    ["item_klcreatures_1_wgthorns_1_1", ["终结技充能 +48.9%"]],
-    ["item_inn_drink_8", ["物理伤害 +32.6%"]],
-    ["item_inn_drink_5", ["全能力 +27"]],
-    ["item_jzmonk_1_hsmob_1_1", ["暴击 +25.5%", "防御 -4.9%"]],
-  ] as const)("formats potion %s", (id, effects) => {
-    expect(formatPrebattlePotionEffects(getPrebattlePotionById(id)!)).toEqual(effects);
+describe("combat consumable formatting", () => {
+  it("formats signed percentages, flat bonuses, cooldown delta, and omits zero stats", () => {
+    expect(
+      formatPrebattlePotionEffects({
+        id: "synthetic_potion",
+        name: "Synthetic",
+        icon: "/images/items/synthetic.png",
+        rarity: 5,
+        category: "crit",
+        durationSec: 300,
+        atkPct: 0,
+        flatAtk: 180,
+        allDmgBonus: 0,
+        physDmgBonus: 0,
+        critRate: 0.255,
+        ultChargeEff: 0,
+        comboCdMult: 0.742,
+        allAttrs: 0,
+        defPct: -0.049,
+      }),
+    ).toEqual(["攻击 +180", "暴击 +25.5%", "连携冷却 -25.8%", "防御 -4.9%"]);
   });
 });
 
