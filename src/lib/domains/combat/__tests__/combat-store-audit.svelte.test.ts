@@ -908,4 +908,82 @@ describe("CombatStore audit regression suite", () => {
       }
     }
   });
+
+  it("does not re-solve or re-probe after applying the recommended slot-0 swap (or undoing it)", async () => {
+    const store = await loadStore();
+    const { appHistory } = await import("#lib/stores/history.svelte");
+    // Use an isolated timedSeconds value so prior test runs' slot0 cache entries don't collide
+    const state = { ...stateForPreset("cryst_si_last_rite"), timedSeconds: 48 };
+    store.replaceState(state);
+    appHistory.clear();
+
+    const prevWorker = globalThis.Worker;
+    vi.stubGlobal("Worker", class FakeWorker {});
+
+    const dpsBySlot0: Record<string, number> = {
+      [state.squad[0].operatorId]: 100_000,
+      [state.squad[1].operatorId]: 102_000,
+      [state.squad[2].operatorId]: 105_000,
+      [state.squad[3].operatorId]: 125_000,
+    };
+    const makeSiResponse = (req: CombatSolveRequest): CombatSolveResponse => {
+      const base = makeSyntheticSolveResponse(req);
+      const dps = dpsBySlot0[req.squad[0].operatorId] ?? 100_000;
+      return {
+        ...base,
+        tiers: base.tiers.map((t) => ({
+          ...t,
+          elapsedDps: dps,
+          panels: req.squad.map(
+            (s) =>
+              ({
+                operatorId: s.operatorId,
+                slot0CdReduceSec: s.operatorId === OPERATOR_ID.si ? 20 : 0,
+              }) as OperatorPanelReport,
+          ),
+        })),
+      };
+    };
+
+    try {
+      workerMocks.solveCombatAsync.mockImplementation(async (req) => makeSiResponse(req));
+
+      await store.runAutoSolve();
+      // Let all 3 sequential probe microtasks complete
+      for (let i = 0; i < 12; i++) await Promise.resolve();
+
+      expect(store.isProbingSlot0).toBe(false);
+      expect(store.slot0Recommendation?.recommendedSlotIndex).toBe(3);
+      expect(store.slot0Recommendation?.recommendedOperatorId).toBe(state.squad[3].operatorId);
+      const callsBeforeApply = workerMocks.solveCombatAsync.mock.calls.length;
+      expect(callsBeforeApply).toBe(4); // 1 main solve + 3 slot-0 probes
+
+      // Apply recommendation and run reactive syncCompute -> ZERO new worker calls
+      store.applySlot0Recommendation();
+      await store.syncCompute();
+      for (let i = 0; i < 6; i++) await Promise.resolve();
+
+      expect(store.state.squad[0].operatorId).toBe(state.squad[3].operatorId);
+      expect(store.isProbingSlot0).toBe(false);
+      expect(store.slot0ProbeProgress).toBeNull();
+      expect(store.slot0Recommendation).toBeNull();
+      expect(workerMocks.solveCombatAsync.mock.calls.length).toBe(callsBeforeApply);
+
+      // Undoing the swap back to the original order also hits cache with ZERO worker calls
+      appHistory.undo();
+      await store.syncCompute();
+      for (let i = 0; i < 6; i++) await Promise.resolve();
+
+      expect(store.state.squad[0].operatorId).toBe(state.squad[0].operatorId);
+      expect(store.isProbingSlot0).toBe(false);
+      expect(store.slot0Recommendation?.recommendedSlotIndex).toBe(3);
+      expect(workerMocks.solveCombatAsync.mock.calls.length).toBe(callsBeforeApply);
+    } finally {
+      if (prevWorker === undefined) {
+        vi.stubGlobal("Worker", undefined);
+      } else {
+        vi.stubGlobal("Worker", prevWorker);
+      }
+    }
+  });
 });

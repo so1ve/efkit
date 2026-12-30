@@ -1293,6 +1293,33 @@ class CombatStore {
       this.triggerSlot0Probe();
       return;
     }
+    const cur = this.slice.current;
+    const curReq = buildCombatSolveRequest(cur, this.combatRoster, {
+      weapons: this.combatWeapons,
+      plannedGoals: this.plannedGoalsOverlay,
+    });
+    const curSig = solveContextSignature(cur, curReq);
+    const cachedExact = this.slot0Probe.getExactCachedResponse(
+      this.wasmGeneration,
+      cur,
+      curReq,
+      curSig,
+    );
+    if (cachedExact?.ok) {
+      this.solveDispatchSeq += 1;
+      this.lastSolve = {
+        wasmGeneration: this.wasmGeneration,
+        signature: curSig,
+        squadKey: squadOrderKey(cur.squad),
+        nonTargetSignature: this.computeNonTargetSignature(cur),
+        target: snapshotClone(cur.target),
+        response: cachedExact,
+      };
+      this.isSolving = false;
+      this.solveError = null;
+      this.triggerSlot0Probe();
+      return;
+    }
     const fastStatus = await this.tryFastEnemySwitchReplay();
     if (fastStatus === "handled") {
       this.isSolving = false;

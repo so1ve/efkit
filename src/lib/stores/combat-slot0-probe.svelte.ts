@@ -56,11 +56,46 @@ export interface Slot0ProbeProgress {
   currentOperatorId: OperatorId | null;
 }
 
+interface CachedSlot0Solve {
+  exactSignature: string;
+  response: CombatSolveResponse;
+}
+
+/**
+ * Canonical cache key for Slot-0 candidate comparison: preserves `squad[0]` (the
+ * operator receiving Slot-0 linkage effects) and normalizes the order of slots 1..3
+ * by `operatorId`, so swapping Slot-0 with another member reuses all 4 already-solved
+ * Slot-0 evaluations without re-probing.
+ */
+function slot0CanonicalSignature(
+  state: CombatPlannerState,
+  request: CombatSolveRequest,
+): string {
+  const [slot0, ...rest] = request.squad;
+  const canonicalSquad = slot0
+    ? [slot0, ...[...rest].sort((a, b) => a.operatorId.localeCompare(b.operatorId))]
+    : [];
+  const canonicalRequest: CombatSolveRequest = {
+    ...request,
+    squad: canonicalSquad,
+    target: { ...request.target, level: 0 },
+  };
+  return JSON.stringify([
+    state.progressionSource,
+    state.rosterStage,
+    state.weaponPoolMode,
+    state.weaponCopyStrict,
+    state.timedSeconds,
+    state.hotBurstSeconds,
+    canonicalRequest,
+  ]);
+}
+
 export class Slot0ProbeController {
   isProbing = $state(false);
   probeProgress = $state<Slot0ProbeProgress | null>(null);
   private probeState = $state<Slot0ProbeState | null>(null);
-  private readonly responseCache = new Map<string, CombatSolveResponse>();
+  private readonly responseCache = new Map<string, CachedSlot0Solve>();
   private probeSeq = 0;
 
   cancel(): void {
@@ -116,25 +151,33 @@ export class Slot0ProbeController {
     );
   }
 
+  getExactCachedResponse(
+    gen: number,
+    state: CombatPlannerState,
+    request: CombatSolveRequest,
+    exactSignature: string,
+  ): CombatSolveResponse | null {
+    const hit = this.getCached(gen, slot0CanonicalSignature(state, request));
+    return hit && hit.exactSignature === exactSignature ? hit.response : null;
+  }
+
   private cacheResponse(
     gen: number,
-    signature: string,
+    canonicalKey: string,
+    exactSignature: string,
     response: CombatSolveResponse,
   ): void {
-    const key = `${gen}:${signature}`;
+    const key = `${gen}:${canonicalKey}`;
     this.responseCache.delete(key);
-    this.responseCache.set(key, response);
+    this.responseCache.set(key, { exactSignature, response });
     if (this.responseCache.size > 32) {
       const oldest = this.responseCache.keys().next().value;
       if (oldest !== undefined) this.responseCache.delete(oldest);
     }
   }
 
-  private getCachedResponse(
-    gen: number,
-    signature: string,
-  ): CombatSolveResponse | null {
-    return this.responseCache.get(`${gen}:${signature}`) ?? null;
+  private getCached(gen: number, canonicalKey: string): CachedSlot0Solve | null {
+    return this.responseCache.get(`${gen}:${canonicalKey}`) ?? null;
   }
 
   async maybeProbe(
@@ -161,12 +204,13 @@ export class Slot0ProbeController {
       plannedGoals: ctx.plannedGoals,
     });
     const curSig = solveContextSignature(cur, curReq);
-    this.cacheResponse(gen, curSig, curRes);
+    this.cacheResponse(gen, slot0CanonicalSignature(cur, curReq), curSig, curRes);
 
     const targets: Array<{
       slotIndex: number;
       operatorId: OperatorId;
       signature: string;
+      canonicalKey: string;
       req: CombatSolveRequest;
     }> = [];
     for (let idx = 1; idx < cur.squad.length; idx += 1) {
@@ -178,7 +222,14 @@ export class Slot0ProbeController {
         plannedGoals: ctx.plannedGoals,
       });
       const swappedSig = solveContextSignature(swapped, swappedReq);
-      targets.push({ slotIndex: idx, operatorId: opId, signature: swappedSig, req: swappedReq });
+      const canonicalKey = slot0CanonicalSignature(swapped, swappedReq);
+      targets.push({
+        slotIndex: idx,
+        operatorId: opId,
+        signature: swappedSig,
+        canonicalKey,
+        req: swappedReq,
+      });
     }
 
     const buildCompleteEvaluations = (): Slot0CandidateEvaluation[] | null => {
@@ -191,13 +242,13 @@ export class Slot0ProbeController {
         },
       ];
       for (const target of targets) {
-        const hit = this.getCachedResponse(gen, target.signature);
+        const hit = this.getCached(gen, target.canonicalKey);
         if (!hit) return null;
         evaluations.push({
           slotIndex: target.slotIndex,
           operatorId: target.operatorId,
-          signature: target.signature,
-          response: hit,
+          signature: hit.exactSignature,
+          response: hit.response,
         });
       }
       return evaluations;
@@ -205,6 +256,7 @@ export class Slot0ProbeController {
 
     const cachedEvaluations = buildCompleteEvaluations();
     if (cachedEvaluations) {
+      this.cancel();
       this.probeState = {
         wasmGeneration: gen,
         currentSignature: curSig,
@@ -218,7 +270,7 @@ export class Slot0ProbeController {
     const probeSeq = ++this.probeSeq;
     const checkStale = () => probeSeq !== this.probeSeq || isInvalidated();
     let completedCount = targets.reduce(
-      (sum, target) => sum + (this.getCachedResponse(gen, target.signature) ? 1 : 0),
+      (sum, target) => sum + (this.getCached(gen, target.canonicalKey) ? 1 : 0),
       0,
     );
     this.isProbing = true;
@@ -231,7 +283,7 @@ export class Slot0ProbeController {
     };
     try {
       for (const target of targets) {
-        if (this.getCachedResponse(gen, target.signature)) continue;
+        if (this.getCached(gen, target.canonicalKey)) continue;
         if (checkStale()) return;
         this.probeProgress = {
           providerOperatorId: provider.operatorId,
@@ -245,7 +297,7 @@ export class Slot0ProbeController {
           isStale: checkStale,
         });
         if (!response || checkStale()) return;
-        this.cacheResponse(gen, target.signature, response);
+        this.cacheResponse(gen, target.canonicalKey, target.signature, response);
         completedCount += 1;
         this.probeProgress = {
           providerOperatorId: provider.operatorId,
