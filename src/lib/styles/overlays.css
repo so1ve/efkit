@@ -1,5 +1,15 @@
 /* Global styles for Bits UI portaled floating layers (mounted under document.body) */
 
+/* Bits UI wraps floating content in a transformed div and copies content z-index
+   via rAF (which can stay `auto`), trapping menus behind modals (--z-dialog). */
+[data-bits-floating-content-wrapper] {
+  z-index: var(--z-popover) !important;
+}
+
+[data-bits-floating-content-wrapper]:has(> .ef-tooltip-content) {
+  z-index: var(--z-tooltip) !important;
+}
+
 :where(.ef-popover-content) {
   max-width: min(360px, calc(100vw - 16px));
   max-height: var(--bits-popover-content-available-height, 75vh);
