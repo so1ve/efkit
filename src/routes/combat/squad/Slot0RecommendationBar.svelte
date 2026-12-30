@@ -8,7 +8,8 @@
     X,
   } from "@lucide/svelte";
   import OperatorAvatar from "#lib/components/game/OperatorAvatar.svelte";
-  import { OPERATOR_META } from "#lib/domains/operators/operators.gen";
+  import { OPERATOR_META, type OperatorId } from "#lib/domains/operators/operators.gen";
+  import { getWeaponMeta } from "#lib/domains/weapons/catalog";
   import { PROGRESSION_SOURCE_LABELS } from "#lib/i18n/combat-core";
   import { combatStore } from "#lib/stores/combat.svelte";
   import { formatWan } from "#lib/utils/format";
@@ -58,15 +59,34 @@
   const unownedOpNames = $derived(
     gaps.unownedOperators.map((entry) => OPERATOR_META[entry.operatorId].name).join("、"),
   );
+  const unownedWeaponDetails = $derived.by(() => {
+    if (gaps.unownedWeapons.length === 0) return "";
+    const byWeapon = new Map<string, OperatorId[]>();
+    for (const entry of gaps.unownedWeapons) {
+      const holders = byWeapon.get(entry.weaponId);
+      if (holders) {
+        if (!holders.includes(entry.operatorId)) holders.push(entry.operatorId);
+      } else {
+        byWeapon.set(entry.weaponId, [entry.operatorId]);
+      }
+    }
+    const items: string[] = [];
+    for (const [weaponId, holders] of byWeapon) {
+      const wpnName = getWeaponMeta(weaponId)?.name ?? weaponId;
+      const holderNames = holders.map((id) => OPERATOR_META[id].name).join("、");
+      items.push(`${wpnName}（${holderNames}）`);
+    }
+    return items.join("、");
+  });
   const gapSummaryText = $derived.by(() => {
     const parts: string[] = [];
     if (gaps.unownedOperators.length > 0) {
-      parts.push(`未持有干员 ${unownedOpNames}`);
+      parts.push(`未持有干员：${unownedOpNames}`);
     }
-    if (gaps.unownedWeapons.length > 0) {
-      parts.push(`未持有武器 ${gaps.unownedWeapons.length} 把`);
+    if (unownedWeaponDetails) {
+      parts.push(`未持有武器：${unownedWeaponDetails}`);
     }
-    return parts.join("，");
+    return parts.join("；");
   });
 </script>
 

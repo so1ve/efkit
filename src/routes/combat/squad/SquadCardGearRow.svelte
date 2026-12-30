@@ -1,10 +1,11 @@
 <script lang="ts">
-  import { Lock, SlidersHorizontal, Sparkles, Unlock } from "@lucide/svelte";
+  import { Check, CircleAlert, Lock, SlidersHorizontal, Sparkles, Unlock } from "@lucide/svelte";
   import { detectActiveSuitId, getEquipStatChips } from "#lib/components/game/equip-helpers";
   import EquipThumb from "#lib/components/game/EquipThumb.svelte";
   import EquipTooltipContent from "#lib/components/game/EquipTooltipContent.svelte";
   import SuitLoadoutPicker from "#lib/components/game/SuitLoadoutPicker.svelte";
   import WeaponPicker from "#lib/components/game/WeaponPicker.svelte";
+  import AlertIndicator from "#lib/components/ui/AlertIndicator.svelte";
   import Tooltip from "#lib/components/ui/Tooltip.svelte";
   import type { GearScope, OperatorPanelReport } from "#lib/domains/combat/api.gen";
   import { getCombatOperator, getEquipById } from "#lib/domains/combat/catalog";
@@ -12,8 +13,10 @@
   import { inspectSlotLocks } from "#lib/domains/combat/locks";
   import type { ResolvedSlotLoadout } from "#lib/domains/combat/types";
   import { OPERATOR_META } from "#lib/domains/operators/operators.gen";
+  import { getWeaponMeta } from "#lib/domains/weapons/catalog";
   import { ATTR_KEY_LABELS } from "#lib/i18n/combat-core";
   import { combatStore } from "#lib/stores/combat.svelte";
+  import { toastWithUndo } from "#lib/stores/history.svelte";
   import { rosterStore } from "#lib/stores/roster.svelte";
   import WeaponPotentialControl from "./WeaponPotentialControl.svelte";
 
@@ -52,6 +55,9 @@
     combatStore.state.progressionSource === "roster" &&
       Boolean(resolved.weaponId) &&
       !rosterStore.isWeaponOwned(resolved.weaponId),
+  );
+  const weaponName = $derived(
+    resolved.weaponId ? (getWeaponMeta(resolved.weaponId)?.name ?? resolved.weaponId) : "",
   );
   const sharedWeaponPeers = $derived(
     combatStore.squadRosterGaps.sharedWeaponPeers[slotIndex] ?? [],
@@ -135,6 +141,64 @@
         />
       {/if}
 
+      {#if isWeaponUnowned && !isWeaponPending}
+        <AlertIndicator
+          embedded
+          tone="danger"
+          label={`名册未持有「${weaponName}」`}
+          title="名册未持有该武器"
+          panelClass="scg-alert-pop"
+        >
+          {#snippet children({ close })}
+            <div class="scg-alert-body" data-testid="weapon-unowned-popover-{slotIndex}">
+              <div class="scg-alert-head">
+                <CircleAlert size={13} aria-hidden="true" />
+                <span>名册未持有「{weaponName}」</span>
+              </div>
+              <div class="scg-alert-acts">
+                <button
+                  type="button"
+                  class="ef-btn ef-btn--xs ef-btn--primary"
+                  onclick={() => {
+                    const txId = rosterStore.setWeaponOwned(resolved.weaponId, true);
+                    if (txId) toastWithUndo(`已将「${weaponName}」标记为已持有`, txId, "success");
+                    close();
+                  }}
+                >
+                  <Check size={11} />
+                  <span>标记为已持有</span>
+                </button>
+                {#if combatStore.state.weaponPoolMode !== "owned"}
+                  <button
+                    type="button"
+                    class="ef-btn ef-btn--xs"
+                    onclick={() => {
+                      combatStore.switchToOwnedWeaponPool();
+                      close();
+                    }}
+                  >
+                    <Sparkles size={11} />
+                    <span>改用已有武器</span>
+                  </button>
+                {:else if locks.isWeaponAutoScope && locks.weaponLocked}
+                  <button
+                    type="button"
+                    class="ef-btn ef-btn--xs"
+                    onclick={() => {
+                      combatStore.setSlotWeaponOverride(slotIndex, null);
+                      close();
+                    }}
+                  >
+                    <Sparkles size={11} />
+                    <span>改用已有武器</span>
+                  </button>
+                {/if}
+              </div>
+            </div>
+          {/snippet}
+        </AlertIndicator>
+      {/if}
+
       {#if isWeaponAuto && !isWeaponPending}
         <span class="scg-auto-mark" title="当前由求解器自动挑选武器" aria-hidden="true">
           <Sparkles size={10} />
@@ -169,20 +233,8 @@
     />
   </div>
 
-  {#if isWeaponUnowned || sharedWeaponPeers.length > 0 || isEmptyPoolFallback}
+  {#if sharedWeaponPeers.length > 0 || isEmptyPoolFallback}
     <div class="scg-wpn-notes">
-      {#if isWeaponUnowned}
-        <span class="ef-badge ef-badge--warn scg-note-badge">武器未持有</span>
-        {#if combatStore.state.weaponPoolMode !== "owned"}
-          <button
-            type="button"
-            class="scg-note-act"
-            onclick={() => combatStore.switchToOwnedWeaponPool()}
-          >
-            改用已有
-          </button>
-        {/if}
-      {/if}
       {#if sharedWeaponPeers.length > 0}
         <span class="scg-note-txt">
           与 {sharedWeaponPeers.map((id) => OPERATOR_META[id].name).join("、")} 共用
@@ -366,22 +418,30 @@
     margin-top: -0.1rem;
     font-size: 0.625rem;
   }
-  .scg-note-badge {
-    padding: 0 0.3rem;
-    font-size: 0.6rem;
-    line-height: 1.35;
-  }
-  .scg-note-act {
-    border: 0;
-    background: transparent;
-    padding: 0;
-    color: var(--auto);
-    font-size: 0.625rem;
-    font-weight: 600;
-    cursor: pointer;
-  }
-  .scg-note-act:hover { text-decoration: underline; }
   .scg-note-txt { color: var(--ink-muted); }
+  .scg-alert-body {
+    display: flex;
+    flex-direction: column;
+    gap: 0.5rem;
+  }
+  .scg-alert-head {
+    display: flex;
+    align-items: center;
+    gap: 0.35rem;
+    font-size: 0.75rem;
+    font-weight: 600;
+    color: var(--danger);
+    line-height: 1.4;
+  }
+  .scg-alert-head :global(svg) {
+    flex-shrink: 0;
+  }
+  .scg-alert-acts {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: 0.35rem;
+  }
   .scg-skel-box { display: flex; min-width: 0; flex: 1; align-items: center; padding: 0 0.375rem; }
   .scg-skel { width: 6rem; height: 0.85rem; }
   .scg-lock-toggle {
