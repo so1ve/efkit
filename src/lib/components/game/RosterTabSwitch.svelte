@@ -13,7 +13,9 @@
   >
     <Users size={14} />
     <span>干员</span>
-    <span class="rts-count tabular-nums">{rosterStore.ownedCount}</span>
+    {#if rosterStore.hasPersonalData}
+      <span class="rts-count tabular-nums">{rosterStore.ownedCount}</span>
+    {/if}
   </a>
   <a
     href="/weapons"
@@ -22,7 +24,9 @@
   >
     <Shield size={14} />
     <span>武器</span>
-    <span class="rts-count tabular-nums">{rosterStore.ownedWeaponCount}</span>
+    {#if rosterStore.hasPersonalData}
+      <span class="rts-count tabular-nums">{rosterStore.ownedWeaponCount}</span>
+    {/if}
   </a>
 </nav>
 

@@ -406,4 +406,54 @@ describe("archive persistence rollback, atomic history undo/redo, and SecurityEr
     expect(ok).toBe(true);
     expect(toast.warning).toHaveBeenCalled();
   });
+
+  it("reconciles persisted owned operators whose equipped weapon was saved as owned=false", async () => {
+    vi.resetModules();
+    const backing = new Map<string, string>();
+    const seededRoster = createDefaultProfileRoster("fresh");
+    seededRoster[OPERATOR_ID.arcane] = {
+      ...seededRoster[OPERATOR_ID.arcane],
+      owned: true,
+      elite: 4,
+      level: 90,
+      weaponId: "wpn_funnel_0016",
+    };
+    const seededWeapons = {
+      wpn_funnel_0016: {
+        weaponId: "wpn_funnel_0016",
+        owned: false,
+        count: 0,
+        breakStage: 4,
+        level: 90,
+        ranks: [9, 9, 4],
+      },
+    };
+    backing.set("efkit:roster", JSON.stringify(seededRoster));
+    backing.set("efkit:weapons", JSON.stringify(seededWeapons));
+
+    const localStorage: Storage = {
+      get length() {
+        return backing.size;
+      },
+      clear: () => backing.clear(),
+      getItem: (key) => backing.get(key) ?? null,
+      key: (idx) => [...backing.keys()][idx] ?? null,
+      removeItem: (key) => {
+        backing.delete(key);
+      },
+      setItem: (key, val) => {
+        backing.set(key, val);
+      },
+    };
+    vi.stubGlobal("window", {
+      localStorage,
+      addEventListener: vi.fn(),
+      removeEventListener: vi.fn(),
+    });
+
+    const { rosterStore } = await import("#lib/stores/roster.svelte");
+    expect(rosterStore.isWeaponOwned("wpn_funnel_0016")).toBe(true);
+    expect(rosterStore.weapons.wpn_funnel_0016?.count).toBe(1);
+    expect(rosterStore.weapons.wpn_funnel_0016?.ranks).toEqual([9, 9, 4]);
+  });
 });

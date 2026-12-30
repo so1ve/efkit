@@ -26,6 +26,7 @@ import {
 import {
   createDefaultProfileRoster,
   hasPersonalRosterData,
+  isLegacyUntouchedMaxedRoster,
   mergeSolverEntriesIntoProfile,
   projectProfileToCombatRoster,
   projectWeaponsToCombatMap,
@@ -50,11 +51,7 @@ import {
   type WeaponProgressEntry,
   type WeaponProgressMap,
 } from "#lib/domains/roster/weapons";
-import {
-  getWeaponMeta,
-  getWeaponsMeta,
-  isWeaponsMetaLoaded,
-} from "#lib/domains/weapons/catalog";
+import { getWeaponMeta } from "#lib/domains/weapons/catalog";
 import { createReversibleSlice } from "#lib/utils/history.svelte";
 import { clampInt } from "#lib/utils/math";
 import { snapshotClone } from "#lib/utils/snapshot.svelte";
@@ -172,18 +169,30 @@ class RosterStore {
   private reconcileEquippedWeapons(): void {
     const roster = this.rosterSlice.current;
     const weapons = this.weaponsSlice.current;
+    if (isLegacyUntouchedMaxedRoster(roster, weapons)) {
+      this.rosterSlice.setSilent(createDefaultProfileRoster("maxed"));
+      this.weaponsSlice.setSilent(createDefaultWeaponProgressMap("maxed"));
+      return;
+    }
     let patch: WeaponProgressMap | null = null;
     for (const id of ALL_OPERATOR_IDS) {
       const entry = roster[id];
       if (!entry?.owned || !entry.weaponId) continue;
       const wid = entry.weaponId;
-      if (weapons[wid] || patch?.[wid]) continue;
+      const cur = patch?.[wid] ?? weapons[wid];
+      if (cur && cur.owned !== false) continue;
       if (!patch) patch = snapshotClone(weapons);
-      patch[wid] = resolveWeaponProgress(wid, patch, {
-        owned: true,
-        breakStage: entry.elite,
-        level: entry.level,
-      });
+      patch[wid] = cur
+        ? sanitizeWeaponProgressEntry(wid, {
+            ...cur,
+            owned: true,
+            count: Math.max(1, cur.count || 1),
+          })
+        : resolveWeaponProgress(wid, patch, {
+            owned: true,
+            breakStage: entry.elite,
+            level: entry.level,
+          });
     }
     if (patch) {
       this.weaponsSlice.setSilent(patch);
@@ -627,36 +636,6 @@ class RosterStore {
         });
       }
     });
-  }
-
-  maxAllWeapons(): TxId | null {
-    const targetIds = new Set<string>(this.ownedWeaponIds);
-    for (const opId of ALL_OPERATOR_IDS) {
-      const wid = defaultWeaponForOperator(opId);
-      if (wid) targetIds.add(wid);
-    }
-    if (isWeaponsMetaLoaded()) {
-      for (const w of Object.values(getWeaponsMeta().weapons)) {
-        if (w.signatureFor.length > 0) targetIds.add(w.id);
-      }
-    }
-
-    return this.weaponsSlice.update(
-      (draft) => {
-        for (const wid of targetIds) {
-          const prev = draft[wid];
-          draft[wid] = sanitizeWeaponProgressEntry(wid, {
-            weaponId: wid,
-            owned: true,
-            breakStage: 4,
-            level: 90,
-            ranks: prev?.ranks ?? createDefaultWeaponProgress(wid, "maxed").ranks,
-          });
-        }
-        return draft;
-      },
-      { label: "一键满级所有武器" },
-    );
   }
 
   resetWeapons(): TxId | null {

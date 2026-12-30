@@ -86,10 +86,10 @@
       return plannerStore.activeGoalCount > 0 ? plannerStore.activeGoalCount : null;
     }
     if (id === "operators") {
-      return rosterStore.ownedCount;
+      return rosterStore.hasPersonalData ? rosterStore.ownedCount : null;
     }
     if (id === "weapons") {
-      return rosterStore.ownedWeaponCount;
+      return rosterStore.hasPersonalData ? rosterStore.ownedWeaponCount : null;
     }
     return null;
   }

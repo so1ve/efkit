@@ -129,7 +129,11 @@
         <div class="hub-stat-meta">
           <span class="hub-stat-label">干员名册与图鉴</span>
           <span class="hub-stat-val font-display-num">
-            {rosterStore.ownedCount} / {rosterStore.totalCount}
+            {#if rosterStore.hasPersonalData}
+              {rosterStore.ownedCount} / {rosterStore.totalCount}
+            {:else}
+              未录入（{rosterStore.totalCount} 图鉴）
+            {/if}
           </span>
         </div>
       </a>
@@ -138,7 +142,11 @@
         <div class="hub-stat-meta">
           <span class="hub-stat-label">武器库与图鉴</span>
           <span class="hub-stat-val font-display-num">
-            {rosterStore.ownedWeaponCount} 把已持有
+            {#if rosterStore.hasPersonalData}
+              {rosterStore.ownedWeaponCount} 把已持有
+            {:else}
+              未录入（武器图鉴）
+            {/if}
           </span>
         </div>
       </a>

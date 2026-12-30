@@ -16,6 +16,7 @@ import {
 import {
   createDefaultProfileRoster,
   hasPersonalRosterData,
+  isLegacyUntouchedMaxedRoster,
   mergeSolverEntriesIntoProfile,
   profileRosterToSolverEntries,
   sanitizeProfileEntry,
@@ -208,10 +209,7 @@ describe("canonical OperatorId profile roster", () => {
     expect(rosterStore.roster[OPERATOR_ID.laevatain].weaponId).toBe("wpn_sword_0006");
     expect(rosterStore.roster[OPERATOR_ID.endministrator].weaponId).toBe("wpn_sword_0006");
 
-    // Weapon-only presets do not overwrite operator progression
-    rosterStore.maxAllWeapons();
-    expect(rosterStore.ownedWeaponCount).toBeGreaterThan(20);
-    expect(rosterStore.weapons["wpn_sword_0006"]?.level).toBe(90);
+    // Resetting weapons does not overwrite operator ownership
     rosterStore.resetWeapons();
     expect(rosterStore.ownedWeaponCount).toBe(0);
     expect(rosterStore.roster[OPERATOR_ID.laevatain].owned).toBe(true);
@@ -293,5 +291,21 @@ describe("canonical OperatorId profile roster", () => {
     expect(rosterStore.weapons["wpn_sword_0006"]?.count).toBe(3);
     rosterStore.setWeaponCount("wpn_sword_0006", 0);
     expect(rosterStore.isWeaponOwned("wpn_sword_0006")).toBe(false);
+
+    // Legacy pre-armory maxed roster (all 36 ops maxed with empty weaponId + empty weapons map)
+    // must NOT be treated as personal BOX data
+    const legacyMaxed = createDefaultProfileRoster("maxed");
+    for (const id of ALL_OPERATOR_IDS) {
+      legacyMaxed[id] = { ...legacyMaxed[id], weaponId: "" };
+    }
+    expect(isLegacyUntouchedMaxedRoster(legacyMaxed, {})).toBe(true);
+    expect(hasPersonalRosterData(legacyMaxed, {})).toBe(false);
+    // Once a user explicitly owns/unowns an operator, it becomes real personal data
+    const editedLegacy = {
+      ...legacyMaxed,
+      [OPERATOR_ID.laevatain]: { ...legacyMaxed[OPERATOR_ID.laevatain], owned: false },
+    };
+    expect(isLegacyUntouchedMaxedRoster(editedLegacy, {})).toBe(false);
+    expect(hasPersonalRosterData(editedLegacy, {})).toBe(true);
   });
 });
