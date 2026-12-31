@@ -20,9 +20,6 @@
     activeSlotIdx: number;
     onSelectSlot: (slotIdx: number) => void;
   } = $props();
-
-  // The solver includes tactical-item energy in its fixed-energy total.
-  const talentEnergy = (ch: SlotChargeReport) => ch.flatEnergy - ch.tacticalItemEnergy;
 </script>
 
 {#snippet itemEnergy(ch: SlotChargeReport, label: string)}
@@ -74,7 +71,7 @@
             <span>耗技 <strong>{ch.acceptsSpConvert ? `+${ch.baseFromSpConvert.toFixed(1)}` : EMPTY_CELL}</strong></span>
             <span>战技 <strong>+{ch.baseFromBattle.toFixed(1)}</strong></span>
             <span>连携 <strong>+{ch.baseFromCombo.toFixed(1)}</strong></span>
-            {#if talentEnergy(ch) > 0}<span>固定 <strong>+{talentEnergy(ch).toFixed(1)}</strong></span>{/if}
+            {#if ch.flatEnergy > 0}<span>固定 <strong>+{ch.flatEnergy.toFixed(1)}</strong></span>{/if}
             {@render itemEnergy(ch, CONSUMABLE_LABELS.chargeDetail)}
           </div>
         </button>
@@ -128,7 +125,7 @@
               <td class="is-num ctt-sec">+{ch.baseFromBattle.toFixed(1)}</td>
               <td class="is-num ctt-sec">+{ch.baseFromCombo.toFixed(1)}</td>
               <td class="is-num ctt-sec">
-                {talentEnergy(ch) > 0 ? `+${talentEnergy(ch).toFixed(1)}` : "0.0"}
+                {ch.flatEnergy > 0 ? `+${ch.flatEnergy.toFixed(1)}` : "0.0"}
                 {@render itemEnergy(ch, CONSUMABLE_LABELS.chargeBadge)}
               </td>
               <td class="is-num">

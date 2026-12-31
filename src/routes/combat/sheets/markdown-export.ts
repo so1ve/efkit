@@ -55,8 +55,7 @@ export function buildTheorycraftMarkdown(opts: {
     const rl = solution.resolvedRoles.find((r) => r.slot === i);
     if (!ch) continue;
     const spText = ch.acceptsSpConvert ? `+${ch.baseFromSpConvert.toFixed(1)}` : EMPTY_CELL;
-    const fixedEnergy = Math.max(0, ch.flatEnergy - ch.tacticalItemEnergy);
-    const fixedText = fixedEnergy > 0.05 ? `+${fixedEnergy.toFixed(1)}` : "0.0";
+    const fixedText = ch.flatEnergy > 0.05 ? `+${ch.flatEnergy.toFixed(1)}` : "0.0";
     const itemText =
       ch.tacticalItemEnergy > 0
         ? `+${ch.tacticalItemEnergy.toFixed(1)}`

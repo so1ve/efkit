@@ -35,6 +35,7 @@ pub struct Kit {
     ult_cd_ms: u64,
     ult_flurry_mult: f64,
     ult_final_mult: f64,
+    low_hp_dmg_bonus: f64,
 }
 
 impl OperatorKit for Kit {
@@ -42,9 +43,20 @@ impl OperatorKit for Kit {
     type State = State;
     type Cue = Cue;
 
-    fn modify_panel(view: super::SelfPanelView<'_>, panel: &mut super::PanelAccum) {
-        if view.potential >= 1 {
-            panel.low_hp_dmg_bonus += 0.20;
+    fn hit_modifiers(
+        &self,
+        _state: &Self::State,
+        view: WorldView<'_>,
+        _hit: &HitOrder,
+    ) -> super::HitModifiers {
+        if view.conditions.target_below_half_hp && self.low_hp_dmg_bonus > 0.0 {
+            super::HitModifiers {
+                extra_dmg_bonus: self.low_hp_dmg_bonus,
+                dmg_trace_key: Some("low_hp_dmg"),
+                ..super::HitModifiers::default()
+            }
+        } else {
+            super::HitModifiers::default()
         }
     }
 
@@ -68,6 +80,7 @@ impl OperatorKit for Kit {
             ult_cd_ms: view.ult_cd_ms(),
             ult_flurry_mult: bb_val(&ubb, "atk_scale1", 0.81),
             ult_final_mult: bb_val(&ubb, "atk_scale2", 10.23),
+            low_hp_dmg_bonus: if view.potential >= 1 { 0.20 } else { 0.0 },
         }
     }
 

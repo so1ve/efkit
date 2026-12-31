@@ -553,7 +553,7 @@ impl LoadoutState<'_> {
                 continue;
             }
             let elem = CATALOG.raw.operators[template.operator_id].element;
-            let ids = enumerate_prebattle_potion_candidates(elem, self.req.hyp.roles[slot]);
+            let ids = enumerate_prebattle_potion_candidates(elem);
             let input = &self.best_inputs[slot];
             let mut potion_query =
                 self.shortlist_query(slot, input, self.req_charge_effs[slot], false, &auras, 1);

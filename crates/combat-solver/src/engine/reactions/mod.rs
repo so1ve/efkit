@@ -9,6 +9,7 @@ pub use self::arts::{
 };
 pub use self::physical::{PhysAnomalyArgs, apply_phys_anomaly, deal_physical_reaction};
 pub use self::procs::{
-    apply_break_stacks, on_buff_applied_gear_hooks, on_heal_proc_gear_hooks, on_skill_cast_start,
-    on_skill_sp_recovered_gear_hooks, on_status_effect_gear_hooks, weapon_event,
+    HealProcEvent, apply_break_stacks, on_buff_applied_gear_hooks, on_heal_proc_gear_hooks,
+    on_skill_cast_start, on_skill_sp_recovered_gear_hooks, on_slot_hp_lost_gear_hooks,
+    on_weaken_applied_gear_hooks, weapon_event,
 };

@@ -601,6 +601,7 @@ mod tests {
                         now_ms,
                         ..Default::default()
                     },
+                    attacker_hp_ratio: 1.0,
                     hit_elem: Elem::Pulse,
                     hit_kind: HitSkillKind::Battle,
                     is_reaction: false,

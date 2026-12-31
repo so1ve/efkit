@@ -1,13 +1,7 @@
 import type { HudBadgeSpec } from "#lib/domains/combat/api.gen";
 import { getCombatOperator } from "#lib/domains/combat/catalog";
 import { OPERATOR_ID } from "#lib/domains/operators/operators.gen";
-import { opName } from "./combat-core";
-
-function formatUnknownKeyFallback(key: string): string {
-  const trimmed = key.trim();
-  if (!trimmed) return "";
-  return trimmed.replace(/_/g, " ");
-}
+import { formatUnknownKeyFallback, opName } from "./combat-core";
 
 const FIELD_KEY_LABELS: Record<string, string> = {
   any_field: "激活领域或水阵",
@@ -110,6 +104,7 @@ const BUFF_KEY_LABELS: Record<string, string> = {
   si_p2_atk: `${opName(OPERATOR_ID.si)}潜能攻刃`,
   si_ult_cryst_amp: "流华寒冷增幅",
   si_ult_fire_amp: "流华灼热增幅",
+  snowshine_shelter: "昼雪庇护",
   suit_bonekrusha_cross_skill: "碾骨技能增伤",
   suit_eternal_xiranite_others_dmg: "长息队友增伤",
   suit_frontiers_team_dmg: "拓荒全队增伤",

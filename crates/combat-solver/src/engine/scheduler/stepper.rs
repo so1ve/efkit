@@ -430,7 +430,7 @@ impl<'a> SchedulerCtx<'a> {
         let slot_has_pending = |i: usize| -> bool {
             let holder = &self.squad[i];
             let rt = &items[i];
-            let Some(item) = holder.panel.tactical_item else {
+            let Some(item) = holder.panel.tactical_item.filter(|t| t.is_energy_item()) else {
                 return false;
             };
             if i != slot_idx && !item.is_team {
@@ -495,7 +495,7 @@ impl<'a> SchedulerCtx<'a> {
         let now = world.clock.combat_ms;
         let trigger_elapsed_ms = world.clock.elapsed_ms;
         for (i, slot) in self.squad.iter().enumerate() {
-            let Some(item) = slot.panel.tactical_item else {
+            let Some(item) = slot.panel.tactical_item.filter(|t| t.is_energy_item()) else {
                 continue;
             };
             let energy_lock_until_ms = world.active_slots()[i].energy_lock_until_ms;
@@ -826,13 +826,16 @@ impl<'a> SchedulerCtx<'a> {
             let controller = world.current_controller_slot() as usize;
             let before = world.health(controller).missing_hp;
             let damaged = !blocked && world.take_enemy_hit(self.squad, &mut facts);
+            let lost_hp = (world.health(controller).missing_hp - before).max(0.0);
             if S::ENABLED {
                 if damaged {
                     sink.defense(
                         world.clock,
                         self.squad[controller].slot,
-                        DefenseSupportKind::ControllerDamaged {
-                            amount: world.health(controller).missing_hp - before,
+                        DefenseSupportKind::SlotHpLost {
+                            target_slot: self.squad[controller].slot,
+                            amount: lost_hp,
+                            source: crate::api::HpLossSource::EnemyAttack,
                         },
                     );
                 } else if facts
@@ -847,6 +850,22 @@ impl<'a> SchedulerCtx<'a> {
                 }
             }
             if damaged {
+                let hp_ratio = world.hp_ratio(controller, self.squad);
+                crate::engine::reactions::on_slot_hp_lost_gear_hooks(
+                    world,
+                    controller as u8,
+                    lost_hp,
+                    hp_ratio,
+                    true,
+                    self.squad,
+                    sink,
+                );
+                facts.push(CombatFact::SlotHpLost {
+                    slot: controller as u8,
+                    amount: lost_hp,
+                    hp_ratio,
+                    from_enemy: true,
+                });
                 self.after_enemy_damage(world, &mut facts, sink);
             }
             facts.push(CombatFact::ControllerAttacked { blocked, damaged });
@@ -948,40 +967,167 @@ impl<'a> SchedulerCtx<'a> {
             &mut facts,
             sink,
         );
-        if S::ENABLED {
-            let duration = if finisher.is_some() {
-                FINISHER_DURATION_MS
-            } else {
-                u64::from(duration_ms)
-            };
-            sink.emit(SimEvent::BasicStageResolved {
-                program_index: None,
-                slot: attacker.slot,
+        let duration = if finisher.is_some() {
+            FINISHER_DURATION_MS
+        } else {
+            u64::from(duration_ms)
+        };
+        self.record_basic_stage_resolution(
+            world,
+            slot_idx,
+            crate::operators::BasicStageMeta {
                 stage_index,
                 total_stages,
-                is_final_strike,
-                is_enhanced: finisher.is_none() && enhanced_stage.is_some(),
-                is_finisher: finisher.is_some(),
-                is_aerial: false,
-                damage: dmg,
-                start_elapsed_ms: swing_started_elapsed_ms,
-                end_elapsed_ms: world.clock.elapsed_ms
-                    + (swing_started_combat_ms + duration).saturating_sub(now),
-                hit: world.clock,
-            });
-        }
+                duration_ms: duration as u32,
+                source: crate::operators::BasicStageSource::BasicChain,
+            },
+            is_final_strike,
+            finisher.is_none() && enhanced_stage.is_some(),
+            finisher.is_some(),
+            dmg,
+            Some((
+                swing_started_elapsed_ms,
+                world.clock.elapsed_ms + (swing_started_combat_ms + duration).saturating_sub(now),
+            )),
+            None,
+            sink,
+        );
 
-        if is_final_strike {
-            world.active_slots_mut()[slot_idx].stats.attack_chains += 1;
-            self.final_strikes_completed += 1;
-        } else if finisher.is_some() {
-            facts.push(CombatFact::FinisherImpact);
-        } else if let Some(stage) = enhanced_stage {
-            facts.push(CombatFact::EnhancedAttackImpact { slot, stage });
+        if !is_final_strike {
+            if finisher.is_some() {
+                facts.push(CombatFact::FinisherImpact);
+            } else if let Some(stage) = enhanced_stage {
+                facts.push(CombatFact::EnhancedAttackImpact { slot, stage });
+            }
         }
         if !facts.is_empty() {
             self.broadcast_facts(world, Some(slot), facts, sink);
         }
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    pub(super) fn record_basic_stage_resolution<S: SimSink>(
+        &mut self,
+        world: &mut WorldState,
+        slot_idx: usize,
+        meta: crate::operators::BasicStageMeta,
+        is_final_strike: bool,
+        is_enhanced: bool,
+        is_finisher: bool,
+        damage: f64,
+        span_elapsed_override: Option<(u64, u64)>,
+        program_index: Option<usize>,
+        sink: &mut S,
+    ) {
+        use crate::operators::BasicStageSource;
+        let is_aerial = matches!(meta.source, BasicStageSource::AerialVolley);
+        let triggered_by_slot = match meta.source {
+            BasicStageSource::TriggeredFinalStrike { source_slot } => {
+                Some(self.squad[source_slot as usize].slot)
+            }
+            _ => None,
+        };
+        if is_final_strike && world.current_controller_slot() == slot_idx as u8 {
+            world.active_slots_mut()[slot_idx].stats.attack_chains += 1;
+            self.final_strikes_completed += 1;
+        }
+        if S::ENABLED {
+            let (start_elapsed_ms, end_elapsed_ms) = span_elapsed_override.unwrap_or_else(|| {
+                let dur = u64::from(meta.duration_ms.max(80));
+                let start = world.clock.elapsed_ms.saturating_sub(dur / 2);
+                (start, start + dur)
+            });
+            sink.emit(SimEvent::BasicStageResolved {
+                program_index,
+                slot: self.squad[slot_idx].slot,
+                stage_index: meta.stage_index,
+                total_stages: meta.total_stages,
+                is_final_strike,
+                is_enhanced,
+                is_finisher,
+                is_aerial,
+                triggered_by_slot,
+                damage,
+                start_elapsed_ms,
+                end_elapsed_ms,
+                hit: world.clock,
+            });
+        }
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    pub(super) fn execute_triggered_controller_final_strike<S: SimSink>(
+        &mut self,
+        world: &mut WorldState,
+        source_slot: u8,
+        mult_override: Option<f64>,
+        poise_override: Option<f64>,
+        sp_gain_override_milli: Option<i64>,
+        preserve_chain_progress: bool,
+        pending_facts: &mut crate::operators::FactList,
+        sink: &mut S,
+    ) {
+        let ctrl_idx = world.current_controller_slot() as usize;
+        let Some(ctrl_static) = self.squad.get(ctrl_idx) else {
+            return;
+        };
+        let spec = ctrl_static.kit.attack_chain_spec(
+            &world.active_slots()[ctrl_idx].local_state,
+            world.clock.combat_ms,
+        );
+        let stage_count = usize::from(spec.stage_count).min(spec.stages.len());
+        if stage_count == 0 {
+            return;
+        }
+        let fs_pos = (0..stage_count)
+            .rev()
+            .find(|&i| spec.stages[i].is_final_strike)
+            .unwrap_or(stage_count - 1);
+        let stage = spec.stages[fs_pos];
+        if !preserve_chain_progress {
+            self.controller_stage_idx = 0;
+        }
+        let sp_gain = sp_gain_override_milli.unwrap_or(stage.sp_gain_milli);
+        if sp_gain > 0 {
+            world.recover_sp(sp_gain);
+        }
+        let mut hit = HitOrder::new(
+            stage.elem,
+            mult_override.unwrap_or(stage.mult),
+            HitSkillKind::Attack,
+            "attack_final_strike",
+            poise_override.unwrap_or(stage.poise),
+        );
+        hit.is_final_strike = true;
+        hit.extra_dmg_bonus = stage.extra_dmg_bonus;
+        hit.hit_segments = stage.hit_segments.max(1);
+
+        let damage = deal_hit_damage(
+            world,
+            ctrl_idx,
+            self.squad,
+            &hit,
+            DamageKind::Direct,
+            pending_facts,
+            sink,
+        );
+        self.record_basic_stage_resolution(
+            world,
+            ctrl_idx,
+            crate::operators::BasicStageMeta {
+                stage_index: (fs_pos + 1) as u8,
+                total_stages: stage_count as u8,
+                duration_ms: stage.duration_combat_ms,
+                source: crate::operators::BasicStageSource::TriggeredFinalStrike { source_slot },
+            },
+            damage > 0.0,
+            spec.is_enhanced_form,
+            false,
+            damage,
+            None,
+            self.source.program_index,
+            sink,
+        );
     }
 
     fn fire_operator_cue<S: SimSink>(
@@ -1529,15 +1675,6 @@ impl<'a> SimStepper<'a> {
                 *offsets.last().unwrap()
             ]
         }
-    }
-
-    #[inline]
-    pub fn controller_final_strike_can_trigger(
-        &self,
-        trigger: crate::api::ComboTriggerKind,
-    ) -> bool {
-        self.world
-            .controller_final_strike_can_trigger(self.ctx.squad, trigger)
     }
 
     #[inline]

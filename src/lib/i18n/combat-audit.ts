@@ -53,7 +53,7 @@ export function formatMoveBlockReason(reason: MoveBlockReason): string {
     }
     case "needs_field":
       return reason.key === "plunge_field"
-        ? "场上无古老图形水阵，无法施放下落攻击"
+        ? `当前场上无${formatFieldKey(reason.key)}，无法施放下落攻击`
         : `当前场上无${formatFieldKey(reason.key)}`;
     case "needs_damage_pool":
       return "当前场上没有开启中的真伤记录池";
@@ -70,7 +70,7 @@ export function formatMoveBlockReason(reason: MoveBlockReason): string {
     case "dummy_unsupported_trigger":
       return `标准木桩不会触发该被动连携（需${DUMMY_TRIGGER_LABELS[reason.trigger]}）`;
     case "cue_wait_inflight_damage":
-      return "等待在途多段伤害全部命中后再收笔结算";
+      return "等待在途多段伤害全部命中后再结算";
     case "cue_wait_final_strike":
       return "等待主控重击命中";
     case "horizon_exceeded":

@@ -3,7 +3,7 @@ use rustc_hash::{FxHashMap, FxHashSet};
 use serde::{Deserialize, Serialize};
 
 use crate::api::{
-    CueConditionKind, DerivedMovePolicyMode, DerivedPolicyEntry, Elem, InstructionActionKind,
+    CueConditionKind, DerivedMovePolicyMode, DerivedPolicyEntry, InstructionActionKind,
     ProgramInstruction, ResolvedRole, ScenarioMode, SectionKind, TargetInput, TierKey,
 };
 pub use crate::build::domain::SlotChargeEnvelope;
@@ -308,19 +308,11 @@ pub(super) fn spent_derived_forms_mask(steps: &[RawActionStep]) -> u64 {
         .fold(0u64, |acc, bit| acc | bit)
 }
 
-#[inline]
-pub(super) fn slot0_elem(squad: &[SquadSlotStatic]) -> Elem {
-    squad
-        .iter()
-        .find(|s| s.slot == 0)
-        .map_or(Elem::Physical, |s| s.panel.report.element)
-}
-
 /// Returns a 4-bit mask of dense slots whose initial-state `FormId::COMBO` is gated by
 /// a prerequisite (`NeedsPriorState` or `NeedsField`), so charge heuristics can credit
 /// setup actions that arm non-final-strike combos without operator-specific checks.
 pub(super) fn squad_combo_setup_mask(squad: &[SquadSlotStatic]) -> u8 {
-    let s0_elem = slot0_elem(squad);
+    let s0_elem = SquadSlotStatic::slot0_elem(squad);
     let mut mask = 0u8;
     let mut scratch = SimMoveList::default();
     for (idx, slot) in squad.iter().enumerate().take(4) {
@@ -524,11 +516,7 @@ pub(in crate::plan) fn primary_core_max_progress(
         .unwrap_or_else(|| progress(0))
 }
 
-pub(in crate::plan) fn allows_burst_ultimate(
-    stepper: &SimStepper<'_>,
-    slot_idx: usize,
-    _ult_profile: &UltimateChargeProfile,
-) -> bool {
+pub(in crate::plan) fn allows_burst_ultimate(stepper: &SimStepper<'_>, slot_idx: usize) -> bool {
     let slot = &stepper.squad()[slot_idx];
     if stepper.scenario() != ScenarioMode::Sustained || slot.role == ResolvedRole::PrimaryCore {
         return true;
@@ -836,15 +824,31 @@ pub(super) fn controller_final_strike_unlocks_combo(
         Some(MoveBlock::NeedsTargetState { .. }) => stepper.squad()[slot_idx].kit.combo_trigger(),
         _ => return false,
     };
+    let ctrl_idx = stepper.world.current_controller_slot() as usize;
+    let (has_fs, max_fs_poise, caps) = stepper
+        .world
+        .controller_final_strike_profile(stepper.squad(), ctrl_idx);
+    if !has_fs {
+        return false;
+    }
     if trigger == crate::api::ComboTriggerKind::TargetStaggered {
         let t = &stepper.world.target;
+        // Include headroom for in-flight skill poise and controller poise_bonus before
+        // `cast_edge` simulates the actual stagger wait.
+        let poise_reach = max_fs_poise.max(28.0);
         if t.stagger_until_ms <= stepper.world.clock.combat_ms
-            && (t.poise_max <= 0.0 || t.poise_current + 28.0 < t.poise_max)
+            && (t.poise_max <= 0.0 || t.poise_current + poise_reach < t.poise_max)
         {
             return false;
         }
     }
-    stepper.controller_final_strike_can_trigger(trigger)
+    if trigger == crate::api::ComboTriggerKind::FinalStrike {
+        return true;
+    }
+    let view = stepper
+        .world
+        .make_move_world_view(ctrl_idx, stepper.squad());
+    caps.can_satisfy_combo_trigger(trigger, &view)
 }
 
 fn controller_final_strike_profile(
@@ -852,41 +856,7 @@ fn controller_final_strike_profile(
     squad: &[SquadSlotStatic],
     ctrl_idx: usize,
 ) -> (bool, f64, crate::operators::FinalStrikeCapability) {
-    let Some(ctrl_static) = squad.get(ctrl_idx) else {
-        return (false, 0.0, crate::operators::FinalStrikeCapability::empty());
-    };
-    let spec = ctrl_static.kit.attack_chain_spec(
-        &world.active_slots()[ctrl_idx].local_state,
-        world.clock.combat_ms,
-    );
-    let mut has_fs = false;
-    let mut max_fs_poise = 0.0_f64;
-    for stage in &spec.stages[..usize::from(spec.stage_count).min(6)] {
-        if stage.is_final_strike {
-            has_fs = true;
-            max_fs_poise = max_fs_poise.max(stage.poise);
-        }
-    }
-    if !has_fs {
-        return (false, 0.0, crate::operators::FinalStrikeCapability::empty());
-    }
-    let mut caps = crate::operators::FinalStrikeCapability::empty();
-    for (m, member) in squad.iter().enumerate() {
-        if !member.kit.has_controller_final_strike_effects() {
-            continue;
-        }
-        let mut view = world.make_move_world_view(m, squad);
-        view.controller_slot = ctrl_idx as u8;
-        caps = caps.union(
-            member
-                .kit
-                .controller_final_strike_effects(&world.active_slots()[m].local_state, view),
-        );
-    }
-    if max_fs_poise > 0.0 {
-        caps = caps.union(crate::operators::FinalStrikeCapability::DEALS_POISE);
-    }
-    (true, max_fs_poise, caps)
+    world.controller_final_strike_profile(squad, ctrl_idx)
 }
 
 fn fs_profile_can_trigger_ally(
@@ -910,13 +880,42 @@ fn fs_profile_can_trigger_ally(
             return false;
         }
     }
-    let mut view = if trigger == crate::api::ComboTriggerKind::FinalStrikePhysVulnOrFracture {
-        world.make_world_view(ctrl_idx, squad)
-    } else {
-        world.make_move_world_view(ctrl_idx, squad)
-    };
+    let mut view = world.make_move_world_view(ctrl_idx, squad);
     view.controller_slot = ctrl_idx as u8;
     caps.can_satisfy_combo_trigger(trigger, &view)
+}
+
+pub(super) fn pending_off_controller_stance_target(
+    stepper: &SimStepper<'_>,
+    probes: [Option<&SimStepper<'_>>; 3],
+) -> Option<u8> {
+    let squad = stepper.squad();
+    let now = stepper.world.clock.combat_ms;
+    let cur_ctrl = stepper.world.current_controller_slot() as usize;
+    stepper
+        .off_controller_enhanced_stance_slot()
+        .filter(|&idx| {
+            stepper
+                .world
+                .active_stance_until_ms(idx as usize, squad)
+                .is_some_and(|until| until > now.saturating_add(1_500))
+        })
+        .or_else(|| {
+            probes.into_iter().flatten().find_map(|pr| {
+                pr.off_controller_enhanced_stance_slot().filter(|&idx| {
+                    usize::from(idx) != cur_ctrl
+                        && pr
+                            .world
+                            .active_stance_until_ms(idx as usize, squad)
+                            .is_some_and(|until| {
+                                !pr.world
+                                    .slot_state_tags(idx as usize, squad)
+                                    .contains(StateTags::LOCK_SWITCH)
+                                    && until > pr.world.clock.combat_ms.saturating_add(1_500)
+                            })
+                })
+            })
+        })
 }
 
 pub(super) fn preferred_controller_switch_targets(
@@ -947,30 +946,7 @@ pub(super) fn preferred_controller_switch_targets(
 
     // 1. Immediate switch to an off-controller operator who activated (or has an in-flight cue
     //    activating) an enhanced-basic stance without forced control.
-    let stance_target = stepper
-        .off_controller_enhanced_stance_slot()
-        .filter(|&idx| {
-            stepper
-                .world
-                .active_stance_until_ms(idx as usize, squad)
-                .is_some_and(|until| until > now.saturating_add(1_500))
-        })
-        .or_else(|| {
-            probes.into_iter().flatten().find_map(|pr| {
-                pr.off_controller_enhanced_stance_slot().filter(|&idx| {
-                    usize::from(idx) != cur_ctrl
-                        && pr
-                            .world
-                            .active_stance_until_ms(idx as usize, squad)
-                            .is_some_and(|until| {
-                                !pr.world
-                                    .slot_state_tags(idx as usize, squad)
-                                    .contains(StateTags::LOCK_SWITCH)
-                                    && until > pr.world.clock.combat_ms.saturating_add(1_500)
-                            })
-                })
-            })
-        });
+    let stance_target = pending_off_controller_stance_target(stepper, probes);
     if let Some(target) = stance_target {
         if usize::from(target) != cur_ctrl && stepper.can_switch_controller_to(target as usize) {
             out.push(target);
@@ -1190,7 +1166,7 @@ pub(super) fn step_wasted_link_penalty(
 }
 
 pub(in crate::plan) fn staged_combo_mask(squad: &[SquadSlotStatic]) -> u8 {
-    let s0_elem = slot0_elem(squad);
+    let s0_elem = SquadSlotStatic::slot0_elem(squad);
     let mut mask = 0;
     let mut scratch = SimMoveList::default();
     for (i, slot) in squad.iter().enumerate() {
@@ -1210,7 +1186,7 @@ pub(in crate::plan) fn staged_combo_mask(squad: &[SquadSlotStatic]) -> u8 {
 pub(in crate::plan) fn squad_opening_setup_priorities(
     squad: &[SquadSlotStatic],
 ) -> [Option<u8>; 4] {
-    let s0_elem = slot0_elem(squad);
+    let s0_elem = SquadSlotStatic::slot0_elem(squad);
     let mut out = [None; 4];
     let mut scratch = SimMoveList::default();
     for (idx, s) in squad.iter().enumerate().take(4) {

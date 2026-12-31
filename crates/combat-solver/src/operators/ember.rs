@@ -5,7 +5,7 @@ use crate::catalog::{SkillSlotKey, bb_val};
 use crate::operators::{
     AttackChainSpec, BuffRequest, CombatFact, CompileView, EnergySourceTag, FormId, HitOrder,
     HitSkillKind, LocalMoveBuilder, MoveBlock, MoveEntry, MovePresentation, OperatorId,
-    OperatorKit, ScenarioRequirements, ScopedEffectEmitter, StartView, StatusEffectKind,
+    OperatorKit, ScenarioRequirements, ScopedEffectEmitter, StartView,
     TeamStaticView, WorldEffect, WorldView,
 };
 
@@ -215,9 +215,6 @@ impl OperatorKit for Kit {
                         self.shelter,
                         duration + self.extension_ms,
                     )));
-                    fx.emit(WorldEffect::ApplyStatusEffect {
-                        kind: StatusEffectKind::Shelter,
-                    });
                 }
             }
             Cue::BattleCharge => {

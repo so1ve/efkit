@@ -5,8 +5,6 @@ import {
 } from "#lib/domains/operators/operators.gen";
 import type {
   AttrKey,
-  BuffCategory,
-  BuffStatKind,
   CombatError,
   CombatErrorCode,
   ComboTriggerKind,
@@ -35,6 +33,12 @@ import type {
   RosterStage,
   WeaponPoolMode,
 } from "#lib/domains/combat/types";
+
+export function formatUnknownKeyFallback(key: string): string {
+  const trimmed = key.trim();
+  if (!trimmed) return "";
+  return trimmed.replace(/_/g, " ");
+}
 
 export function opName(id: OperatorId): string {
   return OPERATOR_META[id].name;
@@ -74,6 +78,7 @@ export const PROGRESSION_SOURCE_LABELS: Record<ProgressionSource, string> = {
   roster: "我的名册",
   benchmark_01: "0+1 基准",
   benchmark_56: "5+6 满配",
+  protocol_lv85: "破碎协议 85级",
   custom: "自定义",
 };
 
@@ -290,56 +295,11 @@ export const RESISTANCE_GRADE_LABELS: Record<ResistanceGrade, string> = {
   s: "S级",
 };
 
-export const RESISTANCE_GRADE_SHORT_LABELS: Record<ResistanceGrade, string> = {
-  weakness: "弱点",
-  d: "D",
-  c: "C",
-  b: "B",
-  a: "A",
-  s: "S",
-};
-
-export const MASTERY_TIER_LABELS: Record<MasteryTier, string> = {
-  primary: "首专",
-  secondary: "次专",
-  optional: "选专",
-  defer: "可暂缓",
-};
-
 export const MASTERY_TIER_SHORT_LABELS: Record<MasteryTier, string> = {
   primary: "首专",
   secondary: "次专",
   optional: "选专",
   defer: "可缓",
-};
-
-export const BUFF_CATEGORY_LABELS: Record<BuffCategory, string> = {
-  buff: "增伤/攻刃",
-  vuln: "脆弱/易伤",
-  amp: "属性增幅",
-  shred: "抗性削减",
-  pool: "伤害记录池",
-  field: "领域场地",
-};
-
-export const BUFF_STAT_LABELS: Record<BuffStatKind, string> = {
-  atk_pct: "攻击力加成",
-  dmg_bonus: "伤害加成",
-  amp: "属性增幅",
-  dmg_reduction: "受到伤害减免",
-  defense_pct: "防御力加成",
-  heal_output: "治疗效率",
-  vuln: "脆弱/易伤",
-  res_shred: "抗性削减",
-  crit_rate: "暴击率",
-  crit_dmg: "暴击伤害",
-  arts_intensity: "源石技艺强度",
-  all_attr_pct: "全属性加成",
-  conduct_omni: "全属性导电",
-  crush_scale: "猛击倍率强化",
-  link: "连击",
-  damage_pool: "固定真伤记录池",
-  field: "场地领域激活",
 };
 
 const COMBAT_ERROR_LABELS: Record<CombatErrorCode, string> = {

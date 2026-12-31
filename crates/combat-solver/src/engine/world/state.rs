@@ -619,6 +619,11 @@ impl WorldState {
         self.tactical_items.as_mut()
     }
 
+    #[inline]
+    pub fn has_health_state(&self) -> bool {
+        self.health.is_some()
+    }
+
     pub fn health(&self, idx: usize) -> Health {
         self.health
             .as_ref()
@@ -626,6 +631,72 @@ impl WorldState {
     }
     pub fn health_mut(&mut self, idx: usize) -> &mut Health {
         &mut self.health.get_or_insert_default()[idx]
+    }
+
+    #[inline]
+    pub fn hp_ratio(&self, idx: usize, squad: &[SquadSlotStatic]) -> f64 {
+        let Some(slots) = self.health.as_ref() else {
+            return 1.0;
+        };
+        let max_hp = squad
+            .get(idx)
+            .map_or(1.0, |m| f64::from(m.panel.report.hp.max(1)));
+        (1.0 - slots[idx].missing_hp / max_hp).clamp(0.0, 1.0)
+    }
+
+    #[inline]
+    pub fn hp_ratios(&self, squad: &[SquadSlotStatic]) -> [f64; 4] {
+        let Some(slots) = self.health.as_ref() else {
+            return [1.0; 4];
+        };
+        std::array::from_fn(|i| {
+            squad.get(i).map_or(1.0, |m| {
+                (1.0 - slots[i].missing_hp / f64::from(m.panel.report.hp.max(1))).clamp(0.0, 1.0)
+            })
+        })
+    }
+
+    /// Consumes HP on `slot_idx` (e.g. self-burn / ally-drain) down to `floor_ratio` of `max_hp`.
+    /// Returns `(actual_hp_lost, new_hp_ratio)`.
+    pub fn consume_slot_hp(
+        &mut self,
+        slot_idx: usize,
+        max_hp: f64,
+        amount: crate::operators::HpConsumeAmount,
+        floor_ratio: f64,
+        bypass_shield: bool,
+    ) -> (f64, f64) {
+        use crate::operators::HpConsumeAmount;
+        let max_hp = max_hp.max(1.0);
+        let floor_hp = max_hp * floor_ratio.clamp(0.0, 1.0);
+        let now = self.clock.combat_ms;
+        let cur_missing = self.health(slot_idx).missing_hp.clamp(0.0, max_hp);
+        let cur_hp = (max_hp - cur_missing).max(0.0);
+        let raw_cost = match amount {
+            HpConsumeAmount::FractionOfCurrent(frac) => cur_hp * frac.max(0.0),
+            HpConsumeAmount::FractionOfMax(frac) => max_hp * frac.max(0.0),
+            HpConsumeAmount::Flat(flat) => flat.max(0.0),
+        };
+        if raw_cost <= 0.0 {
+            return (0.0, (cur_hp / max_hp).clamp(0.0, 1.0));
+        }
+        let mut remaining = raw_cost;
+        if !bypass_shield && self.health.is_some() {
+            let sw = self.health_mut(slot_idx);
+            if sw.shield_until_ms > now && sw.shield > 0.0 {
+                let absorbed = sw.shield.min(remaining);
+                sw.shield -= absorbed;
+                remaining -= absorbed;
+            }
+        }
+        let max_droppable = (cur_hp - floor_hp).max(0.0);
+        let lost = remaining.min(max_droppable);
+        if lost > 0.0 {
+            let sw = self.health_mut(slot_idx);
+            sw.missing_hp = (sw.missing_hp + lost).clamp(0.0, max_hp);
+        }
+        let new_hp = (cur_hp - lost).max(0.0);
+        (lost, (new_hp / max_hp).clamp(0.0, 1.0))
     }
 
     pub fn incoming_modifiers(
@@ -720,11 +791,7 @@ impl WorldState {
     ) -> Self {
         let hot_start = scenario == ScenarioMode::HotBurst;
         let sp_milli = COLD_START_SP_MILLI;
-        let slot0_elem = squad
-            .iter()
-            .find(|s| s.slot == 0)
-            .map(|s| s.panel.report.element)
-            .unwrap_or(Elem::Physical);
+        let slot0_elem = SquadSlotStatic::slot0_elem(squad);
 
         let slot_count = squad.len().min(4) as u8;
         let mut slot_formation = [0u8, 1, 2, 3];
@@ -939,36 +1006,46 @@ impl WorldState {
         u64::from(self.controller_switch_ready_ms).saturating_sub(self.clock.combat_ms)
     }
 
-    pub fn controller_final_strike_effects(
+    pub fn controller_final_strike_profile(
         &self,
         squad: &[SquadSlotStatic],
-    ) -> FinalStrikeCapability {
-        let ctrl = self.current_controller_slot() as usize;
-        let Some(ctrl_static) = squad.get(ctrl) else {
-            return FinalStrikeCapability::empty();
+        ctrl_idx: usize,
+    ) -> (bool, f64, FinalStrikeCapability) {
+        let Some(ctrl_static) = squad.get(ctrl_idx) else {
+            return (false, 0.0, FinalStrikeCapability::empty());
         };
+        let spec = ctrl_static.kit.attack_chain_spec(
+            &self.active_slots()[ctrl_idx].local_state,
+            self.clock.combat_ms,
+        );
+        let mut has_fs = false;
+        let mut max_fs_poise = 0.0_f64;
+        for stage in &spec.stages[..usize::from(spec.stage_count).min(spec.stages.len())] {
+            if stage.is_final_strike {
+                has_fs = true;
+                max_fs_poise = max_fs_poise.max(stage.poise);
+            }
+        }
+        if !has_fs {
+            return (false, 0.0, FinalStrikeCapability::empty());
+        }
         let mut caps = FinalStrikeCapability::empty();
         for (i, member) in squad.iter().enumerate() {
             if !member.kit.has_controller_final_strike_effects() {
                 continue;
             }
-            let view = self.make_move_world_view(i, squad);
+            let mut view = self.make_move_world_view(i, squad);
+            view.controller_slot = ctrl_idx as u8;
             caps = caps.union(
                 member
                     .kit
                     .controller_final_strike_effects(&self.active_slots()[i].local_state, view),
             );
         }
-        let spec = ctrl_static
-            .kit
-            .attack_chain_spec(&self.active_slots()[ctrl].local_state, self.clock.combat_ms);
-        let deals_poise = (0..usize::from(spec.stage_count))
-            .any(|i| spec.stages[i].is_final_strike && spec.stages[i].poise > 0.0);
-        if deals_poise {
-            caps.union(FinalStrikeCapability::DEALS_POISE)
-        } else {
-            caps
+        if max_fs_poise > 0.0 {
+            caps = caps.union(FinalStrikeCapability::DEALS_POISE);
         }
+        (true, max_fs_poise, caps)
     }
 
     pub fn controller_final_strike_can_trigger(
@@ -977,26 +1054,14 @@ impl WorldState {
         trigger: ComboTriggerKind,
     ) -> bool {
         let ctrl = self.current_controller_slot() as usize;
-        let Some(ctrl_static) = squad.get(ctrl) else {
-            return false;
-        };
-        let spec = ctrl_static
-            .kit
-            .attack_chain_spec(&self.active_slots()[ctrl].local_state, self.clock.combat_ms);
-        let has_fs_in_chain =
-            (0..usize::from(spec.stage_count)).any(|i| spec.stages[i].is_final_strike);
-        if !has_fs_in_chain {
+        let (has_fs, _, caps) = self.controller_final_strike_profile(squad, ctrl);
+        if !has_fs {
             return false;
         }
         if trigger == ComboTriggerKind::FinalStrike {
             return true;
         }
-        let view = if trigger == ComboTriggerKind::FinalStrikePhysVulnOrFracture {
-            self.make_world_view(ctrl, squad)
-        } else {
-            self.make_move_world_view(ctrl, squad)
-        };
-        let caps = self.controller_final_strike_effects(squad);
+        let view = self.make_move_world_view(ctrl, squad);
         caps.can_satisfy_combo_trigger(trigger, &view)
     }
 
@@ -1374,12 +1439,14 @@ impl WorldState {
             .find(|p| p.owner_slot == slot_idx as u8 && p.expires_combat_ms > now);
         let panel = &squad[slot_idx].panel;
         let ctrl = self.current_controller_slot();
+        let hp_ratios = self.hp_ratios(squad);
+        let controller_hp_ratio = hp_ratios.get(ctrl as usize).copied().unwrap_or(1.0);
+        let health = self.health(slot_idx);
+        let shielded = health.shield_until_ms > now && health.shield > 0.0;
         let (
             runtime_str,
             runtime_agi,
             defense,
-            controller_hp_ratio,
-            shielded,
             target_vuln_elem_mask,
             runtime_wisd,
             runtime_will,
@@ -1387,14 +1454,10 @@ impl WorldState {
             runtime_arts_intensity,
         ) = if FULL {
             let stats = self.view_stats(slot_idx, squad);
-            let health = self.health(slot_idx);
             (
                 panel.runtime_attr(AttrKey::Str, stats.attr_pct),
                 panel.runtime_attr(AttrKey::Agi, stats.attr_pct),
                 (f64::from(panel.report.def) * (1.0 + stats.defense_pct)).round() as i32,
-                1.0 - self.health(ctrl as usize).missing_hp
-                    / f64::from(squad[ctrl as usize].panel.report.hp),
-                health.shield_until_ms > now && health.shield > 0.0,
                 stats.vuln_mask,
                 panel.runtime_attr(AttrKey::Wisd, stats.attr_pct),
                 panel.runtime_attr(AttrKey::Will, stats.attr_pct),
@@ -1406,9 +1469,7 @@ impl WorldState {
                 panel.report.str_val,
                 panel.report.agi_val,
                 panel.report.def,
-                1.0,
-                false,
-                0,
+                self.target_vuln_elem_mask(),
                 panel.report.wisd_val,
                 panel.report.will_val,
                 panel.report.crit_rate,
@@ -1422,6 +1483,7 @@ impl WorldState {
             max_hp: panel.report.hp,
             target_charging: self.target.charging,
             controller_hp_ratio,
+            hp_ratios,
             shielded,
             target_vuln_elem_mask,
             target_airborne: self.target.airborne_until_ms > now,

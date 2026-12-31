@@ -30,7 +30,9 @@
         : 4,
       battleBase: charge ? Math.round(charge.baseFromBattle * 10) / 10 : 0,
       comboBase: charge ? Math.round(charge.baseFromCombo * 10) / 10 : 20,
-      flatEnergy: charge ? Math.round(charge.flatEnergy * 10) / 10 : 0,
+      flatEnergy: charge
+        ? Math.round((charge.flatEnergy + charge.tacticalItemEnergy) * 10) / 10
+        : 0,
       ignoresTeamSp,
     };
   }

@@ -5,7 +5,7 @@ use crate::engine::world::{SquadSlotStatic, WorldState};
 use crate::equipment::hooks::{self, WeaponContext, WeaponEvent};
 use crate::equipment::suits::CompiledSuitPassive;
 use crate::equipment::{GearBuffBuf, GearExtraHits, SuitEvent};
-use crate::operators::{ArtsAnomalyKind, BuffRequest, BuffStat, HitSkillKind, StatusEffectKind};
+use crate::operators::{ArtsAnomalyKind, BuffRequest, BuffStat, HitSkillKind};
 
 #[inline]
 fn flush_gear_buffs<S: SimSink>(world: &mut WorldState, buf: &GearBuffBuf, sink: &mut S) {
@@ -93,18 +93,15 @@ pub fn on_skill_cast_start<S: SimSink>(
     weapon_event(world, slot_idx, squad, WeaponEvent::Cast(cast_kind), sink);
 }
 
-pub fn on_status_effect_gear_hooks<S: SimSink>(
+pub fn on_weaken_applied_gear_hooks<S: SimSink>(
     world: &mut WorldState,
     owner_slot: u8,
     squad: &[SquadSlotStatic],
-    kind: StatusEffectKind,
     sink: &mut S,
 ) {
     let idx = owner_slot as usize;
-    suit_event(world, idx, squad, SuitEvent::StatusEffect(kind), sink);
-    if kind == StatusEffectKind::Weaken {
-        weapon_event(world, idx, squad, WeaponEvent::Weaken, sink);
-    }
+    suit_event(world, idx, squad, SuitEvent::WeakenApplied, sink);
+    weapon_event(world, idx, squad, WeaponEvent::Weaken, sink);
 }
 
 pub fn on_buff_applied_gear_hooks<S: SimSink>(
@@ -158,23 +155,79 @@ pub fn on_skill_sp_recovered_gear_hooks<S: SimSink>(
     weapon_event(world, slot_idx, squad, WeaponEvent::SkillSp, sink);
 }
 
+#[derive(Clone, Copy, Debug)]
+pub struct HealProcEvent {
+    pub source: Option<HitSkillKind>,
+    pub recipient: u8,
+    pub overhealed: bool,
+    pub overflow_hp: f64,
+}
+
 pub fn on_heal_proc_gear_hooks<S: SimSink>(
     world: &mut WorldState,
     healer: usize,
     squad: &[SquadSlotStatic],
-    source: Option<HitSkillKind>,
-    recipient: u8,
+    event: HealProcEvent,
     sink: &mut S,
 ) {
-    suit_event(world, healer, squad, SuitEvent::Healed { recipient }, sink);
-    if let Some(kind) = source {
+    suit_event(
+        world,
+        healer,
+        squad,
+        SuitEvent::Healed {
+            recipient: event.recipient,
+            overhealed: event.overhealed,
+            overflow_hp: event.overflow_hp,
+        },
+        sink,
+    );
+    if let Some(kind) = event.source {
         weapon_event(
             world,
             healer,
             squad,
             WeaponEvent::Healed {
-                recipient,
+                recipient: event.recipient,
                 combo: kind == HitSkillKind::Combo,
+            },
+            sink,
+        );
+    }
+}
+
+pub fn on_slot_hp_lost_gear_hooks<S: SimSink>(
+    world: &mut WorldState,
+    slot: u8,
+    amount: f64,
+    hp_ratio: f64,
+    from_enemy: bool,
+    squad: &[SquadSlotStatic],
+    sink: &mut S,
+) {
+    if amount <= 0.0 {
+        return;
+    }
+    for i in 0..squad.len() {
+        suit_event(
+            world,
+            i,
+            squad,
+            SuitEvent::SlotHpLost {
+                slot,
+                amount,
+                hp_ratio,
+                from_enemy,
+            },
+            sink,
+        );
+        weapon_event(
+            world,
+            i,
+            squad,
+            WeaponEvent::SlotHpLost {
+                slot,
+                hp_ratio,
+                from_enemy,
             },
             sink,
         );

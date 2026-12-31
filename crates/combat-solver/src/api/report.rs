@@ -490,6 +490,15 @@ pub struct StepDefenseSupportEvent {
     pub kind: DefenseSupportKind,
 }
 
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "ts-export", derive(ts_rs::TS))]
+#[serde(rename_all = "snake_case")]
+pub enum HpLossSource {
+    EnemyAttack,
+    SelfConsume,
+    AllyConsume,
+}
+
 #[derive(Clone, Copy, Debug, Serialize, Deserialize)]
 #[cfg_attr(feature = "ts-export", derive(ts_rs::TS))]
 #[serde(
@@ -512,10 +521,13 @@ pub enum DefenseSupportKind {
     Healed {
         target_slot: u8,
         amount: f64,
+        overheal_amount: f64,
         was_full: bool,
     },
-    ControllerDamaged {
+    SlotHpLost {
+        target_slot: u8,
         amount: f64,
+        source: HpLossSource,
     },
     EnemyTelegraph,
 }
@@ -526,6 +538,7 @@ pub enum DefenseSupportKind {
 pub struct SlotHealthShieldSnap {
     pub missing_hp: f64,
     pub shield: f64,
+    pub max_hp: i32,
 }
 
 #[derive(Clone, Debug, Serialize, Deserialize)]

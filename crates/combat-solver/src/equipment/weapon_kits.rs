@@ -3,7 +3,8 @@ use super::state::{WeaponLocalState, clamp_ms};
 use super::weapons::{AtkTriggerCondition, CompiledWeaponPassive};
 use crate::api::{BuffTarget, Elem, ElemFilter};
 use crate::operators::{
-    ArtsAnomalyKind, BuffRequest, BuffStat, HitSkillKind, PhysicalControl, SkillMask,
+    ArtsAnomalyKind, AttachmentKind, BuffRequest, BuffStat, HitSkillKind, PhysicalControl,
+    SkillMask,
 };
 
 #[derive(Clone, Copy)]
@@ -19,13 +20,19 @@ pub enum WeaponEvent {
         recipient: u8,
         combo: bool,
     },
+    #[allow(dead_code)] // Endfield 2.0 primitive
+    SlotHpLost {
+        slot: u8,
+        hp_ratio: f64,
+        from_enemy: bool,
+    },
     SkillSp,
     Link,
     Immobilize,
     Weaken,
     Control(PhysicalControl, u8),
     TargetAttached {
-        key: &'static str,
+        kind: AttachmentKind,
     },
     SpellAmpToAlly,
     AmpReceived(ElemFilter),
@@ -177,6 +184,7 @@ impl CompiledWeaponPassive {
                 matches!(self, Self::Navigator { .. } | Self::UmbralTorch { .. })
             }
             (_, WeaponEvent::AmpReceived(_)) => matches!(self, Self::Flickers { .. }),
+            (_, WeaponEvent::SlotHpLost { .. }) => false,
             _ => true,
         }
     }
@@ -649,7 +657,7 @@ fn on_resource_and_status_event(
         (
             GrandVision { .. },
             TargetAttached {
-                key: "originium_crystal",
+                kind: AttachmentKind::OriginiumCrystal,
             },
         ) => state.add(flags.now, 1, 20_000, 0),
         _ => {}
@@ -1125,5 +1133,6 @@ pub fn on_weapon_event(
         | WeaponEvent::Break { .. }
         | WeaponEvent::ConsumeBreak(_)
         | WeaponEvent::Crush(_) => on_physical_event(ctx.weapon, event, flags, state, out),
+        WeaponEvent::SlotHpLost { .. } => {}
     }
 }

@@ -264,7 +264,10 @@ impl CatalogOperator {
         let skills = &self.skills.attack.sub_skills;
         skills.iter().filter_map(move |sub| {
             sub.id.strip_prefix("attack")?.parse::<u8>().ok()?;
-            let bb = &sub.levels[index];
+            if sub.levels.is_empty() {
+                return None;
+            }
+            let bb = &sub.levels[index.min(sub.levels.len() - 1)];
             let get = |key: &str| bb.get(key).copied();
             // A suffixed variant is another projectile in the same stage.
             // Only one of these projectiles can hit the same target.
@@ -463,104 +466,7 @@ impl CompiledEquipMod {
     }
 }
 
-#[derive(Clone, Copy, Debug, Default)]
-pub struct SuitStaticBonus {
-    pub raw_attrs: [f64; 4],
-    pub hp: f64,
-    pub combo_cd_reduction: f64,
-    pub ult_charge_eff: f64,
-    pub arts_intensity: f64,
-    pub crit_rate: f64,
-    pub poise_bonus: f64,
-    pub permanent_atk_pct: f64,
-    pub all_skill_dmg_bonus: f64,
-    pub all_dmg_bonus: f64,
-    pub spell_dmg_bonus: f64,
-    pub heal_output_bonus: f64,
-    pub dmg_taken_scalar: f64,
-}
-
-impl SuitStaticBonus {
-    fn from_suit(suit: &CatalogSuit) -> Self {
-        let bb = &suit.bb;
-        let mut out = Self {
-            dmg_taken_scalar: 1.0,
-            ..Self::default()
-        };
-        if let Some(&v) = bb.get("str_up") {
-            out.raw_attrs[AttrKey::Str.idx()] += v;
-        }
-        if let Some(&v) = bb.get("agi_up") {
-            out.raw_attrs[AttrKey::Agi.idx()] += v;
-        }
-        if let Some(&v) = bb.get("wisd_up") {
-            out.raw_attrs[AttrKey::Wisd.idx()] += v;
-        }
-        if let Some(&v) = bb.get("will_up") {
-            out.raw_attrs[AttrKey::Will.idx()] += v;
-        }
-        if let Some(&v) = bb.get("hp_up") {
-            out.hp += v;
-        }
-        if let Some(&v) = bb.get("comboskill_cooldown") {
-            out.combo_cd_reduction += (1.0 - v).max(0.0);
-        }
-        if let Some(&v) = bb.get("ultimate_gain_up") {
-            out.ult_charge_eff += v;
-        }
-        if let Some(&v) = bb.get("phy_spell_up")
-            && suit.id != "suit_spellburst"
-        {
-            out.arts_intensity += v;
-        }
-        if let Some(&v) = bb.get("crit_up") {
-            out.crit_rate += v;
-        }
-        if let Some(&v) = bb.get("poise_up") {
-            out.poise_bonus += v;
-        }
-
-        match suit.id.as_str() {
-            "suit_atk02"
-            | "suit_attri01"
-            | "suit_crush_fracture"
-            | "suit_expend_spell01"
-            | "suit_poise01" => {
-                if let Some(&v) = bb.get("atk_up") {
-                    out.permanent_atk_pct += v;
-                }
-            }
-            "suit_burst01" => {
-                if let Some(&v) = bb.get("skill_dmg_up") {
-                    out.all_skill_dmg_bonus += v;
-                }
-            }
-            "suit_generaltype" => {
-                if let Some(&v) = bb.get("dmg_up") {
-                    out.all_dmg_bonus += v;
-                }
-                if let Some(&v) = bb.get("dmg_taken_down")
-                    && v > 0.0
-                    && v < 1.0
-                {
-                    out.dmg_taken_scalar *= v;
-                }
-            }
-            "suit_heal01" => {
-                if let Some(&v) = bb.get("heal_up") {
-                    out.heal_output_bonus += v;
-                }
-            }
-            "suit_spellburst" => {
-                if let Some(&v) = bb.get("spell_dmg_up") {
-                    out.spell_dmg_bonus += v;
-                }
-            }
-            _ => {}
-        }
-        out
-    }
-}
+pub use crate::equipment::suits::SuitStaticBonus;
 
 #[derive(Clone, Debug, Deserialize)]
 #[serde(rename_all = "camelCase")]
@@ -611,10 +517,21 @@ pub struct CatalogEnemy {
     pub hp_by_level: Vec<f64>,
 }
 
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Default, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum TacticalItemEffectKind {
+    #[default]
+    EnergyThreshold,
+    HealThreshold,
+    StatBuff,
+}
+
 #[derive(Clone, Debug, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct CatalogTacticalItem {
     pub id: String,
+    #[serde(default)]
+    pub effect_kind: Option<TacticalItemEffectKind>,
     pub threshold_ratio: f64,
     pub energy_ratio: f64,
     pub is_team: bool,
@@ -626,6 +543,20 @@ pub struct CatalogTacticalItem {
 }
 
 impl CatalogTacticalItem {
+    #[inline]
+    pub fn effect_kind(&self) -> TacticalItemEffectKind {
+        self.effect_kind.unwrap_or(if self.energy_ratio > 0.0 {
+            TacticalItemEffectKind::EnergyThreshold
+        } else {
+            TacticalItemEffectKind::StatBuff
+        })
+    }
+
+    #[inline]
+    pub fn is_energy_item(&self) -> bool {
+        self.effect_kind() == TacticalItemEffectKind::EnergyThreshold
+    }
+
     #[inline]
     pub fn is_threshold_triggered(&self) -> bool {
         self.threshold_ratio < 1.0 - 1e-6
@@ -665,7 +596,6 @@ pub struct RawCombatCatalog {
 
 pub struct CombatCatalogIndex {
     pub raw: RawCombatCatalog,
-    op_id_by_alias: FxHashMap<String, String>,
     tactical_item_idx_by_id: FxHashMap<String, usize>,
     prebattle_potion_idx_by_id: FxHashMap<String, usize>,
     pub equip_idx_by_id: FxHashMap<String, usize>,
@@ -678,27 +608,9 @@ impl CombatCatalogIndex {
         let mut raw: RawCombatCatalog = serde_json::from_str(raw_json)
             .map_err(|e| format!("invalid combat-solver.json: {e}"))?;
 
-        let mut op_id_by_alias = FxHashMap::default();
         for op in raw.operators.values_mut() {
             op.battle_deals_phys = op.element == Elem::Physical || op.skills.battle.deals_phys;
             op.ult_deals_phys = op.element == Elem::Physical || op.skills.ultimate.deals_phys;
-            if !op.slug.is_empty() {
-                let slug_lower = op.slug.to_ascii_lowercase();
-                if slug_lower.contains('_') {
-                    op_id_by_alias.insert(slug_lower.replace('_', " "), op.id.clone());
-                }
-                op_id_by_alias.insert(slug_lower, op.id.clone());
-            }
-        }
-        if raw.operators.contains_key("chr_9000_endmin") {
-            op_id_by_alias.insert(
-                "chr_0002_endminm".to_string(),
-                "chr_9000_endmin".to_string(),
-            );
-            op_id_by_alias.insert(
-                "chr_0003_endminf".to_string(),
-                "chr_9000_endmin".to_string(),
-            );
         }
 
         let mut equip_idx_by_id = FxHashMap::default();
@@ -706,7 +618,8 @@ impl CombatCatalogIndex {
         let mut suit_piece_counts: FxHashMap<String, usize> = FxHashMap::default();
 
         for suit in raw.suits.values_mut() {
-            suit.static_bonus = SuitStaticBonus::from_suit(suit);
+            suit.static_bonus =
+                crate::equipment::suits::compile_suit_spec(&suit.id, &suit.bb).static_bonus;
         }
 
         for (idx, eq) in raw.t4_equips.iter_mut().enumerate() {
@@ -749,7 +662,6 @@ impl CombatCatalogIndex {
 
         Ok(Self {
             raw,
-            op_id_by_alias,
             tactical_item_idx_by_id,
             prebattle_potion_idx_by_id,
             equip_idx_by_id,
@@ -767,13 +679,8 @@ impl CombatCatalogIndex {
         if let Some(op) = self.raw.operators.get(trimmed) {
             return Some(op);
         }
-        if let Some(cid) = self.op_id_by_alias.get(trimmed) {
-            return self.raw.operators.get(cid);
-        }
-        let lower = trimmed.to_ascii_lowercase();
-        self.op_id_by_alias
-            .get(&lower)
-            .and_then(|cid| self.raw.operators.get(cid))
+        endfield_operators::OperatorId::from_id_or_alias(trimmed)
+            .and_then(|id| self.raw.operators.get(id.as_char_id()))
     }
 
     #[inline]

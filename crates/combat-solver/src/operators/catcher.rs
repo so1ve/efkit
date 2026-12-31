@@ -6,7 +6,7 @@ use crate::operators::{
     AttackChainSpec, CombatFact, CompileView, EnergySourceTag, FormId, HitOrder, HitSkillKind,
     LocalMoveBuilder, MoveBlock, MoveEntry, MovePresentation, OperatorId, OperatorKit,
     PhysAnomalyKind, ScenarioRequirements, ScopedEffectEmitter, StartView, StateTags,
-    StatusEffectKind, TeamStaticView, WorldEffect, WorldView,
+    TeamStaticView, WorldEffect, WorldView,
 };
 
 #[derive(Clone, Debug, PartialEq, Eq, Hash, Default)]
@@ -193,9 +193,6 @@ impl OperatorKit for Kit {
                 )));
                 fx.emit(WorldEffect::RefundCastSp {
                     sp_milli: (self.battle_sp_return * 1000.0).round() as i64,
-                });
-                fx.emit(WorldEffect::ApplyStatusEffect {
-                    kind: StatusEffectKind::Shelter,
                 });
             }
             Cue::BattleShieldBash => {

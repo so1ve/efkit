@@ -754,6 +754,9 @@ impl ProjectedTrace {
                 {
                     continue;
                 }
+                if ch.triggered_by_slot.is_some() {
+                    continue;
+                }
                 if ch.is_aerial {
                     let src_prog = aerial_sources
                         .binary_search_by_key(&k, |&(ci, _)| ci)
@@ -983,6 +986,7 @@ pub fn project_events(
                 is_enhanced,
                 is_finisher,
                 is_aerial,
+                triggered_by_slot,
                 damage,
                 start_elapsed_ms,
                 end_elapsed_ms,
@@ -1010,6 +1014,7 @@ pub fn project_events(
                     is_enhanced_form: is_enhanced,
                     is_finisher,
                     is_aerial,
+                    triggered_by_slot,
                     damage,
                     start_elapsed_ms,
                     end_elapsed_ms,

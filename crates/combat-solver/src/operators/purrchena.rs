@@ -5,8 +5,8 @@ use crate::catalog::{SkillSlotKey, bb_val};
 use crate::operators::{
     AttackChainSpec, CompileView, EnergySourceTag, FormId, HitOrder, HitSkillKind,
     LocalMoveBuilder, MoveBlock, MoveEntry, MovePresentation, OperatorId, OperatorKit,
-    ScenarioRequirements, ScopedEffectEmitter, StartView, StateTags, StatusEffectKind,
-    TeamStaticView, WorldEffect, WorldView,
+    ScenarioRequirements, ScopedEffectEmitter, StartView, StateTags, TeamStaticView, WorldEffect,
+    WorldView,
 };
 
 const FORM_HEADBUTT: FormId = FormId::DERIVED_0;
@@ -227,9 +227,6 @@ impl OperatorKit for Kit {
                 state.blocks = 0;
                 fx.emit(WorldEffect::SetGuard {
                     until_ms: state.guard_end,
-                });
-                fx.emit(WorldEffect::ApplyStatusEffect {
-                    kind: StatusEffectKind::Shelter,
                 });
                 self.shelter(state, view, fx);
             }

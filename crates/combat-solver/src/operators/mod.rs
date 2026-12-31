@@ -112,6 +112,15 @@ pub(crate) trait OperatorKit: Sized {
     ) {
     }
 
+    fn hit_modifiers(
+        &self,
+        _state: &Self::State,
+        _view: WorldView<'_>,
+        _hit: &HitOrder,
+    ) -> HitModifiers {
+        HitModifiers::default()
+    }
+
     fn initial_state(&self, start: StartView) -> Self::State;
 
     fn initial_combo_opportunity(

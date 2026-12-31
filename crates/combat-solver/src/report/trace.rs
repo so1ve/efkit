@@ -2,7 +2,7 @@ use super::projection::{ExecutedCueRecord, ProjectedTrace, StepDamageBucket, pro
 use crate::api::{
     ChargeStatusCode, ChargeUltReport, ChargeUltRole, CueInstructionReport, CueLinkageKind,
     CueRoundReport, CueSectionReport, CueWaitKind, CueWaitReport, CycleSummaryKind,
-    DefenseSupportKind, Elem, ElemResMap, HitTickReport, InfeasibleReason, InstructionActionKind,
+    DefenseSupportKind, ElemResMap, HitTickReport, InfeasibleReason, InstructionActionKind,
     MultiLaneReport, OperatorContributionReport, OperatorPanelReport, PlayerOperationKind,
     ProgramInstruction, ResistanceGrade, ResistanceTierEvalReport, ResolvedRole, ScenarioMode,
     SectionKind, SlotChargeReport, SlotGearChoice, SlotLoadoutInput, SlotRoleReport,
@@ -309,6 +309,7 @@ fn build_player_ops(
                 && ch.is_enhanced_form
                 && !ch.is_aerial
                 && !ch.is_finisher
+                && ch.triggered_by_slot.is_none()
                 && ch.damage > 0.0
                 && ch.hit_combat_ms >= start_cb
                 && ch.hit_combat_ms <= end_cb
@@ -491,9 +492,7 @@ fn enrich_charge_ult_reports(
     step_buckets: &[StepDamageBucket],
     cues: &mut [CueInstructionReport],
 ) {
-    let slot0_elem = squad
-        .first()
-        .map_or(Elem::Physical, |s| s.panel.report.element);
+    let slot0_elem = SquadSlotStatic::slot0_elem(squad);
     for idx in 0..cues.len() {
         if cues[idx].blocked_reason.is_some()
             || !cues[idx].is_base_ult()
@@ -760,7 +759,12 @@ fn build_tail_span(
             let ground_chain_end = trace
                 .controller_chains
                 .iter()
-                .filter(|c| !c.is_aerial && c.damage > 0.0 && c.hit_combat_ms > tail_start_cb)
+                .filter(|c| {
+                    !c.is_aerial
+                        && c.triggered_by_slot.is_none()
+                        && c.damage > 0.0
+                        && c.hit_combat_ms > tail_start_cb
+                })
                 .map(|c| c.hit_combat_ms)
                 .max();
             let unattributed_hit_end = hits

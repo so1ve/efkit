@@ -309,6 +309,14 @@ fn screen_score(
     }
 }
 
+#[derive(Clone, Copy)]
+struct WeaponChoiceOpts {
+    recheck_only: bool,
+    enforce_charge_floor: bool,
+    relax_shortlist_charge_floor: bool,
+    require_stance_match: bool,
+}
+
 pub(super) struct LoadoutState<'a> {
     pub(super) req: &'a LoadoutOptRequest<'a>,
     pub(super) scoring: ScoringPolicy,
@@ -964,110 +972,37 @@ impl<'a> LoadoutState<'a> {
 
             let auras = collect_team_panel_auras(&self.best_inputs);
             let orig_wid = &self.best_inputs[slot_idx].weapon_id;
-            let orig_eqs = &self.best_inputs[slot_idx].equip_ids;
             let trial_wids: Vec<_> = univ
                 .weapon_ids
                 .iter()
                 .filter(|wid| *wid != orig_wid)
                 .collect();
 
-            let req = self.req;
-            let scoring = self.scoring;
-            let already_complete = matches!(self.best_score, LoadoutScore::Complete { .. });
-            let req_eff = self.req_charge_effs[slot_idx];
-            let active_prog = &self.active_prog;
-            let sched_ults = &self.sched_ults;
-
             let evals = crate::par_map(&trial_wids, |&wid| {
-                let threshold_tactical = is_threshold_tactical_item(
-                    self.best_inputs[slot_idx].tactical_item_id.as_deref(),
-                );
-                let mut base_for_wid = self.best_inputs[slot_idx].clone();
-                base_for_wid.apply_weapon_candidate(wid);
-                // The final sweep compares single weapon swaps on the winning equips.
-                let adapted_eqs = if recheck_only {
-                    Vec::new()
-                } else {
-                    let query = self.shortlist_query(
-                        slot_idx,
-                        &base_for_wid,
-                        req_eff,
-                        threshold_tactical,
-                        &auras,
-                        1,
-                    );
-                    univ.shortlist_feasible_tuples_by_sensitivity(&query)
-                };
-                let adapted_cap = if weapon_has_wisd_will_threshold(wid) || threshold_tactical {
-                    2
-                } else {
-                    1
-                };
-                let choices = std::iter::once(orig_eqs.clone()).chain(
-                    adapted_eqs
-                        .into_iter()
-                        .filter(|eq| eq != orig_eqs)
-                        .take(adapted_cap),
-                );
-
-                let mut trial_inputs = self.best_inputs.clone();
-                trial_inputs[slot_idx].apply_weapon_candidate(wid);
-                let mut local_sims = 0u32;
-                let mut scored = Vec::with_capacity(1 + adapted_cap);
-                for eqs in choices {
-                    let equips_unchanged = eqs == *orig_eqs;
-                    trial_inputs[slot_idx].equip_ids = eqs.clone();
-                    let panels = compute_squad_panels(&trial_inputs);
-                    let Some(p) = &panels[slot_idx] else {
-                        continue;
-                    };
-                    if !panel_satisfies_suit_constraint(
-                        &trial_inputs[slot_idx],
-                        p,
-                        equips_unchanged,
-                    ) || p.report.stance_id != req.hyp.stances[slot_idx]
-                        || (already_complete
-                            && !threshold_tactical
-                            && !scoring.exact_program
-                            && p.report.ult_charge_eff + 1e-4 < req_eff - req.charge_cushion)
-                    {
-                        continue;
-                    }
-                    let sq = req
-                        .squad_template
-                        .instantiate_with_roles(&panels, &req.hyp.roles);
-                    local_sims += 1;
-                    let sim = execute_program(
-                        &sq,
-                        req.target,
-                        req.scenario,
-                        req.horizon_ms,
-                        req.controller_slot,
-                        active_prog,
-                    );
-                    if let Some(sc) = score_real_sim_with(
-                        req,
-                        scoring,
-                        &trial_inputs,
-                        &sq,
-                        active_prog,
-                        &sim,
-                        sched_ults,
-                    ) {
-                        scored.push((sc, wid.clone(), eqs));
-                    }
-                }
-                (local_sims, scored)
+                self.eval_slot_weapon_choice(
+                    slot_idx,
+                    wid,
+                    &auras,
+                    WeaponChoiceOpts {
+                        recheck_only,
+                        enforce_charge_floor: matches!(
+                            self.best_score,
+                            LoadoutScore::Complete { .. }
+                        ),
+                        relax_shortlist_charge_floor: false,
+                        require_stance_match: true,
+                    },
+                )
             });
 
             let mut best_wpn_choice: Option<(String, [String; 4])> = None;
-            for (local_sims, scored) in evals {
+            for (local_sims, best_local) in evals {
                 *self.sims_counter += local_sims;
-                for (sc, wid, eqs) in scored {
-                    if sc > self.best_score {
-                        self.best_score = sc;
-                        best_wpn_choice = Some((wid, eqs));
-                    }
+                if let Some((sc, wid, eqs)) = best_local
+                    && sc > self.best_score
+                {
+                    self.best_score = sc;
+                    best_wpn_choice = Some((wid, eqs));
                 }
             }
 
@@ -1083,6 +1018,99 @@ impl<'a> LoadoutState<'a> {
         }
 
         changed
+    }
+
+    fn eval_slot_weapon_choice(
+        &self,
+        slot_idx: usize,
+        wid: &str,
+        auras: &[(usize, TeamPanelAura)],
+        opts: WeaponChoiceOpts,
+    ) -> (u32, Option<(LoadoutScore, String, [String; 4])>) {
+        let orig_eqs = &self.best_inputs[slot_idx].equip_ids;
+        let threshold_tactical =
+            is_threshold_tactical_item(self.best_inputs[slot_idx].tactical_item_id.as_deref());
+        let mut base_for_wid = self.best_inputs[slot_idx].clone();
+        base_for_wid.apply_weapon_candidate(wid);
+        let adapted_eqs = if opts.recheck_only {
+            Vec::new()
+        } else {
+            self.req.hyp.universes[slot_idx]
+                .as_deref()
+                .map(|univ| {
+                    let query = self.shortlist_query(
+                        slot_idx,
+                        &base_for_wid,
+                        self.req_charge_effs[slot_idx],
+                        threshold_tactical || opts.relax_shortlist_charge_floor,
+                        auras,
+                        1,
+                    );
+                    univ.shortlist_feasible_tuples_by_sensitivity(&query)
+                })
+                .unwrap_or_default()
+        };
+        let adapted_cap = if weapon_has_wisd_will_threshold(wid) || threshold_tactical {
+            2
+        } else {
+            1
+        };
+        let choices = std::iter::once(orig_eqs.clone()).chain(
+            adapted_eqs
+                .into_iter()
+                .filter(|eq| eq != orig_eqs)
+                .take(adapted_cap),
+        );
+
+        let mut trial_inputs = self.best_inputs.clone();
+        trial_inputs[slot_idx].apply_weapon_candidate(wid);
+        let mut local_sims = 0u32;
+        let mut best_local: Option<(LoadoutScore, String, [String; 4])> = None;
+        let req_eff = self.req_charge_effs[slot_idx];
+        for eqs in choices {
+            let equips_unchanged = eqs == *orig_eqs;
+            trial_inputs[slot_idx].equip_ids = eqs.clone();
+            let panels = compute_squad_panels(&trial_inputs);
+            let Some(p) = &panels[slot_idx] else {
+                continue;
+            };
+            if !panel_satisfies_suit_constraint(&trial_inputs[slot_idx], p, equips_unchanged)
+                || (opts.require_stance_match
+                    && p.report.stance_id != self.req.hyp.stances[slot_idx])
+                || (opts.enforce_charge_floor
+                    && !threshold_tactical
+                    && !self.scoring.exact_program
+                    && p.report.ult_charge_eff + 1e-4 < req_eff - self.req.charge_cushion)
+            {
+                continue;
+            }
+            let sq = self
+                .req
+                .squad_template
+                .instantiate_with_roles(&panels, &self.req.hyp.roles);
+            local_sims += 1;
+            let sim = execute_program(
+                &sq,
+                self.req.target,
+                self.req.scenario,
+                self.req.horizon_ms,
+                self.req.controller_slot,
+                &self.active_prog,
+            );
+            if let Some(sc) = score_real_sim_with(
+                self.req,
+                self.scoring,
+                &trial_inputs,
+                &sq,
+                &self.active_prog,
+                &sim,
+                &self.sched_ults,
+            ) && best_local.as_ref().is_none_or(|(prev, _, _)| sc > *prev)
+            {
+                best_local = Some((sc, wid.to_owned(), eqs));
+            }
+        }
+        (local_sims, best_local)
     }
 
     /// Resolves any weapon copy-limit overuse across unlocked slots by comparing every
@@ -1145,7 +1173,12 @@ impl<'a> LoadoutState<'a> {
                     && let Some(op) =
                         CATALOG.resolve_operator(self.best_inputs[holder_slot].operator_key())
                 {
-                    let fb = fallback_weapon_for_operator(op, Some(limits), &count_refs);
+                    let fb = fallback_weapon_for_operator(
+                        op,
+                        self.best_inputs[holder_slot].weapon_pool.as_deref(),
+                        Some(limits),
+                        &count_refs,
+                    );
                     if !fb.is_empty() && fb != overused_wid {
                         alts.push(fb);
                     }
@@ -1158,110 +1191,69 @@ impl<'a> LoadoutState<'a> {
                 break;
             }
 
-            let req = self.req;
-            let scoring = self.scoring;
-            let active_prog = &self.active_prog;
-            let sched_ults = &self.sched_ults;
-            let evals = crate::par_map(&candidates, |(holder_slot, alt_wid)| {
-                let slot_idx = *holder_slot;
-                let orig_eqs = &self.best_inputs[slot_idx].equip_ids;
-                let threshold_tactical = is_threshold_tactical_item(
-                    self.best_inputs[slot_idx].tactical_item_id.as_deref(),
-                );
-                let mut base_for_wid = self.best_inputs[slot_idx].clone();
-                base_for_wid.apply_weapon_candidate(alt_wid);
-                let adapted_eqs = self.req.hyp.universes[slot_idx]
-                    .as_deref()
-                    .map(|univ| {
-                        let query = self.shortlist_query(
-                            slot_idx,
-                            &base_for_wid,
-                            self.req_charge_effs[slot_idx],
-                            true,
-                            &auras,
-                            1,
-                        );
-                        univ.shortlist_feasible_tuples_by_sensitivity(&query)
-                    })
-                    .unwrap_or_default();
-                let adapted_cap = if weapon_has_wisd_will_threshold(alt_wid) || threshold_tactical {
-                    2
-                } else {
-                    1
-                };
-                let choices = std::iter::once(orig_eqs.clone()).chain(
-                    adapted_eqs
-                        .into_iter()
-                        .filter(|eq| eq != orig_eqs)
-                        .take(adapted_cap),
-                );
-                let mut trial_inputs = self.best_inputs.clone();
-                trial_inputs[slot_idx].apply_weapon_candidate(alt_wid);
-                let mut local_sims = 0u32;
-                let mut best_local: Option<(LoadoutScore, [String; 4])> = None;
-                for eqs in choices {
-                    let equips_unchanged = eqs == *orig_eqs;
-                    trial_inputs[slot_idx].equip_ids = eqs.clone();
-                    let panels = compute_squad_panels(&trial_inputs);
-                    let Some(p) = &panels[slot_idx] else {
-                        continue;
-                    };
-                    if !panel_satisfies_suit_constraint(
-                        &trial_inputs[slot_idx],
-                        p,
-                        equips_unchanged,
-                    ) || p.report.stance_id != req.hyp.stances[slot_idx]
-                    {
-                        continue;
-                    }
-                    let sq = req
-                        .squad_template
-                        .instantiate_with_roles(&panels, &req.hyp.roles);
-                    local_sims += 1;
-                    let sim = execute_program(
-                        &sq,
-                        req.target,
-                        req.scenario,
-                        req.horizon_ms,
-                        req.controller_slot,
-                        active_prog,
+            let pick_best = |session: &mut Self, require_stance: bool| {
+                let evals = crate::par_map(&candidates, |(holder_slot, alt_wid)| {
+                    let (sims, local) = session.eval_slot_weapon_choice(
+                        *holder_slot,
+                        alt_wid,
+                        &auras,
+                        WeaponChoiceOpts {
+                            recheck_only: false,
+                            enforce_charge_floor: false,
+                            relax_shortlist_charge_floor: true,
+                            require_stance_match: require_stance,
+                        },
                     );
-                    if let Some(sc) = score_real_sim_with(
-                        req,
-                        scoring,
-                        &trial_inputs,
-                        &sq,
-                        active_prog,
-                        &sim,
-                        sched_ults,
-                    ) && best_local.as_ref().is_none_or(|(prev, _)| sc > *prev)
+                    (sims, *holder_slot, local)
+                });
+                let mut best_move: Option<(LoadoutScore, usize, String, [String; 4])> = None;
+                for (local_sims, slot_idx, local_res) in evals {
+                    *session.sims_counter += local_sims;
+                    if let Some((sc, wid, eqs)) = local_res
+                        && best_move.as_ref().is_none_or(|(prev, _, _, _)| sc > *prev)
                     {
-                        best_local = Some((sc, eqs));
+                        best_move = Some((sc, slot_idx, wid, eqs));
                     }
                 }
-                (local_sims, slot_idx, alt_wid.clone(), best_local)
-            });
+                best_move
+            };
 
-            let mut best_move: Option<(LoadoutScore, usize, String, [String; 4])> = None;
-            for (local_sims, slot_idx, alt_wid, local_res) in evals {
-                *self.sims_counter += local_sims;
-                if let Some((sc, eqs)) = local_res
-                    && best_move.as_ref().is_none_or(|(prev, _, _, _)| sc > *prev)
-                {
-                    best_move = Some((sc, slot_idx, alt_wid, eqs));
-                }
-            }
-
+            let best_move = pick_best(self, true).or_else(|| pick_best(self, false));
             if let Some((sc, slot_idx, alt_wid, eqs)) = best_move {
                 self.best_inputs[slot_idx].apply_weapon_candidate(&alt_wid);
                 self.best_inputs[slot_idx].equip_ids = eqs;
                 self.best_score = sc;
                 any_changed = true;
             } else {
-                // Fallback if every candidate failed stance check: force first spare alternative
-                // so copy limits are still strictly honored.
+                // Re-score the forced legal assignment so `best_score` never retains the
+                // illegal over-limit score.
                 let (slot_idx, alt_wid) = candidates[0].clone();
                 self.best_inputs[slot_idx].apply_weapon_candidate(&alt_wid);
+                let panels = compute_squad_panels(&self.best_inputs);
+                let sq = self
+                    .req
+                    .squad_template
+                    .instantiate_with_roles(&panels, &self.req.hyp.roles);
+                *self.sims_counter += 1;
+                let sim = execute_program(
+                    &sq,
+                    self.req.target,
+                    self.req.scenario,
+                    self.req.horizon_ms,
+                    self.req.controller_slot,
+                    &self.active_prog,
+                );
+                if let Some(sc) = score_real_sim_with(
+                    self.req,
+                    self.scoring,
+                    &self.best_inputs,
+                    &sq,
+                    &self.active_prog,
+                    &sim,
+                    &self.sched_ults,
+                ) {
+                    self.best_score = sc;
+                }
                 any_changed = true;
             }
         }

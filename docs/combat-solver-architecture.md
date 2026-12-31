@@ -19,7 +19,7 @@ Rust 工作区拆分为 4 个职责清晰、依赖单向的 crate：
 
 ```mermaid
 flowchart TD
-    Ops["operators/*.rs (36 干员纯 Rust 状态机 + 组合子)"] --> HotMove["热路径: SimMove (Copy) + MoveEntry + StateTags + MoveBlock"]
+    Ops["operators/*.rs (全干员纯 Rust 状态机 + 组合子)"] --> HotMove["热路径: SimMove (Copy) + MoveEntry + StateTags + MoveBlock"]
     Ops --> ColdMeta["冷路径: MovePresentation + ScenarioRequirements + KitBuildProfile"]
     Gear["equipment/* (武器 / 套装 / 消耗品钩子)"] --> Engine
 
@@ -99,7 +99,7 @@ flowchart TD
 
 ### 4.1 依赖选型
 - 运行时核心：`smallvec`（内联小容器与最小堆）、`arrayvec`（固定上界热缓冲）、`bitflags`（位掩码）、`rustc-hash`（确定性 `FxHashMap`/`FxHashSet`）、`rayon` + `wasm-bindgen-rayon`（仅战斗求解器 MT WASM）、`serde` / `serde_json`、`ts-rs`（`ts-export` 特性）。
-- 测试与基准（仅 `dev-dependencies`，零 WASM 体积）：`insta`（49 预设 / 147 档位确定性快照）、`proptest`（核心数学不变量）、`divan`（12 原型配队耗时与 `AllocProfiler` 堆分配基准，需 `--features bench-support`）。
+- 测试与基准（仅 `dev-dependencies`，零 WASM 体积）：`insta`（全预设三档位确定性快照）、`proptest`（核心数学不变量）、`divan`（12 原型配队耗时与 `AllocProfiler` 堆分配基准，需 `--features bench-support`）。
 
 ### 4.2 自动化门禁
 1. **属性不变量（`crates/combat-solver/src/lib.rs` 与 `crates/combat-solver/tests/combat_invariants/property_scaffolding.rs`）**：
@@ -107,7 +107,7 @@ flowchart TD
    - `PrefixTape` 后缀增量续跑与从 `t = 0` 全量执行比特级等价；
    - 配装范围、自动消耗品与档位目标严格单调。
 2. **静态一致性与分层隔离（`just check-operators`）**：
-   - 36 干员 / 87 武器跨目录一致、零 `U+00B7`、Rust 生产代码零 CJK；
+   - 全干员 / 全武器跨目录一致、零 `U+00B7`、Rust 生产代码零 CJK；
    - `engine/`、`plan/`、`build/` 零干员/具体装备特判；
    - 全部 Rust 动作/增益/命中/徽章/场域/姿态阻塞键均在 `src/lib/i18n/combat-{action,buff,hit}-keys.ts` 中具备翻译；
    - `SimMove` 字段与零字符串约束、静态 `FormId < 16`、旧 wire 别名隔离在导入边界。

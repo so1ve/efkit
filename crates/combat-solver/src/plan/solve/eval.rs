@@ -14,13 +14,12 @@ use crate::build::domain::{
 use crate::build::panel::compute_squad_panels;
 use crate::engine::scheduler::SimStepper;
 use crate::engine::world::{SquadSlotStatic, apply_pinned_combo_priority};
-use crate::operators::{
-    ActionButton, FormId, MoveBlock, MoveFlags, MoveList, SimMoveList, StartView,
-};
+use crate::operators::{ActionButton, FormId, MoveFlags, MoveList, SimMoveList, StartView};
 use crate::plan::beam::{
-    BeamSearchInput, BurstPolishInput, SynthesizedProgram, polish_program_burst_on_squad,
+    BeamSearchInput, BurstPolishInput, SynthesizedProgram, build_policy_map,
+    has_unclosed_energy_locked_followup, polish_program_burst_on_squad,
     resegment_unsplit_sustained_charge, squad_opening_setup_priorities, staged_combo_mask,
-    sustained_controller_closed, synthesize_beam_programs, tier_policy_map,
+    sustained_controller_closed, synthesize_beam_programs,
 };
 use crate::report::replay::role_reports_for_squad;
 use crate::report::trace::{TierReportInput, build_tier_solution_report};
@@ -426,7 +425,7 @@ pub(super) fn eval_fast_screen(ctx: &SolveContext<'_>, job: &FastScreenJob) -> F
             ctx.horizon_ms,
             job.skey.ctrl_slot,
         );
-        repeat_block_from(&start, 0, &rep, ctx.req.auto_consumables, &mut sims).is_none()
+        repeat_block_from(&start, 0, &rep, &mut sims).is_none()
     } else {
         true
     };
@@ -521,14 +520,7 @@ impl<'a> EquippedFinalist<'a> {
             charge_cushion: self.tier.charge_cushion(),
         };
         let (inputs, actual, _) = run(&opt_req, sims);
-        if actual != program
-            || inputs.iter().zip(&self.inputs).all(|(a, b)| {
-                a.weapon_id == b.weapon_id
-                    && a.equip_ids == b.equip_ids
-                    && a.tactical_item_id == b.tactical_item_id
-                    && a.prebattle_potion_id == b.prebattle_potion_id
-            })
-        {
+        if actual != program || super::loadout_inputs_eq(&inputs, &self.inputs) {
             return None;
         }
         Some(Self::new(
@@ -929,7 +921,9 @@ fn try_reoptimize_winner<'a>(
     }
 }
 
-fn extract_periodic_charge_template(program: &[Inst]) -> Option<(usize, usize, usize, u8)> {
+pub(super) fn extract_periodic_charge_template(
+    program: &[Inst],
+) -> Option<(usize, usize, usize, u8)> {
     let seam = program
         .iter()
         .position(|p| p.section == Section::BurstPayoff)
@@ -958,19 +952,19 @@ fn extract_periodic_charge_template(program: &[Inst]) -> Option<(usize, usize, u
     Some((from, end_r1, seam, max_round))
 }
 
-fn build_periodic_round_variant(
+pub(super) fn build_periodic_round_variant(
     program: &[Inst],
     from: usize,
-    end_r1: usize,
+    template: &[Inst],
     seam: usize,
     target_rounds: u8,
 ) -> Vec<Inst> {
-    let r1 = &program[from..end_r1];
-    let mut out =
-        Vec::with_capacity(from + r1.len() * usize::from(target_rounds) + (program.len() - seam));
+    let mut out = Vec::with_capacity(
+        from + template.len() * usize::from(target_rounds) + (program.len() - seam),
+    );
     out.extend_from_slice(&program[..from]);
     for r in 1..=target_rounds {
-        out.extend(r1.iter().cloned().map(|mut step| {
+        out.extend(template.iter().cloned().map(|mut step| {
             step.section = Section::ChargeLoop;
             step.loop_round = r;
             step
@@ -1083,9 +1077,10 @@ fn collect_burst_polish_alternatives(
 
     // 3. Periodic round-count burst-entry flexibility (`k - 1` or `k + 1` rounds).
     if let Some((from, end_r1, template_seam, cur_rounds)) = periodic_info {
+        let r1 = &program[from..end_r1];
         if cur_rounds >= 2 {
             let shorter =
-                build_periodic_round_variant(program, from, end_r1, template_seam, cur_rounds - 1);
+                build_periodic_round_variant(program, from, r1, template_seam, cur_rounds - 1);
             let shorter_seam = from + (end_r1 - from) * usize::from(cur_rounds - 1);
             if prefix_reaches_burst_threshold(eq, &shorter[..shorter_seam], 0.80) {
                 run_polish(&shorter);
@@ -1097,13 +1092,8 @@ fn collect_burst_polish_alternatives(
                     && !program.iter().any(|p| p.slot == s.slot && p.is_base_ult())
             });
             if missing_primary_ult || !prefix_reaches_burst_threshold(eq, &program[..seam], 0.99) {
-                let longer = build_periodic_round_variant(
-                    program,
-                    from,
-                    end_r1,
-                    template_seam,
-                    cur_rounds + 1,
-                );
+                let longer =
+                    build_periodic_round_variant(program, from, r1, template_seam, cur_rounds + 1);
                 run_polish(&longer);
             }
         }
@@ -1408,10 +1398,7 @@ fn active_staged_combo_mask(squad: &[SquadSlotStatic], policies: &FxHashMap<&str
     if mask == 0 || policies.is_empty() {
         return mask;
     }
-    let slot0_elem = squad
-        .iter()
-        .find(|s| s.slot == 0)
-        .map_or(crate::api::Elem::Physical, |s| s.panel.report.element);
+    let slot0_elem = SquadSlotStatic::slot0_elem(squad);
     let mut scratch = SimMoveList::default();
     for (i, slot) in squad.iter().enumerate().take(4) {
         if mask & (1 << i) == 0 {
@@ -1436,29 +1423,8 @@ fn active_staged_combo_mask(squad: &[SquadSlotStatic], policies: &FxHashMap<&str
     mask
 }
 
-fn has_unclosed_energy_locked_followup(sim: &SimStepper<'_>, moves: &mut SimMoveList) -> bool {
-    let now = sim.world.clock.combat_ms;
-    for i in 0..sim.squad().len().min(4) {
-        if sim.world.active_slots()[i].energy_lock_until_ms <= now {
-            continue;
-        }
-        sim.describe_slot_moves(i, false, moves);
-        if moves.iter().any(|m| {
-            m.is_derived_ult()
-                && (m.block.is_none()
-                    || matches!(m.block, Some(MoveBlock::NeedsFinalStrikes { .. })))
-        }) {
-            return true;
-        }
-    }
-    false
-}
-
 fn zero_sp_non_settling_battle_forms(squad: &[SquadSlotStatic]) -> SmallVec<[(u8, FormId); 4]> {
-    let slot0_elem = squad
-        .iter()
-        .find(|s| s.slot == 0)
-        .map_or(crate::api::Elem::Physical, |s| s.panel.report.element);
+    let slot0_elem = SquadSlotStatic::slot0_elem(squad);
     let mut forms = SmallVec::new();
     let mut scratch = SimMoveList::default();
     for (i, slot) in squad.iter().enumerate().take(4) {
@@ -1483,7 +1449,7 @@ impl<'a> Search<'a> {
     fn new(eq: &'a EquippedFinalist<'a>, program: Vec<Inst>, config: SearchConfig) -> Self {
         let req = eq.ctx.req;
         let ult_profiles = eq.ctx.squad_template.ult_profiles_for(&eq.squad, eq.ctrl);
-        let policies = tier_policy_map(&eq.squad, &req.derived_policies, eq.tier);
+        let policies = build_policy_map(&req.derived_policies);
         let staged = active_staged_combo_mask(&eq.squad, &policies);
         let zero_sp_cancel_forms = zero_sp_non_settling_battle_forms(&eq.squad);
         Self {
@@ -1498,7 +1464,7 @@ impl<'a> Search<'a> {
             ),
             policies,
             staged,
-            settlements: crate::plan::beam::pool_settlement_policy_keys(&eq.squad, &[]),
+            settlements: crate::plan::beam::pool_settlement_policy_keys(&eq.squad),
             zero_sp_cancel_forms,
             setup: squad_opening_setup_priorities(&eq.squad),
             scratch: None,
@@ -1518,7 +1484,7 @@ impl<'a> Search<'a> {
                         .envelopes
                         .map(|e| e.max_eff);
                     for (i, slot) in eq.squad.iter().enumerate().take(4) {
-                        if slot.panel.tactical_item.is_some() {
+                        if slot.panel.tactical_item.is_some_and(|t| t.is_energy_item()) {
                             ceiling[i] = slot.panel.report.ult_charge_eff;
                         }
                     }
@@ -1886,12 +1852,7 @@ impl<'a> Search<'a> {
     pub(super) fn select(&mut self, trial: Trial) -> Selection {
         self.sims += 1;
         let report = self.eq.audit(trial.program);
-        let blocked = self.tape.repeat_block(
-            trial.cut,
-            &report,
-            self.eq.ctx.req.auto_consumables,
-            &mut self.sims,
-        );
+        let blocked = self.tape.repeat_block(trial.cut, &report, &mut self.sims);
         let mut base_score = trial.base_score;
         let mut score = trial.score;
         let scale = |base: &mut f64, s: &mut f64, factor: f64| {

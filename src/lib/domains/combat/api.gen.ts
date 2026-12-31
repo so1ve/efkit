@@ -20,7 +20,7 @@ export type BuffStatKind = "atk_pct" | "dmg_bonus" | "amp" | "dmg_reduction" | "
 
 export type BuffTarget = { "slot": number } | "self_only" | "all_allies" | "other_allies" | "enemy";
 
-export type ChainStageSpan = { slot: number, operatorId: string, stageIndex: number, totalStages: number, isFinalStrike: boolean, isEnhancedForm: boolean, isFinisher: boolean, isAerial: boolean, startElapsedMs: number, endElapsedMs: number, hitElapsedMs: number, hitCombatMs: number, damage: number, };
+export type ChainStageSpan = { slot: number, operatorId: string, stageIndex: number, totalStages: number, isFinalStrike: boolean, isEnhancedForm: boolean, isFinisher: boolean, isAerial: boolean, triggeredBySlot?: number, startElapsedMs: number, endElapsedMs: number, hitElapsedMs: number, hitCombatMs: number, damage: number, };
 
 export type ChargeGearTierRowReport = { suitId?: string, equipIds: [string, string, string, string], chargePieces: number, ultChargeEff: number, panelAtk: number, personalDamage: number, teamElapsedDps: number, relPersonalPct: number, relTeamPct: number, meetsRequirement: boolean, isCurrent: boolean, };
 
@@ -143,6 +143,8 @@ export type HitTickReport = { elapsedMs: number, combatMs: number, slot: number,
 
 export type HoldKind = "max_stacks" | "pool_settle" | "custom_duration";
 
+export type HpLossSource = "enemy_attack" | "self_consume" | "ally_consume";
+
 export type HudBadgeSpec = { slot: number, badgeKey: string, stacks?: number, maxStacks?: number, secondaryStacks?: number, remainSec?: number, value?: number, };
 
 export type InfeasibleReason = { "kind": "action_blocked", operator_id: string, reason: MoveBlockReason, } | { "kind": "charge_deficit", operator_id: string, required_eff: number, actual_eff: number, } | { "kind": "charge_unreachable", operator_id: string, } | { "kind": "primary_missing_ult" };
@@ -209,7 +211,7 @@ export type SlotChargeReport = { slot: number, operatorId: string, status: Charg
 
 export type SlotGearChoice = { slot: number, operatorId: string, weaponId: string, equipIds: [string, string, string, string], tacticalItemId?: string, prebattlePotionId?: string, changedWeapon: boolean, changedEquips: boolean, };
 
-export type SlotHealthShieldSnap = { missingHp: number, shield: number, };
+export type SlotHealthShieldSnap = { missingHp: number, shield: number, maxHp: number, };
 
 export type SlotLoadoutInput = { operatorId: string, level: number, elite: number, potential: number, skillLevels: [number, number, number, number], weaponId: string, weaponLevel: number, weaponRanks: [number, number, number], 
 /**
@@ -227,7 +229,7 @@ export type StanceWindowKind = "enhanced_basic_stance" | "aerial_volley" | "chan
 
 export type StanceWindowSpan = { slot: number, operatorId: string, kind: StanceWindowKind, stanceKey: string, takesForcedControl: boolean, sourceProgramIndex?: number, startElapsedMs: number, endElapsedMs: number, startCombatMs: number, endCombatMs: number, };
 
-export type StepDefenseSupportEvent = { slot: number, combatMs: number, elapsedMs: number, } & ({ "kind": "guarded", windowCombatMs: number, } | { "kind": "counter_triggered" } | { "kind": "evaded" } | { "kind": "shield_applied", targetSlot: number, amount: number, durMs: number, } | { "kind": "healed", targetSlot: number, amount: number, wasFull: boolean, } | { "kind": "controller_damaged", amount: number, } | { "kind": "enemy_telegraph" });
+export type StepDefenseSupportEvent = { slot: number, combatMs: number, elapsedMs: number, } & ({ "kind": "guarded", windowCombatMs: number, } | { "kind": "counter_triggered" } | { "kind": "evaded" } | { "kind": "shield_applied", targetSlot: number, amount: number, durMs: number, } | { "kind": "healed", targetSlot: number, amount: number, overhealAmount: number, wasFull: boolean, } | { "kind": "slot_hp_lost", targetSlot: number, amount: number, source: HpLossSource, } | { "kind": "enemy_telegraph" });
 
 export type SuitTableRowReport = { suitId?: string, equipIds: [string, string, string, string], chargePieces: number, panelAtk: number, ultChargeEff: number, personalDamage: number, teamElapsedDps: number, relPersonalPct: number, relTeamPct: number, meetsCharge: boolean, isCurrent: boolean, };
 

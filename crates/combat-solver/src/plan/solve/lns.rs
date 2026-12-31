@@ -228,7 +228,7 @@ impl Search<'_> {
                         && !rebuilding
                         || rebuilding
                             && sim.world.active_slots()[i].stats.ult_casts > 0
-                            && !allows_burst_ultimate(sim, i, &self.ult_profiles[i])
+                            && !allows_burst_ultimate(sim, i)
                         || matches!(mv.block, Some(MoveBlock::InsufficientEnergy { .. }))
                             && !sim.has_pending_active_cues()
                             && !self.eq.ctx.req.auto_consumables
@@ -727,48 +727,14 @@ impl Search<'_> {
             return;
         }
         let p = &best.report.program;
-        let seam = p
-            .iter()
-            .position(|inst| inst.section == Section::BurstPayoff)
-            .unwrap_or(p.len());
-        let Some(from) = p[..seam]
-            .iter()
-            .position(|s| s.section == Section::ChargeLoop)
+        let Some((from, end_r1, seam, cur_rounds)) =
+            super::eval::extract_periodic_charge_template(p)
         else {
             return;
         };
-        if p[from..seam]
-            .iter()
-            .any(|s| s.section != Section::ChargeLoop || s.loop_round == 0)
-        {
-            return;
-        }
-        let end_r1 = p[from..seam]
-            .iter()
-            .position(|s| s.loop_round != 1)
-            .map_or(seam, |off| from + off);
-        if end_r1 <= from {
-            return;
-        }
         let r1 = &p[from..end_r1];
-        let cur_rounds = p[from..seam]
-            .iter()
-            .map(|s| s.loop_round)
-            .max()
-            .unwrap_or(1);
         let build = |template: &[Inst], rounds: u8| -> Vec<Inst> {
-            let mut out =
-                Vec::with_capacity(from + template.len() * usize::from(rounds) + (p.len() - seam));
-            out.extend_from_slice(&p[..from]);
-            for r in 1..=rounds {
-                out.extend(template.iter().cloned().map(|mut step| {
-                    step.section = Section::ChargeLoop;
-                    step.loop_round = r;
-                    step
-                }));
-            }
-            out.extend_from_slice(&p[seam..]);
-            out
+            super::eval::build_periodic_round_variant(p, from, template, seam, rounds)
         };
 
         if cur_rounds >= 2 {

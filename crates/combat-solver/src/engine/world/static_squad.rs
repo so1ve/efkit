@@ -10,10 +10,8 @@ use crate::operators::{
 
 #[derive(Clone, Debug)]
 pub struct SlotStaticStats {
-    pub cold_crit_dmg: f64,
     pub immunity: [f64; 2],
     pub damage_taken_pct: [f64; 5],
-    pub low_hp_dmg_bonus: f64,
     pub op_idx: OperatorId,
     pub report: OperatorPanelReport,
     pub raw_attrs: [f64; 4],
@@ -59,6 +57,14 @@ pub struct SquadSlotStatic {
 }
 
 impl SquadSlotStatic {
+    #[inline]
+    pub fn slot0_elem(squad: &[Self]) -> Elem {
+        squad
+            .iter()
+            .find(|s| s.slot == 0)
+            .map_or(Elem::Physical, |s| s.panel.report.element)
+    }
+
     pub fn filter_forms(&self, moves: &mut SimMoveList) {
         if self.excluded_forms != 0 {
             moves

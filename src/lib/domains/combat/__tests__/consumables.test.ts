@@ -37,9 +37,10 @@ describe("combat consumable loadouts", () => {
     squad: [OPERATOR_ID.perlica, OPERATOR_ID.si, OPERATOR_ID.tangtang, OPERATOR_ID.arcane].map((operatorId) => ({ operatorId })),
   };
 
-  it("preserves legacy v10 squads and omits empty consumables from requests", () => {
+  it("migrates legacy v10 squads to v11 and omits empty consumables from requests", () => {
     const state = sanitizeCombatState(version10);
-    expect(state.version).toBe(10);
+    expect(state.version).toBe(11);
+    expect(state.savedSquads).toEqual([]);
     expect(state.squad.map((slot) => slot.operatorId)).toEqual(version10.squad.map((slot) => slot.operatorId));
     for (const slot of state.squad) expect(slot).toMatchObject({ tacticalItemId: null, prebattlePotionId: null });
     for (const slot of buildCombatSolveRequest(state).squad) {

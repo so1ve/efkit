@@ -7,13 +7,8 @@ import type {
 import {
   ACTION_KIND_FULL_LABELS,
   ACTION_KIND_SHORT_LABELS,
+  formatUnknownKeyFallback,
 } from "./combat-core";
-
-function formatUnknownKeyFallback(key: string): string {
-  const trimmed = key.trim();
-  if (!trimmed) return "";
-  return trimmed.replace(/_/g, " ");
-}
 
 export const DEFENSE_EVENT_LABELS: Record<StepDefenseSupportEvent["kind"], string> = {
   guarded: "格挡",
@@ -21,7 +16,7 @@ export const DEFENSE_EVENT_LABELS: Record<StepDefenseSupportEvent["kind"], strin
   evaded: "闪避",
   shield_applied: "护盾",
   healed: "治疗",
-  controller_damaged: "主控受伤",
+  slot_hp_lost: "生命损耗",
   enemy_telegraph: "敌方蓄力",
 };
 

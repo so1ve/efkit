@@ -1,6 +1,6 @@
 use crate::operators::{
-    ActionButton, BlockDisposition, BuffStat, FormId, MoveBlock, MoveFlags, MoveList, SimMoveList,
-    StateTags, UnlockEvent,
+    ActionButton, BlockDisposition, FormId, MoveBlock, MoveFlags, MoveList, SimMoveList, StateTags,
+    UnlockEvent,
 };
 use arrayvec::ArrayVec;
 use rustc_hash::{FxHashMap, FxHashSet};
@@ -46,6 +46,8 @@ struct DomEntry {
     base_energy_milli: [i32; 4],
     flat_energy_milli: [i32; 4],
     peak_req_eff_x1000: [u32; 4],
+    hp_ratio_x100: [u8; 4],
+    shield_bucket: [u16; 4],
     team_buff_area: f32,
     enemy_debuff_area: f32,
     combo_precedence: ComboPrecedence,
@@ -57,6 +59,10 @@ impl DomEntry {
         let mut base_energy_milli = [0; 4];
         let mut flat_energy_milli = [0; 4];
         let mut peak_req_eff_x1000 = [1_000; 4];
+        let mut hp_ratio_x100 = [100u8; 4];
+        let mut shield_bucket = [0u16; 4];
+        let has_health = st.world.has_health_state();
+        let now = st.world.clock.combat_ms;
         for i in 0..st.squad().len().min(4) {
             let sw = &st.world.active_slots()[i];
             energy_milli[i] = st.world.effective_energy_milli(i) as i32;
@@ -69,6 +75,14 @@ impl DomEntry {
                 .start_milli
                 .saturating_add(sw.spend_acc.flat_milli);
             peak_req_eff_x1000[i] = (st.world.slot_peak_required_eff(i) * 1000.0).ceil() as u32;
+            if has_health {
+                hp_ratio_x100[i] = (st.world.hp_ratio(i, st.squad()) * 100.0).round() as u8;
+                let h = st.world.health(i);
+                if h.shield_until_ms > now && h.shield > 0.0 {
+                    shield_bucket[i] =
+                        ((h.shield / 250.0).round() as u32).min(u32::from(u16::MAX)) as u16;
+                }
+            }
         }
         let (team_buff_area, enemy_debuff_area) = active_buff_and_debuff_area(st);
         let sp_milli = st.world.sp_milli;
@@ -82,6 +96,8 @@ impl DomEntry {
             base_energy_milli,
             flat_energy_milli,
             peak_req_eff_x1000,
+            hp_ratio_x100,
+            shield_bucket,
             team_buff_area: team_buff_area as f32,
             enemy_debuff_area: enemy_debuff_area as f32,
             combo_precedence: st.world.combo_precedence,
@@ -96,11 +112,13 @@ impl DomEntry {
             && self.team_buff_area >= other.team_buff_area
             && self.enemy_debuff_area >= other.enemy_debuff_area
             && self.combo_precedence.dominates(&other.combo_precedence)
+            && self.hp_ratio_x100 == other.hp_ratio_x100
             && (0..4).all(|i| {
                 self.energy_milli[i] >= other.energy_milli[i]
                     && self.base_energy_milli[i] >= other.base_energy_milli[i]
                     && self.flat_energy_milli[i] >= other.flat_energy_milli[i]
                     && self.peak_req_eff_x1000[i] <= other.peak_req_eff_x1000[i]
+                    && self.shield_bucket[i] >= other.shield_bucket[i]
             })
     }
 }
@@ -276,8 +294,19 @@ fn canonical_state_hash(
         )
             .hash(&mut h);
         squad[i].kit.state_dedup_hash(&s.local_state, now, &mut h);
-        s.weapon_rt.hash(&mut h);
-        s.suit_rt.hash(&mut h);
+        s.weapon_rt.state_dedup_hash(now, &mut h);
+        s.suit_rt.state_dedup_hash(now, &mut h);
+        if w.has_health_state() {
+            let hp_pct = (w.hp_ratio(i, squad) * 20.0).round() as u8;
+            let health = w.health(i);
+            let shield_on = health.shield_until_ms > now && health.shield > 0.0;
+            let shield_rem = if shield_on {
+                remain(health.shield_until_ms)
+            } else {
+                0
+            };
+            (hp_pct, shield_on, shield_rem).hash(&mut h);
+        }
         // Preserve fine timing whenever a precise subwindow is open so coarse 250ms buckets
         // cannot conflate precise vs expired states.
         if squad[i].kit.has_precise_followup() {
@@ -347,10 +376,7 @@ fn active_buff_and_debuff_area(stepper: &SimStepper<'_>) -> (f64, f64) {
         let weight = b.value.abs() * rem_sec;
         match b.target {
             BuffTarget::Enemy => {
-                if matches!(
-                    b.stat,
-                    BuffStat::Vuln | BuffStat::IgnoreRes | BuffStat::BurstTaken | BuffStat::Amp
-                ) {
+                if b.stat.is_enemy_debuff() {
                     enemy_area += weight;
                 }
             }
@@ -358,19 +384,7 @@ fn active_buff_and_debuff_area(stepper: &SimStepper<'_>) -> (f64, f64) {
             | BuffTarget::OtherAllies
             | BuffTarget::SelfOnly
             | BuffTarget::Slot(_) => {
-                if matches!(
-                    b.stat,
-                    BuffStat::Amp
-                        | BuffStat::DmgBonus(_)
-                        | BuffStat::AtkPct
-                        | BuffStat::CritRate
-                        | BuffStat::CritDmg
-                        | BuffStat::AllAttrPct
-                        | BuffStat::ArtsIntensity
-                        | BuffStat::ConductOmni
-                        | BuffStat::CrushScale
-                        | BuffStat::FinalStrike { .. }
-                ) {
+                if b.stat.is_offensive_ally_buff() {
                     team_area += weight;
                 }
             }
@@ -390,10 +404,7 @@ fn burst_screen_buff_area(stepper: &SimStepper<'_>) -> f64 {
                 b.target,
                 BuffTarget::AllAllies | BuffTarget::OtherAllies | BuffTarget::Enemy
             )
-            && matches!(
-                b.stat,
-                BuffStat::Amp | BuffStat::Vuln | BuffStat::IgnoreRes | BuffStat::BurstTaken
-            )
+            && b.stat.is_short_window_trigger()
         {
             let rem_sec = ((b.expires_combat_ms - now_ms) as f64 / 1000.0).min(10.0);
             area += b.value.abs() * rem_sec;
@@ -687,7 +698,7 @@ fn collect_burst_candidates<'a>(
                 if ctx.allowed_ult_mask & (1 << i) == 0
                     || (ctx.beam.scenario == ScenarioMode::Sustained
                         && w.active_slots()[i].stats.ult_casts > 0
-                        && !allows_burst_ultimate(st, i, &ctx.beam.ult_profiles[i]))
+                        && !allows_burst_ultimate(st, i))
                 {
                     continue;
                 }
@@ -821,7 +832,7 @@ fn needs_completion(
     for (i, slot) in squad.iter().enumerate().take(4) {
         let sw = &w.active_slots()[i];
         let allowed_ult_ready = (ctx.allowed_ult_mask & (1 << i)) != 0
-            && allows_burst_ultimate(st, i, &ctx.beam.ult_profiles[i])
+            && allows_burst_ultimate(st, i)
             && w.effective_energy_milli(i) >= sw.ult_cost_milli;
         if allowed_ult_ready
             || w.active_stance_until_ms(i, squad).is_some()
@@ -1228,7 +1239,7 @@ pub fn polish_program_burst_on_squad(
     if squad.is_empty() || existing_program.is_empty() {
         return None;
     }
-    let policy_map = super::tier_policy_map(input.squad, input.derived_policies, input.tier);
+    let policy_map = super::build_policy_map(input.derived_policies);
     let ult_profiles = UltimateChargeProfile::probe_squad(squad, input.ctrl_slot);
     let calib = calibrate_squad_potential(
         squad,
@@ -1371,6 +1382,8 @@ mod tests {
             base_energy_milli: [4000, 5000, 0, 0],
             flat_energy_milli: [1000, 0, 0, 0],
             peak_req_eff_x1000: [1200, 1000, 1000, 1000],
+            hp_ratio_x100: [100; 4],
+            shield_bucket: [0; 4],
             team_buff_area: 0.5,
             enemy_debuff_area: 0.25,
             combo_precedence: super::ComboPrecedence::default(),

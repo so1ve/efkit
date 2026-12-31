@@ -133,8 +133,15 @@ fn operator_active_attr_mask(
                 will: 500,
             },
         );
-        for &ak in kit.build_profile().support_scaling_attrs {
+        let profile = kit.build_profile();
+        for &ak in profile.support_scaling_attrs {
             mask[ak.idx()] = true;
+        }
+        if profile.scales_with_hp {
+            mask[AttrKey::Str.idx()] = true;
+        }
+        if profile.scales_with_heal {
+            mask[AttrKey::Will.idx()] = true;
         }
     } else {
         mask = [true; 4];
@@ -819,6 +826,7 @@ pub fn loadout_satisfies_weapon_copy_limits(
 
 pub fn fallback_weapon_for_operator(
     op: &CatalogOperator,
+    weapon_pool: Option<&[crate::api::WeaponCandidateInput]>,
     limits: Option<&std::collections::BTreeMap<String, u8>>,
     used_counts: &FxHashMap<&str, u8>,
 ) -> String {
@@ -827,6 +835,24 @@ pub fn fallback_weapon_for_operator(
             .and_then(|map| map.get(wid).copied())
             .is_none_or(|limit| used_counts.get(wid).copied().unwrap_or(0) < limit)
     };
+    if let Some(pool) = weapon_pool {
+        let mut pool_ids: Vec<&str> = pool
+            .iter()
+            .filter(|cand| {
+                CATALOG
+                    .raw
+                    .weapons
+                    .get(&cand.weapon_id)
+                    .is_some_and(|w| w.weapon_type == op.weapon_type)
+                    && has_capacity(&cand.weapon_id)
+            })
+            .map(|cand| cand.weapon_id.as_str())
+            .collect();
+        pool_ids.sort_unstable();
+        if let Some(&wid) = pool_ids.first() {
+            return wid.to_owned();
+        }
+    }
     if !op.default_weapon_id.is_empty()
         && CATALOG
             .raw
@@ -894,7 +920,12 @@ pub fn enumerate_weapon_candidates(
             .collect()
     };
     if ids.is_empty() {
-        let fb = fallback_weapon_for_operator(op, weapon_copy_limits, locked_counts);
+        let fb = fallback_weapon_for_operator(
+            op,
+            slot.weapon_pool.as_deref(),
+            weapon_copy_limits,
+            locked_counts,
+        );
         if !fb.is_empty() {
             ids.push(fb);
         } else if !slot.weapon_id.is_empty() {

@@ -433,7 +433,7 @@ impl WorldState {
         let pos = self.target.attachments.iter().position(|a| a.key == key)?;
         let att = self.target.attachments.remove(pos);
         Some(crate::operators::CombatFact::AttachmentConsumed {
-            key: att.key,
+            kind: att.kind,
             owner_slot: att.owner_slot,
             consumer_slot,
         })

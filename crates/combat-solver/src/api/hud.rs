@@ -19,6 +19,9 @@ pub struct ChainStageSpan {
     pub is_finisher: bool,
     #[serde(default)]
     pub is_aerial: bool,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[cfg_attr(feature = "ts-export", ts(optional))]
+    pub triggered_by_slot: Option<u8>,
     #[cfg_attr(feature = "ts-export", ts(type = "number"))]
     pub start_elapsed_ms: u64,
     #[cfg_attr(feature = "ts-export", ts(type = "number"))]

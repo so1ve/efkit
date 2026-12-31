@@ -169,6 +169,7 @@ impl OperatorKit for Kit {
             Cue::ComboCrystal => {
                 fx.emit(WorldEffect::AttachToTarget {
                     key: "originium_crystal",
+                    kind: super::AttachmentKind::OriginiumCrystal,
                     consume_on: AttachmentConsumeOn::PhysAnomaly,
                     dur_combat_ms: self.crystal_duration_ms,
                     status_taken: Some((
@@ -243,7 +244,7 @@ impl OperatorKit for Kit {
                 });
             }
             CombatFact::AttachmentConsumed {
-                key: "originium_crystal",
+                kind: super::AttachmentKind::OriginiumCrystal,
                 owner_slot,
                 consumer_slot,
             } if owner_slot == view.my_slot && consumer_slot != view.my_slot => {

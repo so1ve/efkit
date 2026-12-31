@@ -139,10 +139,9 @@ impl<'a> PrefixTape<'a> {
         &self,
         k: usize,
         report: &TierSolutionReport,
-        finite_items: bool,
         sims: &mut u32,
     ) -> Option<usize> {
-        repeat_block_from(&self.checkpoints[k], k, report, finite_items, sims)
+        repeat_block_from(&self.checkpoints[k], k, report, sims)
     }
 }
 
@@ -342,7 +341,6 @@ pub(super) fn repeat_block_from(
     start: &SimStepper<'_>,
     k: usize,
     report: &TierSolutionReport,
-    _finite_items: bool,
     sims: &mut u32,
 ) -> Option<usize> {
     match check_repeat_from(start, k, report, sims) {
@@ -465,7 +463,7 @@ mod tests {
         });
         let mut broken_rep = rep;
         broken_rep.program = broken_prog;
-        assert!(repeat_block_from(&start, 0, &broken_rep, true, &mut sims).is_some());
+        assert!(repeat_block_from(&start, 0, &broken_rep, &mut sims).is_some());
         let _ = GearScope::LockedOnly;
     }
 }

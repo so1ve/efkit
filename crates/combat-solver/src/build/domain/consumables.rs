@@ -1,4 +1,4 @@
-use crate::api::{Elem, ResolvedRole};
+use crate::api::Elem;
 use crate::catalog::{CATALOG, CatalogPrebattlePotion, CatalogTacticalItem};
 
 pub fn is_stat_potion(potion: &CatalogPrebattlePotion) -> bool {
@@ -28,9 +28,15 @@ fn tactical_stats(item: &CatalogTacticalItem) -> [f64; 7] {
 pub fn enumerate_tactical_item_candidates(accepts_sp_convert: bool) -> Vec<Option<&'static str>> {
     let mut candidates = vec![None];
     if accepts_sp_convert {
-        let items = &CATALOG.raw.tactical_items;
+        let items: Vec<&CatalogTacticalItem> = CATALOG
+            .raw
+            .tactical_items
+            .iter()
+            .filter(|item| item.is_energy_item())
+            .collect();
         let mut frontier: Vec<_> = items
             .iter()
+            .copied()
             .filter(|item| {
                 let stats = tactical_stats(item);
                 !items.iter().any(|other| {
@@ -83,10 +89,7 @@ fn potion_dominates(
         )
 }
 
-pub fn enumerate_prebattle_potion_candidates(
-    elem: Elem,
-    _role: ResolvedRole,
-) -> Vec<Option<&'static str>> {
+pub fn enumerate_prebattle_potion_candidates(elem: Elem) -> Vec<Option<&'static str>> {
     let potions = &CATALOG.raw.prebattle_potions;
     let mut frontier: Vec<_> = potions
         .iter()
@@ -203,7 +206,7 @@ mod tests {
         );
 
         for elem in [Elem::Physical, Elem::Pulse] {
-            let frontier = enumerate_prebattle_potion_candidates(elem, ResolvedRole::PrimaryCore);
+            let frontier = enumerate_prebattle_potion_candidates(elem);
             let frontier_charge_levels: Vec<f64> = frontier
                 .iter()
                 .flatten()

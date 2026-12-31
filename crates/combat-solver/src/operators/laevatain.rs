@@ -539,9 +539,6 @@ impl OperatorKit for Kit {
                     && !state.rescue_ready.is_active(view.combat_ms) =>
             {
                 state.rescue_ready.open(view.combat_ms, self.heal_cd);
-                fx.emit(WorldEffect::ApplyStatusEffect {
-                    kind: super::StatusEffectKind::Shelter,
-                });
                 fx.buff(BuffRequest::new(
                     "laevatain_shelter",
                     BuffTarget::SelfOnly,

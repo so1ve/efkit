@@ -289,7 +289,7 @@ impl OperatorKit for Kit {
         let amount = match *fact {
             CombatFact::ArtsAnomalyConsumed { .. }
             | CombatFact::AttachmentConsumed {
-                key: "originium_crystal",
+                kind: super::AttachmentKind::OriginiumCrystal,
                 ..
             } => {
                 fx.emit(WorldEffect::OpenComboOpportunity {
@@ -310,7 +310,7 @@ impl OperatorKit for Kit {
                 ..
             }
             | CombatFact::AttachmentApplied {
-                key: "originium_crystal",
+                kind: super::AttachmentKind::OriginiumCrystal,
             } => self.ally_freeze_usp,
             _ => return,
         };

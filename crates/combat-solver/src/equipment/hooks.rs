@@ -1,9 +1,7 @@
 use arrayvec::ArrayVec;
 
 use crate::api::{Elem, TargetConditions};
-use crate::operators::{
-    ArtsAnomalyKind, BuffRequest, BuffStat, HitOrder, HitSkillKind, StatusEffectKind,
-};
+use crate::operators::{ArtsAnomalyKind, BuffRequest, BuffStat, HitOrder, HitSkillKind};
 
 use super::state::{SuitLocalState, WeaponLocalState};
 use super::suit_kits;
@@ -60,11 +58,21 @@ pub enum SuitEvent<'a> {
         kind: HitSkillKind,
         squad_suits: &'a [(u8, CompiledSuitPassive)],
     },
-    StatusEffect(StatusEffectKind),
+    WeakenApplied,
     BuffApplied(BuffStat),
     SkillSpRecovered,
     Healed {
         recipient: u8,
+        overhealed: bool,
+        #[allow(dead_code)] // Endfield 2.0 primitive
+        overflow_hp: f64,
+    },
+    #[allow(dead_code)] // Endfield 2.0 primitive
+    SlotHpLost {
+        slot: u8,
+        amount: f64,
+        hp_ratio: f64,
+        from_enemy: bool,
     },
     ArtsBurst {
         elem: Elem,
@@ -98,6 +106,8 @@ pub struct GearPreBuffCtx<'a> {
 
 pub struct GearHitCtx<'a> {
     pub event: GearEvent,
+    #[allow(dead_code)] // Endfield 2.0 primitive
+    pub attacker_hp_ratio: f64,
     pub hit_elem: Elem,
     pub hit_kind: HitSkillKind,
     pub is_reaction: bool,
@@ -181,12 +191,7 @@ pub fn clear_expired_weapon_state(weapon_state: &mut WeaponLocalState, now_ms: u
 pub fn gear_pre_buff_hit_stats(ctx: &GearPreBuffCtx<'_>) -> GearPreBuffStats {
     let mut stats = GearPreBuffStats::default();
     weapon_hit::pre_buff_hit_stats(ctx, &mut stats);
-    suit_kits::pre_buff_hit_stats(
-        ctx.event.now_ms,
-        ctx.suit_passive,
-        ctx.suit_state,
-        &mut stats,
-    );
+    suit_kits::pre_buff_hit_stats(ctx, &mut stats);
     stats
 }
 

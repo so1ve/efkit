@@ -205,17 +205,25 @@ pub(super) fn accumulate_hit_zones(
     clear_expired_weapon_state(&mut world.active_slots_mut()[slot_idx].weapon_rt, now);
 
     let event = world.gear_event();
-    let (runtime_atk_pct, extra_crit_rate, extra_crit_dmg, pre_gear_damage) =
+    let (runtime_atk_pct, extra_crit_rate, mut extra_crit_dmg, pre_gear_damage) =
         collect_pre_buff_stats(world, slot_idx, squad, hit, event);
-    let dmg_bonus = accumulate_panel_dmg_bonus(
-        world,
-        panel,
-        hit,
-        is_reaction,
-        is_staggered,
-        details,
-        &mut trace,
-    );
+    let mut dmg_bonus =
+        accumulate_panel_dmg_bonus(panel, hit, is_reaction, is_staggered, details, &mut trace);
+    if squad[slot_idx].kit.has_hit_modifiers() {
+        let view = world.make_move_world_view(slot_idx, squad);
+        let mods = squad[slot_idx].kit.hit_modifiers(
+            &world.active_slots()[slot_idx].local_state,
+            view,
+            hit,
+        );
+        extra_crit_dmg += mods.extra_crit_dmg;
+        if mods.extra_dmg_bonus != 0.0 {
+            dmg_bonus += mods.extra_dmg_bonus;
+            if details && let Some(key) = mods.dmg_trace_key {
+                trace.dmg_sources.push(mod_src(key, mods.extra_dmg_bonus));
+            }
+        }
+    }
 
     let mut totals = HitZoneTotals {
         runtime_atk_pct,
@@ -259,10 +267,12 @@ pub(super) fn accumulate_hit_zones(
     let cold = world.target.primary.active_inflict_elem() == Some(Elem::Cryst)
         || world.target.primary.is_frozen(now);
     let target_break_stacks = world.target.break_stacks;
+    let attacker_hp_ratio = world.hp_ratio(slot_idx, squad);
     let sw = &mut world.active_slots_mut()[slot_idx];
     let hit_gear = gear_post_buff_hit_dmg_mods(
         &GearHitCtx {
             event,
+            attacker_hp_ratio,
             hit_elem,
             hit_kind: hit.kind,
             is_reaction,
@@ -335,12 +345,7 @@ fn collect_pre_buff_stats(
         runtime_atk_pct += sw.shield_atk;
     }
     let mut extra_crit_rate = hit.extra_crit_rate;
-    let mut extra_crit_dmg = hit.extra_crit_dmg;
-    if world.target.primary.is_frozen(now) {
-        extra_crit_dmg += 2.0 * panel.cold_crit_dmg;
-    } else if world.target.primary.active_inflict_elem() == Some(Elem::Cryst) {
-        extra_crit_dmg += panel.cold_crit_dmg;
-    }
+    let extra_crit_dmg = hit.extra_crit_dmg;
 
     let mut team_slots = [None; 4];
     let team_len = squad.len().min(4);
@@ -379,7 +384,6 @@ fn collect_pre_buff_stats(
 }
 
 fn accumulate_panel_dmg_bonus(
-    world: &WorldState,
     panel: &crate::engine::world::SlotStaticStats,
     hit: &HitOrder,
     is_reaction: bool,
@@ -396,14 +400,6 @@ fn accumulate_panel_dmg_bonus(
         dmg_bonus += r.spell_dmg_bonus;
     }
 
-    if world.target.conditions.target_below_half_hp && panel.low_hp_dmg_bonus > 0.0 {
-        dmg_bonus += panel.low_hp_dmg_bonus;
-        if details {
-            trace
-                .dmg_sources
-                .push(mod_src("low_hp_dmg", panel.low_hp_dmg_bonus));
-        }
-    }
     if is_staggered && r.broken_dmg_bonus > 0.0 {
         dmg_bonus += r.broken_dmg_bonus;
         if details {

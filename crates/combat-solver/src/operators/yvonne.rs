@@ -54,6 +54,7 @@ pub struct Kit {
     ult_finisher_mult: f64,
     ult_frozen_bonus_mult: f64,
     ult_p5_crit_dmg: f64,
+    cold_crit_dmg: f64,
 }
 
 impl OperatorKit for Kit {
@@ -61,9 +62,25 @@ impl OperatorKit for Kit {
     type State = State;
     type Cue = Cue;
 
-    fn modify_panel(view: super::SelfPanelView<'_>, accum: &mut super::PanelAccum) {
-        if let Some(t) = view.catalog_op.talent_bb(1, view.elite) {
-            accum.cold_crit_dmg = t["inflict_up"] + if view.potential >= 3 { 0.1 } else { 0.0 };
+    fn hit_modifiers(
+        &self,
+        _state: &Self::State,
+        view: WorldView<'_>,
+        _hit: &HitOrder,
+    ) -> super::HitModifiers {
+        if self.cold_crit_dmg <= 0.0 {
+            return super::HitModifiers::default();
+        }
+        let extra_crit_dmg = if view.target_frozen {
+            2.0 * self.cold_crit_dmg
+        } else if view.target_inflict_elem == Some(Elem::Cryst) {
+            self.cold_crit_dmg
+        } else {
+            0.0
+        };
+        super::HitModifiers {
+            extra_crit_dmg,
+            ..super::HitModifiers::default()
         }
     }
 
@@ -136,6 +153,9 @@ impl OperatorKit for Kit {
                 "crit_dmg_up",
                 if view.potential >= 5 { 0.3 } else { 0.0 },
             ),
+            cold_crit_dmg: view.op.talent_bb(1, view.elite).map_or(0.0, |t| {
+                t["inflict_up"] + if view.potential >= 3 { 0.1 } else { 0.0 }
+            }),
         }
     }
 
@@ -444,6 +464,12 @@ impl OperatorKit for Kit {
                 fin.is_final_strike = true;
                 fin.is_anchor_payoff = true;
                 fin.finishes_ultimate = !view.target_frozen;
+                fin.basic_stage_meta = Some(crate::operators::BasicStageMeta {
+                    stage_index: 1,
+                    total_stages: 1,
+                    duration_ms: 400,
+                    source: crate::operators::BasicStageSource::BasicChain,
+                });
                 fx.hit(fin);
                 if view.target_frozen {
                     let mut bonus = HitOrder::new(

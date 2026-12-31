@@ -1026,8 +1026,12 @@ fn target_conditions_default_off_and_drive_enemy_attacks_guards_and_overheal() {
             &mut step.world,
             1,
             &team,
-            Some(HitSkillKind::Combo),
-            0,
+            HealProcEvent {
+                source: Some(HitSkillKind::Combo),
+                recipient: 0,
+                overhealed: false,
+                overflow_hp: 0.0,
+            },
             &mut NoopSink,
         );
         near(

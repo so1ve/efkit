@@ -1,8 +1,8 @@
 use std::sync::Arc;
 
 use crate::api::{
-    Elem, GearScope, InstructionActionKind, OperatorPaletteReport, PaletteMoveSpecReport,
-    ResolvedRole, RoleBadgeKey, RoleIntent, SlotLoadoutInput, StanceId,
+    GearScope, InstructionActionKind, OperatorPaletteReport, PaletteMoveSpecReport, ResolvedRole,
+    RoleBadgeKey, RoleIntent, SlotLoadoutInput, StanceId,
 };
 use crate::build::domain::{
     PreCompiledSquadTemplate, SlotEquipUniverse, UltimateChargeProfile,
@@ -318,11 +318,7 @@ pub fn build_squad_palettes(
     if squad.is_empty() {
         return Vec::new();
     }
-    let slot0_elem = squad
-        .iter()
-        .find(|s| s.slot == 0)
-        .map(|s| s.panel.report.element)
-        .unwrap_or(Elem::Physical);
+    let slot0_elem = SquadSlotStatic::slot0_elem(&squad);
     let mut slot_has_plunge = [false; 4];
     let mut slot_has_pool = [false; 4];
     let mut probe_moves = MoveList::default();

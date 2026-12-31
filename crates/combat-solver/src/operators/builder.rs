@@ -13,6 +13,7 @@ bitflags::bitflags! {
         const OPENS_DAMAGE_POOL = 1 << 2;
         const COUNTS_AS_COMBO = 1 << 3;
         const SETTLES_DAMAGE_POOL = 1 << 4;
+        const TRIGGERS_CONTROLLER_FINAL_STRIKE = 1 << 5;
     }
 }
 

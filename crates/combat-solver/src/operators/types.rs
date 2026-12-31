@@ -165,6 +165,23 @@ pub enum HealTarget {
     Slot(u8),
 }
 
+#[allow(dead_code)] // Endfield 2.0 primitive
+#[derive(Clone, Copy, Debug)]
+pub enum HpConsumeTarget {
+    SelfOnly,
+    Controller,
+    Team,
+    Slot(u8),
+}
+
+#[allow(dead_code)] // Endfield 2.0 primitive
+#[derive(Clone, Copy, Debug)]
+pub enum HpConsumeAmount {
+    FractionOfCurrent(f64),
+    FractionOfMax(f64),
+    Flat(f64),
+}
+
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub enum PhysicalControl {
     Launch,
@@ -269,6 +286,133 @@ impl BuffStat {
             Self::BurstTaken => BuffStatKind::Vuln,
         }
     }
+
+    #[inline]
+    pub const fn is_enemy_debuff(self) -> bool {
+        match self {
+            Self::Vuln | Self::IgnoreRes | Self::BurstTaken | Self::Amp => true,
+            Self::AtkPct
+            | Self::DmgBonus(_)
+            | Self::DmgReduction
+            | Self::Shelter
+            | Self::DefensePct
+            | Self::HealOutput
+            | Self::CritRate
+            | Self::CritDmg
+            | Self::ArtsIntensity
+            | Self::AllAttrPct
+            | Self::ConductOmni
+            | Self::CrushScale
+            | Self::FinalStrike { .. } => false,
+        }
+    }
+
+    #[inline]
+    pub const fn is_offensive_ally_buff(self) -> bool {
+        match self {
+            Self::Amp
+            | Self::DmgBonus(_)
+            | Self::AtkPct
+            | Self::CritRate
+            | Self::CritDmg
+            | Self::AllAttrPct
+            | Self::ArtsIntensity
+            | Self::ConductOmni
+            | Self::CrushScale
+            | Self::FinalStrike { .. } => true,
+            Self::DmgReduction
+            | Self::Shelter
+            | Self::DefensePct
+            | Self::HealOutput
+            | Self::Vuln
+            | Self::IgnoreRes
+            | Self::BurstTaken => false,
+        }
+    }
+
+    #[inline]
+    pub const fn is_short_window_trigger(self) -> bool {
+        match self {
+            Self::Amp | Self::Vuln | Self::IgnoreRes | Self::BurstTaken => true,
+            Self::AtkPct
+            | Self::DmgBonus(_)
+            | Self::DmgReduction
+            | Self::Shelter
+            | Self::DefensePct
+            | Self::HealOutput
+            | Self::CritRate
+            | Self::CritDmg
+            | Self::ArtsIntensity
+            | Self::AllAttrPct
+            | Self::ConductOmni
+            | Self::CrushScale
+            | Self::FinalStrike { .. } => false,
+        }
+    }
+
+    #[inline]
+    pub const fn charge_loop_enemy_weight(self) -> f64 {
+        match self {
+            Self::IgnoreRes => 1.1,
+            Self::Vuln => 1.0,
+            Self::BurstTaken => 0.9,
+            Self::AtkPct
+            | Self::DmgBonus(_)
+            | Self::Amp
+            | Self::DmgReduction
+            | Self::Shelter
+            | Self::DefensePct
+            | Self::HealOutput
+            | Self::CritRate
+            | Self::CritDmg
+            | Self::ArtsIntensity
+            | Self::AllAttrPct
+            | Self::ConductOmni
+            | Self::CrushScale
+            | Self::FinalStrike { .. } => 0.0,
+        }
+    }
+
+    #[inline]
+    pub const fn charge_loop_team_weight(self) -> f64 {
+        match self {
+            Self::Amp => 1.0,
+            Self::AtkPct | Self::DmgBonus(_) | Self::FinalStrike { .. } => 0.65,
+            Self::CritRate
+            | Self::CritDmg
+            | Self::AllAttrPct
+            | Self::ArtsIntensity
+            | Self::ConductOmni
+            | Self::CrushScale => 0.50,
+            Self::DmgReduction
+            | Self::Shelter
+            | Self::DefensePct
+            | Self::HealOutput
+            | Self::Vuln
+            | Self::IgnoreRes
+            | Self::BurstTaken => 0.0,
+        }
+    }
+
+    #[inline]
+    pub const fn charge_loop_slot_scale(self) -> f64 {
+        match self {
+            Self::Amp => 1.0,
+            Self::AtkPct
+            | Self::DmgBonus(_)
+            | Self::CritRate
+            | Self::CritDmg
+            | Self::FinalStrike { .. } => 0.65,
+            Self::ConductOmni | Self::CrushScale | Self::AllAttrPct | Self::ArtsIntensity => 0.50,
+            Self::DmgReduction
+            | Self::Shelter
+            | Self::DefensePct
+            | Self::HealOutput
+            | Self::Vuln
+            | Self::IgnoreRes
+            | Self::BurstTaken => 0.0,
+        }
+    }
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, Default)]
@@ -294,6 +438,13 @@ pub enum BuffStackMode {
     SharedAura,
 }
 
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, Default)]
+pub enum AttachmentKind {
+    #[default]
+    Generic,
+    OriginiumCrystal,
+}
+
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub enum AttachmentConsumeOn {
     PhysAnomaly,
@@ -302,6 +453,7 @@ pub enum AttachmentConsumeOn {
 #[derive(Clone, Copy, Debug)]
 pub struct TargetAttachment {
     pub key: &'static str,
+    pub kind: AttachmentKind,
     pub owner_slot: u8,
     pub consume_on: AttachmentConsumeOn,
     pub expires_combat_ms: u64,
@@ -309,10 +461,11 @@ pub struct TargetAttachment {
     pub immobilizes: bool,
 }
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
-pub enum StatusEffectKind {
-    Shelter,
-    Weaken,
+#[derive(Clone, Copy, Debug, Default)]
+pub struct HitModifiers {
+    pub extra_crit_dmg: f64,
+    pub extra_dmg_bonus: f64,
+    pub dmg_trace_key: Option<&'static str>,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -350,6 +503,8 @@ pub struct StanceSpec {
 pub struct KitBuildProfile {
     pub support_scaling_attrs: &'static [AttrKey],
     pub can_flex_to_core: bool,
+    pub scales_with_hp: bool,
+    pub scales_with_heal: bool,
     pub slot0_combo_cd_reduce_ms: u64,
     pub ult_enhanced_stance_ms: u32,
     pub ult_stance_has_auto_finisher: bool,
@@ -388,11 +543,9 @@ pub struct SelfPanelView<'a> {
 
 #[derive(Clone, Debug, Default)]
 pub struct PanelAccum {
-    pub cold_crit_dmg: f64,
     pub immunity: [f64; 2],
     pub damage_taken_pct: [f64; 5],
     pub defense: f64,
-    pub low_hp_dmg_bonus: f64,
     pub permanent_atk_pct: f64,
     pub broken_dmg_bonus: f64,
     pub crit_rate: f64,
@@ -729,6 +882,8 @@ pub struct WorldView<'a> {
     pub max_hp: i32,
     pub shielded: bool,
     pub controller_hp_ratio: f64,
+    #[allow(dead_code)] // Endfield 2.0 primitive
+    pub hp_ratios: [f64; 4],
     pub target_charging: bool,
     pub target_vuln_elem_mask: u8,
     pub target_airborne: bool,
@@ -786,6 +941,7 @@ impl WorldView<'static> {
             max_hp: report.hp,
             shielded: false,
             controller_hp_ratio: 1.0,
+            hp_ratios: [1.0; 4],
             target_charging: false,
             target_vuln_elem_mask: 0,
             target_airborne: false,

@@ -93,10 +93,6 @@ export const CONSTRAINT_LABELS = {
   loadoutLocked: "已锁定当前推荐配装",
 };
 
-export function formatEquippedConsumables(count: number): string {
-  return `含药品佩戴 (${count})`;
-}
-
 export function formatTacticalItemSummary(item: CombatTacticalItem): string {
   return `${item.isTeam ? "全队" : "单人"} +${(item.energyRatio * 100).toFixed(0)}% 能量 / ${item.charges}次`;
 }

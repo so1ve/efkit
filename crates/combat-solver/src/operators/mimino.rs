@@ -282,9 +282,6 @@ impl OperatorKit for Kit {
                     self.shelter[usize::from(enhanced)],
                     duration + self.linger,
                 )));
-                fx.emit(WorldEffect::ApplyStatusEffect {
-                    kind: super::StatusEffectKind::Shelter,
-                });
             }
             Cue::ComboFocusFire => {
                 if state.unit.is_active(view.combat_ms) {

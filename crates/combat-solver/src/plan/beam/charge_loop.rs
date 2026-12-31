@@ -8,7 +8,7 @@ use crate::api::{
 use crate::build::domain::UltimateChargeProfile;
 use crate::engine::scheduler::SimStepper;
 use crate::operators::{
-    BlockDisposition, BuffStat, MoveBlock, MoveFlags, SimMoveList, StateTags, UnlockEvent,
+    BlockDisposition, MoveBlock, MoveFlags, SimMoveList, StateTags, UnlockEvent,
 };
 
 use super::burst::{BurstScratch, run_rollout_burst_beam_with_scratch};
@@ -212,6 +212,15 @@ fn charge_state_dedup_key(stepper: &SimStepper<'_>, retained_space: &ActionSpace
         squad[i]
             .kit
             .state_dedup_hash(&sw.local_state, now_ms, &mut h);
+        // Intentionally omit transient passive weapon/suit stack counts here: charge-loop dedup
+        // uses exact hash buckets without dominance pruning, so splitting on 0..5 passive stacks
+        // floods the fixed beam width and evicts distinct rotation topologies.
+        if stepper.world.has_health_state() {
+            let hp_pct = (stepper.world.hp_ratio(i, squad) * 20.0).round() as u8;
+            let health = stepper.world.health(i);
+            let shield_on = health.shield_until_ms > now_ms && health.shield > 0.0;
+            (hp_pct, shield_on).hash(&mut h);
+        }
     }
     h.finish()
 }
@@ -473,24 +482,10 @@ pub(super) fn evaluate_charge_node(
         } else {
             continue;
         };
-        let kind_scale = match (b.target, b.stat) {
-            (BuffTarget::Enemy, BuffStat::IgnoreRes) => 1.1,
-            (BuffTarget::Enemy, BuffStat::Vuln) => 1.0,
-            (BuffTarget::Enemy, BuffStat::BurstTaken) => 0.9,
-            (BuffTarget::AllAllies | BuffTarget::OtherAllies, BuffStat::Amp) => 1.0,
-            (
-                BuffTarget::AllAllies | BuffTarget::OtherAllies,
-                BuffStat::AtkPct | BuffStat::DmgBonus(_),
-            ) => 0.65,
-            (
-                BuffTarget::AllAllies | BuffTarget::OtherAllies,
-                BuffStat::CritRate
-                | BuffStat::CritDmg
-                | BuffStat::AllAttrPct
-                | BuffStat::ArtsIntensity
-                | BuffStat::CrushScale,
-            ) => 0.50,
-            (BuffTarget::Slot(target_slot), stat)
+        let kind_scale = match b.target {
+            BuffTarget::Enemy => b.stat.charge_loop_enemy_weight(),
+            BuffTarget::AllAllies | BuffTarget::OtherAllies => b.stat.charge_loop_team_weight(),
+            BuffTarget::Slot(target_slot)
                 if squad
                     .get(usize::from(target_slot))
                     .is_some_and(|s| s.role != ResolvedRole::PureSupport) =>
@@ -500,14 +495,7 @@ pub(super) fn evaluate_charge_node(
                 } else {
                     0.50
                 };
-                match stat {
-                    BuffStat::Amp => role_w,
-                    BuffStat::AtkPct
-                    | BuffStat::DmgBonus(_)
-                    | BuffStat::CritRate
-                    | BuffStat::CritDmg => role_w * 0.65,
-                    _ => 0.0,
-                }
+                role_w * b.stat.charge_loop_slot_scale()
             }
             _ => 0.0,
         };

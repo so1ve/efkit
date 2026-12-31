@@ -1,6 +1,6 @@
 use crate::operators::{
-    ActionButton, BlockDisposition, BuffStat, EffectEmitter, EffectList, FormId, MoveBlock,
-    MoveFlags, MoveList, SimMove, SimMoveList, StateTags, UnlockEvent, WorldEffect,
+    ActionButton, BlockDisposition, EffectEmitter, EffectList, FormId, MoveBlock, MoveFlags,
+    MoveList, SimMove, SimMoveList, StateTags, UnlockEvent, WorldEffect,
 };
 use rustc_hash::FxHashMap;
 use smallvec::SmallVec;
@@ -91,6 +91,9 @@ pub(super) fn probe_battle_wait_profile(
 
     if mv.flags.contains(MoveFlags::OPENS_DAMAGE_POOL)
         || mv.flags.contains(MoveFlags::SETTLES_DAMAGE_POOL)
+        || mv
+            .flags
+            .contains(MoveFlags::TRIGGERS_CONTROLLER_FINAL_STRIKE)
     {
         profile.has_setup_effect = true;
     }
@@ -156,44 +159,14 @@ pub(super) fn probe_battle_wait_profile(
             .kit
             .resolve_cue(&mut state, cue, view, &mut EffectEmitter::new(&mut fx));
         for effect in fx.iter() {
-            match effect {
-                WorldEffect::RefundCastSp { sp_milli }
-                | WorldEffect::RecoverSkillSp { sp_milli } => {
-                    profile.refund_sp_milli =
-                        profile.refund_sp_milli.saturating_add((*sp_milli).max(0));
-                }
-                WorldEffect::ApplyBuff(b)
-                    if matches!(
-                        b.target,
-                        BuffTarget::AllAllies
-                            | BuffTarget::OtherAllies
-                            | BuffTarget::Slot(_)
-                            | BuffTarget::Enemy
-                    ) =>
-                {
-                    profile.has_setup_effect = true;
-                }
-                WorldEffect::OpenField { .. }
-                | WorldEffect::OpenDamageRecordingPool { .. }
-                | WorldEffect::AttachToTarget { .. }
-                | WorldEffect::ScheduleLocalCue { .. }
-                | WorldEffect::ScheduleNamedCue { .. }
-                | WorldEffect::OpenComboOpportunity { .. }
-                | WorldEffect::PhysicalControl { .. }
-                | WorldEffect::ApplyPhysAnomaly { .. }
-                | WorldEffect::ApplyArtsInfliction { .. }
-                | WorldEffect::TriggerForcedArtsAnomaly { .. }
-                | WorldEffect::ConsumeArtsInfliction { .. }
-                | WorldEffect::ConsumeArtsAnomalies { .. }
-                | WorldEffect::AddBreakStacksDirectly { .. }
-                | WorldEffect::DealPhysicalReaction { .. }
-                | WorldEffect::ReduceSelfComboCd { .. }
-                | WorldEffect::ReduceSlotComboCd { .. }
-                | WorldEffect::GainLink { .. }
-                | WorldEffect::ArmOneShotAllySpRefund { .. } => {
-                    profile.has_setup_effect = true;
-                }
-                _ => {}
+            if let WorldEffect::RefundCastSp { sp_milli }
+            | WorldEffect::RecoverSkillSp { sp_milli } = effect
+            {
+                profile.refund_sp_milli =
+                    profile.refund_sp_milli.saturating_add((*sp_milli).max(0));
+            }
+            if effect.is_setup_effect() {
+                profile.has_setup_effect = true;
             }
         }
     }
@@ -647,30 +620,7 @@ fn collect_rollout_candidates<'a>(
             .active_stance_until_ms(cur_ctrl, squad)
             .is_none_or(|until| until <= now.saturating_add(1_200))
     {
-        let stance_target = stepper
-            .off_controller_enhanced_stance_slot()
-            .filter(|&idx| {
-                stepper
-                    .world
-                    .active_stance_until_ms(idx as usize, squad)
-                    .is_some_and(|until| until > now.saturating_add(1_500))
-            })
-            .or_else(|| {
-                probes.into_iter().flatten().find_map(|pr| {
-                    pr.off_controller_enhanced_stance_slot().filter(|&idx| {
-                        usize::from(idx) != cur_ctrl
-                            && pr
-                                .world
-                                .active_stance_until_ms(idx as usize, squad)
-                                .is_some_and(|until| {
-                                    !pr.world
-                                        .slot_state_tags(idx as usize, squad)
-                                        .contains(StateTags::LOCK_SWITCH)
-                                        && until > pr.world.clock.combat_ms.saturating_add(1_500)
-                                })
-                    })
-                })
-            });
+        let stance_target = super::state::pending_off_controller_stance_target(stepper, probes);
         if let Some(target) = stance_target
             && stepper.can_switch_controller_to(target as usize)
         {
@@ -708,10 +658,7 @@ fn collect_rollout_candidates<'a>(
                     b.target,
                     BuffTarget::AllAllies | BuffTarget::OtherAllies | BuffTarget::Enemy
                 )
-                && matches!(
-                    b.stat,
-                    BuffStat::Amp | BuffStat::Vuln | BuffStat::IgnoreRes | BuffStat::BurstTaken
-                )
+                && b.stat.is_short_window_trigger()
         });
     let any_uncast_primary_ult = stepper.scenario() == ScenarioMode::Sustained
         && squad.iter().enumerate().take(n_slots).any(|(i, s)| {
@@ -1004,7 +951,7 @@ fn collect_rollout_candidates<'a>(
                         }) if remain_combat_ms <= 1_500
                     );
                     if (cfg.allowed_ult_mask & (1u8 << slot_idx)) != 0
-                        && allows_burst_ultimate(stepper, slot_idx, ult_prof)
+                        && allows_burst_ultimate(stepper, slot_idx)
                         && (mv.block.is_none()
                             || matches!(mv.block, Some(MoveBlock::ActorBusy { .. }))
                             || short_ult_cd)
@@ -1207,11 +1154,7 @@ fn collect_rollout_candidates<'a>(
                         let self_primary_ult_ready = slot_static.role == ResolvedRole::PrimaryCore
                             && (cfg.allowed_ult_mask & (1u8 << slot_idx)) != 0
                             && stepper.world.active_slots()[slot_idx].stats.ult_casts == 0
-                            && allows_burst_ultimate(
-                                stepper,
-                                slot_idx,
-                                &cfg.ult_profiles[slot_idx],
-                            )
+                            && allows_burst_ultimate(stepper, slot_idx)
                             && stepper.world.effective_energy_milli(slot_idx)
                                 >= stepper.world.active_slots()[slot_idx].ult_cost_milli;
                         let self_ult_opens_stance = self_primary_ult_ready

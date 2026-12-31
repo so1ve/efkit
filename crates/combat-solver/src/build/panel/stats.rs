@@ -97,8 +97,11 @@ pub(super) fn apply_suit_static_bonus(bonus: &SuitStaticBonus, sink: &mut impl S
             sink.add_raw_attr(ak, v);
         }
     }
-    if bonus.hp != 0.0 {
-        sink.add_hp_flat(bonus.hp);
+    if bonus.hp_flat != 0.0 {
+        sink.add_hp_flat(bonus.hp_flat);
+    }
+    if bonus.hp_pct != 0.0 {
+        sink.add_hp_pct(bonus.hp_pct);
     }
     if bonus.combo_cd_reduction != 0.0 {
         sink.add_combo_cd_reduction(bonus.combo_cd_reduction);
@@ -325,7 +328,8 @@ pub(crate) struct SlotPreGearBase {
     pub(crate) base_op_atk: f64,
     pub(crate) base_weapon_atk: f64,
     pub(crate) base_op_hp: f64,
-    pub(crate) hp: f64,
+    pub(crate) hp_flat: f64,
+    pub(crate) hp_pct: f64,
     pub(crate) base_attrs: [i32; 4],
     pub(crate) raw_attrs: [f64; 4],
     pub(crate) pct_attrs: [f64; 4],
@@ -398,11 +402,11 @@ impl StatSink for SlotPreGearBase {
     }
     #[inline]
     fn add_hp_flat(&mut self, val: f64) {
-        self.hp += val;
+        self.hp_flat += val;
     }
     #[inline]
     fn add_hp_pct(&mut self, val: f64) {
-        self.hp *= 1.0 + val;
+        self.hp_pct += val;
     }
     #[inline]
     fn add_crit_rate(&mut self, val: f64) {
@@ -517,7 +521,8 @@ impl SlotPreGearBase {
             base_op_atk,
             base_weapon_atk: 0.0,
             base_op_hp,
-            hp: base_op_hp,
+            hp_flat: 0.0,
+            hp_pct: 0.0,
             base_attrs,
             raw_attrs,
             pct_attrs: [0.0; 4],
@@ -572,12 +577,15 @@ impl SlotPreGearBase {
         }
 
         // Cross-operator passive field auras (strictly via OperatorKit::team_panel_aura)
-        let mut applied_aura_sources = 0u16;
-        for (_src_slot, aura) in team_auras {
-            // Note: in Endfield each operator's field talent applies once even if self is the aura owner
-            if (aura.professions_mask & (1u16 << op.profession)) != 0 && applied_aura_sources == 0 {
+        let mut applied_src_mask = 0u16;
+        for (src_slot, aura) in team_auras {
+            // Each distinct provider slot applies its matching field aura once.
+            let bit = 1u16 << (*src_slot & 15);
+            if (aura.professions_mask & (1u16 << op.profession)) != 0
+                && (applied_src_mask & bit) == 0
+            {
                 base.ult_charge_eff += aura.ult_charge_eff_add;
-                applied_aura_sources += 1;
+                applied_src_mask |= bit;
             }
         }
 
@@ -603,9 +611,9 @@ impl SlotPreGearBase {
                         "Will" => base.raw_attrs[AttrKey::Will.idx()] += am.value,
                         "MaxHp" => {
                             if am.value < 5.0 {
-                                base.hp *= 1.0 + am.value;
+                                base.hp_pct += am.value;
                             } else {
-                                base.hp += am.value;
+                                base.hp_flat += am.value;
                             }
                         }
                         "CriticalRate" => base.crit_rate += am.value,
@@ -916,7 +924,10 @@ pub fn compute_single_slot_panel(
         .unwrap_or_default();
 
     let bc = &catalog.raw.battle_const;
-    st.hp += (final_attrs[0] as f64) * bc.efficiency_of_str;
+    // Accumulate hp_pct additively (order-independent); see docs/v2-todo.md for Formula A vs B verification.
+    let total_hp = st.base_op_hp * (1.0 + st.hp_pct)
+        + st.hp_flat
+        + (final_attrs[0] as f64) * bc.efficiency_of_str;
     let total_def = if st.def_pct != 0.0 {
         ((f64::from(equip_def) + st.extra_def + passives.defense) * (1.0 + st.def_pct))
             .max(0.0)
@@ -954,7 +965,7 @@ pub fn compute_single_slot_panel(
         base_weapon_atk: st.base_weapon_atk.round() as i32,
         base_atk_total: core.base_atk_total.round() as i32,
         base_hp: st.base_op_hp.round() as i32,
-        hp: st.hp.round() as i32,
+        hp: total_hp.round() as i32,
         equip_def,
         def: total_def,
         base_attrs: st.base_attrs,
@@ -1000,10 +1011,8 @@ pub fn compute_single_slot_panel(
 
     Some(CompiledSlotPanel {
         tactical_item: crate::equipment::tactical_item::CompiledTacticalItem::from_loadout(loadout),
-        cold_crit_dmg: passives.cold_crit_dmg,
         immunity: passives.immunity,
         damage_taken_pct: passives.damage_taken_pct,
-        low_hp_dmg_bonus: passives.low_hp_dmg_bonus,
         op_idx: st.op_idx,
         report,
         raw_attrs: st.raw_attrs,

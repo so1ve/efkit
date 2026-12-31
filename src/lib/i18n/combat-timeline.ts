@@ -474,7 +474,7 @@ export function formatCueWaitDetail(
         : "等待在途技能命中或耗技转化补足终结技能量";
       break;
     case "inflight_damage_drain":
-      reasonLine = "等待在途多段伤害全部命中入池后再收笔结算";
+      reasonLine = "等待在途多段伤害全部命中入池后再结算";
       break;
     case "enemy_reaction_window":
       reasonLine = "等待敌方蓄力或攻击命中主控触发被动反击窗口";
@@ -501,11 +501,23 @@ export function formatDefenseEvent(event: StepDefenseSupportEvent): string {
     case "shield_applied":
       return `${event.targetSlot + 1}号位 ${label} +${Math.round(event.amount)}`;
     case "healed":
+      if (event.overhealAmount > 0.5) {
+        return event.wasFull
+          ? `${event.targetSlot + 1}号位 满血过量治疗 +${Math.round(event.overhealAmount)}`
+          : `${event.targetSlot + 1}号位 ${label} +${Math.round(event.amount)} (过量 ${Math.round(event.overhealAmount)})`;
+      }
       return event.wasFull
         ? `${event.targetSlot + 1}号位 满血治疗`
         : `${event.targetSlot + 1}号位 ${label} +${Math.round(event.amount)}`;
-    case "controller_damaged":
-      return `${label} −${Math.round(event.amount)}`;
+    case "slot_hp_lost": {
+      const sourceLabel =
+        event.source === "self_consume"
+          ? "烧血"
+          : event.source === "ally_consume"
+            ? "队友耗血"
+            : "受击";
+      return `${event.targetSlot + 1}号位 ${sourceLabel} −${Math.round(event.amount)}`;
+    }
     case "guarded":
       return `${label} ${(event.windowCombatMs / 1000).toFixed(1)}s`;
     default:

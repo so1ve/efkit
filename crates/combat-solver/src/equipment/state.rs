@@ -1,3 +1,5 @@
+use std::hash::Hash;
+
 use super::suits::CompiledSuitPassive;
 use super::weapons::CompiledWeaponPassive;
 
@@ -31,6 +33,11 @@ impl<const N: usize> FixedStacks<N> {
 
     pub fn latest_expiry(&self) -> u32 {
         self.expiries_ms.iter().copied().max().unwrap_or(0)
+    }
+
+    #[inline]
+    pub fn dedup_count(&self, now_ms: u64) -> u8 {
+        self.count(now_ms)
     }
 
     pub(super) fn add_stack(&mut self, max_stacks: usize, now_ms: u64, expires_ms: u64) {
@@ -136,6 +143,18 @@ impl WeightedStacks {
     #[inline]
     pub(super) fn weighted_stacks(&self, now_ms: u64, max_stacks: u8) -> f64 {
         self.expected_and_full(now_ms, max_stacks).0
+    }
+
+    #[inline]
+    pub fn dedup_count(&self, now_ms: u64) -> u8 {
+        let now = clamp_ms(now_ms);
+        let mut live_cnt = 0u8;
+        for i in 0..9 {
+            if self.expiries_ms[i] > now && self.counts[i] > 0 {
+                live_cnt = live_cnt.saturating_add(self.counts[i]);
+            }
+        }
+        live_cnt.min(5)
     }
 
     // Probability of at least five successes, separate from the expected attack stacks.
@@ -338,6 +357,49 @@ impl WeaponLocalState {
         *ready_ms = clamp_ms(now + 15_000);
         true
     }
+
+    pub fn state_dedup_hash(&self, now_ms: u64, h: &mut rustc_hash::FxHasher) {
+        let now = clamp_ms(now_ms);
+        match self {
+            Self::None => 0u8.hash(h),
+            Self::Stacks { stacks, ready_ms } => {
+                (1u8, stacks.dedup_count(now_ms), *ready_ms > now).hash(h);
+            }
+            Self::Wind {
+                remaining,
+                until_ms,
+                stacks,
+                ready_ms,
+            } => {
+                let live_rem = if *until_ms > now { *remaining } else { 0 };
+                (2u8, live_rem, stacks.dedup_count(now_ms), *ready_ms > now).hash(h);
+            }
+            Self::Cooldown { ready_ms } => {
+                (3u8, *ready_ms > now).hash(h);
+            }
+            Self::Clannibal { ready_ms } => {
+                let on_cd = ready_ms.map(|ms| ms > now);
+                (4u8, on_cd).hash(h);
+            }
+            Self::LupineScarlet {
+                stacks,
+                fury_until_ms,
+                ..
+            } => {
+                (5u8, *stacks, *fury_until_ms > now).hash(h);
+            }
+            Self::ArtzyTyrannical {
+                stacks,
+                icd_until_ms,
+            } => {
+                (6u8, stacks.dedup_count(now_ms), *icd_until_ms > now).hash(h);
+            }
+            Self::NightDebut { recipients } => {
+                let counts = recipients.map(|r| r.dedup_count(now_ms));
+                (7u8, counts).hash(h);
+            }
+        }
+    }
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, Default)]
@@ -388,6 +450,37 @@ impl SuitLocalState {
                 stacks: WeightedStacks::default(),
             },
             _ => Self::None,
+        }
+    }
+
+    pub fn state_dedup_hash(&self, now_ms: u64, h: &mut rustc_hash::FxHasher) {
+        let now = clamp_ms(now_ms);
+        match self {
+            Self::None => 0u8.hash(h),
+            Self::Swordmancer { cd_until_ms } => {
+                (1u8, *cd_until_ms > now).hash(h);
+            }
+            Self::Qingbo { stacks } => {
+                (2u8, stacks.dedup_count(now_ms)).hash(h);
+            }
+            Self::DeepRampart {
+                stacks,
+                icd_until_ms,
+            } => {
+                (3u8, stacks.dedup_count(now_ms), *icd_until_ms > now).hash(h);
+            }
+            Self::Xiranflow { stacks } => {
+                (4u8, stacks.dedup_count(now_ms)).hash(h);
+            }
+            Self::Aethertech {
+                stacks,
+                extra_until_ms,
+            } => {
+                (5u8, stacks.dedup_count(now_ms), *extra_until_ms > now).hash(h);
+            }
+            Self::MiSecurity { stacks } => {
+                (6u8, stacks.dedup_count(now_ms)).hash(h);
+            }
         }
     }
 }

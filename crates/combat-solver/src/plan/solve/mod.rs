@@ -109,7 +109,7 @@ struct TierSolveResult {
     used_alt_weapon_before_polish: bool,
 }
 
-fn loadout_inputs_eq(a: &[SlotLoadoutInput], b: &[SlotLoadoutInput]) -> bool {
+pub(super) fn loadout_inputs_eq(a: &[SlotLoadoutInput], b: &[SlotLoadoutInput]) -> bool {
     a.len() == b.len()
         && a.iter().zip(b).all(|(sa, sb)| {
             sa.weapon_id == sb.weapon_id

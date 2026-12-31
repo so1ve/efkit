@@ -2,9 +2,24 @@ use crate::api::{BuffTarget, ComboTriggerKind, Elem, ElemFilter};
 
 use super::LocalCueEnum;
 use super::types::{
-    ArtsAnomalyKind, AttachmentConsumeOn, BuffConsumeOn, BuffStackMode, BuffStat, EnergySourceTag,
-    HitSkillKind, PhysAnomalyKind, SkillMask, StatusEffectKind, TargetScope,
+    ArtsAnomalyKind, AttachmentConsumeOn, AttachmentKind, BuffConsumeOn, BuffStackMode, BuffStat,
+    EnergySourceTag, HitSkillKind, PhysAnomalyKind, SkillMask, TargetScope,
 };
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum BasicStageSource {
+    BasicChain,
+    AerialVolley,
+    TriggeredFinalStrike { source_slot: u8 },
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct BasicStageMeta {
+    pub stage_index: u8,
+    pub total_stages: u8,
+    pub duration_ms: u32,
+    pub source: BasicStageSource,
+}
 
 #[derive(Clone, Debug)]
 pub struct HitOrder {
@@ -27,7 +42,7 @@ pub struct HitOrder {
     pub elem_vuln_amp: Option<(Elem, f64)>,
     pub ignore_res: f64,
     pub scope: TargetScope,
-    pub aerial_chain_stage: Option<(u8, u8, u32)>,
+    pub basic_stage_meta: Option<BasicStageMeta>,
 }
 
 impl HitOrder {
@@ -58,7 +73,7 @@ impl HitOrder {
             elem_vuln_amp: None,
             ignore_res: 0.0,
             scope: TargetScope::PrimaryOnly,
-            aerial_chain_stage: None,
+            basic_stage_meta: None,
         }
     }
 }
@@ -272,6 +287,13 @@ pub enum WorldEffect {
         kind: PhysAnomalyKind,
         hit: HitOrder,
     },
+    #[allow(dead_code)] // Endfield 2.0 primitive
+    TriggerControllerFinalStrike {
+        mult_override: Option<f64>,
+        poise_override: Option<f64>,
+        sp_gain_override_milli: Option<i64>,
+        preserve_chain_progress: bool,
+    },
     SetGuard {
         until_ms: u64,
     },
@@ -329,6 +351,13 @@ pub enum WorldEffect {
         extra_ratio: f64,
         source: HitSkillKind,
     },
+    #[allow(dead_code)] // Endfield 2.0 primitive
+    ConsumeHp {
+        target: super::HpConsumeTarget,
+        amount: super::HpConsumeAmount,
+        floor_ratio: f64,
+        bypass_shield: bool,
+    },
     Shield {
         amount: f64,
         duration_ms: u64,
@@ -347,9 +376,6 @@ pub enum WorldEffect {
         source: EnergySourceTag,
     },
     ApplyBuff(BuffRequest),
-    ApplyStatusEffect {
-        kind: StatusEffectKind,
-    },
     OpenDamageRecordingPool {
         expiry_hit_key: &'static str,
         expiry_poise: f64,
@@ -372,6 +398,7 @@ pub enum WorldEffect {
     },
     AttachToTarget {
         key: &'static str,
+        kind: AttachmentKind,
         consume_on: AttachmentConsumeOn,
         dur_combat_ms: u64,
         status_taken: Option<(ElemFilter, f64)>,
@@ -456,6 +483,68 @@ pub enum WorldEffect {
         consume: bool,
         effects: Vec<WorldEffect>,
     },
+}
+
+impl WorldEffect {
+    /// Exhaustive classification for beam SP-wait budgeting: any newly added `WorldEffect`
+    /// must be explicitly classified here rather than silently falling through a wildcard.
+    pub fn is_setup_effect(&self) -> bool {
+        match self {
+            Self::ApplyBuff(b) => matches!(
+                b.target,
+                BuffTarget::AllAllies
+                    | BuffTarget::OtherAllies
+                    | BuffTarget::Slot(_)
+                    | BuffTarget::Enemy
+            ),
+            Self::TriggerControllerFinalStrike { .. }
+            | Self::ConsumeHp { .. }
+            | Self::OpenField { .. }
+            | Self::OpenDamageRecordingPool { .. }
+            | Self::AttachToTarget { .. }
+            | Self::ScheduleLocalCue { .. }
+            | Self::ScheduleNamedCue { .. }
+            | Self::OpenComboOpportunity { .. }
+            | Self::PhysicalControl { .. }
+            | Self::ApplyPhysAnomaly { .. }
+            | Self::ApplyArtsInfliction { .. }
+            | Self::TriggerForcedArtsAnomaly { .. }
+            | Self::ConsumeArtsInfliction { .. }
+            | Self::ConsumeArtsAnomalies { .. }
+            | Self::AddBreakStacksDirectly { .. }
+            | Self::DealPhysicalReaction { .. }
+            | Self::ReduceSelfComboCd { .. }
+            | Self::ReduceSlotComboCd { .. }
+            | Self::GainLink { .. }
+            | Self::ArmOneShotAllySpRefund { .. } => true,
+            Self::FinishNamedCue { effects, .. } | Self::WithPreservedCast { effects, .. } => {
+                effects.iter().any(Self::is_setup_effect)
+            }
+            Self::DealHit(_)
+            | Self::SetGuard { .. }
+            | Self::RefundCastSp { .. }
+            | Self::ExpectedSkillSp { .. }
+            | Self::RemoveBuff { .. }
+            | Self::Heal { .. }
+            | Self::Shield { .. }
+            | Self::Weaken { .. }
+            | Self::RecoverSkillSp { .. }
+            | Self::GrantSelfEnergy { .. }
+            | Self::CloseDamageRecordingPool { .. }
+            | Self::CloseField { .. }
+            | Self::ConsumeTargetAttachment { .. }
+            | Self::CloseComboOpportunity
+            | Self::ScaleSelfComboCdRemaining { .. }
+            | Self::SetSelfComboCdRate { .. }
+            | Self::SetForcedController { .. }
+            | Self::LockSelfEnergyGain { .. }
+            | Self::ClearTargetControl { .. }
+            | Self::ExtendAirborne { .. }
+            | Self::SetTargetControl { .. }
+            | Self::CancelNamedCue { .. }
+            | Self::PreserveCastContext { .. } => false,
+        }
+    }
 }
 
 pub type EffectList = smallvec::SmallVec<[WorldEffect; 4]>;
@@ -620,6 +709,17 @@ pub enum CombatFact {
         source_slot: u8,
         slot: u8,
         was_full: bool,
+        #[allow(dead_code)] // Endfield 2.0 primitive
+        overhealed: bool,
+        #[allow(dead_code)] // Endfield 2.0 primitive
+        overflow_hp: f64,
+    },
+    #[allow(dead_code)] // Endfield 2.0 primitive
+    SlotHpLost {
+        slot: u8,
+        amount: f64,
+        hp_ratio: f64,
+        from_enemy: bool,
     },
     EnhancedAttackImpact {
         slot: u8,
@@ -630,7 +730,7 @@ pub enum CombatFact {
         source_slot: u8,
     },
     AttachmentApplied {
-        key: &'static str,
+        kind: AttachmentKind,
     },
     AmplifiedSkillHit {
         source_slot: u8,
@@ -689,7 +789,7 @@ pub enum CombatFact {
         stacks: u8,
     },
     AttachmentConsumed {
-        key: &'static str,
+        kind: AttachmentKind,
         owner_slot: u8,
         consumer_slot: u8,
     },
@@ -727,6 +827,7 @@ pub enum CombatFactKind {
     LinkGained = 23,
     AttachmentConsumed = 24,
     AllyComboExecuted = 25,
+    SlotHpLost = 26,
 }
 
 impl CombatFact {
@@ -737,6 +838,7 @@ impl CombatFact {
             Self::EnemyCharging => CombatFactKind::EnemyCharging,
             Self::TargetDefeated => CombatFactKind::TargetDefeated,
             Self::Healed { .. } => CombatFactKind::Healed,
+            Self::SlotHpLost { .. } => CombatFactKind::SlotHpLost,
             Self::EnhancedAttackImpact { .. } => CombatFactKind::EnhancedAttackImpact,
             Self::FinisherImpact => CombatFactKind::FinisherImpact,
             Self::Shattered { .. } => CombatFactKind::Shattered,
@@ -763,7 +865,7 @@ impl CombatFact {
     }
 
     #[inline]
-    pub const fn bit(&self) -> u32 {
-        1u32 << (self.kind() as u8)
+    pub const fn bit(&self) -> u64 {
+        1u64 << (self.kind() as u8)
     }
 }

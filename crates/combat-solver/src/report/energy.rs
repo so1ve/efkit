@@ -109,7 +109,7 @@ pub fn program_charge_reports(
             base_from_battle: (acc.base_battle_milli + acc.base_talent_milli) as f64 / 1000.0,
             base_from_combo: acc.base_combo_milli as f64 / 1000.0,
             base_from_sp_convert: acc.base_sp_convert_milli as f64 / 1000.0,
-            flat_energy: acc.flat_milli as f64 / 1000.0,
+            flat_energy: (acc.flat_milli - acc.tactical_item_milli).max(0) as f64 / 1000.0,
             tactical_item_energy: acc.tactical_item_milli as f64 / 1000.0,
             tactical_item_uses: acc.tactical_item_uses,
             accepts_sp_convert: s.accepts_sp_convert,

@@ -22,9 +22,10 @@ use super::state::{
     available_link_window, cast_edge, controller_final_strike_unlocks_combo, enumerate_legal_edges,
     find_immediate_precise_followup, impact_states, missing_opening_setup_with_priority,
     once_policy, primary_ready_after_inflight_cues, prune_pareto_trajectories,
-    slot_has_active_non_pool_chain_continuation, slot0_elem, squad_combo_setup_mask,
+    slot_has_active_non_pool_chain_continuation, squad_combo_setup_mask,
     squad_opening_setup_priorities, squad_participation_counts, step_wasted_link_penalty,
 };
+use crate::engine::world::SquadSlotStatic;
 
 /// Opens any low-cost persistent team stance once at t = 0.0s before the repeating 1-round loop.
 fn run_easy_stance_prelude(
@@ -154,7 +155,7 @@ fn detect_round_opener_slot(
         .iter()
         .take(ctx.n_slots)
         .any(|s| s.role == ResolvedRole::PrimaryCore);
-    let s0_elem = slot0_elem(ctx.squad);
+    let s0_elem = SquadSlotStatic::slot0_elem(ctx.squad);
     missing_opening_setup_with_priority(root, ctx.squad, |p| p >= 2).and_then(|(si, action, _)| {
         if !has_any_primary {
             return Some(si);
@@ -1599,14 +1600,14 @@ pub(super) fn search_easy_repeating_trajectories(ctx: &BeamCtx<'_>) -> Vec<Compl
     let mut scratch = BeamProbeScratch::default();
 
     let combo_setup_mask = squad_combo_setup_mask(ctx.squad);
-    let pool_keys = pool_settlement_policy_keys(ctx.squad, &[]);
+    let pool_keys = pool_settlement_policy_keys(ctx.squad);
     let mut with_stance = root.clone();
     let prelude_steps = run_easy_stance_prelude(ctx, &mut with_stance, &mut scratch);
     let has_high_sp_timed_followup = if ctx.n_slots == 0 {
         false
     } else {
         let tv = TeamStaticView {
-            slot0_elem: slot0_elem(ctx.squad),
+            slot0_elem: SquadSlotStatic::slot0_elem(ctx.squad),
         };
         let mut policies = Vec::new();
         (0..ctx.n_slots).any(|si| {

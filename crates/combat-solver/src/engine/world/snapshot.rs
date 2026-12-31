@@ -92,6 +92,7 @@ impl WorldState {
                 } else {
                     0.0
                 },
+                max_hp: member.panel.report.hp,
             };
         }
         let squad_health_shields = health

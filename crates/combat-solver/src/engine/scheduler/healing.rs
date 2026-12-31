@@ -1,7 +1,7 @@
 use super::stepper::SchedulerCtx;
 use crate::api::DefenseSupportKind;
 use crate::engine::observers::SimSink;
-use crate::engine::reactions::on_heal_proc_gear_hooks;
+use crate::engine::reactions::{HealProcEvent, on_heal_proc_gear_hooks};
 use crate::engine::world::WorldState;
 use crate::equipment::hooks::{SupportEffect, SupportEvent};
 use crate::operators::{BuffStat, CombatFact, HitSkillKind};
@@ -32,25 +32,32 @@ impl SchedulerCtx<'_> {
         }
         let missing = world.health(recipient).missing_hp;
         let was_full = missing == 0.0;
-        if !was_full {
-            let panel = &self.squad[healer].panel;
-            let output = panel.report.heal_output_bonus
-                + world.stat_bonus(healer, BuffStat::HealOutput)
-                + panel.weapon_passive.heal_output_bonus(source);
-            let received = world
-                .incoming_modifiers(self.squad, recipient)
-                .healing_received
-                + self.squad[recipient].panel.report.heal_taken_bonus;
+        let panel = &self.squad[healer].panel;
+        let output = panel.report.heal_output_bonus
+            + world.stat_bonus(healer, BuffStat::HealOutput)
+            + panel.weapon_passive.heal_output_bonus(source);
+        let received = world
+            .incoming_modifiers(self.squad, recipient)
+            .healing_received
+            + self.squad[recipient].panel.report.heal_taken_bonus;
+        let effective_heal = (amount * (1.0 + output) * (1.0 + received)).max(0.0);
+        let healed_hp = missing.min(effective_heal);
+        let raw_overflow_hp = (effective_heal - healed_hp).max(0.0);
+        let tracked_hp = world.has_health_state() || world.target.conditions.enemy_attacks;
+        let overhealed =
+            world.target.conditions.assume_overheal || (tracked_hp && raw_overflow_hp > 1e-6);
+        let overflow_hp = if overhealed { raw_overflow_hp } else { 0.0 };
+        if healed_hp > 0.0 {
             let health = world.health_mut(recipient);
-            health.missing_hp =
-                (health.missing_hp - amount * (1.0 + output) * (1.0 + received)).max(0.0);
+            health.missing_hp = (health.missing_hp - healed_hp).max(0.0);
         }
         sink.defense(
             world.clock,
             self.squad[healer].slot,
             DefenseSupportKind::Healed {
                 target_slot: self.squad[recipient].slot,
-                amount: missing - world.health(recipient).missing_hp,
+                amount: healed_hp,
+                overheal_amount: overflow_hp,
                 was_full,
             },
         );
@@ -58,8 +65,21 @@ impl SchedulerCtx<'_> {
             source_slot: healer as u8,
             slot: recipient as u8,
             was_full,
+            overhealed,
+            overflow_hp,
         });
-        on_heal_proc_gear_hooks(world, healer, self.squad, source, recipient as u8, sink);
+        on_heal_proc_gear_hooks(
+            world,
+            healer,
+            self.squad,
+            HealProcEvent {
+                source,
+                recipient: recipient as u8,
+                overhealed,
+                overflow_hp,
+            },
+            sink,
+        );
     }
 
     pub(super) fn apply_weapon_support<S: SimSink>(

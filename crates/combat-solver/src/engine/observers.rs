@@ -222,6 +222,7 @@ pub enum SimEvent {
         is_enhanced: bool,
         is_finisher: bool,
         is_aerial: bool,
+        triggered_by_slot: Option<u8>,
         damage: f64,
         start_elapsed_ms: u64,
         end_elapsed_ms: u64,

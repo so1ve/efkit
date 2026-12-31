@@ -443,3 +443,82 @@ fn permanent_only_weapons_grant_arts_without_combat_events() {
         near(atk(&s, 0), 0.0);
     }
 }
+
+#[test]
+fn consume_hp_and_real_overheal_drive_hp_ratios_and_lynx_without_assume_overheal() {
+    let t = suit("suit_heal01");
+    let mut s = sim(&t);
+    let max_hp = f64::from(t[2].panel.report.hp);
+    assert!(max_hp > 0.0);
+    assert!(!s.world.target.conditions.assume_overheal);
+
+    emit(
+        &mut s,
+        0,
+        Battle,
+        Fx::ConsumeHp {
+            target: crate::operators::HpConsumeTarget::Slot(2),
+            amount: crate::operators::HpConsumeAmount::FractionOfMax(0.40),
+            floor_ratio: 0.10,
+            bypass_shield: true,
+        },
+    );
+    near(s.world.hp_ratio(2, &t), 0.60);
+    near(s.world.make_move_world_view(0, &t).hp_ratios[2], 0.60);
+
+    // Partial heal: no overflow -> base Lynx DR (15%).
+    emit(
+        &mut s,
+        0,
+        Battle,
+        Fx::Heal {
+            target: HealTarget::Slot(2),
+            amount: max_hp * 0.10,
+            extra_ratio: 0.0,
+            source: Battle,
+        },
+    );
+    let heal_mult =
+        (1.0 + t[0].panel.report.heal_output_bonus) * (1.0 + t[2].panel.report.heal_taken_bonus);
+    near(s.world.hp_ratio(2, &t), 0.60 + 0.10 * heal_mult);
+    near(s.world.stat_bonus(2, BuffStat::DmgReduction), 0.15);
+
+    // Real overflow heal past 100% HP upgrades Lynx DR to 30% without `assume_overheal`.
+    emit(
+        &mut s,
+        0,
+        Battle,
+        Fx::Heal {
+            target: HealTarget::Slot(2),
+            amount: max_hp * 0.50,
+            extra_ratio: 0.0,
+            source: Battle,
+        },
+    );
+    near(s.world.hp_ratio(2, &t), 1.0);
+    near(s.world.stat_bonus(2, BuffStat::DmgReduction), 0.30);
+}
+
+#[test]
+fn triggered_controller_final_strike_preserves_chain_and_applies_sp_and_poise() {
+    let t = suit("suit_heal01");
+    let mut s = sim(&t);
+    s.world.sp_milli = 100_000;
+    let stage_before = s.controller_chain_progress();
+    let poise_before = s.world.target.poise_current;
+
+    emit(
+        &mut s,
+        1,
+        Combo,
+        Fx::TriggerControllerFinalStrike {
+            mult_override: Some(2.0),
+            poise_override: Some(15.0),
+            sp_gain_override_milli: Some(12_000),
+            preserve_chain_progress: true,
+        },
+    );
+    assert_eq!(s.controller_chain_progress(), stage_before);
+    assert_eq!(s.world.sp_milli, 112_000);
+    near(s.world.target.poise_current - poise_before, 15.0);
+}

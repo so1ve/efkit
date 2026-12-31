@@ -560,11 +560,7 @@ pub fn compute_squad_mastery_priorities(
         return Vec::new();
     }
 
-    let slot0_elem = ctx
-        .squad
-        .first()
-        .map(|s| s.panel.report.element)
-        .unwrap_or(Elem::Physical);
+    let slot0_elem = SquadSlotStatic::slot0_elem(ctx.squad);
     let all_already_m3 = ctx.squad.iter().all(|s| {
         ctx.chosen_inputs
             .get(s.slot as usize)

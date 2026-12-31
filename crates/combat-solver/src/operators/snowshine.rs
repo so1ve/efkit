@@ -1,9 +1,11 @@
-use crate::api::{ComboTriggerKind, DummyTriggerKind, Elem, ResolvedRole};
+use crate::api::{
+    BuffTarget, ComboTriggerKind, DummyTriggerKind, Elem, ElemFilter, ResolvedRole,
+};
 use crate::catalog::{SkillSlotKey, bb_val};
 use crate::operators::{
-    ArtsAnomalyKind, AttackChainSpec, CompileView, EnergySourceTag, FormId, HitOrder, HitSkillKind,
-    LocalMoveBuilder, MoveBlock, MoveEntry, MovePresentation, OperatorId, OperatorKit,
-    ScenarioRequirements, ScopedEffectEmitter, StartView, StateTags, StatusEffectKind, TargetScope,
+    ArtsAnomalyKind, AttackChainSpec, BuffRequest, BuffStat, CompileView, EnergySourceTag, FormId,
+    HitOrder, HitSkillKind, LocalMoveBuilder, MoveBlock, MoveEntry, MovePresentation, OperatorId,
+    OperatorKit, ScenarioRequirements, ScopedEffectEmitter, StartView, StateTags, TargetScope,
     TeamStaticView, WorldEffect, WorldView,
 };
 
@@ -24,6 +26,7 @@ pub struct Kit {
     attack_chain: AttackChainSpec,
     battle_mult: f64,
     battle_sp_return: f64,
+    battle_shelter: f64,
     combo_cd_ms: u64,
     combo_usp: f64,
     ult_cd_ms: u64,
@@ -62,6 +65,7 @@ impl OperatorKit for Kit {
             attack_chain: view.standard_attack_chain(Elem::Physical),
             battle_mult: bb_val(&bbb, "atk_scale", 4.5),
             battle_sp_return: bb_val(&bbb, "atb_return_base", 30.0),
+            battle_shelter: bb_val(&bbb, "dmg_reduce", 0.9),
             combo_cd_ms: view.combo_base_cd_ms(),
             combo_usp: bb_val(&cbb, "usp", 10.0),
             ult_cd_ms: view.ult_cd_ms(),
@@ -179,9 +183,14 @@ impl OperatorKit for Kit {
                 fx.emit(WorldEffect::RefundCastSp {
                     sp_milli: (self.battle_sp_return * 1000.0).round() as i64,
                 });
-                fx.emit(WorldEffect::ApplyStatusEffect {
-                    kind: StatusEffectKind::Shelter,
-                });
+                fx.emit(WorldEffect::ApplyBuff(BuffRequest::new(
+                    "snowshine_shelter",
+                    BuffTarget::AllAllies,
+                    BuffStat::Shelter,
+                    ElemFilter::All,
+                    self.battle_shelter,
+                    840,
+                )));
             }
             Cue::Counter => {
                 if self.extra_sp > 0 {

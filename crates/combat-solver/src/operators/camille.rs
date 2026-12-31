@@ -344,6 +344,7 @@ impl OperatorKit for Kit {
             source_slot,
             slot,
             was_full,
+            ..
         } = *fact
             && source_slot == view.my_slot
             && slot == view.my_slot

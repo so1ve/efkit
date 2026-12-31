@@ -1,7 +1,31 @@
 use rustc_hash::FxHashMap;
 
-use crate::api::{Elem, ResolvedRole};
+use crate::api::{AttrKey, Elem, ResolvedRole};
 use crate::catalog::bb_val;
+
+#[derive(Clone, Copy, Debug, Default)]
+pub struct SuitStaticBonus {
+    pub raw_attrs: [f64; 4],
+    pub hp_flat: f64,
+    pub hp_pct: f64,
+    pub combo_cd_reduction: f64,
+    pub ult_charge_eff: f64,
+    pub arts_intensity: f64,
+    pub crit_rate: f64,
+    pub poise_bonus: f64,
+    pub permanent_atk_pct: f64,
+    pub all_skill_dmg_bonus: f64,
+    pub all_dmg_bonus: f64,
+    pub spell_dmg_bonus: f64,
+    pub heal_output_bonus: f64,
+    pub dmg_taken_scalar: f64,
+}
+
+#[derive(Clone, Copy, Debug, Default)]
+pub struct SuitSpec {
+    pub static_bonus: SuitStaticBonus,
+    pub passive: CompiledSuitPassive,
+}
 
 pub(super) const SUIT_BUFF_ETERNAL_XIRANITE_OTHERS_DMG: &str = "suit_eternal_xiranite_others_dmg";
 pub(super) const SUIT_BUFF_FRONTIERS_TEAM_DMG: &str = "suit_frontiers_team_dmg";
@@ -127,71 +151,167 @@ pub enum CompiledSuitPassive {
     AicFieldwork,
 }
 
-impl CompiledSuitPassive {
-    pub fn compile(suit_id: &str, bb: &FxHashMap<String, f64>) -> Self {
-        let dur_ms = ((bb_val(bb, "duration", 15.0) * 1000.0).round() as u64).max(1000);
-        match suit_id {
-            "suit_atk02" => Self::Type50Yinglung {
+/// Single declarative registry for every equipment suit: maps `(suit_id, bb)` into
+/// both explicit static bonuses (`hp_flat` vs `hp_pct` without heuristic guessing) and
+/// the compiled runtime passive.
+pub fn compile_suit_spec(suit_id: &str, bb: &FxHashMap<String, f64>) -> SuitSpec {
+    let mut static_bonus = SuitStaticBonus {
+        dmg_taken_scalar: 1.0,
+        ..SuitStaticBonus::default()
+    };
+    let dur_ms = ((bb_val(bb, "duration", 15.0) * 1000.0).round() as u64).max(1000);
+    let passive = match suit_id {
+        "suit_agi01" => {
+            static_bonus.raw_attrs[AttrKey::Agi.idx()] += bb_val(bb, "agi_up", 0.0);
+            CompiledSuitPassive::None
+        }
+        "suit_str01" => {
+            static_bonus.raw_attrs[AttrKey::Str.idx()] += bb_val(bb, "str_up", 0.0);
+            CompiledSuitPassive::None
+        }
+        "suit_will01" => {
+            static_bonus.raw_attrs[AttrKey::Will.idx()] += bb_val(bb, "will_up", 0.0);
+            CompiledSuitPassive::None
+        }
+        "suit_wisd01" => {
+            static_bonus.raw_attrs[AttrKey::Wisd.idx()] += bb_val(bb, "wisd_up", 0.0);
+            CompiledSuitPassive::None
+        }
+        "suit_stragi01" | "suit_wisdwill01" => {
+            static_bonus.hp_flat += bb_val(bb, "hp_up", 0.0);
+            CompiledSuitPassive::None
+        }
+        "suit_usp01" => {
+            static_bonus.ult_charge_eff += bb_val(bb, "ultimate_gain_up", 0.0);
+            CompiledSuitPassive::None
+        }
+        "suit_atk02" => {
+            static_bonus.permanent_atk_pct += bb_val(bb, "atk_up", 0.0);
+            CompiledSuitPassive::Type50Yinglung {
                 combo_dmg: bb_val(bb, "dmg_up", 0.2),
-            },
-            "suit_attri01" => Self::Bonekrusha {
+            }
+        }
+        "suit_attri01" => {
+            static_bonus.permanent_atk_pct += bb_val(bb, "atk_up", 0.0);
+            CompiledSuitPassive::Bonekrusha {
                 battle_dmg: bb_val(bb, "dmg_up", 0.3),
-            },
-            "suit_burst01" => Self::TideSurge {
+            }
+        }
+        "suit_burst01" => {
+            static_bonus.all_skill_dmg_bonus += bb_val(bb, "skill_dmg_up", 0.0);
+            CompiledSuitPassive::TideSurge {
                 spell_dmg: bb_val(bb, "spell_dmg_up", 0.35),
-            },
-            "suit_spellburst" => Self::DeepRampart {
+            }
+        }
+        "suit_spellburst" => {
+            static_bonus.spell_dmg_bonus += bb_val(bb, "spell_dmg_up", 0.0);
+            CompiledSuitPassive::DeepRampart {
                 arts_per_stack: bb_val(bb, "phy_spell_up", 16.0),
-            },
-            "suit_fire_natr01" => Self::HotWork {
+            }
+        }
+        "suit_fire_natr01" => {
+            static_bonus.arts_intensity += bb_val(bb, "phy_spell_up", 0.0);
+            CompiledSuitPassive::HotWork {
                 fire_dmg: bb_val(bb, "fire_dmg_up", 0.5),
                 nature_dmg: bb_val(bb, "nature_dmg_up", 0.5),
-            },
-            "suit_pulse_cryst01" => Self::PulserLabs {
+            }
+        }
+        "suit_pulse_cryst01" => {
+            static_bonus.arts_intensity += bb_val(bb, "phy_spell_up", 0.0);
+            CompiledSuitPassive::PulserLabs {
                 pulse_dmg: bb_val(bb, "pulse_dmg_up", 0.5),
                 cryst_dmg: bb_val(bb, "cryst_dmg_up", 0.5),
-            },
-            ULT_CHARGE_SUIT_ID => Self::EternalXiranite {
+            }
+        }
+        ULT_CHARGE_SUIT_ID => {
+            static_bonus.hp_flat += bb_val(bb, "hp_up", 0.0);
+            CompiledSuitPassive::EternalXiranite {
                 others_dmg: bb_val(bb, "dmg_up", 0.16),
                 dur_ms,
-            },
-            "suit_atb01" => Self::Frontiers {
+            }
+        }
+        "suit_atb01" => {
+            if let Some(&v) = bb.get("comboskill_cooldown") {
+                static_bonus.combo_cd_reduction += (1.0 - v).max(0.0);
+            }
+            CompiledSuitPassive::Frontiers {
                 team_dmg: bb_val(bb, "dmg_up", 0.16),
                 dur_ms,
-            },
-            "suit_combo_cd01" => Self::Qingbo {
+            }
+        }
+        "suit_combo_cd01" => {
+            if let Some(&v) = bb.get("comboskill_cooldown") {
+                static_bonus.combo_cd_reduction += (1.0 - v).max(0.0);
+            }
+            CompiledSuitPassive::Qingbo {
                 skill_dmg: bb_val(bb, "spell_up", 0.2),
-            },
-            "suit_poise01" => Self::Aethertech {
+            }
+        }
+        "suit_poise01" => {
+            static_bonus.permanent_atk_pct += bb_val(bb, "atk_up", 0.0);
+            CompiledSuitPassive::Aethertech {
                 phys_dmg_per_stack: bb_val(bb, "phy_dmg_up", 0.08),
                 max_stack_phys_dmg: bb_val(bb, "phy_dmg_up2", 0.16),
                 dur_ms,
-            },
-            "suit_crush_fracture" => Self::GrizzledEdge {
+            }
+        }
+        "suit_crush_fracture" => {
+            static_bonus.permanent_atk_pct += bb_val(bb, "atk_up", 0.0);
+            CompiledSuitPassive::GrizzledEdge {
                 phys_dmg_per_stack: bb_val(bb, "phy_dmg_up_perstack", 0.06),
                 enhanced_mult: bb_val(bb, "special_multi", 1.5),
-            },
-            "suit_phy01" => Self::Swordmancer {
+            }
+        }
+        "suit_phy01" => {
+            static_bonus.poise_bonus += bb_val(bb, "poise_up", 0.0);
+            CompiledSuitPassive::Swordmancer {
                 atk_scale: bb_val(bb, "atk_scale", 2.5),
                 poise: bb_val(bb, "poise", 10.0),
                 cd_ms: dur_ms,
-            },
-            "suit_criti01" => Self::MiSecurity {
+            }
+        }
+        "suit_criti01" => {
+            static_bonus.crit_rate += bb_val(bb, "crit_up", 0.0);
+            CompiledSuitPassive::MiSecurity {
                 atk_per_stack: bb_val(bb, "atk_up", 0.05),
                 full_crit_rate: bb_val(bb, "crit_up2", 0.05),
                 dur_ms,
-            },
-            "suit_expend_spell01" => Self::Xiranflow {
+            }
+        }
+        "suit_expend_spell01" => {
+            static_bonus.permanent_atk_pct += bb_val(bb, "atk_up", 0.0);
+            CompiledSuitPassive::Xiranflow {
                 spell_dmg_per_stack: bb_val(bb, "spell_dmg_up", 0.15),
-            },
-            "suit_heal01" => Self::Lynx {
+            }
+        }
+        "suit_heal01" => {
+            static_bonus.heal_output_bonus += bb_val(bb, "heal_up", 0.0);
+            CompiledSuitPassive::Lynx {
                 dmg_red: (1.0 - bb_val(bb, "dmg_taken_down", 0.85)).max(0.0),
                 overheal_dmg_red: (1.0 - bb_val(bb, "dmg_taken_down2", 0.70)).max(0.0),
                 dur_ms,
-            },
-            STARTER_SUIT_ID => Self::AicFieldwork,
-            _ => Self::None,
+            }
         }
+        STARTER_SUIT_ID => {
+            static_bonus.ult_charge_eff += bb_val(bb, "ultimate_gain_up", 0.0);
+            static_bonus.all_dmg_bonus += bb_val(bb, "dmg_up", 0.0);
+            let dmg_taken = bb_val(bb, "dmg_taken_down", 1.0);
+            if dmg_taken > 0.0 && dmg_taken < 1.0 {
+                static_bonus.dmg_taken_scalar *= dmg_taken;
+            }
+            CompiledSuitPassive::AicFieldwork
+        }
+        _ => CompiledSuitPassive::None,
+    };
+    SuitSpec {
+        static_bonus,
+        passive,
+    }
+}
+
+impl CompiledSuitPassive {
+    pub fn compile(suit_id: &str, bb: &FxHashMap<String, f64>) -> Self {
+        compile_suit_spec(suit_id, bb).passive
     }
 
     #[inline]

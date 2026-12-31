@@ -58,8 +58,14 @@ describe("WASM FFI contract smoke", () => {
     }));
     expect(unguarded.ok, formatCombatError(unguarded.error)).toBe(true);
     const [hold] = unguarded.report!.cues;
-    expect(hold.defenseEvents).toContainEqual(expect.objectContaining({ kind: "controller_damaged", combatMs: 3000 }));
+    expect(hold.defenseEvents).toContainEqual(expect.objectContaining({
+      kind: "slot_hp_lost",
+      targetSlot: 0,
+      source: "enemy_attack",
+      combatMs: 3000,
+    }));
     expect(hold.squadHealthShields?.[0].missingHp).toBeGreaterThan(0);
+    expect(hold.squadHealthShields?.[0].maxHp).toBeGreaterThan(0);
   });
 
   it("applies prebattle potions and reports tactical energy from a real replay", () => {

@@ -8,7 +8,7 @@ use crate::engine::reactions::{
     ApplyInflictionArgs, ArtsAnomalyArgs, ConsumeAnomaliesArgs, ConsumeInflictionArgs,
     PhysAnomalyArgs, apply_arts_infliction, apply_break_stacks, apply_phys_anomaly,
     consume_arts_anomalies, consume_arts_infliction, on_buff_applied_gear_hooks,
-    on_skill_sp_recovered_gear_hooks, on_status_effect_gear_hooks, trigger_forced_arts_anomaly,
+    on_skill_sp_recovered_gear_hooks, on_weaken_applied_gear_hooks, trigger_forced_arts_anomaly,
     weapon_event,
 };
 use crate::engine::world::{
@@ -325,6 +325,23 @@ impl<'a> SchedulerCtx<'a> {
                         sink,
                     );
                 }
+                WorldEffect::TriggerControllerFinalStrike {
+                    mult_override,
+                    poise_override,
+                    sp_gain_override_milli,
+                    preserve_chain_progress,
+                } => {
+                    self.execute_triggered_controller_final_strike(
+                        world,
+                        slot_idx as u8,
+                        mult_override,
+                        poise_override,
+                        sp_gain_override_milli,
+                        preserve_chain_progress,
+                        &mut emitted,
+                        sink,
+                    );
+                }
                 fx @ (WorldEffect::ApplyArtsInfliction { .. }
                 | WorldEffect::ConsumeArtsInfliction { .. }
                 | WorldEffect::TriggerForcedArtsAnomaly { .. }
@@ -345,12 +362,12 @@ impl<'a> SchedulerCtx<'a> {
                 fx @ (WorldEffect::SetGuard { .. }
                 | WorldEffect::Weaken { .. }
                 | WorldEffect::Shield { .. }
-                | WorldEffect::Heal { .. }) => {
+                | WorldEffect::Heal { .. }
+                | WorldEffect::ConsumeHp { .. }) => {
                     self.apply_defense_or_heal_effect(world, slot_idx, now, fx, &mut emitted, sink);
                 }
                 fx @ (WorldEffect::RemoveBuff { .. }
                 | WorldEffect::ApplyBuff(_)
-                | WorldEffect::ApplyStatusEffect { .. }
                 | WorldEffect::OpenDamageRecordingPool { .. }
                 | WorldEffect::CloseDamageRecordingPool { .. }
                 | WorldEffect::OpenField { .. }
@@ -445,40 +462,27 @@ impl<'a> SchedulerCtx<'a> {
                 pending_facts,
                 sink,
             );
-            if let Some((stage_index, total_stages, dur_ms)) = hit.aerial_chain_stage {
-                if hit.is_final_strike
-                    && damage > 0.0
-                    && world.current_controller_slot() == slot_idx as u8
-                {
-                    world.active_slots_mut()[slot_idx].stats.attack_chains += 1;
-                }
-                if S::ENABLED {
-                    let duration = u64::from(dur_ms.max(80));
-                    let start_elapsed_ms = world.clock.elapsed_ms.saturating_sub(duration / 2);
-                    sink.emit(SimEvent::BasicStageResolved {
-                        program_index: self.source.program_index,
-                        slot: self.squad[slot_idx].slot,
-                        stage_index,
-                        total_stages,
-                        is_final_strike: hit.is_final_strike && damage > 0.0,
-                        is_enhanced: false,
-                        is_finisher: false,
-                        is_aerial: true,
-                        damage,
-                        start_elapsed_ms,
-                        end_elapsed_ms: start_elapsed_ms + duration,
-                        hit: world.clock,
-                    });
-                }
-            }
-            if world.target.conditions.allow_target_kill && hit.finishes_ultimate && damage > 0.0 {
-                pending_facts.push(CombatFact::TargetDefeated);
-            }
-            if hit.is_final_strike
+            if let Some(meta) = hit.basic_stage_meta {
+                self.record_basic_stage_resolution(
+                    world,
+                    slot_idx,
+                    meta,
+                    hit.is_final_strike && damage > 0.0,
+                    false,
+                    false,
+                    damage,
+                    None,
+                    self.source.program_index,
+                    sink,
+                );
+            } else if hit.is_final_strike
                 && damage > 0.0
                 && world.current_controller_slot() == slot_idx as u8
             {
                 self.final_strikes_completed += 1;
+            }
+            if world.target.conditions.allow_target_kill && hit.finishes_ultimate && damage > 0.0 {
+                pending_facts.push(CombatFact::TargetDefeated);
             }
             damage > 0.0
         };
@@ -728,13 +732,7 @@ impl<'a> SchedulerCtx<'a> {
             WorldEffect::Weaken { rate, duration_ms } => {
                 world.target.weaken_rate = rate;
                 world.target.weaken_until_ms = now + duration_ms;
-                on_status_effect_gear_hooks(
-                    world,
-                    slot_idx as u8,
-                    self.squad,
-                    crate::operators::StatusEffectKind::Weaken,
-                    sink,
-                );
+                on_weaken_applied_gear_hooks(world, slot_idx as u8, self.squad, sink);
             }
             WorldEffect::Shield {
                 amount,
@@ -838,6 +836,53 @@ impl<'a> SchedulerCtx<'a> {
                     );
                 }
             }
+            WorldEffect::ConsumeHp {
+                target,
+                amount,
+                floor_ratio,
+                bypass_shield,
+            } => {
+                use crate::operators::HpConsumeTarget;
+                let ctrl = world.current_controller_slot() as usize;
+                for i in 0..self.squad.len() {
+                    let targeted = match target {
+                        HpConsumeTarget::SelfOnly => i == slot_idx,
+                        HpConsumeTarget::Controller => i == ctrl,
+                        HpConsumeTarget::Team => true,
+                        HpConsumeTarget::Slot(s) => i == usize::from(s),
+                    };
+                    if !targeted {
+                        continue;
+                    }
+                    let max_hp = f64::from(self.squad[i].panel.report.hp.max(1));
+                    let (lost, hp_ratio) =
+                        world.consume_slot_hp(i, max_hp, amount, floor_ratio, bypass_shield);
+                    if lost > 0.0 {
+                        sink.defense(
+                            world.clock,
+                            self.squad[slot_idx].slot,
+                            DefenseSupportKind::SlotHpLost {
+                                target_slot: self.squad[i].slot,
+                                amount: lost,
+                                source: if i == slot_idx {
+                                    crate::api::HpLossSource::SelfConsume
+                                } else {
+                                    crate::api::HpLossSource::AllyConsume
+                                },
+                            },
+                        );
+                        crate::engine::reactions::on_slot_hp_lost_gear_hooks(
+                            world, i as u8, lost, hp_ratio, false, self.squad, sink,
+                        );
+                        pending_facts.push(CombatFact::SlotHpLost {
+                            slot: i as u8,
+                            amount: lost,
+                            hp_ratio,
+                            from_enemy: false,
+                        });
+                    }
+                }
+            }
             _ => unreachable!("non-defense/heal effect routed to apply_defense_or_heal_effect"),
         }
     }
@@ -872,9 +917,6 @@ impl<'a> SchedulerCtx<'a> {
                 if req.stack_mode != BuffStackMode::Recalculate {
                     on_buff_applied_gear_hooks(world, slot_idx as u8, self.squad, &req, sink);
                 }
-            }
-            WorldEffect::ApplyStatusEffect { kind } => {
-                on_status_effect_gear_hooks(world, slot_idx as u8, self.squad, kind, sink);
             }
             WorldEffect::OpenDamageRecordingPool {
                 expiry_hit_key,
@@ -990,6 +1032,7 @@ impl<'a> SchedulerCtx<'a> {
             }
             WorldEffect::AttachToTarget {
                 key,
+                kind,
                 consume_on,
                 dur_combat_ms,
                 status_taken,
@@ -999,13 +1042,14 @@ impl<'a> SchedulerCtx<'a> {
                     world,
                     slot_idx,
                     self.squad,
-                    WeaponEvent::TargetAttached { key },
+                    WeaponEvent::TargetAttached { kind },
                     sink,
                 );
-                pending_facts.push(CombatFact::AttachmentApplied { key });
+                pending_facts.push(CombatFact::AttachmentApplied { kind });
                 world.target.attachments.retain(|a| a.key != key);
                 world.target.attachments.push(TargetAttachment {
                     key,
+                    kind,
                     owner_slot: slot_idx as u8,
                     consume_on,
                     expires_combat_ms: now + dur_combat_ms,

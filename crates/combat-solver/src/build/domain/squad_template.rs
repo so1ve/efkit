@@ -57,9 +57,7 @@ impl UltimateChargeProfile {
     }
 
     pub fn probe_squad(squad: &[SquadSlotStatic], ctrl_slot: u8) -> [Self; 4] {
-        let slot0_elem = squad
-            .first()
-            .map_or(Elem::Physical, |s| s.panel.report.element);
+        let slot0_elem = SquadSlotStatic::slot0_elem(squad);
         let mut out = [Self::default(); 4];
         for (i, slot) in squad.iter().take(4).enumerate() {
             out[i] = Self::probe_slot(slot, slot0_elem, i == usize::from(ctrl_slot));

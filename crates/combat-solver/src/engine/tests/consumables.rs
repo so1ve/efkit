@@ -320,8 +320,8 @@ fn consumable_frontiers_keep_charge_tradeoffs_and_filter_potions_by_element() {
         enumerate_tactical_item_candidates(true),
         [None, Some(STEW), Some(HERBAL_DRINK), Some(PUDDING)]
     );
-    let physical = enumerate_prebattle_potion_candidates(Elem::Physical, ResolvedRole::PrimaryCore);
-    let elemental = enumerate_prebattle_potion_candidates(Elem::Pulse, ResolvedRole::PrimaryCore);
+    let physical = enumerate_prebattle_potion_candidates(Elem::Physical);
+    let elemental = enumerate_prebattle_potion_candidates(Elem::Pulse);
     assert_eq!(physical[0], None);
     assert_eq!(elemental[0], None);
     assert!(physical.contains(&Some("item_inn_drink_8")));

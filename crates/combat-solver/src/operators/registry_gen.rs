@@ -993,6 +993,48 @@ impl CompiledKitEnum {
         }
     }
 
+    pub(crate) fn hit_modifiers(&self, state: &LocalStateEnum, view: WorldView<'_>, hit: &HitOrder) -> HitModifiers {
+        match (self, state) {
+            (Self::Endministrator(k), LocalStateEnum::Endministrator(s)) => k.hit_modifiers(s, view, hit),
+            (Self::Perlica(k), LocalStateEnum::Perlica(s)) => k.hit_modifiers(s, view, hit),
+            (Self::ChenQianyu(k), LocalStateEnum::ChenQianyu(s)) => k.hit_modifiers(s, view, hit),
+            (Self::Wulfgard(k), LocalStateEnum::Wulfgard(s)) => k.hit_modifiers(s, view, hit),
+            (Self::Arclight(k), LocalStateEnum::Arclight(s)) => k.hit_modifiers(s, view, hit),
+            (Self::Ember(k), LocalStateEnum::Ember(s)) => k.hit_modifiers(s, view, hit),
+            (Self::Xaihi(k), LocalStateEnum::Xaihi(s)) => k.hit_modifiers(s, view, hit),
+            (Self::Avywenna(k), LocalStateEnum::Avywenna(s)) => k.hit_modifiers(s, view, hit),
+            (Self::Gilberta(k), LocalStateEnum::Gilberta(s)) => k.hit_modifiers(s, view, hit),
+            (Self::Snowshine(k), LocalStateEnum::Snowshine(s)) => k.hit_modifiers(s, view, hit),
+            (Self::Lifeng(k), LocalStateEnum::Lifeng(s)) => k.hit_modifiers(s, view, hit),
+            (Self::Laevatain(k), LocalStateEnum::Laevatain(s)) => k.hit_modifiers(s, view, hit),
+            (Self::Yvonne(k), LocalStateEnum::Yvonne(s)) => k.hit_modifiers(s, view, hit),
+            (Self::DaPan(k), LocalStateEnum::DaPan(s)) => k.hit_modifiers(s, view, hit),
+            (Self::Akekuri(k), LocalStateEnum::Akekuri(s)) => k.hit_modifiers(s, view, hit),
+            (Self::Catcher(k), LocalStateEnum::Catcher(s)) => k.hit_modifiers(s, view, hit),
+            (Self::Estella(k), LocalStateEnum::Estella(s)) => k.hit_modifiers(s, view, hit),
+            (Self::Fluorite(k), LocalStateEnum::Fluorite(s)) => k.hit_modifiers(s, view, hit),
+            (Self::Antal(k), LocalStateEnum::Antal(s)) => k.hit_modifiers(s, view, hit),
+            (Self::Alesh(k), LocalStateEnum::Alesh(s)) => k.hit_modifiers(s, view, hit),
+            (Self::Ardelia(k), LocalStateEnum::Ardelia(s)) => k.hit_modifiers(s, view, hit),
+            (Self::LastRite(k), LocalStateEnum::LastRite(s)) => k.hit_modifiers(s, view, hit),
+            (Self::Tangtang(k), LocalStateEnum::Tangtang(s)) => k.hit_modifiers(s, view, hit),
+            (Self::Rossi(k), LocalStateEnum::Rossi(s)) => k.hit_modifiers(s, view, hit),
+            (Self::Pogranichnik(k), LocalStateEnum::Pogranichnik(s)) => k.hit_modifiers(s, view, hit),
+            (Self::ZhuangFangyi(k), LocalStateEnum::ZhuangFangyi(s)) => k.hit_modifiers(s, view, hit),
+            (Self::Mifu(k), LocalStateEnum::Mifu(s)) => k.hit_modifiers(s, view, hit),
+            (Self::Arcane(k), LocalStateEnum::Arcane(s)) => k.hit_modifiers(s, view, hit),
+            (Self::Camille(k), LocalStateEnum::Camille(s)) => k.hit_modifiers(s, view, hit),
+            (Self::Typhoeus(k), LocalStateEnum::Typhoeus(s)) => k.hit_modifiers(s, view, hit),
+            (Self::Liino(k), LocalStateEnum::Liino(s)) => k.hit_modifiers(s, view, hit),
+            (Self::Si(k), LocalStateEnum::Si(s)) => k.hit_modifiers(s, view, hit),
+            (Self::ArgentFlow(k), LocalStateEnum::ArgentFlow(s)) => k.hit_modifiers(s, view, hit),
+            (Self::Purrchena(k), LocalStateEnum::Purrchena(s)) => k.hit_modifiers(s, view, hit),
+            (Self::Mimino(k), LocalStateEnum::Mimino(s)) => k.hit_modifiers(s, view, hit),
+            (Self::Kay(k), LocalStateEnum::Kay(s)) => k.hit_modifiers(s, view, hit),
+            _ => unreachable!("mismatched kit/state variant"),
+        }
+    }
+
     pub(crate) fn initial_state(&self, start: StartView) -> LocalStateEnum {
         match self {
             Self::Endministrator(k) => LocalStateEnum::Endministrator(k.initial_state(start)),
@@ -1527,45 +1569,45 @@ impl CompiledKitEnum {
     }
 
     #[inline]
-    pub(crate) const fn fact_interest_mask(&self) -> u32 {
+    pub(crate) const fn fact_interest_mask(&self) -> u64 {
         use CombatFactKind as K;
         match self {
-            Self::Endministrator(_) => (1u32 << (K::AllyComboExecuted as u8)) | (1u32 << (K::AttachmentConsumed as u8)),
-            Self::Perlica(_) => (1u32 << (K::ArtsAnomalyApplied as u8)) | (1u32 << (K::FinalStrikeImpact as u8)),
-            Self::ChenQianyu(_) => 1u32 << (K::PhysAnomalyApplied as u8),
-            Self::Wulfgard(_) => (1u32 << (K::ArtsAnomalyApplied as u8)) | (1u32 << (K::ArtsInflictionApplied as u8)),
-            Self::Arclight(_) => (1u32 << (K::ArtsAnomalyApplied as u8)) | (1u32 << (K::ArtsAnomalyConsumed as u8)),
-            Self::Ember(_) => 1u32 << (K::ControllerAttacked as u8),
-            Self::Xaihi(_) => 1u32 << (K::FinalStrikeImpact as u8),
-            Self::Avywenna(_) => 1u32 << (K::FinalStrikeImpact as u8),
-            Self::Gilberta(_) => (1u32 << (K::ArtsAnomalyApplied as u8)) | (1u32 << (K::PhysAnomalyApplied as u8)) | (1u32 << (K::TargetLaunched as u8)),
-            Self::Snowshine(_) => 1u32 << (K::ControllerAttacked as u8),
-            Self::Lifeng(_) => (1u32 << (K::FinalStrikeImpact as u8)) | (1u32 << (K::PhysAnomalyApplied as u8)),
-            Self::Laevatain(_) => (1u32 << (K::ArtsAnomalyApplied as u8)) | (1u32 << (K::ControllerAttacked as u8)) | (1u32 << (K::EnhancedAttackImpact as u8)) | (1u32 << (K::FinalStrikeImpact as u8)) | (1u32 << (K::FinisherImpact as u8)) | (1u32 << (K::TargetDefeated as u8)),
-            Self::Yvonne(_) => (1u32 << (K::EnhancedAttackImpact as u8)) | (1u32 << (K::FinalStrikeImpact as u8)),
-            Self::DaPan(_) => 1u32 << (K::PhysAnomalyApplied as u8),
-            Self::Akekuri(_) => (1u32 << (K::StaggerNodeReached as u8)) | (1u32 << (K::TargetStaggered as u8)),
-            Self::Catcher(_) => (1u32 << (K::ControllerAttacked as u8)) | (1u32 << (K::EnemyCharging as u8)),
-            Self::Estella(_) => (1u32 << (K::ArtsAnomalyApplied as u8)) | (1u32 << (K::Shattered as u8)),
-            Self::Fluorite(_) => (1u32 << (K::ArtsInflictionApplied as u8)) | (1u32 << (K::AttackEvaded as u8)) | (1u32 << (K::TargetDefeated as u8)),
-            Self::Antal(_) => (1u32 << (K::AmplifiedSkillHit as u8)) | (1u32 << (K::ArtsInflictionApplied as u8)) | (1u32 << (K::AttackEvaded as u8)) | (1u32 << (K::PhysAnomalyApplied as u8)) | (1u32 << (K::TargetDefeated as u8)),
-            Self::Alesh(_) => (1u32 << (K::ArtsAnomalyApplied as u8)) | (1u32 << (K::ArtsAnomalyConsumed as u8)) | (1u32 << (K::AttachmentApplied as u8)) | (1u32 << (K::AttachmentConsumed as u8)),
-            Self::Ardelia(_) => 1u32 << (K::FinalStrikeImpact as u8),
-            Self::LastRite(_) => (1u32 << (K::ArtsInflictionApplied as u8)) | (1u32 << (K::FinalStrikeImpact as u8)),
-            Self::Tangtang(_) => (1u32 << (K::ArtsInflictionApplied as u8)) | (1u32 << (K::FieldExpired as u8)) | (1u32 << (K::PlungeImpact as u8)) | (1u32 << (K::SpellBurstTriggered as u8)),
-            Self::Rossi(_) => (1u32 << (K::ArtsInflictionApplied as u8)) | (1u32 << (K::PhysAnomalyApplied as u8)),
-            Self::Pogranichnik(_) => 1u32 << (K::PhysAnomalyApplied as u8),
-            Self::ZhuangFangyi(_) => (1u32 << (K::AttackEvaded as u8)) | (1u32 << (K::FinalStrikeImpact as u8)) | (1u32 << (K::FinisherImpact as u8)),
-            Self::Mifu(_) => 1u32 << (K::PhysAnomalyApplied as u8),
-            Self::Arcane(_) => (1u32 << (K::ArtsInflictionApplied as u8)) | (1u32 << (K::FinalStrikeImpact as u8)) | (1u32 << (K::FinisherImpact as u8)),
-            Self::Camille(_) => (1u32 << (K::ArtsInflictionConsumed as u8)) | (1u32 << (K::Healed as u8)),
-            Self::Typhoeus(_) => (1u32 << (K::ControllerAttacked as u8)) | (1u32 << (K::SpellBurstTriggered as u8)),
-            Self::Liino(_) => (1u32 << (K::ArtsAnomalyApplied as u8)) | (1u32 << (K::ArtsAnomalyConsumed as u8)),
-            Self::Si(_) => (1u32 << (K::ArtsInflictionConsumed as u8)) | (1u32 << (K::TargetDefeated as u8)),
-            Self::ArgentFlow(_) => (1u32 << (K::ArtsAnomalyApplied as u8)) | (1u32 << (K::PhysAnomalyApplied as u8)),
-            Self::Purrchena(_) => 1u32 << (K::ControllerAttacked as u8),
-            Self::Mimino(_) => 1u32 << (K::TargetControlApplied as u8),
-            Self::Kay(_) => (1u32 << (K::ArtsAnomalyApplied as u8)) | (1u32 << (K::ArtsInflictionApplied as u8)) | (1u32 << (K::SpellBurstTriggered as u8)) | (1u32 << (K::StaggerNodeReached as u8)) | (1u32 << (K::TargetStaggered as u8)),
+            Self::Endministrator(_) => (1u64 << (K::AllyComboExecuted as u8)) | (1u64 << (K::AttachmentConsumed as u8)),
+            Self::Perlica(_) => (1u64 << (K::ArtsAnomalyApplied as u8)) | (1u64 << (K::FinalStrikeImpact as u8)),
+            Self::ChenQianyu(_) => 1u64 << (K::PhysAnomalyApplied as u8),
+            Self::Wulfgard(_) => (1u64 << (K::ArtsAnomalyApplied as u8)) | (1u64 << (K::ArtsInflictionApplied as u8)),
+            Self::Arclight(_) => (1u64 << (K::ArtsAnomalyApplied as u8)) | (1u64 << (K::ArtsAnomalyConsumed as u8)),
+            Self::Ember(_) => 1u64 << (K::ControllerAttacked as u8),
+            Self::Xaihi(_) => 1u64 << (K::FinalStrikeImpact as u8),
+            Self::Avywenna(_) => 1u64 << (K::FinalStrikeImpact as u8),
+            Self::Gilberta(_) => (1u64 << (K::ArtsAnomalyApplied as u8)) | (1u64 << (K::PhysAnomalyApplied as u8)) | (1u64 << (K::TargetLaunched as u8)),
+            Self::Snowshine(_) => 1u64 << (K::ControllerAttacked as u8),
+            Self::Lifeng(_) => (1u64 << (K::FinalStrikeImpact as u8)) | (1u64 << (K::PhysAnomalyApplied as u8)),
+            Self::Laevatain(_) => (1u64 << (K::ArtsAnomalyApplied as u8)) | (1u64 << (K::ControllerAttacked as u8)) | (1u64 << (K::EnhancedAttackImpact as u8)) | (1u64 << (K::FinalStrikeImpact as u8)) | (1u64 << (K::FinisherImpact as u8)) | (1u64 << (K::TargetDefeated as u8)),
+            Self::Yvonne(_) => (1u64 << (K::EnhancedAttackImpact as u8)) | (1u64 << (K::FinalStrikeImpact as u8)),
+            Self::DaPan(_) => 1u64 << (K::PhysAnomalyApplied as u8),
+            Self::Akekuri(_) => (1u64 << (K::StaggerNodeReached as u8)) | (1u64 << (K::TargetStaggered as u8)),
+            Self::Catcher(_) => (1u64 << (K::ControllerAttacked as u8)) | (1u64 << (K::EnemyCharging as u8)),
+            Self::Estella(_) => (1u64 << (K::ArtsAnomalyApplied as u8)) | (1u64 << (K::Shattered as u8)),
+            Self::Fluorite(_) => (1u64 << (K::ArtsInflictionApplied as u8)) | (1u64 << (K::AttackEvaded as u8)) | (1u64 << (K::TargetDefeated as u8)),
+            Self::Antal(_) => (1u64 << (K::AmplifiedSkillHit as u8)) | (1u64 << (K::ArtsInflictionApplied as u8)) | (1u64 << (K::AttackEvaded as u8)) | (1u64 << (K::PhysAnomalyApplied as u8)) | (1u64 << (K::TargetDefeated as u8)),
+            Self::Alesh(_) => (1u64 << (K::ArtsAnomalyApplied as u8)) | (1u64 << (K::ArtsAnomalyConsumed as u8)) | (1u64 << (K::AttachmentApplied as u8)) | (1u64 << (K::AttachmentConsumed as u8)),
+            Self::Ardelia(_) => 1u64 << (K::FinalStrikeImpact as u8),
+            Self::LastRite(_) => (1u64 << (K::ArtsInflictionApplied as u8)) | (1u64 << (K::FinalStrikeImpact as u8)),
+            Self::Tangtang(_) => (1u64 << (K::ArtsInflictionApplied as u8)) | (1u64 << (K::FieldExpired as u8)) | (1u64 << (K::PlungeImpact as u8)) | (1u64 << (K::SpellBurstTriggered as u8)),
+            Self::Rossi(_) => (1u64 << (K::ArtsInflictionApplied as u8)) | (1u64 << (K::PhysAnomalyApplied as u8)),
+            Self::Pogranichnik(_) => 1u64 << (K::PhysAnomalyApplied as u8),
+            Self::ZhuangFangyi(_) => (1u64 << (K::AttackEvaded as u8)) | (1u64 << (K::FinalStrikeImpact as u8)) | (1u64 << (K::FinisherImpact as u8)),
+            Self::Mifu(_) => 1u64 << (K::PhysAnomalyApplied as u8),
+            Self::Arcane(_) => (1u64 << (K::ArtsInflictionApplied as u8)) | (1u64 << (K::FinalStrikeImpact as u8)) | (1u64 << (K::FinisherImpact as u8)),
+            Self::Camille(_) => (1u64 << (K::ArtsInflictionConsumed as u8)) | (1u64 << (K::Healed as u8)),
+            Self::Typhoeus(_) => (1u64 << (K::ControllerAttacked as u8)) | (1u64 << (K::SpellBurstTriggered as u8)),
+            Self::Liino(_) => (1u64 << (K::ArtsAnomalyApplied as u8)) | (1u64 << (K::ArtsAnomalyConsumed as u8)),
+            Self::Si(_) => (1u64 << (K::ArtsInflictionConsumed as u8)) | (1u64 << (K::TargetDefeated as u8)),
+            Self::ArgentFlow(_) => (1u64 << (K::ArtsAnomalyApplied as u8)) | (1u64 << (K::PhysAnomalyApplied as u8)),
+            Self::Purrchena(_) => 1u64 << (K::ControllerAttacked as u8),
+            Self::Mimino(_) => 1u64 << (K::TargetControlApplied as u8),
+            Self::Kay(_) => (1u64 << (K::ArtsAnomalyApplied as u8)) | (1u64 << (K::ArtsInflictionApplied as u8)) | (1u64 << (K::SpellBurstTriggered as u8)) | (1u64 << (K::StaggerNodeReached as u8)) | (1u64 << (K::TargetStaggered as u8)),
         }
     }
 
@@ -1582,6 +1624,11 @@ impl CompiledKitEnum {
     #[inline]
     pub(crate) const fn has_controller_final_strike_effects(&self) -> bool {
         matches!(self, Self::Laevatain(_) | Self::LastRite(_))
+    }
+
+    #[inline]
+    pub(crate) const fn has_hit_modifiers(&self) -> bool {
+        matches!(self, Self::ChenQianyu(_) | Self::Yvonne(_))
     }
 
     pub(crate) fn reacts_immediately(&self, fact: &CombatFact) -> bool {

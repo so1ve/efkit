@@ -6,8 +6,9 @@ mod state;
 
 pub use self::burst::{BurstPolishInput, polish_program_burst_on_squad};
 pub(super) use self::state::{
-    ActionSpace, allows_burst_ultimate, cast_edge, make_program_instruction,
-    pure_support_wastes_link, resegment_unsplit_sustained_charge, sustained_controller_closed,
+    ActionSpace, allows_burst_ultimate, cast_edge, has_unclosed_energy_locked_followup,
+    make_program_instruction, pure_support_wastes_link, resegment_unsplit_sustained_charge,
+    sustained_controller_closed,
 };
 pub use self::state::{SlotChargeEnvelope, SynthesizedProgram};
 
@@ -33,54 +34,29 @@ use self::state::{
 pub(super) use self::state::{
     build_policy_map, squad_opening_setup_priorities, squad_supports_plunge,
 };
-use crate::api::DerivedMovePolicyMode;
 use crate::operators::{MoveFlags, SimMoveList, StartView};
-use rustc_hash::{FxHashMap, FxHashSet};
+use rustc_hash::FxHashSet;
 
-pub(super) fn pool_settlement_policy_keys(
-    squad: &[SquadSlotStatic],
-    derived_policies: &[DerivedPolicyEntry],
-) -> FxHashSet<&'static str> {
-    let slot0_elem = state::slot0_elem(squad);
+pub(super) fn pool_settlement_policy_keys(squad: &[SquadSlotStatic]) -> FxHashSet<&'static str> {
+    let slot0_elem = SquadSlotStatic::slot0_elem(squad);
     let mut moves = SimMoveList::default();
     let mut keys = FxHashSet::default();
     for (idx, slot) in squad.iter().enumerate().take(4) {
+        let initial = slot.kit.initial_state(StartView { hot_start: false });
         slot.kit.describe_moves_only(
-            &slot.kit.initial_state(StartView { hot_start: false }),
+            &initial,
             slot.probe_world_view(idx as u8, slot0_elem),
             &mut moves,
         );
         for mv in moves.iter() {
             if mv.flags.contains(MoveFlags::SETTLES_DAMAGE_POOL)
-                && let Some(key) = slot
-                    .kit
-                    .form_policy(
-                        &slot.kit.initial_state(StartView { hot_start: false }),
-                        0,
-                        mv.form,
-                    )
-                    .map(|p| p.key)
-                && !derived_policies
-                    .iter()
-                    .rev()
-                    .find(|p| p.key == key)
-                    .is_some_and(|p| p.mode == DerivedMovePolicyMode::Prefer)
+                && let Some(key) = slot.kit.form_policy(&initial, 0, mv.form).map(|p| p.key)
             {
                 keys.insert(key);
             }
         }
     }
     keys
-}
-
-pub(super) fn tier_policy_map<'a>(
-    _squad: &[SquadSlotStatic],
-    entries: &'a [DerivedPolicyEntry],
-    _tier: TierKey,
-) -> FxHashMap<&'a str, DerivedMovePolicyMode> {
-    // Respect explicit user policies across all tiers without blanket-forbidding
-    // pool-settlement derived moves in Easy; complexity vs. DPS is weighed by scoring.
-    build_policy_map(entries)
 }
 
 pub struct BeamSearchInput<'a> {
@@ -135,7 +111,7 @@ pub fn synthesize_beam_programs(input: &BeamSearchInput<'_>) -> Vec<SynthesizedP
     if input.squad.is_empty() {
         return Vec::new();
     }
-    let policy_map = tier_policy_map(input.squad, input.derived_policies, input.tier);
+    let policy_map = build_policy_map(input.derived_policies);
     let ult_profiles = UltimateChargeProfile::probe_squad(input.squad, input.ctrl_slot);
     let calib = calibrate_squad_potential(
         input.squad,

@@ -1,12 +1,12 @@
 use crate::api::{BuffTarget, Elem, ElemFilter};
 use crate::operators::{
     ArtsAnomalyKind, BuffConsumeOn, BuffRequest, BuffStackMode, BuffStat, HitOrder, HitSkillKind,
-    SkillMask, StatusEffectKind,
+    SkillMask,
 };
 
 use super::hooks::{
     GearBuffBuf, GearEvent, GearExtraHits, GearHitCtx, GearHitDmgMods, GearPostHitCritCtx,
-    GearPreBuffStats, SuitEvent,
+    GearPreBuffCtx, GearPreBuffStats, SuitEvent,
 };
 use super::state::{SuitLocalState, clamp_ms};
 use super::suits::{
@@ -85,13 +85,11 @@ pub(super) fn on_suit_event(
                 _ => {}
             }
         }
-        SuitEvent::StatusEffect(kind) => {
-            if matches!(kind, StatusEffectKind::Shelter | StatusEffectKind::Weaken) {
-                try_trigger_eternal_xiranite(owner_slot, sp, out);
-            }
+        SuitEvent::WeakenApplied => {
+            try_trigger_eternal_xiranite(owner_slot, sp, out);
         }
         SuitEvent::BuffApplied(stat) => {
-            if matches!(stat, BuffStat::Amp | BuffStat::Vuln) {
+            if matches!(stat, BuffStat::Amp | BuffStat::Vuln | BuffStat::Shelter) {
                 try_trigger_eternal_xiranite(owner_slot, sp, out);
             }
         }
@@ -110,7 +108,11 @@ pub(super) fn on_suit_event(
                 ));
             }
         }
-        SuitEvent::Healed { recipient } => {
+        SuitEvent::Healed {
+            recipient,
+            overhealed,
+            overflow_hp: _,
+        } => {
             if let Lynx {
                 dmg_red,
                 overheal_dmg_red,
@@ -118,7 +120,7 @@ pub(super) fn on_suit_event(
             } = *sp
                 && dmg_red > 0.0
             {
-                let red = if event.conditions.assume_overheal {
+                let red = if overhealed || event.conditions.assume_overheal {
                     overheal_dmg_red
                 } else {
                     dmg_red
@@ -136,6 +138,7 @@ pub(super) fn on_suit_event(
                 ));
             }
         }
+        SuitEvent::SlotHpLost { .. } => {}
         SuitEvent::ArtsBurst {
             elem,
             same_elem_new_stacks,
@@ -301,20 +304,15 @@ pub(super) fn runtime_arts_intensity_bonus(
 }
 
 #[inline]
-pub(super) fn pre_buff_hit_stats(
-    now_ms: u64,
-    sp: &CompiledSuitPassive,
-    state: &SuitLocalState,
-    out: &mut GearPreBuffStats,
-) {
+pub(super) fn pre_buff_hit_stats(ctx: &GearPreBuffCtx<'_>, out: &mut GearPreBuffStats) {
     if let CompiledSuitPassive::MiSecurity {
         atk_per_stack,
         full_crit_rate,
         ..
-    } = *sp
-        && let SuitLocalState::MiSecurity { stacks } = state
+    } = *ctx.suit_passive
+        && let SuitLocalState::MiSecurity { stacks } = ctx.suit_state
     {
-        let (expected, full_prob) = stacks.expected_and_full(now_ms, 5);
+        let (expected, full_prob) = stacks.expected_and_full(ctx.event.now_ms, 5);
         out.atk_pct += atk_per_stack * expected;
         out.crit_rate += full_crit_rate * full_prob;
     }

@@ -355,7 +355,12 @@ impl OperatorKit for Kit {
                 );
                 shot.is_final_strike = heavy;
                 shot.is_anchor_payoff = heavy || spend;
-                shot.aerial_chain_stage = Some((n, 5, if n == 5 { 400 } else { 380 }));
+                shot.basic_stage_meta = Some(crate::operators::BasicStageMeta {
+                    stage_index: n,
+                    total_stages: 5,
+                    duration_ms: if n == 5 { 400 } else { 380 },
+                    source: crate::operators::BasicStageSource::AerialVolley,
+                });
                 fx.emit(WorldEffect::DealHit(shot));
                 if state.ult_rain_charges > 0 {
                     state.ult_rain_charges -= 1;

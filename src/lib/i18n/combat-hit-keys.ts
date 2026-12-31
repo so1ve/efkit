@@ -1,12 +1,6 @@
 import type { AttrKey, SkillSlotKey } from "#lib/domains/combat/api.gen";
 import { getCombatOperator } from "#lib/domains/combat/catalog";
-import { ATTR_KEY_LABELS } from "./combat-core";
-
-function formatUnknownKeyFallback(key: string): string {
-  const trimmed = key.trim();
-  if (!trimmed) return "";
-  return trimmed.replace(/_/g, " ");
-}
+import { ATTR_KEY_LABELS, formatUnknownKeyFallback } from "./combat-core";
 
 interface HitKeySpec {
   label: string;

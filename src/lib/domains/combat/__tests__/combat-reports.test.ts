@@ -56,9 +56,10 @@ describe("combat report labels", () => {
     const timing = { slot: 1, combatMs: 3000, elapsedMs: 3000 };
     expect(formatDefenseEvent({ ...timing, kind: "counter_triggered" })).toBe("弹反成功");
     expect(formatDefenseEvent({ ...timing, kind: "shield_applied", targetSlot: 0, amount: 543.8, durMs: 4000 })).toBe("1号位 护盾 +544");
-    expect(formatDefenseEvent({ ...timing, kind: "healed", targetSlot: 2, amount: 72, wasFull: false })).toBe("3号位 治疗 +72");
-    expect(formatHealthShield({ missingHp: 0, shield: 0 })).toBe("");
-    expect(formatHealthShield({ missingHp: 53.1, shield: 200 })).toBe("缺血 54 / 护盾 200");
+    expect(formatDefenseEvent({ ...timing, kind: "healed", targetSlot: 2, amount: 72, overhealAmount: 0, wasFull: false })).toBe("3号位 治疗 +72");
+    expect(formatDefenseEvent({ ...timing, kind: "slot_hp_lost", targetSlot: 1, amount: 300, source: "self_consume" })).toBe("2号位 烧血 −300");
+    expect(formatHealthShield({ missingHp: 0, maxHp: 5000, shield: 0 })).toBe("");
+    expect(formatHealthShield({ missingHp: 53.1, maxHp: 5000, shield: 200 })).toBe("缺血 54 / 护盾 200");
     expect(formatSecondarySummary({ count: 2, inflictions: ["Pulse"], conduct: 1, burning: 0, frozen: 0, corrupt: 0 }))
       .toBe("副目标 ×2 / 电磁附着 ×1 / 导电 ×1");
   });
@@ -697,7 +698,7 @@ describe("combat report labels", () => {
     const solution = makeSyntheticSolution(squad);
     solution.chargeBySlot[0] = {
       ...solution.chargeBySlot[0],
-      flatEnergy: 48,
+      flatEnergy: 18,
       tacticalItemEnergy: 30,
       tacticalItemUses: 1,
     };
