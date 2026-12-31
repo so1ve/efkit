@@ -1,6 +1,6 @@
 import type { TierSolutionReport } from "../api.gen";
 import type { Slot0Recommendation } from "../slot0-advice";
-import type { OperatorCombatLoadout } from "../types";
+import type { ResolvedSlotLoadout } from "../types";
 import { buildSynergyDiagnostics, buildSynergySummary } from "./diagnostics";
 import { extractSquadSynergyFacts } from "./extract";
 import { scoreSquadSynergy, SYNERGY_SCORE_MODEL } from "./score";
@@ -11,7 +11,7 @@ import type { SquadSynergyReport, SynergyScoreModel } from "./types";
  * continuous structural integrity discounts, and actionable bottleneck diagnostics.
  */
 export function analyzeSquadSynergy(
-  squad: readonly OperatorCombatLoadout[],
+  squad: readonly ResolvedSlotLoadout[],
   solution: TierSolutionReport,
   model: SynergyScoreModel = SYNERGY_SCORE_MODEL,
   slot0Recommendation: Slot0Recommendation | null = null,

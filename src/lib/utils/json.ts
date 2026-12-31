@@ -5,7 +5,11 @@ export function isPlainObject(value: unknown): value is Record<string, unknown> 
 }
 
 export function isSafeRecordKey(key: string): boolean {
-  return key.length > 0 && !FORBIDDEN_RECORD_KEYS.has(key);
+  return (
+    key.length > 0 &&
+    !FORBIDDEN_RECORD_KEYS.has(key) &&
+    !Object.hasOwn(Object.prototype, key)
+  );
 }
 
 /**

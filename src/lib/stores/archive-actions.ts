@@ -2,10 +2,10 @@ import { toast } from "svelte-sonner";
 import {
   buildEfkitArchive,
   inspectExternalImport,
-  parseImportedArchive,
   type EfkitArchiveSnapshot,
   type ExternalImportInspection,
 } from "#lib/domains/archive";
+import { ensureCombatCatalog } from "#lib/domains/combat/catalog";
 import { ensureShipCatalog } from "#lib/domains/dijiang/catalog";
 import { ensureEssenceCatalog } from "#lib/domains/essence/catalog";
 import {
@@ -24,7 +24,7 @@ import {
 } from "#lib/domains/integrations/skland-parser";
 import { ensurePlannerCatalog } from "#lib/domains/planner/catalog";
 import { ensureWeaponsMeta } from "#lib/domains/weapons/catalog";
-import { downloadJson, pickJsonFile } from "#lib/utils/file";
+import { downloadJson } from "#lib/utils/file";
 import { jsonValuesEqual } from "#lib/utils/json-equal";
 import { snapshotClone } from "#lib/utils/snapshot.svelte";
 import { isRealLocalStorageAvailable } from "#lib/utils/storage";
@@ -112,7 +112,6 @@ function restoreRawStorage(
 export function commitSnapshotAtomically(
   snapshot: EfkitArchiveSnapshot,
   summary: string,
-  _prevSnapshot?: EfkitArchiveSnapshot,
 ): boolean {
   const storageAvailable = isRealLocalStorageAvailable();
   const realStorage = storageAvailable ? globalThis.window.localStorage : null;
@@ -137,33 +136,34 @@ export function commitSnapshotAtomically(
           throw storeWriteErr;
         }
 
-        const expectedEntries: Array<
+        // Verify against each store's post-write sanitized state so localStorage never receives unsanitized input.
+        const persistedEntries: Array<
           [string, unknown, { readonly isMemoryFallback: boolean }]
         > = [
-          ["efkit:roster", snapshot.roster, rosterStore],
-          ["efkit:weapons", snapshot.weapons, rosterStore],
-          ["efkit:inventory", snapshot.inventory, inventoryStore],
-          ["efkit:dijiang", snapshot.dijiang, dijiangStore],
-          ["efkit:planner", snapshot.planner, plannerStore],
-          ["efkit:essence", snapshot.essence, essenceStore],
-          ["efkit:combat", snapshot.combat, combatStore],
+          ["efkit:roster", snapshotClone(rosterStore.roster), rosterStore],
+          ["efkit:weapons", snapshotClone(rosterStore.weapons), rosterStore],
+          ["efkit:inventory", snapshotClone(inventoryStore.items), inventoryStore],
+          ["efkit:dijiang", snapshotClone(dijiangStore.config), dijiangStore],
+          ["efkit:planner", snapshotClone(plannerStore.state), plannerStore],
+          ["efkit:essence", snapshotClone(essenceStore.state), essenceStore],
+          ["efkit:combat", snapshotClone(combatStore.state), combatStore],
         ];
 
-        for (const [key, expected, store] of expectedEntries) {
+        for (const [key, sanitizedCurrent, store] of persistedEntries) {
           if (store.isMemoryFallback) continue;
           const raw = realStorage.getItem(key);
           let persisted = false;
           if (raw !== null) {
             try {
-              persisted = jsonValuesEqual(JSON.parse(raw), expected);
+              persisted = jsonValuesEqual(JSON.parse(raw), sanitizedCurrent);
             } catch {
               persisted = false;
             }
           }
           if (!persisted) {
-            realStorage.setItem(key, JSON.stringify(expected));
+            realStorage.setItem(key, JSON.stringify(sanitizedCurrent));
             const recheck = realStorage.getItem(key);
-            if (recheck === null || !jsonValuesEqual(JSON.parse(recheck), expected)) {
+            if (recheck === null || !jsonValuesEqual(JSON.parse(recheck), sanitizedCurrent)) {
               throw new Error(`本地存储写入校验失败（${key}）`);
             }
           }
@@ -210,6 +210,7 @@ export async function ensureIntegrationCatalogs(): Promise<{
     ensureShipCatalog(),
     ensureWeaponsMeta(),
     ensurePlannerCatalog(),
+    ensureCombatCatalog(),
   ]);
   return { essenceCatalog, shipCatalog };
 }
@@ -231,7 +232,7 @@ export async function applySklandSync(
   await ensureIntegrationCatalogs();
   const prev = captureCurrentSnapshot();
   const { snapshot, summary } = applySklandPreviewToSnapshot(prev, preview, options);
-  return commitSnapshotAtomically(snapshot, summary, prev);
+  return commitSnapshotAtomically(snapshot, summary);
 }
 
 export async function applyMaaEndEssenceGraduation(
@@ -246,7 +247,7 @@ export async function applyMaaEndEssenceGraduation(
     essenceCatalog,
     syncWeaponRanks,
   );
-  return commitSnapshotAtomically(snapshot, summary, prev);
+  return commitSnapshotAtomically(snapshot, summary);
 }
 
 export function exportFullArchive(): void {
@@ -283,22 +284,4 @@ export async function buildCurrentEndfieldIsShare(): Promise<EndfieldIsShareExpo
     snapshotClone(dijiangStore.config),
     shipCatalog,
   );
-}
-
-export async function importArchiveFile(file: File): Promise<boolean> {
-  const prevSnapshot = captureCurrentSnapshot();
-  try {
-    const text = await file.text();
-    const { snapshot, summary } = parseImportedArchive(text, prevSnapshot);
-    return commitSnapshotAtomically(snapshot, summary, prevSnapshot);
-  } catch (err) {
-    toast.error(err instanceof Error ? err.message : "JSON 档案导入失败");
-    return false;
-  }
-}
-
-export async function promptImportArchive(): Promise<boolean> {
-  const file = await pickJsonFile();
-  if (!file) return false;
-  return importArchiveFile(file);
 }

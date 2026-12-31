@@ -209,7 +209,7 @@ describe("combat catalog, presets, nullable override loadout, and structured ico
     expect(resetKeepWeapons.squad[0].equipOverrides).toEqual([null, null, null, null]);
 
     const sanitized = sanitizeCombatState(st, roster);
-    expect(sanitized.version).toBe(10);
+    expect(sanitized.version).toBe(11);
 
     const freshSlot = createSlotUserInput(OPERATOR_ID.si);
     expect(freshSlot.operatorId).toBe(OPERATOR_ID.si);

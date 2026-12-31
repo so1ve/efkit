@@ -75,7 +75,7 @@ export const ROUTES: readonly RouteMeta[] = [
     shortLabel: "干员",
     group: "data",
     title: "干员名册与图鉴 | EFKit",
-    description: "维护全员持有状态、精阶与技能，查看 36 名干员技能倍率、潜能与推荐配队",
+    description: "维护全员持有状态、精阶与技能，查看全干员技能倍率、潜能与推荐配队",
     hasTour: true,
   },
   {
@@ -129,24 +129,8 @@ export function operatorBuildHref(idOrName: string): string {
   return id ? `/operators/${OPERATOR_META[id].slug}?tab=build` : "/operators";
 }
 
-export function operatorsHref(opts?: { q?: string; vision?: boolean }): string {
-  const params = new URLSearchParams();
-  if (opts?.q?.trim()) params.set("q", opts.q.trim());
-  if (opts?.vision) params.set("vision", "1");
-  const qs = params.toString();
-  return qs ? `/operators?${qs}` : "/operators";
-}
-
 export function weaponHref(weaponId: string): string {
   return weaponId ? `/weapons?weapon=${encodeURIComponent(weaponId)}` : "/weapons";
-}
-
-export function weaponsHref(opts?: { q?: string; weapon?: string }): string {
-  const params = new URLSearchParams();
-  if (opts?.q?.trim()) params.set("q", opts.q.trim());
-  if (opts?.weapon?.trim()) params.set("weapon", opts.weapon.trim());
-  const qs = params.toString();
-  return qs ? `/weapons?${qs}` : "/weapons";
 }
 
 export function combatPresetHref(presetId: string): string {

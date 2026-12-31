@@ -2,7 +2,7 @@
   import { clampInt } from "#lib/utils/math";
   import { Minus, Plus } from "@lucide/svelte";
   import ResponsivePopover from "#lib/components/ui/ResponsivePopover.svelte";
-  import { formatWeaponPotentialLabel } from "#lib/domains/operators/progression";
+  import { formatPotentialLabel } from "#lib/domains/operators/progression";
 
   const WEAPON_POTENTIAL_STEPS = [0, 1, 2, 3, 4, 5] as const;
 
@@ -41,7 +41,7 @@
         aria-label="{weaponName} 选择对比潜能"
         class={["psc-val", isOverridden && "is-overridden"]}
       >
-        {formatWeaponPotentialLabel(clamped)}
+        {formatPotentialLabel(clamped)}
       </button>
     {/snippet}
     <div class="psc-grid" role="group" aria-label="{weaponName} 对比潜能选项">
@@ -55,7 +55,7 @@
             open = false;
           }}
         >
-          {formatWeaponPotentialLabel(pot)}
+          {formatPotentialLabel(pot)}
         </button>
       {/each}
     </div>

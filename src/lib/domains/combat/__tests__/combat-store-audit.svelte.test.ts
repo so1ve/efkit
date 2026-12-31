@@ -708,7 +708,7 @@ describe("CombatStore audit regression suite", () => {
       level: 85,
       ranks: [9, 9, 5],
     });
-    essenceStore.setGraduated("wpn_claym_0008", false, false);
+    essenceStore.syncGraduationFromRanks("wpn_claym_0008", false);
 
     store.replaceState({ ...state, progressionSource: "roster" });
     store.setSlotWeaponOverride(0, "wpn_claym_0004");

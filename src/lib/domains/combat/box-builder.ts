@@ -275,11 +275,7 @@ export function generateBoxSquadCandidates(
         const ownedCount = ids.filter((id) => Boolean(roster[id]?.owned)).length;
         return { preset, ids, missingIdx, ownedCount };
       })
-      .filter(({ ids, missingIdx, ownedCount }) => {
-        if (ownedCount !== 3 || missingIdx < 0) return false;
-        if (!anchorId) return true;
-        return ids.includes(anchorId) || !ids.includes(anchorId);
-      })
+      .filter(({ missingIdx, ownedCount }) => ownedCount === 3 && missingIdx >= 0)
       .sort((a, b) => {
         const aHasAnchor = anchorId && a.ids.includes(anchorId) ? 1 : 0;
         const bHasAnchor = anchorId && b.ids.includes(anchorId) ? 1 : 0;
@@ -292,8 +288,19 @@ export function generateBoxSquadCandidates(
       const containsAnchor = !anchorId || ids.includes(anchorId);
       let subId: OperatorId | null = null;
       if (!containsAnchor && anchorId) {
-        // Fill the missing slot directly with the requested anchor if element/profession isn't duplicate
-        if (!ids.includes(anchorId)) {
+        const missingOp = catalog.operators[ids[missingIdx]];
+        const anchorOp = catalog.operators[anchorId];
+        const teamProfs = new Set(
+          ids
+            .filter((_, idx) => idx !== missingIdx)
+            .map((id) => catalog.operators[id]?.profession),
+        );
+        const fitsMissingSlot =
+          Boolean(missingOp && anchorOp) &&
+          (anchorOp!.element === missingOp!.element ||
+            anchorOp!.profession === missingOp!.profession ||
+            !teamProfs.has(anchorOp!.profession));
+        if (!ids.includes(anchorId) && fitsMissingSlot) {
           subId = anchorId;
         }
       } else {

@@ -28,7 +28,7 @@ import {
   resolveInterpolatedTriggerHint,
   SP_NATURAL_REGEN_PER_SEC,
 } from "../catalog";
-import type { CombatElement, OperatorCombatLoadout } from "../types";
+import type { CombatElement, ResolvedSlotLoadout } from "../types";
 import type {
   SquadSynergyFacts,
   SynergyBuffCoverageItem,
@@ -39,7 +39,7 @@ import type {
 } from "./types";
 
 function resolveSlotOperatorId(
-  squad: readonly OperatorCombatLoadout[],
+  squad: readonly ResolvedSlotLoadout[],
   slot: number,
   rawId?: string | null,
 ): OperatorId {
@@ -107,7 +107,7 @@ function isTeamSynergyBuffSpan(
 function resolveTriggerSource(
   comboCue: CueInstructionReport,
   opening: ComboPromptSpan | undefined,
-  squad: readonly OperatorCombatLoadout[],
+  squad: readonly ResolvedSlotLoadout[],
   solution: TierSolutionReport,
   roleBySlot: ReadonlyMap<number, SlotRoleReport>,
   panelBySlot: ReadonlyMap<number, OperatorPanelReport>,
@@ -251,7 +251,7 @@ function resolveTriggerSource(
 }
 
 function buildTriggerEdges(
-  squad: readonly OperatorCombatLoadout[],
+  squad: readonly ResolvedSlotLoadout[],
   solution: TierSolutionReport,
   openings: readonly ComboPromptSpan[],
   roleBySlot: ReadonlyMap<number, SlotRoleReport>,
@@ -319,7 +319,7 @@ function buildTriggerEdges(
 }
 
 function extractBuffCoverage(
-  squad: readonly OperatorCombatLoadout[],
+  squad: readonly ResolvedSlotLoadout[],
   solution: TierSolutionReport,
   idleSlots: ReadonlySet<number>,
 ): SynergyBuffCoverageItem[] {
@@ -386,7 +386,7 @@ function extractBuffCoverage(
  * Extracts pure objective synergy facts from a simulated solution and squad loadout.
  */
 export function extractSquadSynergyFacts(
-  squad: readonly OperatorCombatLoadout[],
+  squad: readonly ResolvedSlotLoadout[],
   solution: TierSolutionReport,
 ): SquadSynergyFacts {
   const openings = solution.multiLane.comboPromptSpans;
@@ -609,7 +609,7 @@ export function extractSquadSynergyFacts(
   const castsPer10s = totalSkillCastsAll / Math.max(1, durSec / 10);
 
   const deficitChargeRows: SynergyDeficitChargeItem[] = solution.chargeBySlot
-    .filter((c) => c.status === "deficit")
+    .filter((c) => c.status === "deficit" || c.status === "unreachable")
     .map((c) => ({
       slot: c.slot,
       operatorId: resolveSlotOperatorId(squad, c.slot, c.operatorId),

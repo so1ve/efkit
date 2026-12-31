@@ -2,7 +2,7 @@
   import { ChevronDown, Lock, RotateCcw, Sparkles } from "@lucide/svelte";
   import LevelInput from "#lib/components/game/LevelInput.svelte";
   import OperatorAvatar from "#lib/components/game/OperatorAvatar.svelte";
-  import { resolveEnemyAvatar } from "#lib/components/game/enemy-avatar";
+  import { buildEnemySelectOptions } from "#lib/components/game/enemy-avatar";
   import EnhancedImg from "#lib/components/ui/EnhancedImg.svelte";
   import ResponsivePopover from "#lib/components/ui/ResponsivePopover.svelte";
   import SegmentedControl from "#lib/components/ui/SegmentedControl.svelte";
@@ -15,7 +15,7 @@
   import type { TargetCount } from "#lib/domains/combat/types";
   import { OPERATOR_ID, OPERATOR_META } from "#lib/domains/operators/operators.gen";
   import { combatStore } from "#lib/stores/combat.svelte";
-  import { getEnemyPicture } from "#lib/utils/assets/enemies";
+  import { getEnemyPictureById } from "#lib/utils/assets/enemies";
   import { useCombatUi } from "../context";
 
   const SCENARIO_OPTIONS: readonly { value: ScenarioMode; label: string; title: string }[] = [
@@ -51,15 +51,10 @@
     enemies.find((e) => e.id === combatStore.state.target.enemyId) ?? enemies[0],
   );
   const currentEnemyPic = $derived(
-    currentEnemy ? getEnemyPicture(resolveEnemyAvatar(currentEnemy.id)) : null,
+    currentEnemy ? getEnemyPictureById(currentEnemy.id) : null,
   );
   const enemyOptions = $derived<readonly SelectOption<string>[]>(
-    enemies.map((e) => ({
-      value: e.id,
-      label: `${e.tier === "boss" ? "[首领] " : e.tier === "dummy" ? "[木桩] " : "[精英] "}${e.name}`,
-      triggerLabel: e.name,
-      picture: getEnemyPicture(resolveEnemyAvatar(e.id)),
-    })),
+    buildEnemySelectOptions(enemies),
   );
   const targetOptions = $derived(
     ([1, 2, 3, 4] as const).map((n) => ({

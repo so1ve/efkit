@@ -17,7 +17,7 @@
   import { OPERATOR_META } from "#lib/domains/operators/operators.gen";
   import {
     decomposeWeaponRanks,
-    formatWeaponPotentialLabel,
+    formatPotentialLabel,
   } from "#lib/domains/operators/progression";
   import { weaponSkillCountFor } from "#lib/domains/roster/weapons";
   import {
@@ -121,7 +121,7 @@
             <span>{ZH_ELITE_LABELS[resolved.elite] ?? ELITE_LABELS[resolved.elite]} Lv.{resolved.level}</span>
             <span>/ 干员 {resolved.potential}潜</span>
             {#if weapon}
-              <span>/ {weapon.name} Lv.{resolved.weaponLevel} {formatWeaponPotentialLabel(weaponPotInfo.potential)}</span>
+              <span>/ {weapon.name} Lv.{resolved.weaponLevel} {formatPotentialLabel(weaponPotInfo.potential)}</span>
             {/if}
             <span>/ 精锻 +{resolved.equipForge}</span>
             <a

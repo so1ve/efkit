@@ -34,6 +34,11 @@
       title: "5+6 满配：全员满潜 + 武器满潜（毕业基质）+ 精四 Lv.90 全专三 + 精锻+3",
     },
     {
+      value: "protocol_lv85",
+      label: "85试用",
+      title: "破碎协议 85级试用基准：全员 0潜 Lv.85 全9级技能 + 武器 Lv.85 0潜毕业基质 + 精锻+3",
+    },
+    {
       value: "custom",
       label: "自定义",
       title: "按各干员卡片手动输入的潜能、词条与技能等级计算",
@@ -167,7 +172,7 @@
       <div class="psc-pop-head">
         <strong>战术物品与战前料理</strong>
       </div>
-      <AutoConsumablesPopover embedded onOpenFineTuneSlot={() => (gearOpen = false)} />
+      <AutoConsumablesPopover onOpenFineTuneSlot={() => (gearOpen = false)} />
     </div>
   </div>
 {/snippet}

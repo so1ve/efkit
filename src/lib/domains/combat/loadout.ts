@@ -11,11 +11,17 @@ import type { GearScope } from "./api.gen";
 import {
   getCombatCatalog,
   getCombatOperator,
+  getEquipById,
   getEquipsByPart,
   isCombatCatalogLoaded,
   type AttrKey,
   type CombatT4Equip,
 } from "./catalog";
+import {
+  resolveEffectiveRosterWeaponId,
+  resolveWeaponProgressionForSlot,
+  type ProgressionProfile,
+} from "./progression";
 import type {
   CombatRosterEntry,
   GearOverrideSource,
@@ -112,7 +118,7 @@ export function resolveValidRosterEquipIds(
     const id = rosterEntry.equipIds[i];
     if (!id) continue;
     if (catalog) {
-      const eq = catalog.t4Equips.find((e) => e.id === id);
+      const eq = getEquipById(id);
       if (!eq || eq.part !== EQUIP_PARTS[i]) continue;
     }
     out[i] = id;
@@ -139,6 +145,37 @@ export function pickRecommendedEquipSetForSuit(
   const wantCharge =
     slot.roleIntent === "pure_support" || suitId === "suit_atb01" || suitId === "suit_usp02";
   return pickEquipsByAttrs(op.mainAttr, op.subAttr, suitId, wantCharge);
+}
+
+export function createBareSlotLoadoutInput(
+  operatorId: OperatorId,
+  level: number,
+  elite: number,
+): SlotLoadoutInput {
+  return {
+    operatorId,
+    level,
+    elite,
+    potential: 0,
+    skillLevels: [1, 1, 1, 1],
+    weaponId: "",
+    weaponLevel: 1,
+    weaponRanks: [1, 1, 1],
+    equipIds: ["", "", "", ""],
+    equipForge: 0,
+    roleIntent: "auto",
+    weaponLocked: false,
+    tacticalItemLocked: false,
+    prebattlePotionLocked: false,
+    equipLocked: [false, false, false, false],
+    lockedSuitId: undefined,
+    extraAtkPct: 0,
+    extraElemDmg: 0,
+    extraCritRate: 0,
+    extraCritDmg: 0,
+    extraUltCharge: 0,
+    extraArtsIntensity: 0,
+  };
 }
 
 export function createSlotUserInput(
@@ -276,10 +313,26 @@ function resolveSlotLoadout(
   defaultWeaponId?: string | null,
   defaultEquipIds?: readonly [string | null, string | null, string | null, string | null] | null,
   gearScope: GearScope = "weapons_and_equips",
+  progression?: ProgressionProfile,
 ): ResolvedSlotLoadout {
   const src = (v: string | null): GearOverrideSource => (v !== null ? "locked" : "auto");
+  const core = buildResolvedCore(slot, solverChoice, defaultWeaponId, defaultEquipIds, gearScope);
+  const weaponStats =
+    progression &&
+    progression.source === "roster" &&
+    gearScope === "weapons_and_equips" &&
+    slot.weaponOverride === null &&
+    core.weaponId
+      ? resolveWeaponProgressionForSlot(core.weaponId, slot, progression)
+      : null;
   return {
-    ...buildResolvedCore(slot, solverChoice, defaultWeaponId, defaultEquipIds, gearScope),
+    ...core,
+    ...(weaponStats
+      ? {
+          weaponLevel: weaponStats.weaponLevel,
+          weaponRanks: weaponStats.weaponRanks,
+        }
+      : {}),
     weaponSource: src(slot.weaponOverride),
     suitSource: src(slot.suitOverride),
     equipSources: mapTuple4(slot.equipOverrides, src),
@@ -289,22 +342,47 @@ function resolveSlotLoadout(
   };
 }
 
+function isProgressionProfile(
+  value: ProgressionProfile | Readonly<Partial<Record<OperatorId, CombatRosterEntry>>> | undefined,
+): value is ProgressionProfile {
+  return (
+    value !== undefined &&
+    "source" in value &&
+    typeof (value as ProgressionProfile).source === "string" &&
+    "rosterStage" in value
+  );
+}
+
 export function resolveSquadLoadout(
   squad: readonly [SlotUserInput, SlotUserInput, SlotUserInput, SlotUserInput],
   solverLoadout?: readonly SlotGearChoice[] | null,
-  rosterForWeaponFallback?: Readonly<Partial<Record<OperatorId, CombatRosterEntry>>>,
+  progressionOrRoster?:
+    | ProgressionProfile
+    | Readonly<Partial<Record<OperatorId, CombatRosterEntry>>>,
   gearScope: GearScope = "weapons_and_equips",
 ): [ResolvedSlotLoadout, ResolvedSlotLoadout, ResolvedSlotLoadout, ResolvedSlotLoadout] {
+  const profile: ProgressionProfile | undefined = isProgressionProfile(progressionOrRoster)
+    ? progressionOrRoster
+    : progressionOrRoster
+      ? { source: "roster", rosterStage: "actual", roster: progressionOrRoster }
+      : undefined;
+  const activeRoster = profile?.source === "roster" ? profile.roster : undefined;
+
   return mapTuple4(squad, (slot, idx) => {
     const choice = solverLoadout?.find(
       (c) => c.slot === idx && c.operatorId === slot.operatorId,
     );
-    const rosterEntry = rosterForWeaponFallback?.[slot.operatorId];
-    const rosterWeaponId = rosterEntry
-      ? resolveValidRosterWeaponId(slot.operatorId, rosterEntry)
-      : null;
+    const rosterEntry = activeRoster?.[slot.operatorId];
+    const plannedGoal =
+      profile?.source === "roster" && profile.rosterStage === "planned"
+        ? profile.plannedGoals?.[slot.operatorId]
+        : undefined;
+    const defaultWeaponId =
+      profile?.source === "roster"
+        ? resolveEffectiveRosterWeaponId(slot, rosterEntry, plannedGoal)
+        : null;
     const rosterEquipIds = rosterEntry ? resolveValidRosterEquipIds(rosterEntry) : null;
-    return resolveSlotLoadout(slot, choice, rosterWeaponId, rosterEquipIds, gearScope);
+    return resolveSlotLoadout(slot, choice, defaultWeaponId, rosterEquipIds, gearScope, profile);
   });
 }
 

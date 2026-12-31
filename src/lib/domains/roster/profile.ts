@@ -1,4 +1,4 @@
-import { getCombatCatalog, isCombatCatalogLoaded } from "#lib/domains/combat/catalog";
+import { getCombatCatalog, getEquipById, isCombatCatalogLoaded } from "#lib/domains/combat/catalog";
 import type { CombatRosterEntry, CombatWeaponEntry } from "#lib/domains/combat/types";
 import {
   getShipCatalogOperator,
@@ -77,11 +77,11 @@ export function sanitizeEquipIds(
     const val = raw[i];
     if (typeof val !== "string") continue;
     const trimmed = val.trim();
-    if (!trimmed || !isSafeRecordKey(trimmed) || Object.hasOwn(Object.prototype, trimmed)) {
+    if (!trimmed || !isSafeRecordKey(trimmed)) {
       continue;
     }
     if (catalog) {
-      const eq = catalog.t4Equips.find((e) => e.id === trimmed);
+      const eq = getEquipById(trimmed);
       if (!eq || eq.part !== EQUIP_SLOT_PARTS[i]) continue;
     }
     out[i] = trimmed;

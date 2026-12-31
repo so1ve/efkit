@@ -11,7 +11,7 @@ import type {
 } from "#lib/domains/combat/api.gen";
 import { getCombatPresetById } from "#lib/domains/combat/presets";
 import { createDefaultCombatState } from "#lib/domains/combat/state";
-import type { CombatPlannerState, OperatorCombatLoadout } from "#lib/domains/combat/types";
+import type { CombatPlannerState, ResolvedSlotLoadout } from "#lib/domains/combat/types";
 import {
   compute_combat_tables_json,
   replay_combat_json,
@@ -101,7 +101,7 @@ export function makeCueReport(
 }
 
 export function makeSyntheticSolution(
-  squad: readonly OperatorCombatLoadout[],
+  squad: readonly ResolvedSlotLoadout[],
   overrides: Partial<TierSolutionReport> = {},
 ): TierSolutionReport {
   return {

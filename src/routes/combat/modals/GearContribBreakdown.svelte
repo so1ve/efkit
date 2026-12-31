@@ -13,7 +13,7 @@
   } from "#lib/domains/combat/catalog";
   import {
     decomposeWeaponRanks,
-    formatWeaponPotentialLabel,
+    formatPotentialLabel,
   } from "#lib/domains/operators/progression";
   import { weaponSkillCountFor } from "#lib/domains/roster/weapons";
   import type { ResolvedSlotLoadout } from "#lib/domains/combat/types";
@@ -184,7 +184,7 @@
         <EnhancedImg picture={getWeaponPicture(weapon.icon)} alt={weapon.name} class="gcb-wpn-ic" />
         <div>
           <strong>{weapon.name} <span style:color={rarityColorVar(weapon.rarity)}>{weapon.rarity}★</span></strong>
-          <small>Lv.{resolved.weaponLevel} / {formatWeaponPotentialLabel(weaponPot.potential)} / 词条 {resolved.weaponRanks.slice(0, weaponSkillCount).join(" / ")}</small>
+          <small>Lv.{resolved.weaponLevel} / {formatPotentialLabel(weaponPot.potential)} / 词条 {resolved.weaponRanks.slice(0, weaponSkillCount).join(" / ")}</small>
         </div>
       </div>
       <div class="gcb-wpn-atk tabular-nums">

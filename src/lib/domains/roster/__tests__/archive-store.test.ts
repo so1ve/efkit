@@ -1,5 +1,5 @@
 import { describe, expect, it, vi } from "vitest";
-import { buildEfkitArchive } from "#lib/domains/archive";
+import { buildEfkitArchive, parseImportedArchive } from "#lib/domains/archive";
 import { createDefaultCombatState } from "#lib/domains/combat/state";
 import { defaultDijiangConfig } from "#lib/domains/dijiang/config";
 import { defaultEssenceState } from "#lib/domains/essence/catalog";
@@ -62,7 +62,9 @@ describe("archive persistence rollback, atomic history undo/redo, and SecurityEr
       removeEventListener: vi.fn(),
     });
 
-    const { importArchiveFile } = await import("#lib/stores/archive-actions");
+    const { captureCurrentSnapshot, commitSnapshotAtomically } = await import(
+      "#lib/stores/archive-actions"
+    );
     const { appHistory } = await import("#lib/stores/history.svelte");
     const { inventoryStore } = await import("#lib/stores/inventory.svelte");
     const { plannerStore } = await import("#lib/stores/planner.svelte");
@@ -104,10 +106,11 @@ describe("archive persistence rollback, atomic history undo/redo, and SecurityEr
     });
 
     failInventoryWrite = true;
-    const file = new File([JSON.stringify(incomingArchive)], "efkit-profile.json", {
-      type: "application/json",
-    });
-    const ok = await importArchiveFile(file);
+    const { snapshot, summary } = parseImportedArchive(
+      JSON.stringify(incomingArchive),
+      captureCurrentSnapshot(),
+    );
+    const ok = commitSnapshotAtomically(snapshot, summary);
 
     // Import MUST return false, roll back ALL stores + localStorage, AND leave appHistory clean!
     expect(ok).toBe(false);
@@ -150,7 +153,9 @@ describe("archive persistence rollback, atomic history undo/redo, and SecurityEr
     const { toast } = await import("svelte-sonner");
     vi.mocked(toast.success).mockClear();
 
-    const { importArchiveFile } = await import("#lib/stores/archive-actions");
+    const { captureCurrentSnapshot, commitSnapshotAtomically } = await import(
+      "#lib/stores/archive-actions"
+    );
     const { appHistory } = await import("#lib/stores/history.svelte");
     const { inventoryStore } = await import("#lib/stores/inventory.svelte");
     const { plannerStore } = await import("#lib/stores/planner.svelte");
@@ -186,11 +191,11 @@ describe("archive persistence rollback, atomic history undo/redo, and SecurityEr
       },
     });
 
-    const ok = await importArchiveFile(
-      new File([JSON.stringify(incomingArchive)], "efkit-profile.json", {
-        type: "application/json",
-      }),
+    const { snapshot, summary } = parseImportedArchive(
+      JSON.stringify(incomingArchive),
+      captureCurrentSnapshot(),
     );
+    const ok = commitSnapshotAtomically(snapshot, summary);
 
     expect(ok).toBe(true);
     expect(appHistory.undoCount).toBe(1);
@@ -304,7 +309,9 @@ describe("archive persistence rollback, atomic history undo/redo, and SecurityEr
         removeEventListener: vi.fn(),
       });
 
-      const { importArchiveFile } = await import("#lib/stores/archive-actions");
+      const { captureCurrentSnapshot, commitSnapshotAtomically } = await import(
+      "#lib/stores/archive-actions"
+    );
       const { appHistory } = await import("#lib/stores/history.svelte");
       const { inventoryStore } = await import("#lib/stores/inventory.svelte");
       const { dijiangStore } = await import("#lib/stores/dijiang.svelte");
@@ -335,9 +342,11 @@ describe("archive persistence rollback, atomic history undo/redo, and SecurityEr
       });
 
       failTargetWrite = true;
-      const ok = await importArchiveFile(
-        new File([JSON.stringify(incoming)], "archive.json", { type: "application/json" }),
+      const { snapshot, summary } = parseImportedArchive(
+        JSON.stringify(incoming),
+        captureCurrentSnapshot(),
       );
+      const ok = commitSnapshotAtomically(snapshot, summary);
 
       expect(ok).toBe(false);
       expect(appHistory.undoCount).toBe(0);
@@ -385,7 +394,9 @@ describe("archive persistence rollback, atomic history undo/redo, and SecurityEr
     const { toast } = await import("svelte-sonner");
     vi.mocked(toast.warning).mockClear();
     vi.mocked(toast.success).mockClear();
-    const { importArchiveFile } = await import("#lib/stores/archive-actions");
+    const { captureCurrentSnapshot, commitSnapshotAtomically } = await import(
+      "#lib/stores/archive-actions"
+    );
     const { dijiangStore } = await import("#lib/stores/dijiang.svelte");
     expect(dijiangStore.isMemoryFallback).toBe(true);
 
@@ -400,9 +411,11 @@ describe("archive persistence rollback, atomic history undo/redo, and SecurityEr
       essence: defaultEssenceState(["wpn_sword_0006"]),
       combat: createDefaultCombatState(projectProfileToCombatRoster(baseRoster, baseWeapons)),
     });
-    const ok = await importArchiveFile(
-      new File([JSON.stringify(incoming)], "archive.json", { type: "application/json" }),
+    const { snapshot, summary } = parseImportedArchive(
+      JSON.stringify(incoming),
+      captureCurrentSnapshot(),
     );
+    const ok = commitSnapshotAtomically(snapshot, summary);
     expect(ok).toBe(true);
     expect(toast.warning).toHaveBeenCalled();
   });

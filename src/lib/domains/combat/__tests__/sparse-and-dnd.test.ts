@@ -187,6 +187,6 @@ describe("rotation-io and timeline-editor DnD (pure TS)", () => {
     expect("userInput" in plain).toBe(false);
     expect(plain.operatorId).toBe(resolved[0].operatorId);
     const _stateCheck: CombatPlannerState = ice;
-    expect(_stateCheck.version).toBe(10);
+    expect(_stateCheck.version).toBe(11);
   });
 });

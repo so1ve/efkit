@@ -14,7 +14,7 @@ export interface CombatUiContext {
   openImportModal: () => void;
   openPresetBrowser: (
     anchorEl: HTMLElement | null,
-    initialTab?: "presets" | "box",
+    initialTab?: "presets" | "saved" | "box",
   ) => void;
   openSubstituteFinder: (slotIndex: number) => void;
 }

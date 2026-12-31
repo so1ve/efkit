@@ -12,9 +12,7 @@ import {
 import { clamp } from "#lib/utils/math";
 import type { CueConditionKind, HoldKind, InstructionActionKind } from "../api.gen";
 import { getCombatCatalog, isCombatCatalogLoaded } from "../catalog";
-import { OPERATOR_FORM_SPECS, PICKUP_OPERATOR_IDS } from "../forms";
-
-export { PICKUP_OPERATOR_IDS };
+import { OPERATOR_FORM_SPECS } from "../forms";
 
 export const CUE_SUFFIXES = {
   on_ready: "就绪",

@@ -2,6 +2,7 @@ import { browser } from "$app/env";
 import type {
   CombatSolveRequest,
   CombatSolveResponse,
+  ScenarioMode,
   TierKey,
   TierSolutionReport,
 } from "#lib/domains/combat/api.gen";
@@ -115,6 +116,7 @@ export class Slot0ProbeController {
     wasmGeneration: number;
     currentSolveSignature: string;
     activeTier: TierKey;
+    scenario?: ScenarioMode;
     currentSlot0OperatorId: OperatorId;
   }): Slot0Recommendation | null {
     if (params.isCustom || !isCombatCatalogLoaded()) return null;
@@ -132,6 +134,7 @@ export class Slot0ProbeController {
         cdReduceSec: probe.cdReduceSec,
       },
       activeTier: params.activeTier,
+      scenario: params.scenario,
       currentSlot0OperatorId: params.currentSlot0OperatorId,
       evaluations: probe.evaluations,
     });

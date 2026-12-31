@@ -36,6 +36,7 @@ import {
   type OperatorId,
 } from "#lib/domains/operators/operators.gen";
 import {
+  migrateForesightGoalToLive,
   sanitizeForesightGoal,
   sanitizeGoal,
   sanitizePlannerState,
@@ -219,7 +220,7 @@ function parsePlannerSection(raw: unknown, currentPlanner: PlannerState): Planne
     }
     if (raw.foresightGoals.length > 0) {
       const validFsCount = raw.foresightGoals.filter(
-        (g) => sanitizeForesightGoal(g) !== null,
+        (g) => sanitizeForesightGoal(g) !== null || migrateForesightGoalToLive(g) !== null,
       ).length;
       if (validFsCount === 0 && (!Array.isArray(raw.goals) || raw.goals.length === 0)) {
         throw new Error("档案中的「养成规划」前瞻目标已损坏，已取消导入以保护现有队列");
@@ -263,7 +264,7 @@ function parseCombatSection(
   if (!isPlainObject(raw)) {
     throw new Error("档案中的「战斗排轴」格式无效，已取消导入");
   }
-  if (raw.version !== undefined && raw.version !== 10) {
+  if (raw.version !== undefined && raw.version !== 10 && raw.version !== 11) {
     throw new Error(`档案中的「战斗排轴」版本不支持（${String(raw.version)}），已取消导入`);
   }
   if (raw.squad !== undefined) {

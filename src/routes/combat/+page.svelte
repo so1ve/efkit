@@ -21,7 +21,9 @@
     type CombatUiContext,
   } from "./context";
   import CombatFineTuneDrawer from "./modals/CombatFineTuneDrawer.svelte";
+  import BoxTeamBuilderPanel from "./modals/BoxTeamBuilderPanel.svelte";
   import CombatImportModal from "./modals/CombatImportModal.svelte";
+  import SavedSquadsPanel from "./modals/SavedSquadsPanel.svelte";
   import CombatStatsInspectorModal, {
     type StatsInspectorTab,
   } from "./modals/CombatStatsInspectorModal.svelte";
@@ -46,7 +48,7 @@
   let substituteSlot = $state<number | null>(null);
   let showImportModal = $state(false);
   let showPresetBrowser = $state(false);
-  let presetBrowserInitialTab = $state<"presets" | "box">("presets");
+  let presetBrowserInitialTab = $state<"presets" | "saved" | "box">("presets");
   let presetAnchorEl = $state<HTMLElement | null>(null);
   let referenceSectionEl = $state<HTMLElement | null>(null);
 
@@ -97,7 +99,10 @@
     openImportModal() {
       showImportModal = true;
     },
-    openPresetBrowser(anchorEl: HTMLElement | null, initialTab: "presets" | "box" = "presets") {
+    openPresetBrowser(
+      anchorEl: HTMLElement | null,
+      initialTab: "presets" | "saved" | "box" = "presets",
+    ) {
       if (showPresetBrowser && presetAnchorEl === anchorEl && presetBrowserInitialTab === initialTab) {
         showPresetBrowser = false;
       } else {
@@ -238,12 +243,20 @@
       anchorEl={presetAnchorEl}
       activePresetId={combatStore.state.presetId}
       roster={rosterStore.roster}
+      savedCount={combatStore.state.savedSquads.length}
       onSelectPreset={(preset) => {
         selectedStepIndex = null;
         combatStore.selectPreset(preset);
         showPresetBrowser = false;
       }}
-    />
+    >
+      {#snippet savedTab({ close })}
+        <SavedSquadsPanel onClose={close} onLoaded={() => (selectedStepIndex = null)} />
+      {/snippet}
+      {#snippet boxTab({ close })}
+        <BoxTeamBuilderPanel roster={rosterStore.roster} onClose={close} />
+      {/snippet}
+    </SquadPresetBrowser>
 
     <SlotSubstitutePopover
       slotIndex={substituteSlot}

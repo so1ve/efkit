@@ -1,7 +1,6 @@
 <script lang="ts">
-  import { getEnemyPicture } from "#lib/utils/assets/enemies";
+  import { getEnemyPictureById } from "#lib/utils/assets/enemies";
   import EnhancedImg from "#lib/components/ui/EnhancedImg.svelte";
-  import { resolveEnemyAvatar } from "./enemy-avatar";
 
   let {
     enemyId,
@@ -15,7 +14,7 @@
     class?: string;
   } = $props();
 
-  const picture = $derived(getEnemyPicture(resolveEnemyAvatar(enemyId)));
+  const picture = $derived(getEnemyPictureById(enemyId));
 </script>
 
 <span class="enemy-avatar enemy-avatar--{size} {className}">

@@ -209,80 +209,23 @@ function deriveSpPlan(
 
 export function resolveComboPriorityOrder(
   solution: TierSolutionReport,
-  executed: readonly CueInstructionReport[],
+  _executed?: readonly CueInstructionReport[],
 ): PlaybookComboPriorityOrder | null {
   const roleBySlot = new Map(solution.resolvedRoles.map((r) => [r.slot, r]));
   const hasConflict = solution.issues.some((i) => i.code === "combo_priority_conflict");
 
-  if (solution.comboPrioritySlots && solution.comboPrioritySlots.length >= 2) {
-    const operatorIds = solution.comboPrioritySlots
-      .map((slot) => roleBySlot.get(slot)?.operatorId ?? "")
-      .filter(Boolean);
-    if (operatorIds.length >= 2) {
-      return {
-        operatorIds,
-        constrained: Boolean(solution.comboPriorityConstrained),
-        hasConflict,
-      };
-    }
+  if (!solution.comboPrioritySlots || solution.comboPrioritySlots.length < 2) {
+    return null;
   }
-
-  // Fallback for synthetic reports without precomputed `comboPrioritySlots`
-  if (solution.resolvedRoles.length < 2) return null;
-  const slots = [...solution.resolvedRoles].map((r) => r.slot).sort((a, b) => a - b);
-  const edges = new Map<number, Set<number>>();
-  for (const s of slots) edges.set(s, new Set());
-  let constrained = false;
-  let inferredConflict = hasConflict;
-  const reaches = (from: number, target: number): boolean => {
-    const stack = [from];
-    const seen = new Set<number>();
-    while (stack.length > 0) {
-      const cur = stack.pop()!;
-      if (cur === target) return true;
-      if (seen.has(cur)) continue;
-      seen.add(cur);
-      for (const next of edges.get(cur) ?? []) stack.push(next);
-    }
-    return false;
-  };
-  for (let i = 1; i < executed.length; i++) {
-    const prev = executed[i - 1]!;
-    const curr = executed[i]!;
-    if (
-      prev.action === "combo" &&
-      curr.action === "combo" &&
-      prev.slot !== curr.slot &&
-      prev.linkage?.kind === "combo_from_trigger" &&
-      curr.linkage?.kind === "combo_from_trigger" &&
-      prev.linkage.triggerEventSeq > 0 &&
-      prev.linkage.triggerEventSeq === curr.linkage.triggerEventSeq
-    ) {
-      constrained = true;
-      if (reaches(curr.slot, prev.slot)) {
-        inferredConflict = true;
-      } else {
-        edges.get(prev.slot)?.add(curr.slot);
-      }
-    }
-  }
-  const placed = new Set<number>();
-  const orderedSlots: number[] = [];
-  for (let step = 0; step < slots.length; step++) {
-    const next = slots.find(
-      (u) =>
-        !placed.has(u) &&
-        slots.every((p) => placed.has(p) || p === u || !edges.get(p)?.has(u)),
-    );
-    if (next == null) break;
-    placed.add(next);
-    orderedSlots.push(next);
-  }
-  const operatorIds = orderedSlots
+  const operatorIds = solution.comboPrioritySlots
     .map((slot) => roleBySlot.get(slot)?.operatorId ?? "")
     .filter(Boolean);
   if (operatorIds.length < 2) return null;
-  return { operatorIds, constrained, hasConflict: inferredConflict };
+  return {
+    operatorIds,
+    constrained: Boolean(solution.comboPriorityConstrained),
+    hasConflict,
+  };
 }
 
 function deriveComboPlan(

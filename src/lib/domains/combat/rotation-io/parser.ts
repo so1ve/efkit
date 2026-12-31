@@ -12,13 +12,13 @@ import type {
   ScenarioMode,
   SectionKind,
 } from "../api.gen";
+import { OPERATOR_FORM_SPECS, PICKUP_OPERATOR_IDS } from "../forms";
 import { sanitizeProgram } from "../state";
 import {
   CUE_SUFFIXES,
   getCatalogSkillRules,
   matchOperatorPrefix,
   matchSwitchControllerPrefix,
-  PICKUP_OPERATOR_IDS,
   resolveActionSuffix,
   resolveHoldKeyword,
   resolveOperatorIdToken,
@@ -201,10 +201,28 @@ function parseSingleToken(
 
   const bare = resolveActionSuffix(tok);
   if (bare?.action === "ignore_normal") return [];
-  if (bare?.action === "ultimate" && bare.formId === "ult_p2") {
-    return Array.from({ length: repeat }, () => ({
-      operatorId: OPERATOR_ID.arcane, action: "ultimate" as const, formId: bare.formId,
-    }));
+  if (bare?.action === "ultimate" && bare.formId) {
+    const formOwners = squadIds.filter((id) =>
+      OPERATOR_FORM_SPECS.some(
+        (spec) =>
+          spec.operatorId === id &&
+          spec.action === "ultimate" &&
+          spec.formId === bare.formId,
+      ),
+    );
+    const resolvedOwner =
+      formOwners.length === 1
+        ? formOwners[0]
+        : OPERATOR_FORM_SPECS.find(
+            (spec) => spec.action === "ultimate" && spec.formId === bare.formId,
+          )?.operatorId;
+    if (resolvedOwner) {
+      return Array.from({ length: repeat }, () => ({
+        operatorId: resolvedOwner,
+        action: "ultimate" as const,
+        formId: bare.formId,
+      }));
+    }
   }
   if (bare?.action === "plunge") {
     return Array.from({ length: repeat }, () => ({

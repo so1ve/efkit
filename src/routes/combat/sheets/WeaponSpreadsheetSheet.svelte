@@ -10,7 +10,7 @@
   import type { ResolvedSlotLoadout } from "#lib/domains/combat/types";
   import {
     decomposeWeaponRanks,
-    formatWeaponPotentialLabel,
+    formatPotentialLabel,
   } from "#lib/domains/operators/progression";
   import { weaponSkillCountFor } from "#lib/domains/roster/weapons";
   import { combatStore } from "#lib/stores/combat.svelte";
@@ -167,7 +167,7 @@
     <span class="wss-bar-trailing">
       100% 基准:
       <strong class="wss-base-strong">
-        {curWeaponMeta ? curWeaponMeta.name : "当前武器"} ({formatWeaponPotentialLabel(curEquippedPot)})
+        {curWeaponMeta ? curWeaponMeta.name : "当前武器"} ({formatPotentialLabel(curEquippedPot)})
       </strong>
     </span>
   </div>

@@ -6,7 +6,7 @@
     WeaponTableRowReport,
   } from "#lib/domains/combat/api.gen";
   import { getCombatCatalog, isCombatCatalogLoaded } from "#lib/domains/combat/catalog";
-  import { formatWeaponPotentialLabel } from "#lib/domains/operators/progression";
+  import { formatPotentialLabel } from "#lib/domains/operators/progression";
   import { getWeaponMeta } from "#lib/domains/weapons/catalog";
   import { getWeaponPicture } from "#lib/utils/assets/weapons";
   import { formatWeaponDisplayName, formatWeaponSkillSummary } from "#lib/i18n/combat-reports";
@@ -116,7 +116,7 @@
       <button
         type="button"
         class="ef-btn ef-btn--xs"
-        title="将该武器 ({formatWeaponPotentialLabel(pot)}) 换上到上方干员卡片"
+        title="将该武器 ({formatPotentialLabel(pot)}) 换上到上方干员卡片"
         onclick={onApply}
       >
         换上

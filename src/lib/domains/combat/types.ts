@@ -8,7 +8,12 @@ import type {
 export * from "./api.gen";
 
 export type CombatElement = Elem;
-export type ProgressionSource = "roster" | "benchmark_01" | "benchmark_56" | "custom";
+export type ProgressionSource =
+  | "roster"
+  | "benchmark_01"
+  | "benchmark_56"
+  | "protocol_lv85"
+  | "custom";
 export type RosterStage = "actual" | "planned" | "maxed";
 export type WeaponPoolMode = "all" | "owned";
 export type TargetCount = 1 | 2 | 3 | 4;
@@ -85,10 +90,29 @@ export interface ResolvedSlotLoadout extends Omit<SlotLoadoutInput, "operatorId"
   prebattlePotionSource: GearOverrideSource;
   userInput: SlotUserInput;
 }
-export type OperatorCombatLoadout = ResolvedSlotLoadout;
+
+export interface SavedSquadSnapshot {
+  id: string;
+  name: string;
+  updatedAt: number;
+  squad: [SlotUserInput, SlotUserInput, SlotUserInput, SlotUserInput];
+  scenario: ScenarioMode;
+  hotBurstSeconds: number;
+  timedSeconds: number;
+  activeTier: TierKey;
+  progressionSource: ProgressionSource;
+  rosterStage: RosterStage;
+  gearScope: GearScope;
+  weaponPoolMode: WeaponPoolMode;
+  weaponCopyStrict: boolean;
+  pinnedMainControl: OperatorId | null;
+  pinnedComboPriority: OperatorId[] | null;
+  derivedPolicies: Record<string, DerivedMovePolicyMode>;
+  customProgram: ProgramInstruction[] | null;
+}
 
 export interface CombatPlannerState {
-  version: 10;
+  version: 11;
   presetId: string;
   scenario: ScenarioMode;
   hotBurstSeconds: number;
@@ -105,4 +129,5 @@ export interface CombatPlannerState {
   target: EnemyTargetConfig;
   derivedPolicies: Record<string, DerivedMovePolicyMode>;
   customProgram: ProgramInstruction[] | null;
+  savedSquads: SavedSquadSnapshot[];
 }

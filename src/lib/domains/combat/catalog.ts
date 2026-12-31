@@ -492,31 +492,50 @@ function evalCatalogBbExpr(
     return bbLower[t.toLowerCase()];
   };
 
-  if (s.includes("*")) {
-    let acc = 1;
-    for (const part of s.split("*")) {
-      const v = atom(part);
-      if (v === undefined) return undefined;
-      acc *= v;
+  const mulDiv = (expr: string): number | undefined => {
+    const t = expr.trim();
+    if (!t) return undefined;
+    let acc: number | undefined;
+    let op: "*" | "/" = "*";
+    let start = 0;
+    for (let i = 0; i <= t.length; i++) {
+      const ch = t[i];
+      if (i === t.length || ch === "*" || ch === "/") {
+        const val = atom(t.slice(start, i));
+        if (val === undefined) return undefined;
+        if (acc === undefined) {
+          acc = val;
+        } else if (op === "*") {
+          acc *= val;
+        } else {
+          if (val === 0) return undefined;
+          acc /= val;
+        }
+        if (ch === "*" || ch === "/") op = ch;
+        start = i + 1;
+      }
     }
     return acc;
-  }
-  if (s.includes("+")) {
-    let acc = 0;
-    for (const part of s.split("+")) {
-      const v = atom(part);
-      if (v === undefined) return undefined;
-      acc += v;
+  };
+
+  let total = 0;
+  let sign = 1;
+  let start = 0;
+  for (let i = 0; i <= s.length; i++) {
+    const ch = s[i];
+    const isBinaryAddSub =
+      (ch === "+" || ch === "-") &&
+      i > start &&
+      !/[*+/(-]\s*$/.test(s.slice(start, i));
+    if (i === s.length || isBinaryAddSub) {
+      const term = mulDiv(s.slice(start, i));
+      if (term === undefined) return undefined;
+      total += sign * term;
+      sign = ch === "-" ? -1 : 1;
+      start = i + 1;
     }
-    return acc;
   }
-  const dashIdx = s.indexOf("-", 1);
-  if (dashIdx > 0) {
-    const lv = atom(s.slice(0, dashIdx));
-    const rv = atom(s.slice(dashIdx + 1));
-    if (lv !== undefined && rv !== undefined) return lv - rv;
-  }
-  return atom(s);
+  return total;
 }
 
 export function interpolateGameDesc(

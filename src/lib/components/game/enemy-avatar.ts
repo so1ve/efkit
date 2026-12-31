@@ -1,18 +1,12 @@
-const KNOWN_ENEMY_ICON_IDS = new Set([
-  "dummy_standard",
-  "eny_0051_rodin",
-  "eny_0125_fdcentur",
-  "eny_0045_agtrinit",
-  "eny_0052_palesent",
-  "eny_0081_ruanyi",
-  "eny_0079_nefarp2",
-  "eny_0134_jsspsi",
-  "eny_0124_kltdcap",
-  "eny_0160_mushro",
-  "eny_0104_hsrogue2",
-]);
+import type { SelectOption } from "#lib/components/ui/SelectMenu.svelte";
+import {
+  getCombatCatalog,
+  isCombatCatalogLoaded,
+  type CombatEnemyTemplate,
+} from "#lib/domains/combat/catalog";
+import { getEnemyPictureById } from "#lib/utils/assets/enemies";
 
-const BOSS_NAME_KEYWORDS: ReadonlyArray<{ keyword: string; enemyId: string }> = [
+const FALLBACK_BOSS_KEYWORDS: ReadonlyArray<{ keyword: string; enemyId: string }> = [
   { keyword: "罗丹", enemyId: "eny_0051_rodin" },
   { keyword: "阿莱克琉斯", enemyId: "eny_0125_fdcentur" },
   { keyword: "千夫长", enemyId: "eny_0125_fdcentur" },
@@ -22,23 +16,37 @@ const BOSS_NAME_KEYWORDS: ReadonlyArray<{ keyword: string; enemyId: string }> = 
   { keyword: "聂菲斯", enemyId: "eny_0079_nefarp2" },
 ];
 
-export function resolveEnemyAvatar(enemyId: string): string {
-  if (KNOWN_ENEMY_ICON_IDS.has(enemyId)) {
-    return `/images/enemies/${enemyId}.png`;
-  }
-  return "/images/enemies/dummy_standard.png";
+export function buildEnemySelectOptions(
+  enemies: readonly CombatEnemyTemplate[],
+): SelectOption<string>[] {
+  return enemies.map((e) => ({
+    value: e.id,
+    label: `${e.tier === "boss" ? "[首领] " : e.tier === "dummy" ? "[木桩] " : "[精英] "}${e.name}`,
+    triggerLabel: e.name,
+    picture: getEnemyPictureById(e.id),
+  }));
 }
 
 export function matchBossIdsInText(text: string): string[] {
   if (!text) return [];
   const matched: string[] = [];
-  for (const item of BOSS_NAME_KEYWORDS) {
-    if (text.includes(item.keyword) && !matched.includes(item.enemyId)) {
-      matched.push(item.enemyId);
-    }
+  const push = (id: string) => {
+    if (!matched.includes(id)) matched.push(id);
+  };
+  for (const item of FALLBACK_BOSS_KEYWORDS) {
+    if (text.includes(item.keyword)) push(item.enemyId);
   }
-  if (text.includes("危境") && text.includes("祀") && !matched.includes("eny_0134_jsspsi")) {
-    matched.push("eny_0134_jsspsi");
+  if (text.includes("危境") && text.includes("祀")) {
+    push("eny_0134_jsspsi");
+  }
+  if (isCombatCatalogLoaded()) {
+    for (const enemy of getCombatCatalog().enemies) {
+      if (enemy.tier !== "boss") continue;
+      const coreName = enemy.name.replace(/[“”"「」]|（[^）]*）|\([^)]*\)/g, "").trim();
+      if (coreName.length >= 2 && text.includes(coreName)) {
+        push(enemy.id);
+      }
+    }
   }
   return matched;
 }

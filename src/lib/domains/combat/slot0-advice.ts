@@ -7,6 +7,7 @@ import type {
   CombatSolveResponse,
   Elem,
   OperatorPanelReport,
+  ScenarioMode,
   TierKey,
   TierSolutionReport,
 } from "./api.gen";
@@ -120,7 +121,9 @@ function countComboCastsForOperator(
 }
 
 function countChargeDeficits(report: TierSolutionReport): number {
-  return report.chargeBySlot.filter((c) => c.status === "deficit").length;
+  return report.chargeBySlot.filter(
+    (c) => c.status === "deficit" || c.status === "unreachable",
+  ).length;
 }
 
 function formatElemInflictLabel(elem: Elem): string | null {
@@ -138,13 +141,27 @@ function formatElemInflictLabel(elem: Elem): string | null {
   }
 }
 
+function primaryMetricForScenario(
+  report: TierSolutionReport,
+  scenario: ScenarioMode,
+): number {
+  return scenario === "sustained" ? report.elapsedDps : report.totalDamage;
+}
+
 export function evaluateSlot0Recommendation(params: {
   provider: Slot0ProviderInfo;
   activeTier: TierKey;
+  scenario?: ScenarioMode;
   currentSlot0OperatorId: OperatorId;
   evaluations: readonly Slot0CandidateEvaluation[];
 }): Slot0Recommendation | null {
-  const { provider, activeTier, currentSlot0OperatorId, evaluations } = params;
+  const {
+    provider,
+    activeTier,
+    scenario = "sustained",
+    currentSlot0OperatorId,
+    evaluations,
+  } = params;
   const curEval = evaluations.find((e) => e.slotIndex === 0);
   if (!curEval) return null;
   const curTier = pickTierReport(curEval.response, activeTier);
@@ -164,7 +181,10 @@ export function evaluateSlot0Recommendation(params: {
       bestTier = candTier;
       continue;
     }
-    if (candTier.elapsedDps > bestTier.elapsedDps) {
+    if (
+      primaryMetricForScenario(candTier, scenario) >
+      primaryMetricForScenario(bestTier, scenario)
+    ) {
       bestEval = cand;
       bestTier = candTier;
     }
@@ -173,14 +193,17 @@ export function evaluateSlot0Recommendation(params: {
   if (!bestEval || !bestTier) return null;
 
   const fixesInfeasible = bestTier.feasible && !curTier.feasible;
+  const curMetric = primaryMetricForScenario(curTier, scenario);
+  const bestMetric = primaryMetricForScenario(bestTier, scenario);
+  const metricGain = bestMetric - curMetric;
   const currentDps = curTier.elapsedDps;
   const recommendedDps = bestTier.elapsedDps;
   const dpsGain = recommendedDps - currentDps;
-  const dpsGainPct = currentDps > 0 ? dpsGain / currentDps : fixesInfeasible ? 1 : 0;
+  const dpsGainPct = curMetric > 0 ? metricGain / curMetric : fixesInfeasible ? 1 : 0;
 
   if (
     !fixesInfeasible &&
-    (dpsGain < MIN_DPS_GAIN_ABS || dpsGainPct < MIN_DPS_GAIN_PCT)
+    (dpsGainPct < MIN_DPS_GAIN_PCT || (scenario === "sustained" && dpsGain < MIN_DPS_GAIN_ABS))
   ) {
     return null;
   }

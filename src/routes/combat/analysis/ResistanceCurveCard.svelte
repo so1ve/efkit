@@ -1,7 +1,7 @@
 <script lang="ts">
   import EnemyAvatar from "#lib/components/game/EnemyAvatar.svelte";
   import LevelInput from "#lib/components/game/LevelInput.svelte";
-  import { resolveEnemyAvatar } from "#lib/components/game/enemy-avatar";
+  import { buildEnemySelectOptions } from "#lib/components/game/enemy-avatar";
   import FilterChipBar, { type FilterChipOption } from "#lib/components/ui/FilterChipBar.svelte";
   import SelectMenu from "#lib/components/ui/SelectMenu.svelte";
   import UnitNumberInput from "#lib/components/ui/UnitNumberInput.svelte";
@@ -19,7 +19,6 @@
     resistanceToGrade,
   } from "#lib/i18n/combat-core";
   import { combatStore } from "#lib/stores/combat.svelte";
-  import { getEnemyPicture } from "#lib/utils/assets/enemies";
   import { formatWan } from "#lib/utils/format";
 
   const ELEMENTS: readonly CombatElement[] = ["Physical", "Fire", "Pulse", "Cryst", "Natural"];
@@ -33,13 +32,7 @@
   const target = $derived(combatStore.state.target);
 
   const enemies = $derived(combatStore.catalogReady && isCombatCatalogLoaded() ? getCombatCatalog().enemies : []);
-  const enemyOptions = $derived(
-    enemies.map((e) => ({
-      value: e.id,
-      label: `${e.tier === "boss" ? "[首领] " : e.tier === "dummy" ? "[木桩] " : "[精英] "}${e.name}`,
-      picture: getEnemyPicture(resolveEnemyAvatar(e.id)),
-    })),
-  );
+  const enemyOptions = $derived(buildEnemySelectOptions(enemies));
   const selectedEnemy = $derived(
     enemies.find((e) => e.id === target.enemyId) ?? enemies[0] ?? null,
   );

@@ -1,4 +1,5 @@
 import type { AttrKey, CombatElement } from "#lib/domains/combat/catalog";
+import { createBareSlotLoadoutInput } from "#lib/domains/combat/loadout";
 import { getCombatPresets, type CombatSquadPreset } from "#lib/domains/combat/presets";
 import { getShipCatalogOperator, type CatalogOperator } from "#lib/domains/dijiang/catalog";
 import { getEssenceCatalog, type EssenceWeapon } from "#lib/domains/essence/catalog";
@@ -232,30 +233,7 @@ export async function computeAtlasBaseStatsAsync(
   const cached = customStatsCache.get(key);
   if (cached) return cached;
 
-  const slotInput = {
-    operatorId: op.id,
-    level: lv,
-    elite: el,
-    potential: 0,
-    skillLevels: [1, 1, 1, 1] as [number, number, number, number],
-    weaponId: "",
-    weaponLevel: 1,
-    weaponRanks: [1, 1, 1] as [number, number, number],
-    equipIds: ["", "", "", ""] as [string, string, string, string],
-    equipForge: 0,
-    roleIntent: "auto" as const,
-    weaponLocked: false,
-    tacticalItemLocked: false,
-    prebattlePotionLocked: false,
-    equipLocked: [false, false, false, false] as [boolean, boolean, boolean, boolean],
-    lockedSuitId: undefined,
-    extraAtkPct: 0,
-    extraElemDmg: 0,
-    extraCritRate: 0,
-    extraCritDmg: 0,
-    extraUltCharge: 0,
-    extraArtsIntensity: 0,
-  };
+  const slotInput = createBareSlotLoadoutInput(op.id, lv, el);
 
   let resp;
   if (typeof Worker !== "undefined") {

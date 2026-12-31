@@ -4,7 +4,6 @@
   import ProgressBar from "#lib/components/ui/ProgressBar.svelte";
   import ResponsiveModal from "#lib/components/ui/ResponsiveModal.svelte";
   import SegmentedControl from "#lib/components/ui/SegmentedControl.svelte";
-  import type { TierSolutionReport } from "#lib/domains/combat/api.gen";
   import {
     buildProbeSolveRequest,
     generateSlotSubstituteCandidates,
@@ -12,9 +11,13 @@
   } from "#lib/domains/combat/box-builder";
   import { getCombatOperator } from "#lib/domains/combat/catalog";
   import { solveCombatAsync } from "#lib/domains/combat/combat-worker-client";
-  import { createSlotUserInput, resolveSquadLoadout } from "#lib/domains/combat/loadout";
-  import { analyzeSquadSynergy } from "#lib/domains/combat/synergy/analyze";
-  import type { SquadSynergyReport } from "#lib/domains/combat/synergy/types";
+  import { createSlotUserInput } from "#lib/domains/combat/loadout";
+  import {
+    pickTierSolution,
+    runCombatProbeBatch,
+    type CombatProbeJob,
+    type CombatProbeOutcome,
+  } from "#lib/domains/combat/probe-batch";
   import type { RosterStage, SlotUserInput } from "#lib/domains/combat/types";
   import { OPERATOR_META, type OperatorId } from "#lib/domains/operators/operators.gen";
   import { ELEM_LABELS, ROSTER_STAGE_LABELS } from "#lib/i18n/combat-core";
@@ -25,12 +28,7 @@
   import { formatWan, rarityColorVar } from "#lib/utils/format";
   import { mapTuple4 } from "#lib/utils/math";
 
-  interface EvaluatedSubstitute {
-    readonly candidate: SlotSubstituteCandidate;
-    readonly solution: TierSolutionReport;
-    readonly synergy: SquadSynergyReport | null;
-    readonly feasible: boolean;
-    readonly elapsedDps: number;
+  interface EvaluatedSubstitute extends CombatProbeOutcome<SlotSubstituteCandidate> {
     readonly deltaPct: number | null;
   }
 
@@ -107,10 +105,12 @@
     }
     running = true;
 
-    // Resolve apples-to-apples baseline DPS under the selected previewStage
+    // Resolve apples-to-apples baseline DPS under the selected previewStage (with matching
+    // unpinned combo priority so baseline and substitute candidates are compared fairly).
     if (
       combatStore.state.progressionSource === "roster" &&
       combatStore.state.rosterStage === stage &&
+      combatStore.state.pinnedComboPriority === null &&
       combatStore.activeSolution &&
       !combatStore.isCustom
     ) {
@@ -129,17 +129,12 @@
       });
       const baseResp = await solveCombatAsync(baseReq, { priority: "probe", isStale });
       if (isStale()) return;
-      const baseSol =
-        baseResp?.tiers.find((t) => t.tier === combatStore.state.activeTier) ??
-        baseResp?.tiers.find((t) => t.tier === "standard") ??
-        baseResp?.tiers[0] ??
-        null;
+      const baseSol = baseResp ? pickTierSolution(baseResp.tiers, combatStore.state.activeTier) : null;
       baselineDps = baseSol && !baseSol.infeasibleReason ? baseSol.elapsedDps : null;
     }
 
     const baseSquad = combatStore.state.squad;
-    for (const cand of cands) {
-      if (isStale()) return;
+    const jobs: CombatProbeJob<SlotSubstituteCandidate>[] = cands.map((cand) => {
       const nextSquad = mapTuple4(baseSquad, (slot, sIdx): SlotUserInput => {
         if (sIdx !== idx) return slot;
         return createSlotUserInput(cand.operatorId, {
@@ -147,60 +142,46 @@
           roleIntent: slot.roleIntent,
         });
       });
-
-      const req = buildProbeSolveRequest({
-        baseState: {
-          ...combatStore.state,
-          pinnedMainControl:
-            combatStore.state.pinnedMainControl === baseSquad[idx].operatorId
-              ? null
-              : combatStore.state.pinnedMainControl,
-        },
+      return {
+        meta: cand,
         squad: nextSquad,
-        rosterStage: stage,
-        weaponPoolMode: combatStore.state.weaponPoolMode,
-        weaponCopyStrict: combatStore.state.weaponCopyStrict,
-        combatRoster: combatStore.combatRoster,
-        combatWeapons: combatStore.combatWeapons,
-        plannedGoals: combatStore.plannedGoalsOverlay,
-        preserveLocks: true,
-      });
+        gearScope: combatStore.state.gearScope,
+        request: buildProbeSolveRequest({
+          baseState: {
+            ...combatStore.state,
+            pinnedMainControl:
+              combatStore.state.pinnedMainControl === baseSquad[idx].operatorId
+                ? null
+                : combatStore.state.pinnedMainControl,
+          },
+          squad: nextSquad,
+          rosterStage: stage,
+          weaponPoolMode: combatStore.state.weaponPoolMode,
+          weaponCopyStrict: combatStore.state.weaponCopyStrict,
+          combatRoster: combatStore.combatRoster,
+          combatWeapons: combatStore.combatWeapons,
+          plannedGoals: combatStore.plannedGoalsOverlay,
+          preserveLocks: true,
+        }),
+      };
+    });
 
-      const resp = await solveCombatAsync(req, { priority: "probe", isStale });
-      if (isStale()) return;
-      completed += 1;
-      const sol =
-        resp?.tiers.find((t) => t.tier === combatStore.state.activeTier) ??
-        resp?.tiers.find((t) => t.tier === "standard") ??
-        resp?.tiers[0] ??
-        null;
-      if (!sol) continue;
-
-      const resolved = resolveSquadLoadout(
-        nextSquad,
-        sol.squadLoadout,
-        combatStore.combatRoster,
-        combatStore.state.gearScope,
-      );
-      const synergy = analyzeSquadSynergy(resolved, sol);
-      const feasible = !sol.infeasibleReason && sol.elapsedDps > 0;
-      const deltaPct =
-        feasible && baselineDps && baselineDps > 0
-          ? ((sol.elapsedDps - baselineDps) / baselineDps) * 100
-          : null;
-
-      results = [
-        ...results,
-        {
-          candidate: cand,
-          solution: sol,
-          synergy,
-          feasible,
-          elapsedDps: sol.elapsedDps,
-          deltaPct,
-        },
-      ];
-    }
+    await runCombatProbeBatch({
+      jobs,
+      progression: combatStore.progressionProfile,
+      preferredTier: combatStore.state.activeTier,
+      isStale,
+      onAfterJob: (done) => {
+        completed = done;
+      },
+      onResult: (outcome) => {
+        const deltaPct =
+          outcome.feasible && baselineDps && baselineDps > 0
+            ? ((outcome.elapsedDps - baselineDps) / baselineDps) * 100
+            : null;
+        results = [...results, { ...outcome, deltaPct }];
+      },
+    });
 
     if (!isStale()) {
       running = false;
@@ -272,13 +253,13 @@
         {/if}
 
         <div class="ssp-list tabular-nums">
-          {#each sortedResults as entry, idx (entry.candidate.operatorId)}
-            {const op = $derived(getCombatOperator(entry.candidate.operatorId))}
-            {const opName = $derived(OPERATOR_META[entry.candidate.operatorId].name)}
-            {const rosterEntry = $derived(rosterStore.roster[entry.candidate.operatorId])}
+          {#each sortedResults as entry, idx (entry.meta.operatorId)}
+            {const op = $derived(getCombatOperator(entry.meta.operatorId))}
+            {const opName = $derived(OPERATOR_META[entry.meta.operatorId].name)}
+            {const rosterEntry = $derived(rosterStore.roster[entry.meta.operatorId])}
             <div class={["ssp-row", idx === 0 && entry.feasible && "is-best"]}>
               <div class="ssp-op">
-                <OperatorAvatar name={entry.candidate.operatorId} size="sm" />
+                <OperatorAvatar name={entry.meta.operatorId} size="sm" />
                 <div class="ssp-op-meta">
                   <div class="ssp-op-top">
                     <strong>{opName}</strong>
@@ -293,7 +274,7 @@
                     {/if}
                   </div>
                   <div class="ssp-tags">
-                    {#each entry.candidate.reasons as r (r)}
+                    {#each entry.meta.reasons as r (r)}
                       <span class="ef-badge">{r}</span>
                     {/each}
                     {#if entry.synergy}
@@ -326,7 +307,7 @@
                 <button
                   type="button"
                   class={["ef-btn ef-btn--xs", idx === 0 && entry.feasible && "ef-btn--primary"]}
-                  onclick={() => applySubstitute(entry.candidate.operatorId)}
+                  onclick={() => applySubstitute(entry.meta.operatorId)}
                 >
                   <ArrowLeftRight size={11} />
                   <span>替换</span>

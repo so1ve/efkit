@@ -57,11 +57,13 @@ import {
   getCombatPresets,
   type CombatSquadPreset,
 } from "#lib/domains/combat/presets";
+import type { ProgressionProfile } from "#lib/domains/combat/progression";
 import type { Slot0Recommendation } from "#lib/domains/combat/slot0-advice";
 import {
   applyAutoConsumablesScope,
   applyPrebattlePotionToAllSlots,
   applyProgressionSourceToSquad,
+  applySavedSquadSnapshot,
   areTierSolutionsIdentical,
   buildCombatReplayRequest,
   buildCombatSolveRequest,
@@ -70,9 +72,11 @@ import {
   countActiveSceneConditions,
   countSquadRosterDiffs,
   createDefaultCombatState,
+  createSavedSquadSnapshot,
   getTierAvailability,
   haveConsumablesChanged,
   hydrateCombatStateWithCatalog,
+  MAX_SAVED_SQUADS,
   needsFullSolveForTargetChange,
   resetCombatOverridesToAuto,
   resolveEffectiveRosterWeaponId,
@@ -742,49 +746,26 @@ class CombatStore {
     },
   );
 
+  readonly progressionProfile = $derived.by((): ProgressionProfile => {
+    const s = this.slice.current;
+    return {
+      source: s.progressionSource,
+      rosterStage: s.rosterStage,
+      roster: this.combatRoster,
+      weapons: this.combatWeapons,
+      plannedGoals: this.plannedGoalsOverlay,
+    };
+  });
+
   readonly resolvedSquad = $derived.by(
     (): [ResolvedSlotLoadout, ResolvedSlotLoadout, ResolvedSlotLoadout, ResolvedSlotLoadout] => {
       void this.catalogReady;
       const s = this.slice.current;
-      const activeRoster = s.progressionSource === "roster" ? this.combatRoster : undefined;
-      return mapTuple4(
-        resolveSquadLoadout(
-          this.workingSquad,
-          this.activeSolverLoadout,
-          activeRoster,
-          s.gearScope,
-        ),
-        (resolved, idx) => {
-          if (
-            s.progressionSource === "roster" &&
-            s.rosterStage === "planned" &&
-            !resolved.userInput.weaponOverride
-          ) {
-            const plannedGoal = this.plannedGoalsOverlay[resolved.operatorId];
-            if (plannedGoal?.includeWeapon && plannedGoal.weaponId && !this.activeSolverLoadout) {
-              return { ...resolved, weaponId: plannedGoal.weaponId };
-            }
-          }
-          // When weapons_and_equips auto-solved a different weapon, show that weapon's
-          // real armory progression on the card in roster mode.
-          if (
-            s.progressionSource === "roster" &&
-            s.gearScope === "weapons_and_equips" &&
-            !resolved.userInput.weaponOverride &&
-            resolved.weaponId
-          ) {
-            const armory = this.combatWeapons[resolved.weaponId];
-            if (armory?.owned && s.rosterStage === "actual") {
-              return {
-                ...resolved,
-                weaponLevel: armory.level,
-                weaponRanks: [...armory.ranks] as [number, number, number],
-              };
-            }
-          }
-          void idx;
-          return resolved;
-        },
+      return resolveSquadLoadout(
+        this.workingSquad,
+        this.activeSolverLoadout,
+        this.progressionProfile,
+        s.gearScope,
       );
     },
   );
@@ -1051,6 +1032,7 @@ class CombatStore {
       wasmGeneration: this.wasmGeneration,
       currentSolveSignature: this.currentSolveSignature,
       activeTier: this.slice.current.activeTier,
+      scenario: this.slice.current.scenario,
       currentSlot0OperatorId: this.slice.current.squad[0].operatorId,
     });
   });
@@ -1153,7 +1135,7 @@ class CombatStore {
 
   async ensureLoaded(): Promise<void> {
     await Promise.all([ensureCombatCatalog(), ensureCombatPresets()]);
-    this.slice.setSilent((cur) => hydrateCombatStateWithCatalog(cur, this.combatRoster));
+    this.slice.setSilent((cur) => hydrateCombatStateWithCatalog(cur));
     this.catalogReady = true;
     if (browser) {
       warmCombatWorker();
@@ -1218,7 +1200,13 @@ class CombatStore {
     const seq = ++this.solveDispatchSeq;
     const prevTarget = prev.target;
     const nextSig = this.currentSolveSignature;
-    const activeRoster = cur.progressionSource === "roster" ? this.combatRoster : undefined;
+    const profile: ProgressionProfile = {
+      source: cur.progressionSource,
+      rosterStage: cur.rosterStage,
+      roster: this.combatRoster,
+      weapons: this.combatWeapons,
+      plannedGoals: this.plannedGoalsOverlay,
+    };
     const working = applyProgressionSourceToSquad(
       cur.squad,
       cur.progressionSource,
@@ -1236,7 +1224,12 @@ class CombatStore {
     try {
       const replayedTiers = await Promise.all(
         tiers.map(async (tierSol) => {
-          const tierSquad = resolveSquadLoadout(working, tierSol.squadLoadout, activeRoster);
+          const tierSquad = resolveSquadLoadout(
+            working,
+            tierSol.squadLoadout,
+            profile,
+            cur.gearScope,
+          );
           const mainCtrl =
             resolveOperatorId(tierSol.mainControlOperatorId) ??
             cur.pinnedMainControl ??
@@ -1565,6 +1558,79 @@ class CombatStore {
         customProgram: null,
       }),
       { label },
+    );
+  }
+
+  saveCurrentSquad(name?: string): TxId | null {
+    if (this.slice.current.savedSquads.length >= MAX_SAVED_SQUADS) {
+      toast.error(`最多保存 ${MAX_SAVED_SQUADS} 套编队`);
+      return null;
+    }
+    const snapshot = createSavedSquadSnapshot(this.slice.current, { name });
+    const txId = this.mutate(
+      (prev) => ({
+        ...prev,
+        presetId: `saved:${snapshot.id}`,
+        savedSquads: [snapshot, ...prev.savedSquads].slice(0, MAX_SAVED_SQUADS),
+      }),
+      { label: `保存编队「${snapshot.name}」` },
+    );
+    if (txId !== null) toast.success(`已保存编队「${snapshot.name}」`);
+    return txId;
+  }
+
+  loadSavedSquad(id: string): TxId | null {
+    const target = this.slice.current.savedSquads.find((s) => s.id === id);
+    if (!target) return null;
+    return this.mutate((prev) => applySavedSquadSnapshot(prev, target), {
+      label: `载入编队「${target.name}」`,
+    });
+  }
+
+  overwriteSavedSquad(id: string): TxId | null {
+    const existing = this.slice.current.savedSquads.find((s) => s.id === id);
+    if (!existing) return null;
+    const updated = createSavedSquadSnapshot(this.slice.current, {
+      id: existing.id,
+      name: existing.name,
+    });
+    const txId = this.mutate(
+      (prev) => ({
+        ...prev,
+        presetId: `saved:${updated.id}`,
+        savedSquads: prev.savedSquads.map((s) => (s.id === id ? updated : s)),
+      }),
+      { label: `覆盖编队「${existing.name}」` },
+    );
+    if (txId !== null) toast.success(`已更新编队「${existing.name}」`);
+    return txId;
+  }
+
+  renameSavedSquad(id: string, name: string): TxId | null {
+    const trimmed = name.trim().slice(0, 32);
+    if (!trimmed) return null;
+    const existing = this.slice.current.savedSquads.find((s) => s.id === id);
+    if (!existing || existing.name === trimmed) return null;
+    return this.mutate(
+      (prev) => ({
+        ...prev,
+        savedSquads: prev.savedSquads.map((s) =>
+          s.id === id ? { ...s, name: trimmed, updatedAt: Date.now() } : s,
+        ),
+      }),
+      { label: `重命名编队「${trimmed}」` },
+    );
+  }
+
+  deleteSavedSquad(id: string): TxId | null {
+    const existing = this.slice.current.savedSquads.find((s) => s.id === id);
+    if (!existing) return null;
+    return this.mutate(
+      (prev) => ({
+        ...prev,
+        savedSquads: prev.savedSquads.filter((s) => s.id !== id),
+      }),
+      { label: `删除编队「${existing.name}」` },
     );
   }
 
@@ -2212,7 +2278,7 @@ class CombatStore {
         if (resolved.weaponId) {
           const skillCount = weaponSkillCountFor(resolved.weaponId);
           const flawless = isWeaponEssenceFlawless(resolved.weaponRanks, skillCount);
-          essenceStore.setGraduated(resolved.weaponId, flawless, false);
+          essenceStore.syncGraduationFromRanks(resolved.weaponId, flawless);
         }
       },
     );

@@ -12,8 +12,20 @@ const modules = import.meta.glob<Picture>(
 
 const lookup = buildAssetLookup(modules);
 
+const FALLBACK_ENEMY_PATH = "/images/enemies/dummy_standard.png";
+
 export function getEnemyPicture(
   logicalPath: string | null | undefined,
 ): Picture | undefined {
   return resolveFromLookup(lookup, logicalPath);
+}
+
+export function getEnemyPictureById(
+  enemyId: string | null | undefined,
+): Picture | undefined {
+  if (enemyId) {
+    const exact = resolveFromLookup(lookup, `/images/enemies/${enemyId}.png`);
+    if (exact) return exact;
+  }
+  return resolveFromLookup(lookup, FALLBACK_ENEMY_PATH);
 }

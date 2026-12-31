@@ -6,15 +6,18 @@ import {
 import { resolveSquadLoadout, toSolverSlotInput } from "#lib/domains/combat/loadout";
 import {
   applyProgressionSourceToSquad,
+  applySavedSquadSnapshot,
   buildCombatReplayRequest,
   buildCombatSolveRequest,
   areTierSolutionsIdentical,
   countActiveSceneConditions,
   countSquadRosterDiffs,
   createDefaultCombatState,
+  createSavedSquadSnapshot,
   DEFAULT_PICKUP_FOOTWORK_MS,
   EXTRA_STAT_BOUNDS,
   getTierAvailability,
+  MAX_SAVED_SQUADS,
   needsFullSolveForTargetChange,
   sanitizeCombatState,
   sanitizeConditions,
@@ -515,5 +518,70 @@ describe("extra stat clamping and roster weapon adoption", () => {
     expect(boxCands.length).toBeGreaterThanOrEqual(1);
     expect(boxCands.every((c) => c.operatorIds.includes(op0))).toBe(true);
     expect(boxCands.every((c) => c.operatorIds.every((id) => Boolean(partialRoster[id]?.owned)))).toBe(true);
+  });
+
+  it("projects protocol_lv85, unifies auto-weapon armory ranks inside resolveSquadLoadout, and caps savedSquads at 15", () => {
+    const state = stateForPreset("cryst_si_last_rite");
+    const lv85 = applyProgressionSourceToSquad(state.squad, "protocol_lv85");
+    for (const slot of lv85) {
+      expect(slot.level).toBe(85);
+      expect(slot.elite).toBe(4);
+      expect(slot.potential).toBe(0);
+      expect(slot.skillLevels).toEqual([9, 9, 9, 9]);
+      expect(slot.weaponLevel).toBe(85);
+      expect(slot.weaponRanks).toEqual([9, 9, 4]);
+      expect(slot.equipForge).toBe(3);
+    }
+
+    // Unified resolveSquadLoadout projects auto-solved weapon armory stats without store patching
+    const siId = OPERATOR_ID.si;
+    const weapons: CombatWeaponMap = {
+      wpn_claym_0008: { owned: true, level: 74, ranks: [6, 5, 2] },
+    };
+    const roster: Partial<Record<typeof siId, CombatRosterEntry>> = {
+      [siId]: {
+        owned: true,
+        elite: 4,
+        level: 90,
+        skills: [12, 12, 12, 12],
+        weaponId: "wpn_claym_0004",
+        weaponLevel: 90,
+      },
+    };
+    const resolved = resolveSquadLoadout(
+      applyProgressionSourceToSquad(state.squad, "roster", roster, { weapons }),
+      [
+        {
+          slot: 0,
+          operatorId: siId,
+          weaponId: "wpn_claym_0008",
+          equipIds: ["", "", "", ""],
+          changedWeapon: true,
+          changedEquips: false,
+        },
+      ],
+      { source: "roster", rosterStage: "actual", roster, weapons },
+      "weapons_and_equips",
+    );
+    expect(resolved[0].weaponId).toBe("wpn_claym_0008");
+    expect(resolved[0].weaponLevel).toBe(74);
+    expect(resolved[0].weaponRanks).toEqual([6, 5, 2]);
+
+    // Saved squad snapshots round-trip, apply cleanly, and cap at MAX_SAVED_SQUADS (15)
+    const savedList = Array.from({ length: MAX_SAVED_SQUADS + 3 }, (_, i) =>
+      createSavedSquadSnapshot(
+        { ...state, scenario: i % 2 === 0 ? "hot_burst" : "sustained", progressionSource: "protocol_lv85" },
+        { id: `slot_${i}`, name: `测试编队 ${i + 1}`, now: 1_700_000_000_000 + i },
+      ),
+    );
+    const sanitized = sanitizeCombatState({ ...state, version: 11, savedSquads: savedList });
+    expect(sanitized.version).toBe(11);
+    expect(sanitized.savedSquads).toHaveLength(MAX_SAVED_SQUADS);
+    expect(sanitized.savedSquads[0].progressionSource).toBe("protocol_lv85");
+
+    const applied = applySavedSquadSnapshot(state, sanitized.savedSquads[0]);
+    expect(applied.presetId).toBe("saved:slot_0");
+    expect(applied.scenario).toBe("hot_burst");
+    expect(applied.progressionSource).toBe("protocol_lv85");
   });
 });

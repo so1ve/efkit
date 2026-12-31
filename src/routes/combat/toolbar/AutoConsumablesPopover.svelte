@@ -1,8 +1,7 @@
 <script lang="ts">
-  import { ChevronDown, Lock, SlidersHorizontal, Sparkles } from "@lucide/svelte";
+  import { Lock, SlidersHorizontal, Sparkles } from "@lucide/svelte";
   import OperatorAvatar from "#lib/components/game/OperatorAvatar.svelte";
   import EnhancedImg from "#lib/components/ui/EnhancedImg.svelte";
-  import ResponsivePopover from "#lib/components/ui/ResponsivePopover.svelte";
   import { OPERATOR_META } from "#lib/domains/operators/operators.gen";
   import { CONSUMABLE_EDITOR_LABELS, CONSUMABLE_LABELS as labels } from "#lib/i18n/combat-consumables";
   import { combatStore } from "#lib/stores/combat.svelte";
@@ -10,17 +9,12 @@
   import { useCombatUi } from "../context";
 
   let {
-    layout = "inline",
-    embedded = false,
     onOpenFineTuneSlot,
   }: {
-    layout?: "inline" | "stacked";
-    embedded?: boolean;
     onOpenFineTuneSlot?: () => void;
   } = $props();
 
   const ui = useCombatUi();
-  let open = $state(false);
 
   const tacticalEligible = $derived(
     combatStore.state.squad.map((slot, idx) => {
@@ -31,16 +25,15 @@
     }),
   );
 
-  const eligibleTotal = $derived(
-    tacticalEligible.reduce((sum, ok) => sum + (ok ? 2 : 1), 0),
+  const hasAuto = $derived(combatStore.autoConsumableSlotCount > 0);
+  const isSolved = $derived(
+    Boolean(combatStore.activeSolution) && !combatStore.isSolving && !combatStore.isReplaying,
   );
-  const autoCount = $derived(combatStore.autoConsumableSlotCount);
-  const hasAuto = $derived(autoCount > 0);
-  const isSolved = $derived(Boolean(combatStore.activeSolution) && !combatStore.isSolving && !combatStore.isReplaying);
 
   const allTacticalAuto = $derived(
-    combatStore.state.squad.every((slot, idx) => !tacticalEligible[idx] || slot.tacticalItemAuto || slot.tacticalItemId !== null) &&
-      combatStore.state.squad.some((slot, idx) => tacticalEligible[idx] && slot.tacticalItemAuto),
+    combatStore.state.squad.every(
+      (slot, idx) => !tacticalEligible[idx] || slot.tacticalItemAuto || slot.tacticalItemId !== null,
+    ) && combatStore.state.squad.some((slot, idx) => tacticalEligible[idx] && slot.tacticalItemAuto),
   );
   const allPotionAuto = $derived(
     combatStore.state.squad.every((slot) => slot.prebattlePotionAuto || slot.prebattlePotionId !== null) &&
@@ -53,27 +46,6 @@
   const isTacticalOnlyMode = $derived(allTacticalAuto && !anyPotionAuto);
   const isPotionOnlyMode = $derived(allPotionAuto && !anyTacticalAuto);
 
-  const countBadge = $derived(
-    hasAuto && autoCount < eligibleTotal ? `${autoCount}/${eligibleTotal}` : "",
-  );
-
-  function handleMainToggle() {
-    if (hasAuto) {
-      combatStore.clearAutoConsumables();
-      return;
-    }
-    const hasEmptyEligible = combatStore.state.squad.some(
-      (slot, idx) =>
-        (tacticalEligible[idx] && slot.tacticalItemId === null) ||
-        slot.prebattlePotionId === null,
-    );
-    if (!hasEmptyEligible) {
-      open = true;
-      return;
-    }
-    combatStore.setSquadAutoConsumablesScope("all", tacticalEligible);
-  }
-
   function toggleSlot(slotIndex: number, kind: "tactical" | "potion") {
     const slot = combatStore.state.squad[slotIndex];
     if (kind === "tactical") {
@@ -84,226 +56,151 @@
   }
 
   function openFineTune(slotIndex: number) {
-    open = false;
     onOpenFineTuneSlot?.();
     ui.openFineTune(slotIndex);
   }
 </script>
 
-{#snippet panelBody()}
-  <div class="acp-panel">
-    <div class="acp-quick" role="group" aria-label="快捷自动配药范围">
-      <button
-        type="button"
-        aria-pressed={isAllMode}
-        class={["ef-btn ef-btn--sm acp-qbtn", isAllMode && "ef-btn--auto"]}
-        onclick={() => combatStore.setSquadAutoConsumablesScope("all", tacticalEligible)}
-      >{labels.autoAll}</button>
-      <button
-        type="button"
-        aria-pressed={isTacticalOnlyMode}
-        class={["ef-btn ef-btn--sm acp-qbtn", isTacticalOnlyMode && "ef-btn--auto"]}
-        onclick={() => combatStore.setSquadAutoConsumablesScope("tactical", tacticalEligible)}
-      >{labels.autoTacticalOnly}</button>
-      <button
-        type="button"
-        aria-pressed={isPotionOnlyMode}
-        class={["ef-btn ef-btn--sm acp-qbtn", isPotionOnlyMode && "ef-btn--auto"]}
-        onclick={() => combatStore.setSquadAutoConsumablesScope("potion", tacticalEligible)}
-      >{labels.autoPotionOnly}</button>
-      <button
-        type="button"
-        class="ef-btn ef-btn--sm acp-qbtn"
-        disabled={!hasAuto}
-        onclick={() => combatStore.setSquadAutoConsumablesScope("off")}
-      >{labels.autoOff}</button>
-    </div>
-
-    <div class="acp-table">
-      <div class="acp-head">
-        <span>干员</span>
-        <span>{labels.tactical}</span>
-        <span>{labels.potionShort}</span>
-        <span aria-hidden="true"></span>
-      </div>
-
-      {#each combatStore.state.squad as slot, idx (slot.operatorId + "-" + idx)}
-        {const opId = $derived(slot.operatorId)}
-        {const name = $derived(OPERATOR_META[opId].name)}
-        {const equipped = $derived(combatStore.activeConsumablesBySlot[idx])}
-        {const canTactical = $derived(tacticalEligible[idx])}
-        {const rowAllAuto = $derived(slot.prebattlePotionAuto && (!canTactical || slot.tacticalItemAuto))}
-        {const rowHasAuto = $derived(slot.prebattlePotionAuto || slot.tacticalItemAuto)}
-
-        <div class="acp-row" data-testid="auto-consumable-row-{idx}">
-          <button
-            type="button"
-            class={["acp-op", rowAllAuto && "is-all", rowHasAuto && !rowAllAuto && "is-part"]}
-            aria-pressed={rowAllAuto}
-            title={`点击切换 ${name} 自动配药`}
-            onclick={() => combatStore.setSlotConsumablesAuto(idx, !rowAllAuto, canTactical)}
-          >
-            <OperatorAvatar name={opId} size="xs" />
-            <span class="ef-trunc">{name}</span>
-          </button>
-
-          <button
-            type="button"
-            class={[
-              "acp-cell",
-              slot.tacticalItemAuto && "ef-state--auto is-auto",
-              !slot.tacticalItemAuto && equipped.tacticalItem && "ef-state--locked",
-            ]}
-            aria-pressed={slot.tacticalItemAuto}
-            disabled={!canTactical && !slot.tacticalItemAuto && !equipped.tacticalItem}
-            title={!canTactical
-              ? labels.ineligible
-              : slot.tacticalItemAuto
-                ? CONSUMABLE_EDITOR_LABELS.tactical.disableAuto
-                : equipped.tacticalItem
-                  ? CONSUMABLE_EDITOR_LABELS.tactical.switchToAuto
-                  : CONSUMABLE_EDITOR_LABELS.tactical.enableAuto}
-            onclick={() => toggleSlot(idx, "tactical")}
-          >
-            {#if !canTactical && !slot.tacticalItemAuto && !equipped.tacticalItem}
-              <span class="acp-muted">{labels.ineligibleShort}</span>
-            {:else if slot.tacticalItemAuto}
-              {#if equipped.tacticalItem}
-                <EnhancedImg picture={getItemPicture(equipped.tacticalItem.icon)} class="acp-ic" />
-                <span class="ef-trunc">{equipped.tacticalItem.name}</span>
-              {:else}
-                <span class="ef-trunc">{isSolved ? labels.autoNoneShort : labels.autoPending}</span>
-              {/if}
-              <Sparkles size={10} class="acp-tag-ic" />
-            {:else if equipped.tacticalItem}
-              <EnhancedImg picture={getItemPicture(equipped.tacticalItem.icon)} class="acp-ic" />
-              <span class="ef-trunc">{equipped.tacticalItem.name}</span>
-              <Lock size={10} class="acp-tag-ic" />
-            {:else}
-              <span class="acp-muted">{labels.noTactical}</span>
-            {/if}
-          </button>
-
-          <button
-            type="button"
-            class={[
-              "acp-cell",
-              slot.prebattlePotionAuto && "ef-state--auto is-auto",
-              !slot.prebattlePotionAuto && equipped.prebattlePotion && "ef-state--locked",
-            ]}
-            aria-pressed={slot.prebattlePotionAuto}
-            title={slot.prebattlePotionAuto
-              ? CONSUMABLE_EDITOR_LABELS.potion.disableAuto
-              : equipped.prebattlePotion
-                ? CONSUMABLE_EDITOR_LABELS.potion.switchToAuto
-                : CONSUMABLE_EDITOR_LABELS.potion.enableAuto}
-            onclick={() => toggleSlot(idx, "potion")}
-          >
-            {#if slot.prebattlePotionAuto}
-              {#if equipped.prebattlePotion}
-                <EnhancedImg picture={getItemPicture(equipped.prebattlePotion.icon)} class="acp-ic" />
-                <span class="ef-trunc">{equipped.prebattlePotion.name}</span>
-              {:else}
-                <span class="ef-trunc">{isSolved ? labels.autoNoneShort : labels.autoPending}</span>
-              {/if}
-              <Sparkles size={10} class="acp-tag-ic" />
-            {:else if equipped.prebattlePotion}
-              <EnhancedImg picture={getItemPicture(equipped.prebattlePotion.icon)} class="acp-ic" />
-              <span class="ef-trunc">{equipped.prebattlePotion.name}</span>
-              <Lock size={10} class="acp-tag-ic" />
-            {:else}
-              <span class="acp-muted">{labels.noPotion}</span>
-            {/if}
-          </button>
-
-          <button
-            type="button"
-            class="ef-btn ef-btn--icon acp-tune"
-            aria-label={`细调 ${name} 消耗品`}
-            title={`在细调中手动指定 ${name} 消耗品`}
-            onclick={() => openFineTune(idx)}
-          >
-            <SlidersHorizontal size={12} />
-          </button>
-        </div>
-      {/each}
-    </div>
-  </div>
-{/snippet}
-
-{#if embedded}
-  {@render panelBody()}
-{:else}
-  <div class={["acp-split", layout === "stacked" && "is-stacked", hasAuto && "is-active"]}>
+<div class="acp-panel">
+  <div class="acp-quick" role="group" aria-label="快捷自动配药范围">
     <button
       type="button"
-      class="acp-main"
-      aria-pressed={hasAuto}
-      title={labels.autoHelp}
-      onclick={handleMainToggle}
-    >
-      <Sparkles size={11} />
-      <span>{labels.auto}</span>
-      {#if countBadge}
-        <span class="acp-count tabular-nums">{countBadge}</span>
-      {/if}
-    </button>
-
-    <ResponsivePopover
-      bind:open
-      title={labels.autoScopeTitle}
-      align="end"
-      showDesktopHeader
-      panelStyle="width: 24.5rem;"
-    >
-      {#snippet trigger({ props })}
-        <button
-          {...props}
-          type="button"
-          class="acp-drop"
-          aria-label={labels.autoScopeTrigger}
-          title={labels.autoScopeTrigger}
-        >
-          <ChevronDown size={12} />
-        </button>
-      {/snippet}
-
-      {@render panelBody()}
-    </ResponsivePopover>
+      aria-pressed={isAllMode}
+      class={["ef-btn ef-btn--sm acp-qbtn", isAllMode && "ef-btn--auto"]}
+      onclick={() => combatStore.setSquadAutoConsumablesScope("all", tacticalEligible)}
+    >{labels.autoAll}</button>
+    <button
+      type="button"
+      aria-pressed={isTacticalOnlyMode}
+      class={["ef-btn ef-btn--sm acp-qbtn", isTacticalOnlyMode && "ef-btn--auto"]}
+      onclick={() => combatStore.setSquadAutoConsumablesScope("tactical", tacticalEligible)}
+    >{labels.autoTacticalOnly}</button>
+    <button
+      type="button"
+      aria-pressed={isPotionOnlyMode}
+      class={["ef-btn ef-btn--sm acp-qbtn", isPotionOnlyMode && "ef-btn--auto"]}
+      onclick={() => combatStore.setSquadAutoConsumablesScope("potion", tacticalEligible)}
+    >{labels.autoPotionOnly}</button>
+    <button
+      type="button"
+      class="ef-btn ef-btn--sm acp-qbtn"
+      disabled={!hasAuto}
+      onclick={() => combatStore.setSquadAutoConsumablesScope("off")}
+    >{labels.autoOff}</button>
   </div>
-{/if}
+
+  <div class="acp-table">
+    <div class="acp-head">
+      <span>干员</span>
+      <span>{labels.tactical}</span>
+      <span>{labels.potionShort}</span>
+      <span aria-hidden="true"></span>
+    </div>
+
+    {#each combatStore.state.squad as slot, idx (slot.operatorId + "-" + idx)}
+      {const opId = $derived(slot.operatorId)}
+      {const name = $derived(OPERATOR_META[opId].name)}
+      {const equipped = $derived(combatStore.activeConsumablesBySlot[idx])}
+      {const canTactical = $derived(tacticalEligible[idx])}
+      {const rowAllAuto = $derived(slot.prebattlePotionAuto && (!canTactical || slot.tacticalItemAuto))}
+      {const rowHasAuto = $derived(slot.prebattlePotionAuto || slot.tacticalItemAuto)}
+
+      <div class="acp-row" data-testid="auto-consumable-row-{idx}">
+        <button
+          type="button"
+          class={["acp-op", rowAllAuto && "is-all", rowHasAuto && !rowAllAuto && "is-part"]}
+          aria-pressed={rowAllAuto}
+          title={`点击切换 ${name} 自动配药`}
+          onclick={() => combatStore.setSlotConsumablesAuto(idx, !rowAllAuto, canTactical)}
+        >
+          <OperatorAvatar name={opId} size="xs" />
+          <span class="ef-trunc">{name}</span>
+        </button>
+
+        <button
+          type="button"
+          class={[
+            "acp-cell",
+            slot.tacticalItemAuto && "ef-state--auto is-auto",
+            !slot.tacticalItemAuto && equipped.tacticalItem && "ef-state--locked",
+          ]}
+          aria-pressed={slot.tacticalItemAuto}
+          disabled={!canTactical && !slot.tacticalItemAuto && !equipped.tacticalItem}
+          title={!canTactical
+            ? labels.ineligible
+            : slot.tacticalItemAuto
+              ? CONSUMABLE_EDITOR_LABELS.tactical.disableAuto
+              : equipped.tacticalItem
+                ? CONSUMABLE_EDITOR_LABELS.tactical.switchToAuto
+                : CONSUMABLE_EDITOR_LABELS.tactical.enableAuto}
+          onclick={() => toggleSlot(idx, "tactical")}
+        >
+          {#if !canTactical && !slot.tacticalItemAuto && !equipped.tacticalItem}
+            <span class="acp-muted">{labels.ineligibleShort}</span>
+          {:else if slot.tacticalItemAuto}
+            {#if equipped.tacticalItem}
+              <EnhancedImg picture={getItemPicture(equipped.tacticalItem.icon)} class="acp-ic" />
+              <span class="ef-trunc">{equipped.tacticalItem.name}</span>
+            {:else}
+              <span class="ef-trunc">{isSolved ? labels.autoNoneShort : labels.autoPending}</span>
+            {/if}
+            <Sparkles size={10} class="acp-tag-ic" />
+          {:else if equipped.tacticalItem}
+            <EnhancedImg picture={getItemPicture(equipped.tacticalItem.icon)} class="acp-ic" />
+            <span class="ef-trunc">{equipped.tacticalItem.name}</span>
+            <Lock size={10} class="acp-tag-ic" />
+          {:else}
+            <span class="acp-muted">{labels.noTactical}</span>
+          {/if}
+        </button>
+
+        <button
+          type="button"
+          class={[
+            "acp-cell",
+            slot.prebattlePotionAuto && "ef-state--auto is-auto",
+            !slot.prebattlePotionAuto && equipped.prebattlePotion && "ef-state--locked",
+          ]}
+          aria-pressed={slot.prebattlePotionAuto}
+          title={slot.prebattlePotionAuto
+            ? CONSUMABLE_EDITOR_LABELS.potion.disableAuto
+            : equipped.prebattlePotion
+              ? CONSUMABLE_EDITOR_LABELS.potion.switchToAuto
+              : CONSUMABLE_EDITOR_LABELS.potion.enableAuto}
+          onclick={() => toggleSlot(idx, "potion")}
+        >
+          {#if slot.prebattlePotionAuto}
+            {#if equipped.prebattlePotion}
+              <EnhancedImg picture={getItemPicture(equipped.prebattlePotion.icon)} class="acp-ic" />
+              <span class="ef-trunc">{equipped.prebattlePotion.name}</span>
+            {:else}
+              <span class="ef-trunc">{isSolved ? labels.autoNoneShort : labels.autoPending}</span>
+            {/if}
+            <Sparkles size={10} class="acp-tag-ic" />
+          {:else if equipped.prebattlePotion}
+            <EnhancedImg picture={getItemPicture(equipped.prebattlePotion.icon)} class="acp-ic" />
+            <span class="ef-trunc">{equipped.prebattlePotion.name}</span>
+            <Lock size={10} class="acp-tag-ic" />
+          {:else}
+            <span class="acp-muted">{labels.noPotion}</span>
+          {/if}
+        </button>
+
+        <button
+          type="button"
+          class="ef-btn ef-btn--icon acp-tune"
+          aria-label={`细调 ${name} 消耗品`}
+          title={`在细调中手动指定 ${name} 消耗品`}
+          onclick={() => openFineTune(idx)}
+        >
+          <SlidersHorizontal size={12} />
+        </button>
+      </div>
+    {/each}
+  </div>
+</div>
 
 <style>
-  .acp-split {
-    display: inline-flex; height: 1.75rem; align-items: stretch;
-    border-radius: var(--radius-sm); border: 1px solid var(--border); background: var(--surface-subtle);
-    color: var(--ink-secondary);
-  }
-  .acp-split.is-active {
-    border-color: var(--auto-border); background: var(--auto-bg); color: var(--auto);
-  }
-  .acp-split.is-stacked { width: 100%; height: 2.25rem; }
-  .acp-main {
-    display: inline-flex; flex: 1; align-items: center; justify-content: center; gap: 0.25rem;
-    border: 0; background: transparent; padding: 0 0.45rem;
-    color: inherit; font-size: 0.6875rem; font-weight: 600; white-space: nowrap;
-  }
-  .acp-drop {
-    display: grid; width: 1.55rem; flex-shrink: 0; place-items: center; padding: 0;
-    border: 0; border-left: 1px solid color-mix(in srgb, currentColor 22%, transparent);
-    background: transparent; color: inherit;
-  }
-  .acp-split.is-stacked .acp-drop { width: 2.25rem; }
-  .acp-main:hover, .acp-drop:hover, .acp-drop[aria-expanded="true"] {
-    background: color-mix(in srgb, currentColor 8%, transparent);
-  }
-  .acp-main:focus-visible, .acp-drop:focus-visible { outline-offset: -2px; }
-  .acp-count {
-    border-radius: var(--radius-xs); padding: 0 0.25rem;
-    background: color-mix(in srgb, var(--auto) 15%, transparent);
-    font-size: 0.625rem; font-weight: 700; line-height: 1.3;
-  }
-
   .acp-panel { display: flex; flex-direction: column; gap: 0.625rem; }
   .acp-quick { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 0.25rem; }
   .acp-qbtn { padding: 0 0.25rem; font-size: 0.6875rem; }

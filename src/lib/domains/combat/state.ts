@@ -1,6 +1,7 @@
 import {
   defaultWeaponForOperator,
   OPERATOR_ID,
+  OPERATOR_META,
   resolveOperatorId,
   type OperatorId,
 } from "#lib/domains/operators/operators.gen";
@@ -10,16 +11,15 @@ import {
   clampSkillsForElite,
   clampStageAndLevel,
   clampWeaponRanks,
-  decomposeWeaponRanks,
-  weaponRanksForEssencePreset,
-  weaponRanksFromRefine,
+  MAX_ELITE_STAGE,
+  MAX_EQUIP_FORGE,
+  MAX_OPERATOR_LEVEL,
+  MAX_SKILL_LEVEL,
 } from "#lib/domains/operators/progression";
-import { weaponSkillCountFor } from "#lib/domains/roster/weapons";
 import { isPlainObject } from "#lib/utils/json";
 import { clamp, clampInt, mapTuple4 } from "#lib/utils/math";
 import {
   getCombatCatalog,
-  getCombatOperator,
   getEquipById,
   getPrebattlePotionById,
   getTacticalItemById,
@@ -31,12 +31,16 @@ import {
   createSlotUserInput,
   hasAutoConsumables,
   resolveValidRosterEquipIds,
-  resolveValidRosterWeaponId,
   toPlainSlotLoadoutInput,
   toSolverSlotInput,
 } from "./loadout";
 import { inspectSlotLocks } from "./locks";
 import { getCombatPresets, isCombatPresetsLoaded } from "./presets";
+import {
+  applyProgressionSourceToSquad,
+  resolveEffectiveRosterWeaponId,
+  resolveWeaponStatsForPoolEntry,
+} from "./progression";
 import type {
   CombatPlannedGoalMap,
   CombatPlannedGoalOverlay,
@@ -57,6 +61,7 @@ import type {
   ResolvedSlotLoadout,
   RoleIntent,
   RosterStage,
+  SavedSquadSnapshot,
   ScenarioMode,
   SceneConditions,
   SectionKind,
@@ -69,6 +74,10 @@ import type {
   WeaponCandidateInput,
   WeaponPoolMode,
 } from "./types";
+
+export { applyProgressionSourceToSquad, resolveEffectiveRosterWeaponId };
+
+export const MAX_SAVED_SQUADS = 15;
 
 export const EXTRA_STAT_BOUNDS = {
   extraAtkPct: { min: -50, max: 500 },
@@ -85,7 +94,13 @@ const DEFAULT_PRESET_ID = "cryst_si_last_rite";
 const ROLES = new Set<RoleIntent>(["auto", "primary_core", "sub_core", "pure_support"]);
 const SCENARIOS = new Set<ScenarioMode>(["sustained", "hot_burst", "timed"]);
 const TIERS = new Set<TierKey>(["easy", "standard", "limit"]);
-const SOURCES = new Set<ProgressionSource>(["roster", "benchmark_01", "benchmark_56", "custom"]);
+const SOURCES = new Set<ProgressionSource>([
+  "roster",
+  "benchmark_01",
+  "benchmark_56",
+  "protocol_lv85",
+  "custom",
+]);
 const ROSTER_STAGES = new Set<RosterStage>(["actual", "planned", "maxed"]);
 const SCOPES = new Set<GearScope>(["keep_weapons", "weapons_and_equips", "locked_only"]);
 const WEAPON_POOL_MODES = new Set<WeaponPoolMode>(["all", "owned"]);
@@ -163,259 +178,6 @@ export function resolveTargetForEnemy(
 }
 
 export const defaultTargetConfig = (): EnemyTargetConfig => resolveTargetForEnemy();
-
-export function resolveEffectiveRosterWeaponId(
-  slot: Pick<SlotUserInput, "operatorId" | "weaponOverride">,
-  rosterEntry?: CombatRosterEntry | null,
-  plannedGoal?: CombatPlannedGoalOverlay | null,
-): string {
-  if (slot.weaponOverride) return slot.weaponOverride;
-  if (plannedGoal?.includeWeapon && plannedGoal.weaponId) {
-    if (!isCombatCatalogLoaded()) return plannedGoal.weaponId;
-    const op = getCombatOperator(slot.operatorId);
-    const wpn = getCombatCatalog().weapons[plannedGoal.weaponId];
-    if (op && wpn && wpn.weaponType === op.weaponType) {
-      return wpn.id;
-    }
-  }
-  return (
-    resolveValidRosterWeaponId(slot.operatorId, rosterEntry) ??
-    defaultWeaponForOperator(slot.operatorId)
-  );
-}
-
-function defaultBaselineWeaponRanks(weaponId: string): [number, number, number] {
-  if (weaponId && isCombatCatalogLoaded()) {
-    const wpn = getCombatCatalog().weapons[weaponId];
-    if (wpn && wpn.rarity <= 3) {
-      return [9, 9, 1];
-    }
-  }
-  return [9, 9, 4];
-}
-
-function resolveWeaponStatsForPoolEntry(
-  weaponId: string,
-  armoryEntry: { level: number; ranks: readonly [number, number, number] },
-  source: ProgressionSource,
-  rosterStage: RosterStage,
-  plannedWeaponLevel?: number,
-): { weaponLevel: number; weaponRanks: [number, number, number] } {
-  const skillCount = weaponSkillCountFor(weaponId);
-  const defaultRanks = defaultBaselineWeaponRanks(weaponId);
-  if (source === "benchmark_01") {
-    return {
-      weaponLevel: 90,
-      weaponRanks: weaponRanksForEssencePreset("flawless", 0, skillCount),
-    };
-  }
-  if (source === "benchmark_56") {
-    return {
-      weaponLevel: 90,
-      weaponRanks: weaponRanksForEssencePreset("flawless", 5, skillCount),
-    };
-  }
-  if (source === "roster" && rosterStage === "maxed") {
-    const personalPot = decomposeWeaponRanks(armoryEntry.ranks, skillCount).potential;
-    return {
-      weaponLevel: 90,
-      weaponRanks: weaponRanksForEssencePreset("flawless", personalPot, skillCount),
-    };
-  }
-  const actualLevel = clampInt(armoryEntry.level, 1, 90, 90);
-  const weaponLevel =
-    source === "roster" && rosterStage === "planned" && plannedWeaponLevel !== undefined
-      ? Math.max(actualLevel, clampInt(plannedWeaponLevel, 1, 90, actualLevel))
-      : actualLevel;
-  return {
-    weaponLevel,
-    weaponRanks: clampWeaponRanks(armoryEntry.ranks, defaultRanks),
-  };
-}
-
-function resolveRosterWeaponStats(
-  slot: Pick<SlotUserInput, "operatorId" | "weaponOverride">,
-  rosterEntry: CombatRosterEntry | undefined,
-  weapons?: CombatWeaponMap,
-  rosterStage: RosterStage = "actual",
-  plannedGoal?: CombatPlannedGoalOverlay | null,
-): { weaponLevel: number; weaponRanks: [number, number, number] } {
-  const effectiveWeaponId = resolveEffectiveRosterWeaponId(slot, rosterEntry, plannedGoal);
-  const defaultRanks = defaultBaselineWeaponRanks(effectiveWeaponId);
-  const skillCount = weaponSkillCountFor(effectiveWeaponId);
-  const armoryEntry = effectiveWeaponId ? weapons?.[effectiveWeaponId] : undefined;
-  const plannedLv =
-    rosterStage === "planned" &&
-    plannedGoal?.includeWeapon &&
-    (!plannedGoal.weaponId || plannedGoal.weaponId === effectiveWeaponId)
-      ? plannedGoal.weaponLevel
-      : undefined;
-
-  if (armoryEntry?.owned) {
-    return resolveWeaponStatsForPoolEntry(
-      effectiveWeaponId,
-      armoryEntry,
-      "roster",
-      rosterStage,
-      plannedLv,
-    );
-  }
-  if (
-    slot.weaponOverride === null &&
-    rosterEntry?.owned &&
-    resolveValidRosterWeaponId(slot.operatorId, rosterEntry) !== null &&
-    resolveValidRosterWeaponId(slot.operatorId, rosterEntry) === effectiveWeaponId
-  ) {
-    return resolveWeaponStatsForPoolEntry(
-      effectiveWeaponId,
-      {
-        level: rosterEntry.weaponLevel,
-        ranks: rosterEntry.weaponRanks ?? defaultRanks,
-      },
-      "roster",
-      rosterStage,
-      plannedLv,
-    );
-  }
-  if (rosterStage === "maxed") {
-    return {
-      weaponLevel: 90,
-      weaponRanks: weaponRanksForEssencePreset("flawless", 0, skillCount),
-    };
-  }
-  return {
-    weaponLevel: plannedLv !== undefined ? clampInt(plannedLv, 1, 90, 90) : 90,
-    weaponRanks: defaultRanks,
-  };
-}
-
-export function applyProgressionSourceToSquad(
-  squad: CombatPlannerState["squad"],
-  source: ProgressionSource,
-  roster?: Readonly<Partial<Record<OperatorId, CombatRosterEntry>>>,
-  opts?: {
-    materializeRosterWeapon?: boolean;
-    weapons?: CombatWeaponMap;
-    rosterStage?: RosterStage;
-    plannedGoals?: CombatPlannedGoalMap;
-  },
-): CombatPlannerState["squad"] {
-  if (source === "custom") {
-    return mapTuple4(squad, (s) => ({ ...s }));
-  }
-  if (source === "roster") {
-    const stage: RosterStage = opts?.rosterStage ?? "actual";
-    return mapTuple4(squad, (slot) => {
-      const r = roster?.[slot.operatorId];
-      const plannedGoal = stage === "planned" ? opts?.plannedGoals?.[slot.operatorId] : undefined;
-      const { weaponLevel, weaponRanks } = resolveRosterWeaponStats(
-        slot,
-        r,
-        opts?.weapons,
-        stage,
-        plannedGoal,
-      );
-      if (stage === "maxed") {
-        const rosterWeapon =
-          opts?.materializeRosterWeapon && slot.weaponOverride === null
-            ? resolveValidRosterWeaponId(slot.operatorId, r)
-            : null;
-        return {
-          ...slot,
-          elite: 4,
-          level: 90,
-          potential: r?.owned ? clampPotential(r.potential, 0) : 0,
-          skillLevels: [12, 12, 12, 12],
-          weaponLevel,
-          weaponRanks,
-          equipForge: 3,
-          ...(rosterWeapon ? { weaponOverride: rosterWeapon } : {}),
-        };
-      }
-      if (!r?.owned) {
-        if (plannedGoal) {
-          const { level, stage: elite } = clampStageAndLevel(
-            plannedGoal.level,
-            plannedGoal.elite,
-            90,
-            4,
-          );
-          return {
-            ...slot,
-            elite,
-            level,
-            potential: 0,
-            skillLevels: clampSkillsForElite(plannedGoal.skills, elite, 12),
-            weaponLevel,
-            weaponRanks,
-            equipForge: 3,
-          };
-        }
-        return {
-          ...slot,
-          elite: 4,
-          level: 90,
-          potential: 0,
-          skillLevels: [12, 12, 12, 12],
-          weaponLevel,
-          weaponRanks,
-          equipForge: 3,
-        };
-      }
-      const actualStage = clampStageAndLevel(r.level, r.elite, slot.level, slot.elite);
-      let elite = actualStage.stage;
-      let level = actualStage.level;
-      let skillLevels = clampSkillsForElite(r.skills, elite, 12);
-      if (plannedGoal) {
-        const goalStage = clampStageAndLevel(plannedGoal.level, plannedGoal.elite, level, elite);
-        elite = Math.max(elite, goalStage.stage);
-        level = Math.max(level, goalStage.level);
-        const goalSkills = clampSkillsForElite(plannedGoal.skills, elite, 12);
-        skillLevels = mapTuple4(skillLevels, (lv, i) => Math.max(lv, goalSkills[i]));
-      }
-      const validPlannedWeapon =
-        plannedGoal?.includeWeapon && plannedGoal.weaponId
-          ? resolveValidRosterWeaponId(slot.operatorId, {
-              ...r,
-              weaponId: plannedGoal.weaponId,
-            })
-          : null;
-      const rosterWeapon =
-        opts?.materializeRosterWeapon && slot.weaponOverride === null
-          ? (validPlannedWeapon ?? resolveValidRosterWeaponId(slot.operatorId, r))
-          : null;
-      const rosterEquips =
-        opts?.materializeRosterWeapon &&
-        slot.suitOverride === null &&
-        slot.equipOverrides.every((ov) => ov === null)
-          ? resolveValidRosterEquipIds(r)
-          : null;
-      return {
-        ...slot,
-        elite,
-        level,
-        potential: clampPotential(r.potential, 0),
-        skillLevels,
-        weaponLevel,
-        weaponRanks,
-        equipForge: clampEquipForge(r.equipForge, 3),
-        ...(rosterWeapon ? { weaponOverride: rosterWeapon } : {}),
-        ...(rosterEquips ? { equipOverrides: rosterEquips } : {}),
-      };
-    });
-  }
-  const is56 = source === "benchmark_56";
-  return mapTuple4(squad, (slot) => ({
-    ...slot,
-    elite: 4,
-    level: 90,
-    potential: (is56 ? 5 : 0) as 0 | 1 | 2 | 3 | 4 | 5,
-    skillLevels: [12, 12, 12, 12],
-    weaponLevel: 90,
-    weaponRanks: weaponRanksFromRefine(is56 ? 6 : 1),
-    equipForge: 3,
-  }));
-}
 
 export function countSquadRosterDiffs(
   state: CombatPlannerState,
@@ -857,7 +619,7 @@ export function createDefaultCombatState(
         createSlotUserInput(OPERATOR_ID.arcane),
       ];
   return {
-    version: 10,
+    version: 11,
     presetId: preset?.id ?? DEFAULT_PRESET_ID,
     scenario: "sustained",
     hotBurstSeconds: 20,
@@ -874,6 +636,7 @@ export function createDefaultCombatState(
     target: defaultTargetConfig(),
     derivedPolicies: {},
     customProgram: null,
+    savedSquads: [],
   };
 }
 
@@ -973,94 +736,235 @@ export function sanitizeProgram(
   return raw.length === 0 || out.length > 0 ? out : null;
 }
 
+function sanitizeSquadTuple(
+  rawSquad: unknown,
+  fallbackSquad: CombatPlannerState["squad"],
+  catalog: CombatCatalog | null,
+): CombatPlannerState["squad"] | null {
+  if (!Array.isArray(rawSquad) || rawSquad.length !== 4) return null;
+  let validCount = 0;
+  const squad = mapTuple4(fallbackSquad, (fallbackSlot, idx) => {
+    const entry = rawSquad[idx];
+    if (!isPlainObject(entry)) return fallbackSlot;
+    const opId = resolveOperatorId(optStr(entry.operatorId));
+    if (!opId) return fallbackSlot;
+    validCount += 1;
+    const { level, stage: elite } = clampStageAndLevel(
+      entry.level,
+      entry.elite,
+      MAX_OPERATOR_LEVEL,
+      MAX_ELITE_STAGE,
+    );
+    const eqOv = Array.isArray(entry.equipOverrides) ? entry.equipOverrides : [];
+    const rawEqTuple: [string | null, string | null, string | null, string | null] = [
+      optStr(eqOv[0]),
+      optStr(eqOv[1]),
+      optStr(eqOv[2]),
+      optStr(eqOv[3]),
+    ];
+    return {
+      operatorId: opId,
+      level,
+      elite,
+      potential: clampPotential(entry.potential, 0),
+      skillLevels: clampSkillsForElite(entry.skillLevels, elite, MAX_SKILL_LEVEL),
+      weaponLevel: clampInt(entry.weaponLevel, 1, MAX_OPERATOR_LEVEL, MAX_OPERATOR_LEVEL),
+      weaponRanks: clampWeaponRanks(entry.weaponRanks, [9, 9, 4]),
+      equipForge: clampEquipForge(entry.equipForge, MAX_EQUIP_FORGE),
+      roleIntent: inSet(ROLES, entry.roleIntent, "auto"),
+      ...validateOverrides(
+        optStr(entry.weaponOverride),
+        optStr(entry.suitOverride),
+        rawEqTuple,
+        catalog,
+      ),
+      ...sanitizeConsumables(entry),
+      extraAtkPct: clamp(
+        finiteOr(entry.extraAtkPct, 0),
+        EXTRA_STAT_BOUNDS.extraAtkPct.min,
+        EXTRA_STAT_BOUNDS.extraAtkPct.max,
+      ),
+      extraElemDmg: clamp(
+        finiteOr(entry.extraElemDmg, 0),
+        EXTRA_STAT_BOUNDS.extraElemDmg.min,
+        EXTRA_STAT_BOUNDS.extraElemDmg.max,
+      ),
+      extraCritRate: clamp(
+        finiteOr(entry.extraCritRate, 0),
+        EXTRA_STAT_BOUNDS.extraCritRate.min,
+        EXTRA_STAT_BOUNDS.extraCritRate.max,
+      ),
+      extraCritDmg: clamp(
+        finiteOr(entry.extraCritDmg, 0),
+        EXTRA_STAT_BOUNDS.extraCritDmg.min,
+        EXTRA_STAT_BOUNDS.extraCritDmg.max,
+      ),
+      extraUltCharge: clamp(
+        finiteOr(entry.extraUltCharge, 0),
+        EXTRA_STAT_BOUNDS.extraUltCharge.min,
+        EXTRA_STAT_BOUNDS.extraUltCharge.max,
+      ),
+      extraArtsIntensity: clamp(
+        finiteOr(entry.extraArtsIntensity, 0),
+        EXTRA_STAT_BOUNDS.extraArtsIntensity.min,
+        EXTRA_STAT_BOUNDS.extraArtsIntensity.max,
+      ),
+    };
+  });
+  return validCount > 0 ? squad : null;
+}
+
+function sanitizeDerivedPolicies(raw: unknown): Record<string, DerivedMovePolicyMode> {
+  const out: Record<string, DerivedMovePolicyMode> = {};
+  if (isPlainObject(raw)) {
+    for (const [k, v] of Object.entries(raw)) {
+      if (POLICIES.has(v as DerivedMovePolicyMode)) out[k] = v as DerivedMovePolicyMode;
+    }
+  }
+  return out;
+}
+
+export function defaultSavedSquadName(
+  squad: readonly Pick<SlotUserInput, "operatorId">[],
+): string {
+  return squad.map((s) => OPERATOR_META[s.operatorId]?.name ?? s.operatorId).join(" / ");
+}
+
+export function createSavedSquadSnapshot(
+  state: CombatPlannerState,
+  opts?: { id?: string; name?: string; now?: number },
+): SavedSquadSnapshot {
+  const trimmedName = opts?.name?.trim() || defaultSavedSquadName(state.squad);
+  const id =
+    opts?.id?.trim() ||
+    `sq_${(opts?.now ?? Date.now()).toString(36)}_${Math.random().toString(36).slice(2, 6)}`;
+  return {
+    id,
+    name: trimmedName.slice(0, 32),
+    updatedAt: opts?.now ?? Date.now(),
+    squad: mapTuple4(state.squad, (slot) => ({
+      ...slot,
+      skillLevels: [...slot.skillLevels] as [number, number, number, number],
+      weaponRanks: [...slot.weaponRanks] as [number, number, number],
+      equipOverrides: [...slot.equipOverrides] as [
+        string | null,
+        string | null,
+        string | null,
+        string | null,
+      ],
+    })),
+    scenario: state.scenario,
+    hotBurstSeconds: state.hotBurstSeconds,
+    timedSeconds: state.timedSeconds,
+    activeTier: state.activeTier,
+    progressionSource: state.progressionSource,
+    rosterStage: state.rosterStage,
+    gearScope: state.gearScope,
+    weaponPoolMode: state.weaponPoolMode,
+    weaponCopyStrict: state.weaponCopyStrict,
+    pinnedMainControl: state.pinnedMainControl,
+    pinnedComboPriority: state.pinnedComboPriority ? [...state.pinnedComboPriority] : null,
+    derivedPolicies: { ...state.derivedPolicies },
+    customProgram: state.customProgram ? state.customProgram.map((step) => ({ ...step })) : null,
+  };
+}
+
+export function applySavedSquadSnapshot(
+  state: CombatPlannerState,
+  snapshot: SavedSquadSnapshot,
+): CombatPlannerState {
+  return {
+    ...state,
+    presetId: `saved:${snapshot.id}`,
+    scenario: snapshot.scenario,
+    hotBurstSeconds: snapshot.hotBurstSeconds,
+    timedSeconds: snapshot.timedSeconds,
+    activeTier: snapshot.activeTier,
+    progressionSource: snapshot.progressionSource,
+    rosterStage: snapshot.rosterStage,
+    gearScope: snapshot.gearScope,
+    weaponPoolMode: snapshot.weaponPoolMode,
+    weaponCopyStrict: snapshot.weaponCopyStrict,
+    pinnedMainControl: snapshot.pinnedMainControl,
+    pinnedComboPriority: snapshot.pinnedComboPriority ? [...snapshot.pinnedComboPriority] : null,
+    squad: mapTuple4(snapshot.squad, (slot) => ({
+      ...slot,
+      skillLevels: [...slot.skillLevels] as [number, number, number, number],
+      weaponRanks: [...slot.weaponRanks] as [number, number, number],
+      equipOverrides: [...slot.equipOverrides] as [
+        string | null,
+        string | null,
+        string | null,
+        string | null,
+      ],
+    })),
+    derivedPolicies: { ...snapshot.derivedPolicies },
+    customProgram: snapshot.customProgram ? snapshot.customProgram.map((step) => ({ ...step })) : null,
+  };
+}
+
+function sanitizeSavedSquads(
+  raw: unknown,
+  fallbackSquad: CombatPlannerState["squad"],
+  catalog: CombatCatalog | null,
+): SavedSquadSnapshot[] {
+  if (!Array.isArray(raw)) return [];
+  const out: SavedSquadSnapshot[] = [];
+  const seen = new Set<string>();
+  for (const item of raw) {
+    if (out.length >= MAX_SAVED_SQUADS) break;
+    if (!isPlainObject(item)) continue;
+    const id = optStr(item.id);
+    if (!id || seen.has(id)) continue;
+    const squad = sanitizeSquadTuple(item.squad, fallbackSquad, catalog);
+    if (!squad) continue;
+    const pinId = resolveOperatorId(optStr(item.pinnedMainControl));
+    const name = (optStr(item.name) ?? defaultSavedSquadName(squad)).slice(0, 32);
+    seen.add(id);
+    out.push({
+      id,
+      name,
+      updatedAt:
+        typeof item.updatedAt === "number" && Number.isFinite(item.updatedAt)
+          ? Math.max(0, Math.round(item.updatedAt))
+          : 0,
+      squad,
+      scenario: inSet(SCENARIOS, item.scenario, "sustained"),
+      hotBurstSeconds: clampInt(item.hotBurstSeconds, 3, 300, 20),
+      timedSeconds: clampInt(item.timedSeconds, 3, 300, 45),
+      activeTier: inSet(TIERS, item.activeTier, "standard"),
+      progressionSource: inSet(SOURCES, item.progressionSource, "benchmark_01"),
+      rosterStage: inSet(ROSTER_STAGES, item.rosterStage, "actual"),
+      gearScope: inSet(SCOPES, item.gearScope, "keep_weapons"),
+      weaponPoolMode: inSet(WEAPON_POOL_MODES, item.weaponPoolMode, "all"),
+      weaponCopyStrict: item.weaponCopyStrict === true,
+      pinnedMainControl: pinId && squad.some((s) => s.operatorId === pinId) ? pinId : null,
+      pinnedComboPriority: sanitizePinnedComboPriority(item.pinnedComboPriority, squad),
+      derivedPolicies: sanitizeDerivedPolicies(item.derivedPolicies),
+      customProgram: sanitizeProgram(item.customProgram, squad),
+    });
+  }
+  return out;
+}
+
 export function sanitizeCombatState(
   raw: unknown,
   roster?: Readonly<Partial<Record<OperatorId, CombatRosterEntry>>>,
 ): CombatPlannerState {
   const fb = createDefaultCombatState(roster);
   if (!isPlainObject(raw)) return fb;
-  if (raw.version !== undefined && raw.version !== 10) return fb;
+  if (raw.version !== undefined && raw.version !== 10 && raw.version !== 11) return fb;
 
   const catalog = isCombatCatalogLoaded() ? getCombatCatalog() : null;
-  const rawSquad = Array.isArray(raw.squad) && raw.squad.length === 4 ? raw.squad : null;
-  const squad: CombatPlannerState["squad"] = rawSquad
-    ? mapTuple4(fb.squad, (fallbackSlot, idx) => {
-        const entry = rawSquad[idx];
-        if (!isPlainObject(entry)) return fallbackSlot;
-        const opId = resolveOperatorId(optStr(entry.operatorId));
-        if (!opId) return fallbackSlot;
-        const { level, stage: elite } = clampStageAndLevel(entry.level, entry.elite, 90, 4);
-        const eqOv = Array.isArray(entry.equipOverrides) ? entry.equipOverrides : [];
-        const rawEqTuple: [string | null, string | null, string | null, string | null] = [
-          optStr(eqOv[0]),
-          optStr(eqOv[1]),
-          optStr(eqOv[2]),
-          optStr(eqOv[3]),
-        ];
-        return {
-          operatorId: opId,
-          level,
-          elite,
-          potential: clampPotential(entry.potential, 0),
-          skillLevels: clampSkillsForElite(entry.skillLevels, elite, 12),
-          weaponLevel: clampInt(entry.weaponLevel, 1, 90, 90),
-          weaponRanks: clampWeaponRanks(entry.weaponRanks, [9, 9, 4]),
-          equipForge: clampEquipForge(entry.equipForge, 3),
-          roleIntent: inSet(ROLES, entry.roleIntent, "auto"),
-          ...validateOverrides(
-            optStr(entry.weaponOverride),
-            optStr(entry.suitOverride),
-            rawEqTuple,
-            catalog,
-          ),
-          ...sanitizeConsumables(entry),
-          extraAtkPct: clamp(
-            finiteOr(entry.extraAtkPct, 0),
-            EXTRA_STAT_BOUNDS.extraAtkPct.min,
-            EXTRA_STAT_BOUNDS.extraAtkPct.max,
-          ),
-          extraElemDmg: clamp(
-            finiteOr(entry.extraElemDmg, 0),
-            EXTRA_STAT_BOUNDS.extraElemDmg.min,
-            EXTRA_STAT_BOUNDS.extraElemDmg.max,
-          ),
-          extraCritRate: clamp(
-            finiteOr(entry.extraCritRate, 0),
-            EXTRA_STAT_BOUNDS.extraCritRate.min,
-            EXTRA_STAT_BOUNDS.extraCritRate.max,
-          ),
-          extraCritDmg: clamp(
-            finiteOr(entry.extraCritDmg, 0),
-            EXTRA_STAT_BOUNDS.extraCritDmg.min,
-            EXTRA_STAT_BOUNDS.extraCritDmg.max,
-          ),
-          extraUltCharge: clamp(
-            finiteOr(entry.extraUltCharge, 0),
-            EXTRA_STAT_BOUNDS.extraUltCharge.min,
-            EXTRA_STAT_BOUNDS.extraUltCharge.max,
-          ),
-          extraArtsIntensity: clamp(
-            finiteOr(entry.extraArtsIntensity, 0),
-            EXTRA_STAT_BOUNDS.extraArtsIntensity.min,
-            EXTRA_STAT_BOUNDS.extraArtsIntensity.max,
-          ),
-        };
-      })
-    : fb.squad;
+  const squad = sanitizeSquadTuple(raw.squad, fb.squad, catalog) ?? fb.squad;
 
   const pinId = resolveOperatorId(optStr(raw.pinnedMainControl));
   const rawTarget = isPlainObject(raw.target) ? raw.target : {};
   const bt = resolveTargetForEnemy(optStr(rawTarget.enemyId) ?? fb.target.enemyId);
   const rr = isPlainObject(rawTarget.res) ? rawTarget.res : {};
   const cRes = (v: unknown, d: number) => clamp(finiteOr(v, d), -80, 90);
-  const derivedPolicies: Record<string, DerivedMovePolicyMode> = {};
-  if (isPlainObject(raw.derivedPolicies)) {
-    for (const [k, v] of Object.entries(raw.derivedPolicies)) {
-      if (POLICIES.has(v as DerivedMovePolicyMode)) derivedPolicies[k] = v as DerivedMovePolicyMode;
-    }
-  }
   return {
-    version: 10,
+    version: 11,
     presetId: optStr(raw.presetId) ?? fb.presetId,
     scenario: inSet(SCENARIOS, raw.scenario, "sustained"),
     hotBurstSeconds: clampInt(raw.hotBurstSeconds, 3, 300, 20),
@@ -1089,14 +993,14 @@ export function sanitizeCombatState(
       targetCount: sanitizeTargetCount(rawTarget.targetCount),
       conditions: sanitizeConditions(rawTarget.conditions),
     },
-    derivedPolicies,
+    derivedPolicies: sanitizeDerivedPolicies(raw.derivedPolicies),
     customProgram: sanitizeProgram(raw.customProgram, squad),
+    savedSquads: sanitizeSavedSquads(raw.savedSquads, fb.squad, catalog),
   };
 }
 
 export function hydrateCombatStateWithCatalog(
   state: CombatPlannerState,
-  _roster?: Readonly<Partial<Record<OperatorId, CombatRosterEntry>>>,
 ): CombatPlannerState {
   if (!isCombatCatalogLoaded()) return state;
   const catalog = getCombatCatalog();
