@@ -47,7 +47,7 @@ def export_essence(source: AkeDataSource) -> None:
         for lv_id in drow.get("levelGroup") or []
     }
 
-    # 1. All 31 GemTable terms
+    # 1. All GemTable terms
     terms = {
         term_id: {
             "id": term_id,

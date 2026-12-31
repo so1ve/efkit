@@ -7,6 +7,7 @@ import type { CombatPlannerState } from "#lib/domains/combat/types";
 import {
   clampGrowAllocation,
   filterLocksByOwnedOperators,
+  maxFacilityLevelsForCenter,
   sanitizeDijiangConfig,
 } from "#lib/domains/dijiang/config";
 import type { DijiangConfig, FacilityLevels } from "#lib/domains/dijiang/types";
@@ -24,6 +25,8 @@ import {
   clampPotential,
   clampSkillsForElite,
   clampStageAndLevel,
+  MAX_ELITE_STAGE,
+  MAX_OPERATOR_LEVEL,
   weaponRanksForPotential,
   type OperatorPotential,
 } from "#lib/domains/operators/progression";
@@ -383,25 +386,25 @@ function parseFacilityLevels(detail: Record<string, unknown>): FacilityLevels | 
   const byType = (t: number) =>
     rooms.filter((r) => r.type === t).sort((a, b) => a.id.localeCompare(b.id));
   const centers = byType(0);
-  const mfgs = byType(1);
-  const grows = byType(2);
-  const guests = byType(5).length ? byType(5) : byType(3);
+  const mfgs = byType(1).sort((a, b) => b.level - a.level || a.id.localeCompare(b.id));
+  const grows = byType(2).sort((a, b) => b.level - a.level || a.id.localeCompare(b.id));
+  const guests = (byType(5).length ? byType(5) : byType(3)).sort(
+    (a, b) => b.level - a.level || a.id.localeCompare(b.id),
+  );
 
-  if (centers.length !== 1 || mfgs.length !== 2 || grows.length > 1 || guests.length > 1) {
+  if (centers.length !== 1 || mfgs.length === 0) {
     return null;
   }
   const center = centers[0]!.level;
   if (center < 1 || center > 5) return null;
-  const maxMfg = center >= 4 ? 3 : center >= 2 ? 2 : 1;
-  const maxGrow = center >= 5 ? 3 : center >= 3 ? 2 : center >= 2 ? 1 : 0;
-  const maxGuest = center >= 5 ? 3 : center >= 4 ? 2 : center >= 3 ? 1 : 0;
+  const caps = maxFacilityLevelsForCenter(center);
 
   const levels: FacilityLevels = {
     center,
-    mfg1: clampInt(mfgs[0]!.level, 1, maxMfg, maxMfg),
-    mfg2: clampInt(mfgs[1]!.level, 1, maxMfg, maxMfg),
-    grow: clampInt(grows[0]?.level ?? 0, 0, maxGrow, 0),
-    guest: clampInt(guests[0]?.level ?? 0, 0, maxGuest, 0),
+    mfg1: clampInt(mfgs[0]!.level, 1, caps.mfg, caps.mfg),
+    mfg2: clampInt(mfgs[1]?.level ?? 1, 1, caps.mfg, 1),
+    grow: clampInt(grows[0]?.level ?? 0, 0, caps.grow, 0),
+    guest: clampInt(guests[0]?.level ?? 0, 0, caps.guest, 0),
   };
   return levels;
 }
@@ -555,6 +558,7 @@ function extractOperatorIdFromCalcChar(
 function parseCalcUserCharsFallback(
   game: Record<string, unknown>,
   operators: SklandParsedOperator[],
+  unmatchedOperators: string[],
 ): void {
   const entries: Array<{ key?: string; raw: unknown }> = Array.isArray(game.userChars)
     ? game.userChars.map((raw) => ({ raw }))
@@ -563,16 +567,29 @@ function parseCalcUserCharsFallback(
       : [];
   if (entries.length === 0) return;
   const seenOps = new Set<OperatorId>(operators.map((op) => op.id));
+  const seenUnmatched = new Set(unmatchedOperators);
 
   for (const { key, raw } of entries) {
     const charObj = asObj(raw);
     if (!charObj || charObj.owned === false) continue;
     const opId = extractOperatorIdFromCalcChar(charObj, key);
-    if (!opId || seenOps.has(opId)) continue;
+    if (!opId) {
+      const unknownLabel =
+        readStr(charObj.name) ||
+        readStr(charObj.charId) ||
+        readStr(charObj.id) ||
+        readStr(key);
+      if (unknownLabel && !seenUnmatched.has(unknownLabel)) {
+        seenUnmatched.add(unknownLabel);
+        unmatchedOperators.push(unknownLabel);
+      }
+      continue;
+    }
+    if (seenOps.has(opId)) continue;
     seenOps.add(opId);
 
-    const rawLevel = readInt(charObj.level, 1, 90) ?? 1;
-    const rawElite = readInt(charObj.evolvePhase, 0, 4);
+    const rawLevel = readInt(charObj.level, 1, MAX_OPERATOR_LEVEL) ?? 1;
+    const rawElite = readInt(charObj.evolvePhase, 0, MAX_ELITE_STAGE);
     const { level, stage: elite } = clampStageAndLevel(rawLevel, rawElite, rawLevel);
     const potential = clampPotential(charObj.potentialLevel, 0);
 
@@ -816,8 +833,8 @@ export function parseSklandSyncData(input: {
         if (seenOps.has(opId)) continue;
         seenOps.add(opId);
 
-        const rawLevel = readInt(charObj.level, 1, 90) ?? 1;
-        const rawElite = readInt(charObj.evolvePhase, 0, 4);
+        const rawLevel = readInt(charObj.level, 1, MAX_OPERATOR_LEVEL) ?? 1;
+        const rawElite = readInt(charObj.evolvePhase, 0, MAX_ELITE_STAGE);
         const { level, stage: elite } = clampStageAndLevel(rawLevel, rawElite, rawLevel);
         const potential = clampPotential(charObj.potentialLevel, 0);
         const skills = parseCharacterSkills(charObj, charData, elite);
@@ -846,8 +863,12 @@ export function parseSklandSyncData(input: {
             opId,
           );
           if (weaponId) {
-            const wLvRaw = readInt(wObj.level, 1, 90) ?? 1;
-            const wBreakRaw = readInt(wObj.breakthroughLevel ?? wObj.breakthrough, 0, 4);
+            const wLvRaw = readInt(wObj.level, 1, MAX_OPERATOR_LEVEL) ?? 1;
+            const wBreakRaw = readInt(
+              wObj.breakthroughLevel ?? wObj.breakthrough,
+              0,
+              MAX_ELITE_STAGE,
+            );
             const wStage = clampStageAndLevel(wLvRaw, wBreakRaw, wLvRaw);
             const wPot = clampPotential(wObj.refineLevel ?? wObj.refine, 0);
             mergeParsedWeapon(weaponMap, {
@@ -909,7 +930,7 @@ export function parseSklandSyncData(input: {
     );
     if (game) {
       // Also merge non-showcase operators from calculator userChars when card/detail only returned a subset
-      parseCalcUserCharsFallback(game, operators);
+      parseCalcUserCharsFallback(game, operators, unmatchedOperators);
       if (
         !rosterComplete &&
         role?.charNum !== null &&

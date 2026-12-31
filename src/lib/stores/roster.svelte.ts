@@ -54,7 +54,6 @@ import { getWeaponMeta } from "#lib/domains/weapons/catalog";
 import { createReversibleSlice } from "#lib/utils/history.svelte";
 import { clampInt } from "#lib/utils/math";
 import { snapshotClone } from "#lib/utils/snapshot.svelte";
-import { essenceStore } from "./essence.svelte";
 import {
   appHistory,
   type TransactionMeta,
@@ -75,13 +74,22 @@ export interface CombatSlotWritebackPayload {
 }
 
 type RosterAfterWriteListener = (reason: WriteReason) => void;
+type WeaponRanksSyncListener = (weaponId: string, graduated: boolean) => void;
 
 const rosterAfterWriteListeners = new Set<RosterAfterWriteListener>();
+const weaponRanksSyncListeners = new Set<WeaponRanksSyncListener>();
 
 export function onRosterAfterWrite(listener: RosterAfterWriteListener): () => void {
   rosterAfterWriteListeners.add(listener);
   return () => {
     rosterAfterWriteListeners.delete(listener);
+  };
+}
+
+export function onWeaponRanksSync(listener: WeaponRanksSyncListener): () => void {
+  weaponRanksSyncListeners.add(listener);
+  return () => {
+    weaponRanksSyncListeners.delete(listener);
   };
 }
 
@@ -500,9 +508,31 @@ class RosterStore {
           sanitized.ranks,
           weaponSkillCountFor(validId),
         );
-        essenceStore.setGraduated(validId, isMaxRanks, false);
+        for (const listener of weaponRanksSyncListeners) {
+          listener(validId, isMaxRanks);
+        }
       },
     );
+  }
+
+  syncGraduatedWeaponSilent(weaponId: string): void {
+    const validId = sanitizeWeaponId(weaponId);
+    if (!validId) return;
+    this.weaponsSlice.setSilent((draft) => {
+      const cur = draft[validId];
+      const base = cur ?? createDefaultWeaponProgress(validId, "fresh", true);
+      const updated = applyWeaponEssenceGraduation(base, true);
+      if (
+        cur &&
+        updated.ranks[0] === cur.ranks[0] &&
+        updated.ranks[1] === cur.ranks[1] &&
+        updated.ranks[2] === cur.ranks[2]
+      ) {
+        return draft;
+      }
+      draft[validId] = updated;
+      return draft;
+    });
   }
 
   setWeaponEssenceGraduation(weaponId: string, graduated: boolean): TxId | null {

@@ -20,6 +20,7 @@ import {
   createForesightGoal,
   createGoalForOperator,
   defaultPlannerState,
+  migrateForesightGoalToLive,
   resolveGoalWithRoster,
   sanitizeForesightGoal,
   sanitizeGoal,
@@ -182,11 +183,17 @@ class PlannerStore {
         }
         return g;
       });
+      const seenGoalOps = new Set<OperatorId>(nextGoals.map((g) => g.operatorId));
       const nextForesight: ForesightGoal[] = [];
       for (const fg of cur.foresightGoals) {
         const clean = sanitizeForesightGoal(fg);
         if (!clean) {
           changed = true;
+          const migrated = migrateForesightGoalToLive(fg);
+          if (migrated && !seenGoalOps.has(migrated.operatorId)) {
+            seenGoalOps.add(migrated.operatorId);
+            nextGoals.push(migrated);
+          }
           continue;
         }
         if (

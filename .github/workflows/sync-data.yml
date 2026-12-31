@@ -1,0 +1,170 @@
+name: Sync Game Data (AKEData)
+
+on:
+  schedule:
+    - cron: "17 2 * * *"
+  workflow_dispatch:
+    inputs:
+      version:
+        description: "AKEData TableCfg version (default: latest)"
+        required: false
+        default: "latest"
+      force:
+        description: "Force sync even if version matches scripts/tablecfg-version.txt"
+        required: false
+        type: boolean
+        default: false
+
+permissions:
+  contents: write
+  pull-requests: write
+
+concurrency:
+  group: sync-gamedata
+  cancel-in-progress: false
+
+jobs:
+  sync:
+    name: Detect & Sync AKEData TableCfg
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v7
+
+      - name: Check AKEData manifest version
+        id: check
+        env:
+          REQ_VERSION: ${{ inputs.version || 'latest' }}
+          FORCE_SYNC: ${{ inputs.force || 'false' }}
+        run: |
+          python3 - <<'PY'
+          import json, os, pathlib, urllib.request
+
+          pinned = pathlib.Path("scripts/tablecfg-version.txt").read_text("utf-8").strip()
+          req = urllib.request.Request(
+              "https://data.akedata.wiki/manifest.json",
+              headers={"User-Agent": "efkit-data-sync/1.0 (+https://github.com/so1ve/efkit)"},
+          )
+          with urllib.request.urlopen(req, timeout=30) as resp:
+              manifest = json.loads(resp.read().decode("utf-8"))
+          requested = os.environ.get("REQ_VERSION", "latest").strip() or "latest"
+          target = str(manifest["latest"]).strip() if requested == "latest" else requested
+          changed = (target != pinned) or (os.environ.get("FORCE_SYNC") == "true")
+          with open(os.environ["GITHUB_OUTPUT"], "a", encoding="utf-8") as fh:
+              fh.write(f"pinned={pinned}\n")
+              fh.write(f"target={target}\n")
+              fh.write(f"changed={'true' if changed else 'false'}\n")
+          print(f"Pinned={pinned} Target={target} Changed={changed}")
+          PY
+
+      - name: Setup pnpm
+        if: steps.check.outputs.changed == 'true'
+        uses: pnpm/action-setup@v6
+
+      - name: Setup Node.js
+        if: steps.check.outputs.changed == 'true'
+        uses: actions/setup-node@v7
+        with:
+          node-version: 26
+          cache: pnpm
+
+      - name: Setup Rust
+        if: steps.check.outputs.changed == 'true'
+        uses: actions-rust-lang/setup-rust-toolchain@v2
+        with:
+          cache-shared-key: rust-native
+
+      - name: Install dependencies
+        if: steps.check.outputs.changed == 'true'
+        run: pnpm install --frozen-lockfile
+
+      - name: Run unified game-data sync
+        if: steps.check.outputs.changed == 'true'
+        run: |
+          python3 scripts/sync-data.py \
+            --version "${{ steps.check.outputs.target }}" \
+            --update-pin \
+            --summary-json /tmp/sync-summary.json
+
+      - name: Run full validation to classify Class A vs Class B
+        id: verify
+        if: steps.check.outputs.changed == 'true'
+        run: |
+          set +e
+          status="pass"
+          failed=""
+          node scripts/check-operators.mjs || { status="fail"; failed="${failed} check-operators"; }
+          cargo check --workspace || { status="fail"; failed="${failed} cargo-check"; }
+          pnpm test || { status="fail"; failed="${failed} pnpm-test"; }
+          echo "status=${status}" >> "$GITHUB_OUTPUT"
+          echo "failed=${failed# }" >> "$GITHUB_OUTPUT"
+          exit 0
+
+      - name: Render PR body from sync summary
+        if: steps.check.outputs.changed == 'true'
+        env:
+          VERIFY_STATUS: ${{ steps.verify.outputs.status }}
+          VERIFY_FAILED: ${{ steps.verify.outputs.failed }}
+        run: |
+          python3 - <<'PY'
+          import json, os, pathlib
+
+          summary = json.loads(pathlib.Path("/tmp/sync-summary.json").read_text("utf-8"))
+          status = os.environ["VERIFY_STATUS"]
+          failed = os.environ["VERIFY_FAILED"]
+          needs_impl = (
+              status != "pass"
+              or bool(summary.get("unregisteredTableOperators"))
+              or bool(summary.get("newSuits"))
+              or bool(summary.get("missingRustKits"))
+          )
+          lines = [
+              f"## AKEData TableCfg Sync: `{summary['previousVersion']}` -> `{summary['version']}`",
+              "",
+              f"- Verification status: `{'PASS (Class A)' if not needs_impl else 'NEEDS IMPL (Class B Draft)'}`",
+          ]
+          if failed:
+              lines.append(f"- Failed checks: `{failed}`")
+          if summary.get("unregisteredTableOperators"):
+              lines.append("")
+              lines.append("### New live operators in CharacterTable (add to `scripts/operator-identity.json` + Rust kit)")
+              for op in summary["unregisteredTableOperators"]:
+                  lines.append(f"- `{op['charId']}` ({op['name']})")
+          if summary.get("newWeapons"):
+              lines.append("")
+              lines.append("### New live weapons")
+              for w in summary["newWeapons"]:
+                  lines.append(f"- {w}")
+          if summary.get("newSuits"):
+              lines.append("")
+              lines.append("### New equipment suits")
+              for s in summary["newSuits"]:
+                  lines.append(f"- {s}")
+          if summary.get("staleForesightOverrides"):
+              lines.append("")
+              lines.append("### Stale foresight overrides (safe to prune from `scripts/foresight-overrides.json`)")
+              for k in summary["staleForesightOverrides"]:
+                  lines.append(f"- `{k}`")
+          if summary.get("warnings"):
+              lines.append("")
+              lines.append("### Sync warnings")
+              for w in summary["warnings"]:
+                  lines.append(f"- {w}")
+          pathlib.Path("/tmp/sync-pr-body.md").write_text("\n".join(lines) + "\n", "utf-8")
+          with open(os.environ["GITHUB_OUTPUT"], "a", encoding="utf-8") as fh:
+              fh.write(f"draft={'true' if needs_impl else 'false'}\n")
+              fh.write(f"labels={'needs-combat-impl' if needs_impl else ''}\n")
+          PY
+        id: prmeta
+
+      - name: Create or update sync Pull Request
+        if: steps.check.outputs.changed == 'true'
+        uses: peter-evans/create-pull-request@v7
+        with:
+          branch: chore/sync-gamedata
+          delete-branch: true
+          commit-message: "chore(data): sync AKEData ${{ steps.check.outputs.target }}"
+          title: "chore(data): sync AKEData ${{ steps.check.outputs.target }}"
+          body-path: /tmp/sync-pr-body.md
+          draft: ${{ steps.prmeta.outputs.draft == 'true' }}
+          labels: ${{ steps.prmeta.outputs.labels }}

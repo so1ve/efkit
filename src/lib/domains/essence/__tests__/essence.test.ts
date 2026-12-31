@@ -22,7 +22,8 @@ describe("essence engrave enumeration & anti-dismantle lookup", () => {
     const ids = weapons.map((w) => w.id);
     const recs = recommendEssenceSpots(ids, "engrave");
     expect(recs.length).toBe(getEssenceCatalog().spots.length);
-    expect(recs[0].bestEngrave.hitOutcomesOutOf24).toBeGreaterThan(0);
+    expect(recs[0].bestEngrave.hitOutcomes).toBeGreaterThan(0);
+    expect(recs[0].bestEngrave.totalOutcomes).toBeGreaterThan(0);
     expect(recs[0].bestEngrave.primThree.length).toBe(3);
 
     const focusedId = ids[2]!;
@@ -198,5 +199,117 @@ describe("essence engrave enumeration & anti-dismantle lookup", () => {
     expect(stop1Groups[0]!.weapons[0]!.rarity).toBe(6);
     expect(stop1Groups[stop1Groups.length - 1]!.weapons[0]!.rarity).toBe(5);
     expect(stop2Groups.length).toBeLessThan(route.stops[1]!.plan.bonusWeapons.length);
+  });
+
+  it("ranks spots by real hitProbPerDrop across heterogeneous term-pool denominators", () => {
+    const catalog = getEssenceCatalog();
+    // Find 3 weapons with distinct 3-term signatures that share the same skill term
+    const bySkill = new Map<string, (typeof catalog.weapons)[string][]>();
+    for (const w of getAllEssenceWeapons()) {
+      const list = bySkill.get(w.terms[2]) ?? [];
+      if (!list.some((x) => x.terms.join("+") === w.terms.join("+"))) {
+        list.push(w);
+        bySkill.set(w.terms[2], list);
+      }
+    }
+    const group = [...bySkill.values()].find((list) => {
+      if (list.length < 3) return false;
+      const prims = new Set(list.slice(0, 3).map((w) => w.terms[0]));
+      const secs = new Set(list.slice(0, 3).map((w) => w.terms[1]));
+      return prims.size <= 3 && secs.size === 3;
+    });
+    expect(group).toBeDefined();
+    const [w1, w2, w3] = group!.slice(0, 3);
+    const sharedSkill = w1.terms[2];
+    const basePrims = [...new Set([w1.terms[0], w2.terms[0], w3.terms[0]])];
+    const allPrimTerms = catalog.spots[0]!.primTerms;
+    while (basePrims.length < 3) {
+      const next = allPrimTerms.find((p) => !basePrims.includes(p))!;
+      basePrims.push(next);
+    }
+    const fillerSec = (needed: number, seed: string[], exclude: readonly string[] = []) => {
+      const out = [...new Set(seed)];
+      for (const s of Object.keys(catalog.terms)) {
+        if (out.length >= needed) break;
+        if (catalog.terms[s]!.termType === 1 && !out.includes(s) && !exclude.includes(s)) {
+          out.push(s);
+        }
+      }
+      let idx = 0;
+      while (out.length < needed) {
+        out.push(`synthetic_sec_${idx++}`);
+      }
+      return out;
+    };
+    const fillerSkill = (needed: number, seed: string[]) => {
+      const out = [...new Set(seed)];
+      for (const s of Object.keys(catalog.terms)) {
+        if (out.length >= needed) break;
+        if (catalog.terms[s]!.termType === 2 && !out.includes(s)) out.push(s);
+      }
+      let idx = 0;
+      while (out.length < needed) {
+        out.push(`synthetic_skill_${idx++}`);
+      }
+      return out;
+    };
+
+    const origSpots = catalog.spots;
+    try {
+      // Spot Wide: covers all 3 weapons, but has 10 secTerms => locking sharedSkill yields 3/(3*10) = 3/30 = 10.0%
+      // Spot Narrow: covers only w1 + w2, with 6 secTerms => locking sharedSkill yields 2/(3*6) = 2/18 = 11.11%
+      catalog.spots = [
+        {
+          id: "spot_wide",
+          shortName: "宽池点位",
+          fullName: "重度能量淤积点 宽池点位",
+          region: "白垩洲",
+          stamina: 80,
+          ticketName: origSpots[0]!.ticketName,
+          ticketIcon: origSpots[0]!.ticketIcon,
+          primTerms: [...basePrims],
+          secTerms: fillerSec(10, [w1.terms[1], w2.terms[1], w3.terms[1]]),
+          skillTerms: fillerSkill(10, [sharedSkill]),
+        },
+        {
+          id: "spot_narrow",
+          shortName: "窄池点位",
+          fullName: "重度能量淤积点 窄池点位",
+          region: "白垩洲",
+          stamina: 80,
+          ticketName: origSpots[0]!.ticketName,
+          ticketIcon: origSpots[0]!.ticketIcon,
+          primTerms: [...basePrims],
+          secTerms: fillerSec(6, [w1.terms[1], w2.terms[1]], [w3.terms[1]]),
+          skillTerms: fillerSkill(10, [sharedSkill]),
+        },
+      ];
+      const narrowSpot = catalog.spots[1]!;
+      expect(narrowSpot.secTerms).not.toContain(w3.terms[1]);
+
+      const recs = recommendEssenceSpots([w1.id, w2.id, w3.id], "engrave");
+      expect(recs[0]!.spot.id).toBe("spot_narrow");
+      expect(recs[0]!.bestEngrave.hitOutcomes).toBe(2);
+      expect(recs[0]!.bestEngrave.totalOutcomes).toBe(18);
+      expect(recs[0]!.bestEngrave.hitProbPerDrop).toBeCloseTo(2 / 18, 6);
+      expect(recs[1]!.spot.id).toBe("spot_wide");
+      expect(recs[1]!.bestEngrave.hitOutcomes).toBe(3);
+      expect(recs[1]!.bestEngrave.totalOutcomes).toBe(30);
+      expect(recs[1]!.bestEngrave.hitProbPerDrop).toBeCloseTo(3 / 30, 6);
+
+      // For w1 + w2 only, both spots cover the same mask, and Narrow (2/18) must strictly beat Wide (2/30)
+      const route = buildEssenceFarmingRoute([w1.id, w2.id], []);
+      expect(route.stops).toHaveLength(1);
+      expect(route.stops[0]!.spot.id).toBe("spot_narrow");
+      expect(route.stops[0]!.alternatives).toHaveLength(0);
+      expect(route.stops[0]!.plan.totalOutcomes).toBe(18);
+      expect(route.stops[0]!.rawTotalOutcomes).toBe(
+        narrowSpot.primTerms.length *
+          narrowSpot.secTerms.length *
+          narrowSpot.skillTerms.length,
+      );
+    } finally {
+      catalog.spots = origSpots;
+    }
   });
 });

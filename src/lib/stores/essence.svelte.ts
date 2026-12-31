@@ -7,9 +7,10 @@ import {
   sanitizeEssenceState,
   type EssencePlannerState,
 } from "#lib/domains/essence/catalog";
+import { isWeaponsMetaLoaded } from "#lib/domains/weapons/catalog";
 import { createReversibleSlice } from "#lib/utils/history.svelte";
 import { appHistory, toastWithUndo, type TxId } from "./history.svelte";
-import { rosterStore } from "./roster.svelte";
+import { onWeaponRanksSync, rosterStore } from "./roster.svelte";
 
 class EssenceStore {
   private readonly slice = createReversibleSlice<EssencePlannerState>(appHistory, {
@@ -66,6 +67,11 @@ class EssenceStore {
   reconcileWithCatalog(): void {
     if (!isEssenceCatalogLoaded()) return;
     this.slice.setSilent((draft) => sanitizeEssenceState(draft));
+    if (isWeaponsMetaLoaded()) {
+      for (const wid of this.slice.current.graduatedWeaponIds) {
+        rosterStore.syncGraduatedWeaponSilent(wid);
+      }
+    }
   }
 
   ensureInitialized(fallbackCandidates: readonly string[]): void {
@@ -85,11 +91,32 @@ class EssenceStore {
     });
   }
 
-  setGraduated(
-    weaponId: string,
-    graduated: boolean,
-    syncRoster = true,
-  ): TxId | null {
+  /**
+   * Mirrors an already-applied weapon-ranks edit into `graduatedWeaponIds`
+   * without calling back into `rosterStore`.
+   */
+  syncGraduationFromRanks(weaponId: string, graduated: boolean): void {
+    if (isEssenceCatalogLoaded() && !hasEssenceWeapon(getEssenceCatalog(), weaponId)) {
+      return;
+    }
+    const wasGrad = this.slice.current.graduatedWeaponIds.includes(weaponId);
+    if (wasGrad === graduated) return;
+    const label = this.weaponLabel(weaponId);
+    const txLabel = graduated
+      ? `标记「${label}」基质已毕业`
+      : `取消「${label}」基质毕业标记`;
+    this.slice.update(
+      (draft) => ({
+        ...draft,
+        graduatedWeaponIds: graduated
+          ? [...draft.graduatedWeaponIds, weaponId]
+          : draft.graduatedWeaponIds.filter((id) => id !== weaponId),
+      }),
+      { label: txLabel },
+    );
+  }
+
+  setGraduated(weaponId: string, graduated: boolean): TxId | null {
     const weapon = isEssenceCatalogLoaded()
       ? getEssenceWeapon(getEssenceCatalog(), weaponId)
       : undefined;
@@ -102,19 +129,8 @@ class EssenceStore {
       : `取消「${label}」基质毕业标记`;
 
     return appHistory.transaction({ label: txLabel }, () => {
-      const wasGrad = this.slice.current.graduatedWeaponIds.includes(weaponId);
-      if (wasGrad !== graduated) {
-        this.slice.update(
-          (draft) => ({
-            ...draft,
-            graduatedWeaponIds: graduated
-              ? [...draft.graduatedWeaponIds, weaponId]
-              : draft.graduatedWeaponIds.filter((id) => id !== weaponId),
-          }),
-          { label: txLabel },
-        );
-      }
-      if (syncRoster && !weapon?.foresight) {
+      this.syncGraduationFromRanks(weaponId, graduated);
+      if (!weapon?.foresight) {
         rosterStore.setWeaponEssenceGraduation(weaponId, graduated);
       }
     });
@@ -125,7 +141,7 @@ class EssenceStore {
       return null;
     }
     const nextGrad = !this.slice.current.graduatedWeaponIds.includes(weaponId);
-    const txId = this.setGraduated(weaponId, nextGrad, true);
+    const txId = this.setGraduated(weaponId, nextGrad);
     const label = this.weaponLabel(weaponId);
     toastWithUndo(
       nextGrad ? `已将「${label}」标为基质已毕业` : `已取消「${label}」基质毕业标记`,
@@ -244,3 +260,7 @@ class EssenceStore {
 }
 
 export const essenceStore = new EssenceStore();
+
+onWeaponRanksSync((weaponId, isFlawless) => {
+  essenceStore.syncGraduationFromRanks(weaponId, isFlawless);
+});

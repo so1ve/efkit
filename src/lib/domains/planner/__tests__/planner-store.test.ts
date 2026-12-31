@@ -579,4 +579,103 @@ describe("plannerStore & essenceStore cross-store behaviors", () => {
     expect(essenceStore.graduatedWeaponIds).toContain(primaryWpn);
     expect(rosterStore.weapons[primaryWpn]).toBeUndefined();
   });
+
+  it("auto-migrates graduated foresight goals on archive import & startup hydration, and backfills graduated weapons on reconcile", () => {
+    const baseRoster = createDefaultProfileRoster("fresh");
+    const baseWeapons = createDefaultWeaponProgressMap("fresh");
+    const liveOpId = OPERATOR_ID.kay;
+    const liveWpnId = "wpn_sword_0006";
+
+    // Simulate a Day-0 backup containing ONLY a foresightGoal whose charId is now a live operator
+    const archive = buildEfkitArchive({
+      roster: baseRoster,
+      weapons: baseWeapons,
+      inventory: {},
+      dijiang: defaultDijiangConfig(),
+      planner: {
+        ...defaultPlannerState(),
+        goals: [],
+        foresightGoals: [
+          {
+            charId: liveOpId,
+            enabled: true,
+            stage: 2,
+            includeWeapon: true,
+            weaponId: liveWpnId,
+          },
+        ],
+        dailySanity: 200,
+        includeBaseOutput: true,
+      },
+      essence: defaultEssenceState([liveWpnId]),
+      combat: createDefaultCombatState(projectProfileToCombatRoster(baseRoster, baseWeapons)),
+    });
+
+    // Must NOT reject the backup even though goals is [] and foresightGoals has no remaining foresight ops
+    const parsed = parseImportedArchive(JSON.stringify(archive), {
+      roster: baseRoster,
+      weapons: baseWeapons,
+      inventory: {},
+      dijiang: defaultDijiangConfig(),
+      planner: defaultPlannerState(),
+      essence: defaultEssenceState(),
+      combat: createDefaultCombatState(projectProfileToCombatRoster(baseRoster, baseWeapons)),
+    });
+    expect(parsed.snapshot.planner.foresightGoals).toEqual([]);
+    expect(parsed.snapshot.planner.goals).toHaveLength(1);
+    expect(parsed.snapshot.planner.goals[0]).toMatchObject({
+      operatorId: liveOpId,
+      enabled: true,
+      targetElite: 3,
+      targetLevel: 80,
+      targetSkills: [9, 9, 9, 9],
+      includeWeapon: true,
+      weaponId: liveWpnId,
+      targetWeaponBreak: 3,
+      targetWeaponLevel: 80,
+    });
+
+    // Startup hydration also migrates graduated foresight goals silently
+    storageMap.set(
+      "efkit:planner",
+      JSON.stringify({
+        goals: [],
+        foresightGoals: [
+          {
+            charId: liveOpId,
+            enabled: true,
+            stage: 4,
+            includeWeapon: false,
+            weaponId: "",
+          },
+        ],
+        dailySanity: 200,
+        includeBaseOutput: true,
+      }),
+    );
+    plannerStore.hydrateMissingWeaponIds();
+    expect(plannerStore.foresightGoals).toEqual([]);
+    expect(plannerStore.goals).toHaveLength(1);
+    expect(plannerStore.goals[0]?.operatorId).toBe(liveOpId);
+    expect(plannerStore.goals[0]?.targetElite).toBe(4);
+    expect(plannerStore.goals[0]?.targetSkills).toEqual([12, 12, 12, 12]);
+    expect(plannerStore.goals[0]?.includeWeapon).toBe(false);
+
+    // Reconciling a live weapon already in essenceStore.graduatedWeaponIds backfills flawless ranks in rosterStore silently
+    rosterStore.applyFreshStart();
+    expect(rosterStore.weapons[liveWpnId]).toBeUndefined();
+    storageMap.set(
+      "efkit:essence",
+      JSON.stringify({
+        selectedWeaponIds: [liveWpnId],
+        graduatedWeaponIds: [liveWpnId],
+        mode: "engrave",
+        initialized: true,
+      }),
+    );
+    appHistory.clear();
+    essenceStore.reconcileWithCatalog();
+    expect(rosterStore.weapons[liveWpnId]?.ranks).toEqual([9, 9, 4]);
+    expect(appHistory.undoCount).toBe(0);
+  });
 });

@@ -444,7 +444,7 @@ def export_combat_atlas(source: AkeDataSource) -> None:
         icon_id = item_tbl[ui["id"]]["iconId"]
         source.queue_sprite("itemicon", icon_id, ITEMS_IMG_DIR / f"{icon_id}.png")
 
-    # 1. Operators (36 live canonical operators)
+    # 1. Operators (live canonical operators)
     solver_operators = {}
     ui_operators = {}
     atlas_operators = {}
@@ -1032,11 +1032,12 @@ def export_combat_atlas(source: AkeDataSource) -> None:
         lda = arow.get("levelDependentAttributes", [])
         hp_curve = []
         def_val = 100
-        for i in range(90):
+        curve_len = max(len(lda), 90) if lda else 90
+        for i in range(curve_len):
             attrs = lda[min(i, len(lda) - 1)]["attrs"] if lda else []
             amap = {x["attrType"]: float(x["attrValue"]) for x in attrs}
             hp_curve.append(int(round(amap.get(1, 10000))))
-            if i == 89 and 3 in amap:
+            if i == curve_len - 1 and 3 in amap:
                 def_val = int(round(amap[3]))
         poise_val = int(round(_read_li_attr(arow, 20, 280.0)))
         break_atb = int(round(float(arow.get("breakingAttackedAtbObtain", 50.0))))

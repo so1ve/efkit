@@ -82,6 +82,13 @@ const operators = orderedIds.map((id, index) => {
     throw new Error(`Invalid slug ${JSON.stringify(slug)} for ${id}`);
   }
   const aliases = Array.isArray(ident.aliases) ? ident.aliases : [];
+  const obtainSource =
+    s.obtainSource === "starter" ||
+    s.obtainSource === "standard" ||
+    s.obtainSource === "limited" ||
+    s.obtainSource === "activity"
+      ? s.obtainSource
+      : "standard";
   return {
     index,
     id,
@@ -94,6 +101,7 @@ const operators = orderedIds.map((id, index) => {
     element: String(c.element),
     profession: Number(c.profession),
     weaponType: Number(c.weaponType),
+    obtainSource,
     defaultWeaponId: String(c.recommendedWeapons?.[0] || c.defaultWeaponId || ""),
     aliases,
   };
@@ -116,6 +124,10 @@ function generateTs() {
   }
   lines[lines.length - 1] += ";";
   lines.push("");
+  lines.push(
+    'export type OperatorObtainSource = "starter" | "standard" | "limited" | "activity";',
+  );
+  lines.push("");
   lines.push("export interface OperatorIdentityMeta {");
   lines.push("  readonly id: OperatorId;");
   lines.push("  readonly slug: OperatorSlug;");
@@ -126,6 +138,7 @@ function generateTs() {
   lines.push("  readonly element: string;");
   lines.push("  readonly profession: number;");
   lines.push("  readonly weaponType: number;");
+  lines.push("  readonly obtainSource: OperatorObtainSource;");
   lines.push("  readonly defaultWeaponId: string;");
   lines.push("  readonly aliases: readonly string[];");
   lines.push("}");
@@ -151,7 +164,7 @@ function generateTs() {
   lines.push("export const OPERATOR_META: Record<OperatorId, OperatorIdentityMeta> = {");
   for (const op of operators) {
     lines.push(
-      `  ${JSON.stringify(op.id)}: { id: ${JSON.stringify(op.id)}, slug: ${JSON.stringify(op.slug)}, name: ${JSON.stringify(op.name)}, enName: ${JSON.stringify(op.enName)}, portrait: ${JSON.stringify(op.portrait)}, rarity: ${op.rarity}, element: ${JSON.stringify(op.element)}, profession: ${op.profession}, weaponType: ${op.weaponType}, defaultWeaponId: ${JSON.stringify(op.defaultWeaponId)}, aliases: ${JSON.stringify(op.aliases)} },`
+      `  ${JSON.stringify(op.id)}: { id: ${JSON.stringify(op.id)}, slug: ${JSON.stringify(op.slug)}, name: ${JSON.stringify(op.name)}, enName: ${JSON.stringify(op.enName)}, portrait: ${JSON.stringify(op.portrait)}, rarity: ${op.rarity}, element: ${JSON.stringify(op.element)}, profession: ${op.profession}, weaponType: ${op.weaponType}, obtainSource: ${JSON.stringify(op.obtainSource)}, defaultWeaponId: ${JSON.stringify(op.defaultWeaponId)}, aliases: ${JSON.stringify(op.aliases)} },`
     );
   }
   lines.push("} as const;");
@@ -495,6 +508,19 @@ function generateRust() {
   lines.push("        }");
   lines.push("    }");
   lines.push("");
+  lines.push(
+    "    pub(crate) fn hit_modifiers(&self, state: &LocalStateEnum, view: WorldView<'_>, hit: &HitOrder) -> HitModifiers {"
+  );
+  lines.push("        match (self, state) {");
+  for (const op of operators) {
+    lines.push(
+      `            (Self::${op.pascal}(k), LocalStateEnum::${op.pascal}(s)) => k.hit_modifiers(s, view, hit),`
+    );
+  }
+  lines.push('            _ => unreachable!("mismatched kit/state variant"),');
+  lines.push("        }");
+  lines.push("    }");
+  lines.push("");
   lines.push("    pub(crate) fn initial_state(&self, start: StartView) -> LocalStateEnum {");
   lines.push("        match self {");
   for (const op of operators) {
@@ -584,6 +610,7 @@ function generateRust() {
     const hasImmediate = /\bfn\s+reacts_immediately\s*\(/.test(src);
     const hasPrecise = /\bprecise_subwindow_ms\b/.test(src);
     const hasFsEffects = /\bfn\s+controller_final_strike_effects\s*\(/.test(src);
+    const hasHitModifiers = /\bfn\s+hit_modifiers\s*\(/.test(src);
     const importsFactVariants = /\buse\s+[^;]*\bCombatFact::/.test(src);
     const variants = [
       ...new Set([...src.matchAll(/\bCombatFact::([A-Z][A-Za-z0-9_]*)\b/g)].map((m) => m[1])),
@@ -593,10 +620,10 @@ function generateRust() {
         throw new Error(`Unknown CombatFact variant ${v} referenced in ${op.slug}.rs`);
       }
     }
-    return { op, hasOnFact, hasImmediate, hasPrecise, hasFsEffects, importsFactVariants, variants };
+    return { op, hasOnFact, hasImmediate, hasPrecise, hasFsEffects, hasHitModifiers, importsFactVariants, variants };
   });
   lines.push("    #[inline]");
-  lines.push("    pub(crate) const fn fact_interest_mask(&self) -> u32 {");
+  lines.push("    pub(crate) const fn fact_interest_mask(&self) -> u64 {");
   lines.push("        use CombatFactKind as K;");
   lines.push("        match self {");
   for (const { op, hasOnFact, importsFactVariants, variants } of opFactMeta) {
@@ -604,11 +631,11 @@ function generateRust() {
     if (!hasOnFact) {
       expr = "0";
     } else if (importsFactVariants || variants.length === 0) {
-      expr = "u32::MAX";
+      expr = "u64::MAX";
     } else if (variants.length === 1) {
-      expr = `1u32 << (K::${variants[0]} as u8)`;
+      expr = `1u64 << (K::${variants[0]} as u8)`;
     } else {
-      expr = variants.map((v) => `(1u32 << (K::${v} as u8))`).join(" | ");
+      expr = variants.map((v) => `(1u64 << (K::${v} as u8))`).join(" | ");
     }
     lines.push(`            Self::${op.pascal}(_) => ${expr},`);
   }
@@ -642,6 +669,16 @@ function generateRust() {
     lines.push("        false");
   } else {
     lines.push(`        matches!(self, ${fsOps.join(" | ")})`);
+  }
+  lines.push("    }");
+  lines.push("");
+  lines.push("    #[inline]");
+  lines.push("    pub(crate) const fn has_hit_modifiers(&self) -> bool {");
+  const hitModOps = opFactMeta.filter((m) => m.hasHitModifiers).map((m) => `Self::${m.op.pascal}(_)`);
+  if (hitModOps.length === 0) {
+    lines.push("        false");
+  } else {
+    lines.push(`        matches!(self, ${hitModOps.join(" | ")})`);
   }
   lines.push("    }");
   lines.push("");

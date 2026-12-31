@@ -67,7 +67,7 @@
   );
   const matchingSpots = $derived(
     allSpotRecs.filter((r) =>
-      mode === "engrave" ? r.bestEngrave.hitOutcomesOutOf24 > 0 : r.rawOutcomesOutOf320 > 0,
+      mode === "engrave" ? r.bestEngrave.hitOutcomes > 0 : r.rawOutcomes > 0,
     ),
   );
 
@@ -323,7 +323,10 @@
           {const covered = $derived(mode === "engrave" ? bestEngrave.matchedTargets : rawCompatibleTargets)}
           {const coveredIds = $derived(new Set(covered.map((w) => w.id)))}
           {const altTargets = $derived(rawCompatibleTargets.filter((w) => !coveredIds.has(w.id)))}
-          {const focusPct = $derived((mode === "engrave" ? 1 / 24 : 1 / 320) * 100)}
+          {const focusDenom = $derived(
+            mode === "engrave" ? bestEngrave.totalOutcomes : rec.rawTotalOutcomes,
+          )}
+          {const focusPct = $derived(focusDenom > 0 ? (1 / focusDenom) * 100 : 0)}
           {const bonusWeapons = $derived(bestEngrave.bonusWeapons)}
 
           <article class={["er-card", idx === 0 && "is-primary"]}>
@@ -355,10 +358,12 @@
                 <div class="er-prob-sub tabular-nums">
                   {#if mode === "engrave"}
                     {covered.length > 1
-                      ? `1/24 合刷 ${covered.length} 把 (${(bestEngrave.hitProbPerDrop * 100).toFixed(2)}%)`
-                      : "1/24 单刷聚焦"}
+                      ? `1/${bestEngrave.totalOutcomes} 合刷 ${covered.length} 把 (${(bestEngrave.hitProbPerDrop * 100).toFixed(2)}%)`
+                      : `1/${bestEngrave.totalOutcomes} 单刷聚焦`}
                   {:else}
-                    {covered.length > 1 ? `1/320 同池 ${covered.length} 把` : "1/320 单刷"}
+                    {covered.length > 1
+                      ? `1/${rec.rawTotalOutcomes} 同池 ${covered.length} 把`
+                      : `1/${rec.rawTotalOutcomes} 单刷`}
                   {/if}
                 </div>
               </div>
@@ -518,11 +523,11 @@
               </div>
               <div class="er-prob-sub tabular-nums">
                 {#if mode === "engrave"}
-                  {active.plan.hitOutcomesOutOf24}/24 {covered.length > 1
+                  {active.plan.hitOutcomes}/{active.plan.totalOutcomes} {covered.length > 1
                     ? `覆盖 ${covered.length} 把`
                     : "单把"}
                 {:else}
-                  {active.rawOutcomesOutOf320}/320 覆盖 {covered.length} 把
+                  {active.rawOutcomes}/{active.rawTotalOutcomes} 覆盖 {covered.length} 把
                 {/if}
               </div>
             </div>

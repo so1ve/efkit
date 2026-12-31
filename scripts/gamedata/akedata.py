@@ -42,6 +42,7 @@ EQUIPS_IMG_DIR = ASSETS_IMAGES_DIR / "equips"
 
 OPERATOR_IDENTITY_JSON = SCRIPTS_DIR / "operator-identity.json"
 FORESIGHT_OVERRIDES_JSON = SCRIPTS_DIR / "foresight-overrides.json"
+TABLECFG_VERSION_TXT = SCRIPTS_DIR / "tablecfg-version.txt"
 WEAPONS_META_JSON = DATA_DIR / "weapons-meta.json"
 SHIP_JSON = DATA_DIR / "ship-data.json"
 PLANNER_JSON = DATA_DIR / "planner-catalog.json"
@@ -56,7 +57,22 @@ MANIFEST_PATH = "manifest.json"
 ASSET_INDEX_PATH = "asset-sync-index.json"
 DEFAULT_IMAGES_ROOT = "public/images"
 SPRITE_SUBPATH = "assets/beyond/dynamicassets/gameplay/ui/sprites"
-DEFAULT_TABLE_VERSION = "1.7.2@13078852-8"
+FALLBACK_TABLE_VERSION = "1.7.2@13078852-8"
+
+
+def read_pinned_table_version() -> str:
+    if TABLECFG_VERSION_TXT.exists():
+        pinned = TABLECFG_VERSION_TXT.read_text("utf-8").strip()
+        if pinned:
+            return pinned
+    return FALLBACK_TABLE_VERSION
+
+
+def write_pinned_table_version(version: str) -> None:
+    TABLECFG_VERSION_TXT.write_text(f"{version.strip()}\n", "utf-8")
+
+
+DEFAULT_TABLE_VERSION = read_pinned_table_version()
 DEFAULT_CACHE_ROOT = pathlib.Path("/tmp/efkit_tablecfg")
 USER_AGENT = "efkit-data-sync/1.0 (+https://github.com/so1ve/efkit)"
 RETRYABLE_HTTP_CODES = frozenset({429, 500, 502, 503, 504})
@@ -331,6 +347,7 @@ class AkeDataSource:
         version: str | None = None,
         cache_dir: pathlib.Path | None = None,
         use_cache: bool = True,
+        strict: bool = False,
     ) -> None:
         env_cache = os.environ.get("EFKIT_TABLECFG_CACHE")
         meta_dir = (
@@ -361,12 +378,26 @@ class AkeDataSource:
         else:
             self.cache_dir = DEFAULT_CACHE_ROOT / self.version.replace("@", "_")
         self.use_cache = use_cache
+        self.strict = strict
         self._table_lock = threading.Lock()
         self._tables: dict[str, Any] = {}
         self._sprite_queue: dict[pathlib.Path, tuple[str, str]] = {}
         self._foresight_overrides = _load_foresight_overrides()
         self._stale_overrides: set[str] = set()
         self._unresolved_foresight: set[str] = set()
+        self._warnings: list[str] = []
+
+    def record_warning(self, message: str) -> None:
+        self._warnings.append(message)
+        print(f"WARN: {message}")
+
+    @property
+    def warnings(self) -> tuple[str, ...]:
+        return tuple(self._warnings)
+
+    @property
+    def stale_overrides(self) -> tuple[str, ...]:
+        return tuple(sorted(self._stale_overrides))
 
     def table(self, name: str) -> Any:
         cached_mem = self._tables.get(name)
@@ -470,14 +501,36 @@ class AkeDataSource:
 
     @cached_property
     def identities(self) -> dict[str, dict[str, Any]]:
-        """Canonical 36 live playable operators built from operator-identity.json + CharacterTable."""
+        """Canonical live playable operators built from operator-identity.json + CharacterTable."""
         raw = json.loads(OPERATOR_IDENTITY_JSON.read_text("utf-8"))
         manifest = raw.get("operators")
         if not isinstance(manifest, list) or not manifest:
             raise ValueError(f"Invalid operator manifest: {OPERATOR_IDENTITY_JSON}")
 
+        self.prefetch(
+            "CharacterTable",
+            "GachaCharPoolTable",
+            "GachaCharPoolContentTable",
+            "I18nTextTable_CN",
+        )
         char_tbl = self.table("CharacterTable")
+        char_pools = self.table("GachaCharPoolTable")
+        char_pool_contents = self.table("GachaCharPoolContentTable")
         tr = self.tr_zh
+
+        standard_chars: set[str] = set()
+        limited_up_chars: set[str] = set()
+        for pool_id, pool in char_pools.items():
+            ptype = pool.get("type")
+            if ptype == 2:
+                for row in (char_pool_contents.get(pool_id) or {}).get("list") or []:
+                    cid_row = row.get("charId")
+                    if cid_row:
+                        standard_chars.add(canonical_char_id(str(cid_row)))
+            elif ptype in (0, 3, 4):
+                for cid_up in pool.get("upCharIds") or []:
+                    limited_up_chars.add(canonical_char_id(str(cid_up)))
+
         raw_by_id: dict[str, dict[str, Any]] = {}
 
         for entry in manifest:
@@ -498,6 +551,14 @@ class AkeDataSource:
                 raise ValueError(
                     f"Slug mismatch for {cid}: manifest={slug!r} vs engName={en_name!r} ({derived_slug!r})"
                 )
+            if cid == ENDMIN_CANONICAL_ID:
+                op_obtain_source = "starter"
+            elif cid in standard_chars:
+                op_obtain_source = "standard"
+            elif cid in limited_up_chars:
+                op_obtain_source = "limited"
+            else:
+                op_obtain_source = "activity"
             raw_by_id[cid] = {
                 "id": cid,
                 "slug": slug,
@@ -508,6 +569,7 @@ class AkeDataSource:
                 "element": str(crow["charTypeId"]),
                 "profession": int(crow["profession"]),
                 "weaponType": int(crow["weaponType"]),
+                "obtainSource": op_obtain_source,
                 "aliases": list(entry.get("aliases", [])),
             }
 
@@ -525,7 +587,7 @@ class AkeDataSource:
 
     @cached_property
     def weapons_meta(self) -> dict[str, Any]:
-        """Single source of truth for the 87 live weapons and per-operator weapon recommendations."""
+        """Single source of truth for live weapons and per-operator weapon recommendations."""
         self.prefetch(
             "CharacterTable",
             "CharGrowthTable",
@@ -607,9 +669,14 @@ class AkeDataSource:
             elif "item_obtain_payshop_weapon" in obtain_ways:
                 obtain_source = "standard"
             else:
-                raise ValueError(
-                    f"Cannot classify obtainSource for weapon {wid} ({wname}): obtainWayIds={sorted(obtain_ways)}"
+                msg = (
+                    f"Cannot classify obtainSource for weapon {wid} ({wname}): "
+                    f"obtainWayIds={sorted(obtain_ways)}"
                 )
+                if self.strict:
+                    raise ValueError(msg)
+                self.record_warning(f"{msg}; defaulting to 'standard'")
+                obtain_source = "standard"
             weapons_out[wid] = {
                 "id": wid,
                 "name": wname,

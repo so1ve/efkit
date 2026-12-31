@@ -355,6 +355,56 @@ export function sanitizeForesightGoal(raw: unknown): ForesightGoal | null {
   };
 }
 
+const FORESIGHT_STAGE_TARGETS: Record<
+  ForesightStageId,
+  {
+    targetElite: number;
+    targetLevel: number;
+    targetSkill: number;
+    targetWeaponBreak: number;
+    targetWeaponLevel: number;
+  }
+> = {
+  1: { targetElite: 2, targetLevel: 60, targetSkill: 6, targetWeaponBreak: 2, targetWeaponLevel: 60 },
+  2: { targetElite: 3, targetLevel: 80, targetSkill: 9, targetWeaponBreak: 3, targetWeaponLevel: 80 },
+  3: { targetElite: 4, targetLevel: 90, targetSkill: 9, targetWeaponBreak: 4, targetWeaponLevel: 90 },
+  4: { targetElite: 4, targetLevel: 90, targetSkill: 12, targetWeaponBreak: 4, targetWeaponLevel: 90 },
+};
+
+/**
+ * Converts a legacy foresight goal whose operator has graduated into the live
+ * operator registry (`resolveOperatorId`) into a canonical `UpgradeGoal`.
+ * Returns `null` when the entry is still foresight or unresolvable.
+ */
+export function migrateForesightGoalToLive(raw: unknown): UpgradeGoal | null {
+  if (!isPlainObject(raw)) return null;
+  const rawId = typeof raw.charId === "string" ? raw.charId.trim() : "";
+  if (!rawId) return null;
+  if (isPlannerCatalogLoaded() && hasForesightOperator(getPlannerCatalog(), rawId)) {
+    return null;
+  }
+  const opId = resolveOperatorId(rawId);
+  if (!opId) return null;
+  const stage = sanitizeForesightStage(raw.stage);
+  const spec = FORESIGHT_STAGE_TARGETS[stage];
+  const rawWpn = typeof raw.weaponId === "string" ? raw.weaponId.trim() : "";
+  const weaponId = resolveValidWeaponId(opId, rawWpn);
+  return sanitizeGoal({
+    operatorId: opId,
+    enabled: raw.enabled !== false,
+    targetLevel: spec.targetLevel,
+    targetElite: spec.targetElite,
+    targetSkills: [spec.targetSkill, spec.targetSkill, spec.targetSkill, spec.targetSkill],
+    includeTalents: true,
+    includeAttributes: true,
+    includeBaseSkills: true,
+    includeWeapon: raw.includeWeapon !== false && Boolean(weaponId),
+    weaponId,
+    targetWeaponLevel: spec.targetWeaponLevel,
+    targetWeaponBreak: spec.targetWeaponBreak,
+  });
+}
+
 export function createForesightGoal(
   charId: string,
   preferredWeaponId?: string,
@@ -386,9 +436,9 @@ export function sanitizePlannerState(raw: unknown): PlannerState {
   const base = defaultPlannerState();
   if (!isPlainObject(raw)) return base;
 
+  const seen = new Set<OperatorId>();
   let goals: UpgradeGoal[];
   if (Array.isArray(raw.goals)) {
-    const seen = new Set<OperatorId>();
     goals = [];
     for (const item of raw.goals) {
       const sanitized = sanitizeGoal(item);
@@ -399,6 +449,7 @@ export function sanitizePlannerState(raw: unknown): PlannerState {
     }
   } else {
     goals = base.goals;
+    for (const g of goals) seen.add(g.operatorId);
   }
 
   const foresightGoals: ForesightGoal[] = [];
@@ -409,6 +460,12 @@ export function sanitizePlannerState(raw: unknown): PlannerState {
       if (sanitized && !seenFs.has(sanitized.charId)) {
         seenFs.add(sanitized.charId);
         foresightGoals.push(sanitized);
+        continue;
+      }
+      const migrated = migrateForesightGoalToLive(item);
+      if (migrated && !seen.has(migrated.operatorId)) {
+        seen.add(migrated.operatorId);
+        goals.push(migrated);
       }
     }
   }

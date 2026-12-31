@@ -15,10 +15,12 @@ export interface PreEngravePlan {
   lockTermId: string;
   /** Target weapons that can roll 3/3 graduate Essence under this pre-engrave plan */
   matchedTargets: EssenceWeapon[];
-  /** Probability (out of 24 uniform outcomes per gold drop) of hitting >=1 target weapon 3/3 */
+  /** Probability of hitting >=1 target weapon 3/3 per gold drop */
   hitProbPerDrop: number;
-  /** Distinct target 3-term combinations out of 24 */
-  hitOutcomesOutOf24: number;
+  /** Distinct target 3-term combinations matched by this plan */
+  hitOutcomes: number;
+  /** Total uniform 3-term combinations under this spot's term pool and lock choice */
+  totalOutcomes: number;
   /** Other 5★/6★ non-target weapons whose 3/3 graduate Essence can also drop in remaining outcomes */
   bonusWeapons: EssenceWeapon[];
 }
@@ -27,9 +29,10 @@ export interface SpotRecommendation {
   spot: EnergySpot;
   /** All target weapons whose 3 terms exist in this spot's raw pool */
   rawCompatibleTargets: EssenceWeapon[];
-  /** Hit probability per gold drop without engraving (distinctRawSigs / 320) */
+  /** Hit probability per gold drop without engraving (rawOutcomes / rawTotalOutcomes) */
   rawHitProbPerDrop: number;
-  rawOutcomesOutOf320: number;
+  rawOutcomes: number;
+  rawTotalOutcomes: number;
   /** Globally optimal Pre-Engraving configuration for this spot */
   bestEngrave: PreEngravePlan;
 }
@@ -38,7 +41,8 @@ export interface EssenceRouteOption {
   spot: EnergySpot;
   plan: PreEngravePlan;
   rawCompatibleTargets: EssenceWeapon[];
-  rawOutcomesOutOf320: number;
+  rawOutcomes: number;
+  rawTotalOutcomes: number;
   rawHitProbPerDrop: number;
   rawBonusWeapons: EssenceWeapon[];
 }
@@ -75,6 +79,60 @@ export interface BonusEssenceGroup {
 
 const MAX_SEARCH_NODES = 60_000;
 const MAX_TIE_BREAK_NODES = 15_000;
+const PROB_EPS = 1e-9;
+
+function compareProbDesc(a: number, b: number): number {
+  const diff = b - a;
+  return Math.abs(diff) > PROB_EPS ? (diff > 0 ? 1 : -1) : 0;
+}
+
+function compareExpectedDropsAsc(a: number, b: number): number {
+  const diff = a - b;
+  return Math.abs(diff) > PROB_EPS ? (diff > 0 ? 1 : -1) : 0;
+}
+
+function engraveTotalOutcomesForSpot(
+  spot: Pick<EnergySpot, "secTerms" | "skillTerms">,
+  lockKind: "sec" | "skill",
+  primPickCount: number,
+): number {
+  const unlockedLen =
+    lockKind === "sec" ? spot.skillTerms.length : spot.secTerms.length;
+  return primPickCount * unlockedLen;
+}
+
+function rawTotalOutcomesForSpot(
+  spot: Pick<EnergySpot, "primTerms" | "secTerms" | "skillTerms">,
+): number {
+  return spot.primTerms.length * spot.secTerms.length * spot.skillTerms.length;
+}
+
+function targetRarityScore(weapons: readonly EssenceWeapon[]): number {
+  let score = 0;
+  for (const w of weapons) {
+    score += w.rarity >= 6 ? 2 : 1;
+  }
+  return score;
+}
+
+function comparePreEngravePlans(
+  a: PreEngravePlan,
+  b: PreEngravePlan,
+  requireFocusHit: boolean,
+): number {
+  if (requireFocusHit) {
+    const aFocus = a.hitOutcomes > 0 ? 1 : 0;
+    const bFocus = b.hitOutcomes > 0 ? 1 : 0;
+    if (aFocus !== bFocus) return bFocus - aFocus;
+  }
+  return (
+    compareProbDesc(a.hitProbPerDrop, b.hitProbPerDrop) ||
+    b.matchedTargets.length - a.matchedTargets.length ||
+    targetRarityScore(b.matchedTargets) - targetRarityScore(a.matchedTargets) ||
+    scoreBonusWeapons(b.bonusWeapons) - scoreBonusWeapons(a.bonusWeapons) ||
+    b.bonusWeapons.length - a.bonusWeapons.length
+  );
+}
 
 function choose3Subsets(arr: readonly string[]): [string, string, string][] {
   const out: [string, string, string][] = [];
@@ -198,20 +256,23 @@ function forEachSpotPreEngraveConfig(
 }
 
 function buildPreEngravePlan(
+  spot: Pick<EnergySpot, "secTerms" | "skillTerms">,
   primThree: [string, string, string],
   lockKind: "sec" | "skill",
   lockTermId: string,
   matchedTargets: EssenceWeapon[],
   bonusWeapons: EssenceWeapon[],
 ): PreEngravePlan {
-  const hitOutcomesOutOf24 = countDistinctTermSignatures(matchedTargets);
+  const hitOutcomes = countDistinctTermSignatures(matchedTargets);
+  const totalOutcomes = engraveTotalOutcomesForSpot(spot, lockKind, primThree.length);
   return {
     primThree,
     lockKind,
     lockTermId,
     matchedTargets,
-    hitOutcomesOutOf24,
-    hitProbPerDrop: hitOutcomesOutOf24 / 24,
+    hitOutcomes,
+    totalOutcomes,
+    hitProbPerDrop: totalOutcomes > 0 ? hitOutcomes / totalOutcomes : 0,
     bonusWeapons,
   };
 }
@@ -231,8 +292,8 @@ function orderWithFocusFirst(
 }
 
 /**
- * Exhaustively evaluates all 14 Energy Alluvium spots x 160 Pre-Engraving configurations
- * (2,240 total strategies) to find the exact highest-yield farming spot and 3+1 engraving setup.
+ * Exhaustively evaluates all Energy Alluvium spots and their 3+1 Pre-Engraving
+ * configurations to find the exact highest-yield farming spot and engraving setup.
  * When `focusWeaponId` is provided, every recommended plan must cover that specific weapon first,
  * while breaking ties in favor of plans that also co-farm other pending weapons in `targetWeaponIds`.
  */
@@ -267,10 +328,10 @@ export function recommendEssenceSpots(
       highRarityPool,
     );
     const rawCompatibleTargets = orderWithFocusFirst(compatibleTargets, validFocusId);
-    const rawDistinctSigs = countDistinctTermSignatures(rawCompatibleTargets);
+    const rawOutcomes = countDistinctTermSignatures(rawCompatibleTargets);
+    const rawTotal = rawTotalOutcomesForSpot(spot);
 
     let bestPlan: PreEngravePlan | null = null;
-    let bestScore = -1;
 
     forEachSpotPreEngraveConfig(spot, (primThree, lockKind, lockTermId) => {
       const rawMatched = rawCompatibleTargets.filter((w) =>
@@ -281,6 +342,7 @@ export function recommendEssenceSpots(
         matchesPreEngraveConfig(w, primThree, lockKind, lockTermId),
       );
       const plan = buildPreEngravePlan(
+        spot,
         primThree,
         lockKind,
         lockTermId,
@@ -288,21 +350,10 @@ export function recommendEssenceSpots(
         bonusWeapons,
       );
 
-      const targetRarityScore = matchedTargets.reduce(
-        (s, w) => s + (w.rarity >= 6 ? 2 : 1),
-        0,
-      );
-      const focusHitBonus =
-        validFocusId && plan.hitOutcomesOutOf24 > 0 ? 100_000_000 : 0;
-      const score =
-        focusHitBonus +
-        plan.hitOutcomesOutOf24 * 1_000_000 +
-        matchedTargets.length * 10_000 +
-        targetRarityScore * 500 +
-        scoreBonusWeapons(bonusWeapons);
-
-      if (score > bestScore) {
-        bestScore = score;
+      if (
+        bestPlan === null ||
+        comparePreEngravePlans(plan, bestPlan, validFocusId !== null) < 0
+      ) {
         bestPlan = plan;
       }
     });
@@ -310,8 +361,9 @@ export function recommendEssenceSpots(
     results.push({
       spot,
       rawCompatibleTargets,
-      rawOutcomesOutOf320: rawDistinctSigs,
-      rawHitProbPerDrop: rawDistinctSigs / 320,
+      rawOutcomes,
+      rawTotalOutcomes: rawTotal,
+      rawHitProbPerDrop: rawTotal > 0 ? rawOutcomes / rawTotal : 0,
       bestEngrave: bestPlan!,
     });
   }
@@ -319,15 +371,21 @@ export function recommendEssenceSpots(
   return results.sort((a, b) => {
     if (mode === "raw") {
       return (
-        b.rawOutcomesOutOf320 - a.rawOutcomesOutOf320 ||
+        compareProbDesc(a.rawHitProbPerDrop, b.rawHitProbPerDrop) ||
         b.rawCompatibleTargets.length - a.rawCompatibleTargets.length ||
-        b.bestEngrave.hitOutcomesOutOf24 - a.bestEngrave.hitOutcomesOutOf24 ||
+        compareProbDesc(
+          a.bestEngrave.hitProbPerDrop,
+          b.bestEngrave.hitProbPerDrop,
+        ) ||
         scoreBonusWeapons(b.bestEngrave.bonusWeapons) -
           scoreBonusWeapons(a.bestEngrave.bonusWeapons)
       );
     }
     return (
-      b.bestEngrave.hitOutcomesOutOf24 - a.bestEngrave.hitOutcomesOutOf24 ||
+      compareProbDesc(
+        a.bestEngrave.hitProbPerDrop,
+        b.bestEngrave.hitProbPerDrop,
+      ) ||
       b.bestEngrave.matchedTargets.length - a.bestEngrave.matchedTargets.length ||
       b.rawCompatibleTargets.length - a.rawCompatibleTargets.length ||
       scoreBonusWeapons(b.bestEngrave.bonusWeapons) -
@@ -379,11 +437,12 @@ interface CoverCandidate {
   spot: EnergySpot;
   plan: PreEngravePlan;
   rawCompatibleTargets: EssenceWeapon[];
-  rawOutcomesOutOf320: number;
+  rawOutcomes: number;
+  rawTotalOutcomes: number;
   rawHitProbPerDrop: number;
   rawBonusWeapons: EssenceWeapon[];
   mask: bigint;
-  coverOutcomes: number;
+  coverProb: number;
   matchedCount: number;
   minQueueIndex: number;
   rawCompatCount: number;
@@ -397,7 +456,8 @@ function toRouteOption(c: CoverCandidate): EssenceRouteOption {
     spot: c.spot,
     plan: c.plan,
     rawCompatibleTargets: c.rawCompatibleTargets,
-    rawOutcomesOutOf320: c.rawOutcomesOutOf320,
+    rawOutcomes: c.rawOutcomes,
+    rawTotalOutcomes: c.rawTotalOutcomes,
     rawHitProbPerDrop: c.rawHitProbPerDrop,
     rawBonusWeapons: c.rawBonusWeapons,
   };
@@ -415,7 +475,7 @@ function popcountBigInt(mask: bigint): number {
 
 function compareCoverCandidates(a: CoverCandidate, b: CoverCandidate): number {
   return (
-    b.coverOutcomes - a.coverOutcomes ||
+    compareProbDesc(a.coverProb, b.coverProb) ||
     b.matchedCount - a.matchedCount ||
     a.minQueueIndex - b.minQueueIndex ||
     b.rawCompatCount - a.rawCompatCount ||
@@ -429,8 +489,10 @@ function compareCoverSolutions(
   a: readonly CoverCandidate[],
   b: readonly CoverCandidate[],
 ): number {
-  let aOutcomes = 0;
-  let bOutcomes = 0;
+  let aProbSum = 0;
+  let bProbSum = 0;
+  let aExpDrops = 0;
+  let bExpDrops = 0;
   let aMatched = 0;
   let bMatched = 0;
   let aRawCompat = 0;
@@ -441,14 +503,16 @@ function compareCoverSolutions(
   let bBonusLen = 0;
 
   for (const c of a) {
-    aOutcomes += c.coverOutcomes;
+    aProbSum += c.coverProb;
+    aExpDrops += c.coverProb > 0 ? 1 / c.coverProb : Number.POSITIVE_INFINITY;
     aMatched += c.matchedCount;
     aRawCompat += c.rawCompatCount;
     aBonus += c.bonusScore;
     aBonusLen += c.bonusLen;
   }
   for (const c of b) {
-    bOutcomes += c.coverOutcomes;
+    bProbSum += c.coverProb;
+    bExpDrops += c.coverProb > 0 ? 1 / c.coverProb : Number.POSITIVE_INFINITY;
     bMatched += c.matchedCount;
     bRawCompat += c.rawCompatCount;
     bBonus += c.bonusScore;
@@ -456,7 +520,8 @@ function compareCoverSolutions(
   }
 
   const aggDiff =
-    bOutcomes - aOutcomes ||
+    compareProbDesc(aProbSum, bProbSum) ||
+    compareExpectedDropsAsc(aExpDrops, bExpDrops) ||
     bMatched - aMatched ||
     bRawCompat - aRawCompat ||
     bBonus - aBonus ||
@@ -522,8 +587,9 @@ function collectCoverCandidates(
     );
     if (compatibleTargets.length === 0) continue;
 
-    const rawOutcomesOutOf320 = countDistinctTermSignatures(compatibleTargets);
-    const rawHitProbPerDrop = rawOutcomesOutOf320 / 320;
+    const rawOutcomes = countDistinctTermSignatures(compatibleTargets);
+    const rawTotal = rawTotalOutcomesForSpot(spot);
+    const rawHitProbPerDrop = rawTotal > 0 ? rawOutcomes / rawTotal : 0;
 
     if (mode === "raw") {
       let mask = 0n;
@@ -532,7 +598,6 @@ function collectCoverCandidates(
       }
       // Also attach best engrave plan for reference, while cover scoring uses raw drop rate
       let bestEngrave: PreEngravePlan | null = null;
-      let bestScore = -1;
       forEachSpotPreEngraveConfig(spot, (primThree, lockKind, lockTermId) => {
         const matchedTargets = compatibleTargets.filter((w) =>
           matchesPreEngraveConfig(w, primThree, lockKind, lockTermId),
@@ -541,18 +606,17 @@ function collectCoverCandidates(
           matchesPreEngraveConfig(w, primThree, lockKind, lockTermId),
         );
         const plan = buildPreEngravePlan(
+          spot,
           primThree,
           lockKind,
           lockTermId,
           matchedTargets,
           bonusWeapons,
         );
-        const score =
-          plan.hitOutcomesOutOf24 * 1_000_000 +
-          matchedTargets.length * 10_000 +
-          scoreBonusWeapons(bonusWeapons);
-        if (score > bestScore) {
-          bestScore = score;
+        if (
+          bestEngrave === null ||
+          comparePreEngravePlans(plan, bestEngrave, false) < 0
+        ) {
           bestEngrave = plan;
         }
       });
@@ -561,11 +625,12 @@ function collectCoverCandidates(
         spot,
         plan: bestEngrave!,
         rawCompatibleTargets: compatibleTargets,
-        rawOutcomesOutOf320,
+        rawOutcomes,
+        rawTotalOutcomes: rawTotal,
         rawHitProbPerDrop,
         rawBonusWeapons: spotBonusPool,
         mask,
-        coverOutcomes: rawOutcomesOutOf320,
+        coverProb: rawHitProbPerDrop,
         matchedCount: compatibleTargets.length,
         minQueueIndex: minBitIndex(compatibleTargets, indexById),
         rawCompatCount: compatibleTargets.length,
@@ -591,6 +656,7 @@ function collectCoverCandidates(
         matchesPreEngraveConfig(w, primThree, lockKind, lockTermId),
       );
       const plan = buildPreEngravePlan(
+        spot,
         primThree,
         lockKind,
         lockTermId,
@@ -602,11 +668,12 @@ function collectCoverCandidates(
         spot,
         plan,
         rawCompatibleTargets: compatibleTargets,
-        rawOutcomesOutOf320,
+        rawOutcomes,
+        rawTotalOutcomes: rawTotal,
         rawHitProbPerDrop,
         rawBonusWeapons: spotBonusPool,
         mask,
-        coverOutcomes: plan.hitOutcomesOutOf24,
+        coverProb: plan.hitProbPerDrop,
         matchedCount: matchedTargets.length,
         minQueueIndex: minBitIndex(matchedTargets, indexById),
         rawCompatCount: compatibleTargets.length,
@@ -621,9 +688,9 @@ function collectCoverCandidates(
   const bestByMask: CoverCandidate[] = [];
   for (const [mask, bySpot] of bestByMaskAndSpot) {
     const list = [...bySpot.values()].sort(compareCoverCandidates);
-    const maxOutcomes = list[0].coverOutcomes;
+    const maxProb = list[0].coverProb;
     // Keep only spots that achieve the optimal drop probability for this exact target subset
-    const equalBest = list.filter((c) => c.coverOutcomes === maxOutcomes);
+    const equalBest = list.filter((c) => Math.abs(c.coverProb - maxProb) <= PROB_EPS);
     optionsByMask.set(mask, equalBest);
     bestByMask.push(equalBest[0]);
   }

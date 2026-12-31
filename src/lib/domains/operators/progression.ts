@@ -1,9 +1,15 @@
 import { clamp, clampInt, mapTuple4 } from "#lib/utils/math";
 
-export const LEVEL_MILESTONES = [1, 20, 40, 60, 80, 90] as const;
-export const ELITE_MAX_LEVEL = [20, 40, 60, 80, 90] as const;
+export const MAX_ELITE_STAGE = 4;
+export const MAX_OPERATOR_LEVEL = 90;
+export const MAX_SKILL_LEVEL = 12;
+export const MAX_POTENTIAL = 5;
+export const MAX_EQUIP_FORGE = 3;
+
+export const LEVEL_MILESTONES = [1, 20, 40, 60, 80, MAX_OPERATOR_LEVEL] as const;
+export const ELITE_MAX_LEVEL = [20, 40, 60, 80, MAX_OPERATOR_LEVEL] as const;
 export const ELITE_MIN_LEVEL = [1, 20, 40, 60, 80] as const;
-export const ELITE_MAX_SKILL = [1, 3, 6, 9, 12] as const;
+export const ELITE_MAX_SKILL = [1, 3, 6, 9, MAX_SKILL_LEVEL] as const;
 
 export type OperatorPotential = 0 | 1 | 2 | 3 | 4 | 5;
 export type EquipForgeLevel = 0 | 1 | 2 | 3;
@@ -18,7 +24,7 @@ export function minBreakForLevel(lv: number): number {
 }
 
 export function maxSkillForElite(elite: number): number {
-  return ELITE_MAX_SKILL[clampInt(elite, 0, 4, 0)];
+  return ELITE_MAX_SKILL[clampInt(elite, 0, MAX_ELITE_STAGE, 0)];
 }
 
 export function clampStageAndLevel(
@@ -28,12 +34,12 @@ export function clampStageAndLevel(
   defaultStage?: number,
 ): { level: number; stage: number } {
   const stageFallback = defaultStage ?? minBreakForLevel(defaultLevel);
-  const stageIn = clampInt(rawStage, 0, 4, stageFallback);
+  const stageIn = clampInt(rawStage, 0, MAX_ELITE_STAGE, stageFallback);
   const levelIn =
     typeof rawLevel === "number" && Number.isFinite(rawLevel)
       ? Math.round(rawLevel)
       : defaultLevel;
-  const clampedLv = clampInt(levelIn, 1, 90, defaultLevel);
+  const clampedLv = clampInt(levelIn, 1, MAX_OPERATOR_LEVEL, defaultLevel);
   const stage = Math.max(minBreakForLevel(clampedLv), stageIn);
   const level = clampInt(
     clampedLv,
@@ -64,14 +70,14 @@ export function clampPotential(
   raw: unknown,
   fallback: OperatorPotential = 0,
 ): OperatorPotential {
-  return clampInt(raw, 0, 5, fallback) as OperatorPotential;
+  return clampInt(raw, 0, MAX_POTENTIAL, fallback) as OperatorPotential;
 }
 
 export function clampEquipForge(
   raw: unknown,
-  fallback: EquipForgeLevel = 3,
+  fallback: EquipForgeLevel = MAX_EQUIP_FORGE,
 ): EquipForgeLevel {
-  return clampInt(raw, 0, 3, fallback) as EquipForgeLevel;
+  return clampInt(raw, 0, MAX_EQUIP_FORGE, fallback) as EquipForgeLevel;
 }
 
 export function clampWeaponRanks(
@@ -206,5 +212,3 @@ export function isWeaponEssenceFlawless(
 export function formatPotentialLabel(pot: number): string {
   return pot >= 5 ? "满潜" : `${pot}潜`;
 }
-
-export const formatWeaponPotentialLabel = formatPotentialLabel;

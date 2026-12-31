@@ -154,6 +154,35 @@
     return map;
   });
 
+  const poolHelp = $derived.by(() => {
+    const spots = catalog?.spots ?? [];
+    if (spots.length === 0) return null;
+    const prims = new Set(spots.map((s) => s.primTerms.length));
+    const secs = new Set(spots.map((s) => s.secTerms.length));
+    const skills = new Set(spots.map((s) => s.skillTerms.length));
+    if (prims.size === 1 && secs.size === 1 && skills.size === 1) {
+      const p = [...prims][0]!;
+      const s = [...secs][0]!;
+      const sk = [...skills][0]!;
+      if (s === sk) {
+        const rawTotal = p * s * sk;
+        const engraveTotal = 3 * s;
+        return {
+          uniform: true as const,
+          p,
+          s,
+          sk,
+          rawTotal,
+          rawPct: ((1 / rawTotal) * 100).toFixed(2),
+          engraveTotal,
+          engravePct: ((1 / engraveTotal) * 100).toFixed(2),
+          boost: (rawTotal / engraveTotal).toFixed(1),
+        };
+      }
+    }
+    return { uniform: false as const };
+  });
+
   const FOCUS_ALL_VALUE = "__all__";
 
   function setFocusWeapon(wid: string | null) {
@@ -202,8 +231,13 @@
             onchange={(v) => (viewTab = v)}
           />
           <HelpTip title="基质预刻写原理">
-            <p>每个重度能量淤积点包含 5 种基础属性、8 种附加属性与 8 种技能属性。裸刷单把武器全中仅 1/320（0.31%）。</p>
-            <p>使用刻写券预刻写限定 3 种基础属性 + 锁定 1 条附加或技能属性后，可能组合降至 24 种（4.17%，提升 13.3 倍）。</p>
+            {#if poolHelp?.uniform}
+              <p>当前重度能量淤积点包含 {poolHelp.p} 种基础属性、{poolHelp.s} 种附加属性与 {poolHelp.sk} 种技能属性。裸刷单把武器全中概率为 1/{poolHelp.rawTotal}（{poolHelp.rawPct}%）。</p>
+              <p>使用刻写券预刻写限定 3 种基础属性 + 锁定 1 条附加或技能属性后，可能组合降至 {poolHelp.engraveTotal} 种（{poolHelp.engravePct}%，提升 {poolHelp.boost} 倍）。</p>
+            {:else}
+              <p>各重度能量淤积点按自身基础、附加与技能词条池计算掉落组合，单把裸刷概率为 1 /（基础池 × 附加池 × 技能池）。</p>
+              <p>使用刻写券预刻写限定 3 种基础属性 + 锁定 1 条附加或技能属性后，可能组合缩减为 3 × 未锁定词条池容量，列表按各点位真实命中概率实时排序。</p>
+            {/if}
           </HelpTip>
         </div>
 

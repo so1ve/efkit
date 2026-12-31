@@ -37,9 +37,11 @@ def _param_int(params: list[dict[str, Any]], idx: int) -> int:
 
 
 def _decode_spaceship_effect(
+    source: AkeDataSource,
+    skill_id: str,
     effect_type: int,
     params: list[dict[str, Any]],
-) -> dict[str, Any]:
+) -> dict[str, Any] | None:
     if effect_type == 0:
         return {"kind": "mood_recovery_all", "rate": _param_float(params, 0)}
     if effect_type == 1:
@@ -48,7 +50,11 @@ def _decode_spaceship_effect(
         rate = _param_float(params, 0)
         grow_type = _param_int(params, 1)
         if grow_type not in GROW_TYPE_KEY:
-            raise ValueError(f"Unknown growType {grow_type} in SpaceshipSkillTable")
+            msg = f"Unknown growType {grow_type} in SpaceshipSkillTable ({skill_id})"
+            if source.strict:
+                raise ValueError(msg)
+            source.record_warning(f"{msg}; skipping solver effect")
+            return None
         return {"kind": "grow_speed_up", "growType": GROW_TYPE_KEY[grow_type], "rate": rate}
     if effect_type == 4:
         return {"kind": "clue_efficiency_up", "rate": _param_float(params, 0)}
@@ -62,13 +68,21 @@ def _decode_spaceship_effect(
         rate = _param_float(params, 0)
         exp_type = _param_int(params, 1)
         if exp_type not in EXP_TYPE_KEY:
-            raise ValueError(f"Unknown expType {exp_type} in SpaceshipSkillTable")
+            msg = f"Unknown expType {exp_type} in SpaceshipSkillTable ({skill_id})"
+            if source.strict:
+                raise ValueError(msg)
+            source.record_warning(f"{msg}; skipping solver effect")
+            return None
         return {
             "kind": "manufacture_efficiency_up",
             "expType": EXP_TYPE_KEY[exp_type],
             "rate": rate,
         }
-    raise ValueError(f"Unsupported SpaceshipSkillTable effectType={effect_type}")
+    msg = f"Unsupported SpaceshipSkillTable effectType={effect_type} ({skill_id})"
+    if source.strict:
+        raise ValueError(msg)
+    source.record_warning(f"{msg}; skipping solver effect")
+    return None
 
 
 def export_dijiang(source: AkeDataSource) -> None:
@@ -118,31 +132,34 @@ def export_dijiang(source: AkeDataSource) -> None:
                     (slot, lv),
                     (1 if lv == 1 else 3) if slot == 1 else (2 if lv == 1 else 4),
                 )
-                effect = _decode_spaceship_effect(effect_type, srow.get("parameters", []))
+                effect = _decode_spaceship_effect(
+                    source, sid, effect_type, srow.get("parameters", [])
+                )
 
-                solver_skills.append(
-                    {
-                        "skillId": sid,
-                        "unlock": unlock,
-                        "roomType": room_type,
-                        "effect": effect,
-                    }
-                )
+                if effect is not None:
+                    solver_skills.append(
+                        {
+                            "skillId": sid,
+                            "unlock": unlock,
+                            "roomType": room_type,
+                            "effect": effect,
+                        }
+                    )
                 clean_desc = re.sub(r"<[^>]*>", "", tr(srow.get("desc", {}))).strip()
-                ui_skills.append(
-                    {
-                        "skillId": sid,
-                        "slot": slot,
-                        "level": lv,
-                        "unlock": unlock,
-                        "roomType": room_type,
-                        "roomName": room_names.get(room_type, "舱室"),
-                        "name": tr(srow.get("name", {})),
-                        "icon": (srow.get("icon") or "").strip(),
-                        "desc": clean_desc,
-                        "effect": effect,
-                    }
-                )
+                ui_skill: dict[str, Any] = {
+                    "skillId": sid,
+                    "slot": slot,
+                    "level": lv,
+                    "unlock": unlock,
+                    "roomType": room_type,
+                    "roomName": room_names.get(room_type, "舱室"),
+                    "name": tr(srow.get("name", {})),
+                    "icon": (srow.get("icon") or "").strip(),
+                    "desc": clean_desc,
+                }
+                if effect is not None:
+                    ui_skill["effect"] = effect
+                ui_skills.append(ui_skill)
 
         if solver_skills:
             solver_ops.append({"id": cid, "skills": solver_skills})
@@ -156,6 +173,7 @@ def export_dijiang(source: AkeDataSource) -> None:
             "rarity": ident["rarity"],
             "profession": ident["profession"],
             "professionName": profession_names.get(ident["profession"], ""),
+            "obtainSource": ident["obtainSource"],
             "shipSkills": ui_skills,
         }
         if ident["aliases"]:

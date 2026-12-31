@@ -3,10 +3,10 @@
  * Static consistency & canonical naming verifier for efkit:
  *   1. Asserts generated files (operators.gen.ts, crates/operators/src/id_gen.rs,
  *      crates/combat-solver/src/operators/registry_gen.rs) match --check.
- *   2. Asserts all 36 playable operators and 87 weapons match across operator-identity,
+ *   2. Asserts all playable operators and live weapons match across operator-identity,
  *      weapons-meta, ship-data, dijiang-solver, planner-catalog, essence-catalog,
  *      combat-solver, combat-ui, atlas-details, portrait PNGs, and Rust <slug>.rs modules.
- *   3. Asserts crates/combat-solver/src/operators/*.rs match exact 36 canonical slugs.
+ *   3. Asserts crates/combat-solver/src/operators/*.rs match canonical operator slugs.
  *   4. Asserts zero hardcoded Chinese operator name literals in Rust/TS production code
  *      (outside generated registries and test modules).
  *   5. Asserts zero Chinese text heuristic matching (.includes/.contains) in Dijiang domain/tests.
@@ -48,7 +48,7 @@ try {
   fail(`Generated operator registries are stale: ${err.stderr?.toString() || err.message}`);
 }
 
-// 2. Load split catalogs and verify 36 operators + 87 weapons + portraits
+// 2. Load split catalogs and verify operator/weapon set equality + portraits
 const identity = JSON.parse(fs.readFileSync(path.join(ROOT, "scripts/operator-identity.json"), "utf8"));
 const weaponsMeta = JSON.parse(fs.readFileSync(path.join(ROOT, "src/lib/data/weapons-meta.json"), "utf8"));
 const ship = JSON.parse(fs.readFileSync(path.join(ROOT, "src/lib/data/ship-data.json"), "utf8"));
@@ -70,14 +70,27 @@ const combatUiIds = new Set(Object.keys(combatUi.operators));
 const atlasIds = new Set(Object.keys(atlasDetails.operators));
 const wpnOpIds = new Set(Object.keys(weaponsMeta.operatorWeapons || {}));
 
-if (identityIds.size !== 36) fail(`scripts/operator-identity.json has ${identityIds.size} operators (expected 36)`);
-if (shipIds.size !== 36) fail(`ship-data.json has ${shipIds.size} operators (expected 36)`);
-if (dijiangIds.size !== 35) fail(`dijiang-solver.json has ${dijiangIds.size} schedulable operators (expected 35)`);
-if (plannerIds.size !== 36) fail(`planner-catalog.json has ${plannerIds.size} operators (expected 36)`);
-if (combatSolverIds.size !== 36) fail(`combat-solver.json has ${combatSolverIds.size} operators (expected 36)`);
-if (combatUiIds.size !== 36) fail(`combat-ui.json has ${combatUiIds.size} operators (expected 36)`);
-if (atlasIds.size !== 36) fail(`atlas-details.json has ${atlasIds.size} operators (expected 36)`);
-if (wpnOpIds.size !== 36) fail(`weapons-meta.json operatorWeapons has ${wpnOpIds.size} operators (expected 36)`);
+function assertExactIdSet(label, actual, expected) {
+  const missing = [...expected].filter((id) => !actual.has(id));
+  const extra = [...actual].filter((id) => !expected.has(id));
+  if (missing.length > 0) {
+    fail(`${label} missing ${missing.length} ID(s): ${missing.slice(0, 5).join(", ")}`);
+  }
+  if (extra.length > 0) {
+    fail(`${label} has ${extra.length} unexpected ID(s): ${extra.slice(0, 5).join(", ")}`);
+  }
+}
+
+if (identityIds.size === 0) fail("scripts/operator-identity.json has 0 operators");
+assertExactIdSet("ship-data.json", shipIds, identityIds);
+assertExactIdSet("planner-catalog.json", plannerIds, identityIds);
+assertExactIdSet("combat-solver.json", combatSolverIds, identityIds);
+assertExactIdSet("combat-ui.json", combatUiIds, identityIds);
+assertExactIdSet("atlas-details.json", atlasIds, identityIds);
+assertExactIdSet("weapons-meta.json operatorWeapons", wpnOpIds, identityIds);
+
+const expectedDijiangIds = new Set([...identityIds].filter((id) => id !== "chr_9000_endmin"));
+assertExactIdSet("dijiang-solver.json", dijiangIds, expectedDijiangIds);
 
 const slugById = new Map();
 const zhNames = new Set();
@@ -110,7 +123,7 @@ for (const ident of identity.operators) {
   if (cOp?.name) zhNames.add(cOp.name);
 }
 
-// Verify 87 weapons across all weapon-bearing catalogs
+// Verify weapons match across all weapon-bearing catalogs
 const metaWpnIds = new Set(Object.keys(weaponsMeta.weapons));
 const plannerWpnIds = new Set(Object.keys(planner.weapons));
 const solverWpnIds = new Set(Object.keys(combatSolver.weapons));
@@ -118,11 +131,11 @@ const uiWpnIds = new Set(Object.keys(combatUi.weapons));
 const atlasWpnIds = new Set(Object.keys(atlasDetails.weapons));
 const essenceWpnIds = new Set(Object.keys(essence.weapons));
 
-if (metaWpnIds.size !== 87) fail(`weapons-meta.json has ${metaWpnIds.size} weapons (expected 87)`);
-if (plannerWpnIds.size !== 87) fail(`planner-catalog.json has ${plannerWpnIds.size} weapons (expected 87)`);
-if (solverWpnIds.size !== 87) fail(`combat-solver.json has ${solverWpnIds.size} weapons (expected 87)`);
-if (uiWpnIds.size !== 87) fail(`combat-ui.json has ${uiWpnIds.size} weapons (expected 87)`);
-if (atlasWpnIds.size !== 87) fail(`atlas-details.json has ${atlasWpnIds.size} weapons (expected 87)`);
+if (metaWpnIds.size === 0) fail("weapons-meta.json has 0 weapons");
+assertExactIdSet("planner-catalog.json weapons", plannerWpnIds, metaWpnIds);
+assertExactIdSet("combat-solver.json weapons", solverWpnIds, metaWpnIds);
+assertExactIdSet("combat-ui.json weapons", uiWpnIds, metaWpnIds);
+assertExactIdSet("atlas-details.json weapons", atlasWpnIds, metaWpnIds);
 
 const VALID_WEAPON_OBTAIN_SOURCES = new Set([
   "limited_signature",
@@ -256,12 +269,12 @@ if (dataOnly) {
     process.exit(1);
   }
   console.log(
-    `Data consistency check PASSED: 36 operators (+${Object.keys(fsPlannerOps).length} foresight), 35 dijiang ops, 87 weapons (${essenceWpnIds.size} essence, +${Object.keys(fsEssenceWpns).length} foresight), 0 U+00B7.`,
+    `Data consistency check PASSED: ${identityIds.size} operators (+${Object.keys(fsPlannerOps).length} foresight), ${dijiangIds.size} dijiang ops, ${metaWpnIds.size} weapons (${essenceWpnIds.size} essence, +${Object.keys(fsEssenceWpns).length} foresight), 0 U+00B7.`,
   );
   process.exit(0);
 }
 
-// 3. Check operators/*.rs match exact 36 slugs
+// 3. Check operators/*.rs match canonical operator slugs
 const opsDir = path.join(ROOT, "crates/combat-solver/src/operators");
 const expectedRsFiles = new Set([
   "mod.rs",
@@ -797,6 +810,36 @@ for (const dir of rustProdDirs) {
   }
 }
 
+// Check #10d: Every `formId` in `src/lib/domains/combat/forms.ts` must match Rust `DERIVED_FORMS`
+// for the same operator slug (prevents TS/Rust derived-form drift across versions).
+const formsTsPath = "src/lib/domains/combat/forms.ts";
+const formsTsSource = fs.readFileSync(path.join(ROOT, formsTsPath), "utf8");
+const rustDerivedBySlug = new Map();
+for (const op of identity.operators) {
+  const slug = op.slug;
+  const rsPath = path.join(opsDir, `${slug}.rs`);
+  if (!fs.existsSync(rsPath)) continue;
+  const rsSrc = fs.readFileSync(rsPath, "utf8");
+  const m = /const\s+DERIVED_FORMS\s*:\s*&'static\s*\[\s*\(FormId,\s*&'static\s*str\)\s*\]\s*=\s*&\[([\s\S]*?)\];/.exec(rsSrc);
+  const forms = new Set();
+  if (m) {
+    for (const pair of m[1].matchAll(/\(\s*[A-Za-z0-9_:]+\s*,\s*"([^"]+)"\s*\)/g)) {
+      forms.add(pair[1]);
+    }
+  }
+  rustDerivedBySlug.set(slug, forms);
+}
+for (const block of formsTsSource.matchAll(/\{\s*operatorId:\s*OPERATOR_ID\.([a-z0-9_]+),([\s\S]*?)\},/g)) {
+  const slug = block[1];
+  const formMatch = /\bformId:\s*"([^"]+)"/.exec(block[2]);
+  if (!formMatch) continue;
+  const formId = formMatch[1];
+  const rustForms = rustDerivedBySlug.get(slug);
+  if (!rustForms || !rustForms.has(formId)) {
+    fail(`${formsTsPath}: formId "${formId}" for operator "${slug}" is not declared in crates/combat-solver/src/operators/${slug}.rs DERIVED_FORMS`);
+  }
+}
+
 if (errors.length > 0) {
   console.error(`Operator consistency check FAILED (${errors.length} issue(s)):`);
   for (const e of errors) {
@@ -806,5 +849,5 @@ if (errors.length > 0) {
 }
 
 console.log(
-  `Operator consistency check PASSED: 36 operators, 35 dijiang ops, 87 weapons (${essenceWpnIds.size} essence), 36 canonical <slug>.rs kits, 0 U+00B7, 0 Rust prod CJK strings across operators/dijiang-solver/combat-solver. Check #8 core architecture isolation, Check #9 combat i18n coverage, and Checks #10a/#10b/#10c PASSED.`,
+  `Operator consistency check PASSED: ${identityIds.size} operators, ${dijiangIds.size} dijiang ops, ${metaWpnIds.size} weapons (${essenceWpnIds.size} essence), ${identityIds.size} canonical <slug>.rs kits, 0 U+00B7, 0 Rust prod CJK strings across operators/dijiang-solver/combat-solver. Check #8 core architecture isolation, Check #9 combat i18n coverage, and Checks #10a/#10b/#10c/#10d PASSED.`,
 );

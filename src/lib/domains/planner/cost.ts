@@ -162,6 +162,58 @@ export interface GoalCostBreakdown {
   sanityEquiv: number;
 }
 
+function createCostAccumulator(catalog: ReturnType<typeof getPlannerCatalog>) {
+  let combatExp = 0;
+  let cognitiveExp = 0;
+  let weaponExp = 0;
+  const tcredsByPart = { level: 0, elite: 0, skills: 0, nodes: 0, weapon: 0 };
+  const items: Record<string, number> = {};
+
+  return {
+    addCombatExp(v: number) {
+      combatExp += v;
+    },
+    addCognitiveExp(v: number) {
+      cognitiveExp += v;
+    },
+    addWeaponExp(v: number) {
+      weaponExp += v;
+    },
+    tcredsByPart,
+    addItems(pairs: readonly [string, number][]) {
+      for (const [iid, cnt] of pairs) {
+        if (cnt > 0) items[iid] = (items[iid] ?? 0) + cnt;
+      }
+    },
+    finish(): GoalCostBreakdown {
+      const tcreds =
+        tcredsByPart.level +
+        tcredsByPart.elite +
+        tcredsByPart.skills +
+        tcredsByPart.nodes +
+        tcredsByPart.weapon;
+      let matSanity = 0;
+      for (const [iid, cnt] of Object.entries(items)) {
+        matSanity += computeItemEquivalentSanity(catalog.items[iid], cnt);
+      }
+      const sanityEquiv =
+        (combatExp + cognitiveExp * COGNITIVE_EQUIV_FACTOR + weaponExp) /
+          EXP_EQUIV_PER_SANITY +
+        tcreds / TCREDS_PER_SANITY +
+        matSanity;
+      return {
+        combatExp,
+        cognitiveExp,
+        weaponExp,
+        tcreds,
+        tcredsByPart,
+        items,
+        sanityEquiv,
+      };
+    },
+  };
+}
+
 export function computeGoalCost(
   rawGoal: UpgradeGoal,
   rosterEntry?: OperatorProfileEntry,
@@ -170,41 +222,30 @@ export function computeGoalCost(
   const goal = resolveGoalWithRoster(rawGoal, rosterEntry, weapons);
   const catalog = getPlannerCatalog();
   const op = getPlannerOperator(goal.operatorId);
-
-  let combatExp = 0;
-  let cognitiveExp = 0;
-  let weaponExp = 0;
-  const tcredsByPart = { level: 0, elite: 0, skills: 0, nodes: 0, weapon: 0 };
-  const items: Record<string, number> = {};
-
-  const addItems = (pairs: [string, number][]) => {
-    for (const [iid, cnt] of pairs) {
-      if (cnt > 0) items[iid] = (items[iid] ?? 0) + cnt;
-    }
-  };
+  const acc = createCostAccumulator(catalog);
 
   for (let lv = goal.curLevel; lv < goal.targetLevel; lv++) {
     const row = catalog.charLevelUp[lv - 1];
     if (!row) continue;
     if (lv < 60) {
-      combatExp += row[0];
+      acc.addCombatExp(row[0]);
     } else {
-      cognitiveExp += row[0];
+      acc.addCognitiveExp(row[0]);
     }
-    tcredsByPart.level += row[1];
+    acc.tcredsByPart.level += row[1];
   }
 
   if (op) {
     for (let e = goal.curElite + 1; e <= goal.targetElite; e++) {
       const brk = op.breaks[String(e)];
       if (brk) {
-        tcredsByPart.elite += brk.gold;
-        addItems(brk.items);
+        acc.tcredsByPart.elite += brk.gold;
+        acc.addItems(brk.items);
       }
       const eq = op.equipBreaks[String(e)];
       if (eq && (goal.includeTalents || goal.includeAttributes)) {
-        tcredsByPart.nodes += eq.gold;
-        addItems(eq.items);
+        acc.tcredsByPart.nodes += eq.gold;
+        acc.addItems(eq.items);
       }
     }
 
@@ -213,8 +254,8 @@ export function computeGoalCost(
       for (let lv = goal.curSkills[s] + 1; lv <= goal.targetSkills[s]; lv++) {
         const step = sk.levels[String(lv)];
         if (step) {
-          tcredsByPart.skills += step.gold;
-          addItems(step.items);
+          acc.tcredsByPart.skills += step.gold;
+          acc.addItems(step.items);
         }
       }
     }
@@ -222,16 +263,16 @@ export function computeGoalCost(
     if (goal.includeTalents) {
       for (const n of op.talents) {
         if (n.breakStage > goal.curElite && n.breakStage <= goal.targetElite) {
-          tcredsByPart.nodes += n.gold;
-          addItems(n.items);
+          acc.tcredsByPart.nodes += n.gold;
+          acc.addItems(n.items);
         }
       }
     }
     if (goal.includeAttributes) {
       for (const n of op.attributes) {
         if (n.breakStage > goal.curElite && n.breakStage <= goal.targetElite) {
-          tcredsByPart.nodes += n.gold;
-          addItems(n.items);
+          acc.tcredsByPart.nodes += n.gold;
+          acc.addItems(n.items);
         }
       }
     }
@@ -248,8 +289,8 @@ export function computeGoalCost(
         } else if (n.breakStage <= goal.curElite) {
           continue;
         }
-        tcredsByPart.nodes += n.gold;
-        addItems(n.items);
+        acc.tcredsByPart.nodes += n.gold;
+        acc.addItems(n.items);
       }
     }
   }
@@ -260,47 +301,21 @@ export function computeGoalCost(
     for (let lv = goal.curWeaponLevel; lv < goal.targetWeaponLevel; lv++) {
       const row = curve[lv - 1];
       if (row) {
-        weaponExp += row[0];
-        tcredsByPart.weapon += row[1];
+        acc.addWeaponExp(row[0]);
+        acc.tcredsByPart.weapon += row[1];
       }
     }
     const brkTpl = catalog.weaponBreakTemplates[wpn.breakTemplate] ?? {};
     for (let b = goal.curWeaponBreak + 1; b <= goal.targetWeaponBreak; b++) {
       const step = brkTpl[String(b)];
       if (step) {
-        tcredsByPart.weapon += step.gold;
-        addItems(step.items);
+        acc.tcredsByPart.weapon += step.gold;
+        acc.addItems(step.items);
       }
     }
   }
 
-  const tcreds =
-    tcredsByPart.level +
-    tcredsByPart.elite +
-    tcredsByPart.skills +
-    tcredsByPart.nodes +
-    tcredsByPart.weapon;
-
-  let matSanity = 0;
-  for (const [iid, cnt] of Object.entries(items)) {
-    matSanity += computeItemEquivalentSanity(catalog.items[iid], cnt);
-  }
-
-  const sanityEquiv =
-    (combatExp + cognitiveExp * COGNITIVE_EQUIV_FACTOR + weaponExp) /
-      EXP_EQUIV_PER_SANITY +
-    tcreds / TCREDS_PER_SANITY +
-    matSanity;
-
-  return {
-    combatExp,
-    cognitiveExp,
-    weaponExp,
-    tcreds,
-    tcredsByPart,
-    items,
-    sanityEquiv,
-  };
+  return acc.finish();
 }
 
 export function computeForesightGoalCost(goal: ForesightGoal): GoalCostBreakdown {
@@ -308,64 +323,27 @@ export function computeForesightGoalCost(goal: ForesightGoal): GoalCostBreakdown
   const op = getForesightOperator(goal.charId);
   const stageKey = String(goal.stage);
   const opStage = op?.stages[stageKey];
-
-  let combatExp = 0;
-  let cognitiveExp = 0;
-  let weaponExp = 0;
-  const tcredsByPart = { level: 0, elite: 0, skills: 0, nodes: 0, weapon: 0 };
-  const items: Record<string, number> = {};
-
-  const addItems = (pairs: readonly [string, number][]) => {
-    for (const [iid, cnt] of pairs) {
-      if (cnt > 0) items[iid] = (items[iid] ?? 0) + cnt;
-    }
-  };
+  const acc = createCostAccumulator(catalog);
 
   if (opStage) {
-    combatExp += opStage.combatExp;
-    cognitiveExp += opStage.cognitiveExp;
-    tcredsByPart.level += opStage.upGold;
-    tcredsByPart.skills += opStage.skillGold;
-    addItems(opStage.items);
+    acc.addCombatExp(opStage.combatExp);
+    acc.addCognitiveExp(opStage.cognitiveExp);
+    acc.tcredsByPart.level += opStage.upGold;
+    acc.tcredsByPart.skills += opStage.skillGold;
+    acc.addItems(opStage.items);
   }
 
   if (goal.includeWeapon && goal.weaponId) {
     const wpn = getForesightWeapon(goal.weaponId);
     const wpnStage = wpn?.stages[stageKey];
     if (wpnStage) {
-      weaponExp += wpnStage.weaponExp;
-      tcredsByPart.weapon += wpnStage.gold;
-      addItems(wpnStage.items);
+      acc.addWeaponExp(wpnStage.weaponExp);
+      acc.tcredsByPart.weapon += wpnStage.gold;
+      acc.addItems(wpnStage.items);
     }
   }
 
-  const tcreds =
-    tcredsByPart.level +
-    tcredsByPart.elite +
-    tcredsByPart.skills +
-    tcredsByPart.nodes +
-    tcredsByPart.weapon;
-
-  let matSanity = 0;
-  for (const [iid, cnt] of Object.entries(items)) {
-    matSanity += computeItemEquivalentSanity(catalog.items[iid], cnt);
-  }
-
-  const sanityEquiv =
-    (combatExp + cognitiveExp * COGNITIVE_EQUIV_FACTOR + weaponExp) /
-      EXP_EQUIV_PER_SANITY +
-    tcreds / TCREDS_PER_SANITY +
-    matSanity;
-
-  return {
-    combatExp,
-    cognitiveExp,
-    weaponExp,
-    tcreds,
-    tcredsByPart,
-    items,
-    sanityEquiv,
-  };
+  return acc.finish();
 }
 
 /**
