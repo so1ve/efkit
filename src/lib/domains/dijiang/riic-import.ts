@@ -214,6 +214,7 @@ function extractConfigPatch(
       patch.locks = sanitizeLocks(
         source.locks,
         patch.levels ?? defaultDijiangConfig().levels,
+        patch.grow,
       );
     }
   }

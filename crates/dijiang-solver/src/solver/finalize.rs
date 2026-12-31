@@ -207,6 +207,7 @@ pub(super) fn assemble_output(
         rooms: room_results,
         clue_distribution: clue_dist,
         production,
+        baseline: None,
     }
 }
 

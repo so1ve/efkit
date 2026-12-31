@@ -605,6 +605,9 @@ pub struct SolveOutput {
     pub rooms: Vec<RoomResult>,
     pub clue_distribution: Option<ClueDistribution>,
     pub production: ProductionSummary,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[cfg_attr(feature = "ts-export", ts(optional))]
+    pub baseline: Option<Box<SolveOutput>>,
 }
 
 impl SolveOutput {
@@ -621,6 +624,7 @@ impl SolveOutput {
             rooms: Vec::new(),
             clue_distribution: None,
             production: ProductionSummary::default(),
+            baseline: None,
         }
     }
 }

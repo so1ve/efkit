@@ -9,10 +9,10 @@
   import { DIJIANG_CLUE_LABELS, formatDijiangRoom } from "#lib/i18n/dijiang";
   import OperatorAvatar from "#lib/components/game/OperatorAvatar.svelte";
   import SegmentedControl from "#lib/components/ui/SegmentedControl.svelte";
+  import { withCluePolicyMode } from "#lib/domains/dijiang/schedule";
   import {
     CLUE_MODE_OPTIONS,
     CLUE_TOLERANCE_OPTIONS,
-    withCluePolicyMode,
   } from "./schedule-actions";
 
   let {

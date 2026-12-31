@@ -484,8 +484,13 @@ describe("DijiangStore regressions (D-P0-2, D-P0-3, D-P0-6, D-P1-3, P2 #17)", ()
     });
 
     autoResolveOutput = (_m, payload) => {
-      const p = payload as { clue_policy?: { snipe_clues?: number[] } };
-      return (p.clue_policy?.snipe_clues?.length ?? 0) > 0 ? snipeOut : dailyOut;
+      const p = payload as { clue_policy?: { snipe_clues?: number[]; snipe_mode?: string } };
+      if ((p.clue_policy?.snipe_clues?.length ?? 0) > 0) {
+        return p.clue_policy?.snipe_mode === "zero_loss"
+          ? { ...snipeOut, baseline: dailyOut }
+          : snipeOut;
+      }
+      return dailyOut;
     };
 
     // Simulate reload with persisted snipe_clues=[4], baseline=null, and a stale lock on an unowned operator
@@ -508,20 +513,16 @@ describe("DijiangStore regressions (D-P0-2, D-P0-3, D-P0-6, D-P1-3, P2 #17)", ()
     await dijiangStore.runSolve();
     flushSync();
 
-    // Stale unowned lock on Arclight was pruned, daily baseline was computed & cached, and sniped result was solved!
+    // Stale unowned lock on Arclight was pruned; zero_loss snipe runs in 1 RPC and caches Rust's embedded daily baseline!
     expect(dijiangStore.config.locks).toEqual([]);
-    expect(rpcLog.length).toBe(2);
+    expect(rpcLog.length).toBe(1);
     expect((rpcLog[0]!.payload as { locks: unknown[] }).locks).toEqual([]);
     expect(
       (rpcLog[0]!.payload as { clue_policy: { snipe_clues: number[] } }).clue_policy
         .snipe_clues,
-    ).toEqual([]);
-    expect(
-      (rpcLog[1]!.payload as { clue_policy: { snipe_clues: number[] } }).clue_policy
-        .snipe_clues,
     ).toEqual([4]);
     expect(dijiangStore.baseline).toEqual(dailyOut);
-    expect(dijiangStore.result).toEqual(snipeOut);
+    expect(dijiangStore.result).toEqual({ ...snipeOut, baseline: dailyOut });
 
     // Re-own Arclight, reset baseline=null to simulate reload, and toggle keepOtherRooms=true directly
     rosterStore.updateEntry(OPERATOR_ID.arclight, { owned: true });

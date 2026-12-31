@@ -7,11 +7,11 @@
   import SegmentedControl from "#lib/components/ui/SegmentedControl.svelte";
   import Switch from "#lib/components/ui/Switch.svelte";
   import UnitNumberInput from "#lib/components/ui/UnitNumberInput.svelte";
+  import { withCluePolicyMode } from "#lib/domains/dijiang/schedule";
   import { useDijiangUi } from "./context";
   import {
     CLUE_MODE_OPTIONS,
     CLUE_TOLERANCE_OPTIONS,
-    withCluePolicyMode,
   } from "./schedule-actions";
 
   const CAT_COLOR: Record<Category, string> = {

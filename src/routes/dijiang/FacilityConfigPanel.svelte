@@ -7,6 +7,7 @@
   import {
     allocateGrowPlot,
     clampGrowAllocation,
+    maxFacilityLevelsForCenter,
   } from "#lib/domains/dijiang/config";
   import type { MfgKind } from "#lib/domains/dijiang/types";
   import { compareOperatorsFeaturedFirst } from "#lib/domains/operators/sort";
@@ -52,13 +53,10 @@
   );
   const previewOperators = $derived(ownedOperators.slice(0, 6));
 
-  const maxMfgLv = $derived(config.levels.center >= 4 ? 3 : config.levels.center >= 2 ? 2 : 1);
-  const maxGrowLv = $derived(
-    config.levels.center >= 5 ? 3 : config.levels.center >= 3 ? 2 : config.levels.center >= 2 ? 1 : 0,
-  );
-  const maxGuestLv = $derived(
-    config.levels.center >= 5 ? 3 : config.levels.center >= 4 ? 2 : config.levels.center >= 3 ? 1 : 0,
-  );
+  const facilityCaps = $derived(maxFacilityLevelsForCenter(config.levels.center));
+  const maxMfgLv = $derived(facilityCaps.mfg);
+  const maxGrowLv = $derived(facilityCaps.grow);
+  const maxGuestLv = $derived(facilityCaps.guest);
   const guestLvOptions = $derived(
     [0, 1, 2, 3].map((lv) => ({
       value: lv,
@@ -91,19 +89,17 @@
   const growGradeLabel = $derived(GROW_GRADE_BY_LV[config.levels.grow] ?? null);
 
   function updateCenter(level: number) {
-    const mMfg = level >= 4 ? 3 : level >= 2 ? 2 : 1;
-    const mGrow = level >= 5 ? 3 : level >= 3 ? 2 : level >= 2 ? 1 : 0;
-    const mGuest = level >= 5 ? 3 : level >= 4 ? 2 : level >= 3 ? 1 : 0;
+    const caps = maxFacilityLevelsForCenter(level);
     dijiangStore.updateConfig((prev) => {
-      const nextGrowLv = Math.min(prev.levels.grow, mGrow);
+      const nextGrowLv = Math.min(prev.levels.grow, caps.grow);
       return {
         ...prev,
         levels: {
           center: level,
-          mfg1: Math.min(prev.levels.mfg1, mMfg),
-          mfg2: Math.min(prev.levels.mfg2, mMfg),
+          mfg1: Math.min(prev.levels.mfg1, caps.mfg),
+          mfg2: Math.min(prev.levels.mfg2, caps.mfg),
           grow: nextGrowLv,
-          guest: Math.min(prev.levels.guest, mGuest),
+          guest: Math.min(prev.levels.guest, caps.guest),
         },
         grow: clampGrowAllocation(prev.grow, nextGrowLv * 3),
       };

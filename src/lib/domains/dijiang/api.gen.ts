@@ -106,6 +106,6 @@ export type Shift = "A" | "B";
 
 export type SolveInput = { operators: Array<OperatorRosterInput>, levels: FacilityLevels, mfg: [MfgKind, MfgKind], grow: GrowAllocation, priority: Array<Category>, objective: ObjectiveMode, weights: ObjectiveWeights, assist: boolean, clue_policy: CluePolicy, locks: Array<RoomLock>, max_nodes: number, };
 
-export type SolveOutput = { ok: boolean, error: DijiangError | null, nodes_visited: number, centers_evaluated: number, search_complete: boolean, verified: boolean, verification_notes: Array<DijiangNote>, center: CenterResult | null, rooms: Array<RoomResult>, clue_distribution: ClueDistribution | null, production: ProductionSummary, };
+export type SolveOutput = { ok: boolean, error: DijiangError | null, nodes_visited: number, centers_evaluated: number, search_complete: boolean, verified: boolean, verification_notes: Array<DijiangNote>, center: CenterResult | null, rooms: Array<RoomResult>, clue_distribution: ClueDistribution | null, production: ProductionSummary, baseline?: SolveOutput, };
 
 export type TimelineSegment = { t0: number, t1: number, recovery_bonus: number, recovery_rate: number, };

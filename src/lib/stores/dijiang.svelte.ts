@@ -5,8 +5,16 @@ import {
   areRoomLocksEqual,
   defaultDijiangConfig,
   filterLocksByOwnedOperators,
+  minCenterForFacilityLevel,
   sanitizeDijiangConfig,
 } from "#lib/domains/dijiang/config";
+import {
+  buildManualAssignments,
+  pruneLocksForAssignments,
+  swapOperatorInAssignments,
+  toggleHourLockInList,
+  toggleOperatorLockInList,
+} from "#lib/domains/dijiang/schedule";
 import {
   disposeDijiangWorker,
   evaluateDijiangAsync,
@@ -137,147 +145,6 @@ function sanitizeManualAssignments(
         }
       : null,
   }));
-}
-
-function buildManualAssignmentsFromResult(
-  result: DijiangSolveOutput | null,
-): ManualRoomAssignment[] {
-  if (!result?.center) return [];
-  return [
-    {
-      room_key: "control_center",
-      hour: result.center.hour,
-      a: [...result.center.a],
-      b: [...result.center.b],
-      assist: null,
-    },
-    ...result.rooms.map((r) => ({
-      room_key: r.room_key,
-      hour: r.hour,
-      a: [...r.a],
-      b: [...r.b],
-      assist: r.assist
-        ? {
-            points: r.assist.points,
-            shift: r.assist.shift,
-            cycle: r.assist.cycle.map((day) => [...day]),
-          }
-        : null,
-    })),
-  ];
-}
-
-function swapOperatorInManualAssignments(
-  assignments: ManualRoomAssignment[],
-  roomKey: RoomKey,
-  shift: "A" | "B",
-  oldOperatorId: OperatorId,
-  newOperatorId: OperatorId,
-): ManualRoomAssignment[] | null {
-  const tgt = assignments.find((a) => a.room_key === roomKey);
-  if (!tgt) return null;
-  const tgtList = shift === "A" ? tgt.a : tgt.b;
-  const oldIdx = tgtList.indexOf(oldOperatorId);
-  if (oldIdx < 0) return null;
-  for (const a of assignments) {
-    const ia = a.a.indexOf(newOperatorId);
-    if (ia >= 0) {
-      a.a[ia] = oldOperatorId;
-      break;
-    }
-    const ib = a.b.indexOf(newOperatorId);
-    if (ib >= 0) {
-      a.b[ib] = oldOperatorId;
-      break;
-    }
-  }
-  tgtList[oldIdx] = newOperatorId;
-  return assignments;
-}
-
-function pruneLocksForManualAssignments(
-  locks: readonly RoomLock[],
-  assignments: readonly ManualRoomAssignment[],
-): RoomLock[] {
-  if (assignments.length === 0) return [...locks];
-  const byRoom = new Map(assignments.map((a) => [a.room_key, a]));
-  const out: RoomLock[] = [];
-  for (const l of locks) {
-    const asgn = byRoom.get(l.room_key);
-    if (!asgn) continue;
-    const lockedA = l.locked_a.filter((id) => asgn.a.includes(id));
-    const lockedB = l.locked_b.filter((id) => asgn.b.includes(id));
-    if (l.hour != null || lockedA.length > 0 || lockedB.length > 0) {
-      out.push({
-        room_key: l.room_key,
-        hour: l.hour,
-        locked_a: lockedA,
-        locked_b: lockedB,
-      });
-    }
-  }
-  return out;
-}
-
-function toggleOperatorLockInLocks(
-  locks: readonly RoomLock[],
-  roomKey: RoomKey,
-  shift: "A" | "B",
-  operatorId: OperatorId,
-  assignments?: readonly ManualRoomAssignment[],
-): RoomLock[] {
-  const baseLocks =
-    assignments && assignments.length > 0
-      ? pruneLocksForManualAssignments(locks, assignments)
-      : locks;
-  const cleaned = baseLocks.map((l) => ({
-    ...l,
-    locked_a: l.locked_a.filter((id) => id !== operatorId),
-    locked_b: l.locked_b.filter((id) => id !== operatorId),
-  }));
-  const wasHere = baseLocks.some(
-    (l) =>
-      l.room_key === roomKey &&
-      (shift === "A"
-        ? l.locked_a.includes(operatorId)
-        : l.locked_b.includes(operatorId)),
-  );
-  if (wasHere) {
-    return cleaned.filter(
-      (l) => l.hour != null || l.locked_a.length > 0 || l.locked_b.length > 0,
-    );
-  }
-  const existing = cleaned.find((l) => l.room_key === roomKey);
-  if (existing) {
-    if (shift === "A") existing.locked_a.push(operatorId);
-    else existing.locked_b.push(operatorId);
-    return cleaned;
-  }
-  return [
-    ...cleaned,
-    {
-      room_key: roomKey,
-      hour: null,
-      locked_a: shift === "A" ? [operatorId] : [],
-      locked_b: shift === "B" ? [operatorId] : [],
-    },
-  ];
-}
-
-function toggleHourLockInLocks(
-  locks: readonly RoomLock[],
-  roomKey: RoomKey,
-  hour: number,
-): RoomLock[] {
-  const existing = locks.find((l) => l.room_key === roomKey);
-  if (existing) {
-    return locks
-      .map((l) =>
-        l.room_key === roomKey ? { ...l, hour: l.hour != null ? null : hour } : l,
-      )
-      .filter((l) => l.hour != null || l.locked_a.length > 0 || l.locked_b.length > 0);
-  }
-  return [...locks, { room_key: roomKey, hour, locked_a: [], locked_b: [] }];
 }
 
 function inferConfigTransactionMeta(
@@ -661,10 +528,10 @@ class DijiangStore {
     const currentAssignments =
       this.manualAssignmentsAtom.current !== null
         ? snapshotClone(this.manualAssignmentsAtom.current)
-        : buildManualAssignmentsFromResult(this.result);
+        : buildManualAssignments(this.result);
     const baseLocks =
       currentAssignments.length > 0
-        ? pruneLocksForManualAssignments(
+        ? pruneLocksForAssignments(
             this.configSlice.current.locks,
             currentAssignments,
           )
@@ -685,7 +552,7 @@ class DijiangStore {
     return this.updateConfig(
       (prev) => ({
         ...prev,
-        locks: toggleOperatorLockInLocks(
+        locks: toggleOperatorLockInList(
           prev.locks,
           roomKey,
           shift,
@@ -711,7 +578,7 @@ class DijiangStore {
     return this.updateConfig(
       (prev) => ({
         ...prev,
-        locks: toggleHourLockInLocks(prev.locks, roomKey, clampedHour),
+        locks: toggleHourLockInList(prev.locks, roomKey, clampedHour),
       }),
       { label },
     );
@@ -728,7 +595,7 @@ class DijiangStore {
       this.keepOtherRoomsAtom.current,
     );
     if (this.solvedResultFingerprint !== autoFp) return false;
-    const solvedAsgn = buildManualAssignmentsFromResult(this.solvedResult);
+    const solvedAsgn = buildManualAssignments(this.solvedResult);
     return (
       solvedAsgn.length > 0 && jsonValuesEqual(assignments, solvedAsgn)
     );
@@ -744,10 +611,10 @@ class DijiangStore {
     const base =
       this.manualAssignmentsAtom.current !== null
         ? snapshotClone(this.manualAssignmentsAtom.current)
-        : buildManualAssignmentsFromResult(this.result);
+        : buildManualAssignments(this.result);
     if (base.length === 0) return null;
 
-    const swapped = swapOperatorInManualAssignments(
+    const swapped = swapOperatorInAssignments(
       base,
       roomKey,
       shift,
@@ -756,7 +623,7 @@ class DijiangStore {
     );
     if (!swapped) return null;
 
-    const prunedLocks = pruneLocksForManualAssignments(
+    const prunedLocks = pruneLocksForAssignments(
       this.configSlice.current.locks,
       swapped,
     );
@@ -779,7 +646,7 @@ class DijiangStore {
         this.configSlice.update(
           (prev) => ({
             ...prev,
-            locks: pruneLocksForManualAssignments(prev.locks, swapped),
+            locks: pruneLocksForAssignments(prev.locks, swapped),
           }),
           meta,
         );
@@ -803,7 +670,7 @@ class DijiangStore {
     const base =
       this.manualAssignmentsAtom.current !== null
         ? snapshotClone(this.manualAssignmentsAtom.current)
-        : buildManualAssignmentsFromResult(this.result);
+        : buildManualAssignments(this.result);
     if (base.length === 0) return null;
 
     const targetRoom = base.find((a) => a.room_key === roomKey);
@@ -1195,9 +1062,15 @@ class DijiangStore {
 
     const isDailyBaseline =
       cfg.cluePolicy.snipe_clues.length === 0 && !overrideLocks;
+    const rustReturnsZeroLossBaseline =
+      cfg.cluePolicy.snipe_clues.length > 0 &&
+      cfg.cluePolicy.snipe_mode === "zero_loss" &&
+      !keepOther &&
+      !overrideLocks;
     try {
       if (
         cfg.cluePolicy.snipe_clues.length > 0 &&
+        !rustReturnsZeroLossBaseline &&
         (!this.baseline ||
           !this.baseline.ok ||
           !this.baseline.verified ||
@@ -1262,6 +1135,13 @@ class DijiangStore {
       this.failedFingerprint = null;
       if (isDailyBaseline && output.verified) {
         this.baseline = output;
+        this.baselineFingerprint = dailyFp;
+      } else if (
+        rustReturnsZeroLossBaseline &&
+        output.baseline?.ok &&
+        output.baseline.verified
+      ) {
+        this.baseline = output.baseline;
         this.baselineFingerprint = dailyFp;
       }
     } catch (err) {
@@ -1490,7 +1370,10 @@ class DijiangStore {
             ? {
                 ...cur.levels,
                 grow: minLevel,
-                center: Math.max(cur.levels.center, 5),
+                center: Math.max(
+                  cur.levels.center,
+                  minCenterForFacilityLevel("grow", minLevel),
+                ),
               }
             : cur.levels;
         return { ...cur, levels: nextLevels, grow: { ...nextGrow } };

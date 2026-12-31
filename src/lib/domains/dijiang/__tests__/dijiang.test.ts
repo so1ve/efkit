@@ -25,7 +25,7 @@ import {
   pruneLocksForAssignments,
   swapOperatorInAssignments,
   toggleOperatorLockInList,
-} from "../../../../routes/dijiang/schedule-actions";
+} from "#lib/domains/dijiang/schedule";
 
 describe("dijiang config sanitization, RIIC import & mood sampling", () => {
   it("caps grow plot sum to levels.grow * 3 and deduplicates room/operator locks", () => {

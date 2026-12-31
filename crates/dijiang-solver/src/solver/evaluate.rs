@@ -1,44 +1,12 @@
-use endfield_operators::OperatorId;
 use rustc_hash::FxHashSet;
 
 use crate::catalog::DIJIANG_CATALOG;
 use crate::mask::OpMask;
 use crate::physics::{Timeline, build_assist_plan, build_room_specs};
-use crate::types::{
-    DijiangError, DijiangErrorCode, EvaluateInput, ResolvedOperator, RoomKey, SolveOutput,
-};
+use crate::types::{DijiangError, DijiangErrorCode, EvaluateInput, RoomKey, SolveOutput};
 
 use super::finalize::{ConcreteRoomSchedule, OutputAssembleContext, OutputStats, assemble_output};
-use super::{build_op_index_map, sum_center_recovery};
-
-fn ids_to_mask(
-    ops: &[ResolvedOperator],
-    id_to_idx: &[Option<usize>; OperatorId::COUNT],
-    room: RoomKey,
-    ids: &[OperatorId],
-    global_mask: &mut OpMask,
-) -> Result<OpMask, DijiangError> {
-    let mut mask = OpMask::EMPTY;
-    for &op_id in ids {
-        let Some(idx) = id_to_idx[op_id as usize] else {
-            return Err(DijiangError {
-                room: Some(room),
-                operator_id: Some(op_id),
-                ..DijiangError::simple(DijiangErrorCode::UnknownRosterOperator)
-            });
-        };
-        if mask.contains(idx) || global_mask.contains(idx) {
-            return Err(DijiangError {
-                room: Some(room),
-                operator_id: Some(ops[idx].id),
-                ..DijiangError::simple(DijiangErrorCode::DuplicateLockedOperator)
-            });
-        }
-        mask.insert(idx);
-        global_mask.insert(idx);
-    }
-    Ok(mask)
-}
+use super::{build_op_index_map, parse_shift_operator_mask, sum_center_recovery};
 
 /// Evaluate a manually edited schedule (live re-simulation when user tweaks hours or swaps operators).
 pub fn evaluate_manual(input: &EvaluateInput) -> SolveOutput {
@@ -97,7 +65,7 @@ pub fn evaluate_manual(input: &EvaluateInput) -> SolveOutput {
     }
 
     let mut global_mask = OpMask::EMPTY;
-    let c_mask_a = match ids_to_mask(
+    let c_mask_a = match parse_shift_operator_mask(
         &ops,
         &id_to_idx,
         RoomKey::ControlCenter,
@@ -107,7 +75,7 @@ pub fn evaluate_manual(input: &EvaluateInput) -> SolveOutput {
         Ok(m) => m,
         Err(e) => return SolveOutput::err(e),
     };
-    let c_mask_b = match ids_to_mask(
+    let c_mask_b = match parse_shift_operator_mask(
         &ops,
         &id_to_idx,
         RoomKey::ControlCenter,
@@ -141,25 +109,18 @@ pub fn evaluate_manual(input: &EvaluateInput) -> SolveOutput {
                     ..DijiangError::simple(DijiangErrorCode::LockExceedsSlots)
                 });
             }
-            let crew_a = match ids_to_mask(&ops, &id_to_idx, spec.key, &a.a, &mut global_mask) {
-                Ok(m) => m,
-                Err(e) => return SolveOutput::err(e),
-            };
-            let crew_b = match ids_to_mask(&ops, &id_to_idx, spec.key, &a.b, &mut global_mask) {
-                Ok(m) => m,
-                Err(e) => return SolveOutput::err(e),
-            };
-            if crew_a.len() as usize > max_slots
-                || crew_b.len() as usize > max_slots
-                || (crew_a.len() + crew_b.len()) as usize > 6
-            {
-                return SolveOutput::err(DijiangError {
-                    room: Some(spec.key),
-                    value: Some(crew_a.len().max(crew_b.len())),
-                    limit: Some(u32::from(spec.slots)),
-                    ..DijiangError::simple(DijiangErrorCode::LockExceedsSlots)
-                });
-            }
+            let crew_a =
+                match parse_shift_operator_mask(&ops, &id_to_idx, spec.key, &a.a, &mut global_mask)
+                {
+                    Ok(m) => m,
+                    Err(e) => return SolveOutput::err(e),
+                };
+            let crew_b =
+                match parse_shift_operator_mask(&ops, &id_to_idx, spec.key, &a.b, &mut global_mask)
+                {
+                    Ok(m) => m,
+                    Err(e) => return SolveOutput::err(e),
+                };
             let assist = if input.assist {
                 a.assist.as_ref().and_then(|ar| {
                     let target = if ar.shift.is_a() { crew_a } else { crew_b };

@@ -253,6 +253,29 @@ export function sanitizeLocks(
   return out;
 }
 
+export function maxFacilityLevelsForCenter(center: number): {
+  mfg: number;
+  grow: number;
+  guest: number;
+} {
+  const c = clampInt(center, 1, 5, 5);
+  return {
+    mfg: c >= 4 ? 3 : c >= 2 ? 2 : 1,
+    grow: c >= 5 ? 3 : c >= 3 ? 2 : c >= 2 ? 1 : 0,
+    guest: c >= 5 ? 3 : c >= 4 ? 2 : c >= 3 ? 1 : 0,
+  };
+}
+
+export function minCenterForFacilityLevel(
+  kind: "mfg" | "grow" | "guest",
+  level: number,
+): number {
+  for (let c = 1; c <= 5; c += 1) {
+    if (maxFacilityLevelsForCenter(c)[kind] >= level) return c;
+  }
+  return 5;
+}
+
 export function sanitizeDijiangConfig(raw: unknown): DijiangConfig {
   const base = defaultDijiangConfig();
   if (!isPlainObject(raw)) return base;
@@ -261,12 +284,14 @@ export function sanitizeDijiangConfig(raw: unknown): DijiangConfig {
   const rawGrow = isPlainObject(raw.grow) ? raw.grow : {};
   const rawWeights = isPlainObject(raw.weights) ? raw.weights : {};
 
+  const center = clampInt(rawLevels.center, 1, 5, base.levels.center);
+  const caps = maxFacilityLevelsForCenter(center);
   const levels: FacilityLevels = {
-    center: clampInt(rawLevels.center, 1, 5, base.levels.center),
-    mfg1: clampInt(rawLevels.mfg1, 1, 3, base.levels.mfg1),
-    mfg2: clampInt(rawLevels.mfg2, 1, 3, base.levels.mfg2),
-    grow: clampInt(rawLevels.grow, 0, 3, base.levels.grow),
-    guest: clampInt(rawLevels.guest, 0, 3, base.levels.guest),
+    center,
+    mfg1: clampInt(rawLevels.mfg1, 1, caps.mfg, Math.min(base.levels.mfg1, caps.mfg)),
+    mfg2: clampInt(rawLevels.mfg2, 1, caps.mfg, Math.min(base.levels.mfg2, caps.mfg)),
+    grow: clampInt(rawLevels.grow, 0, caps.grow, Math.min(base.levels.grow, caps.grow)),
+    guest: clampInt(rawLevels.guest, 0, caps.guest, Math.min(base.levels.guest, caps.guest)),
   };
 
   const maxGrowPlots = levels.grow * 3;

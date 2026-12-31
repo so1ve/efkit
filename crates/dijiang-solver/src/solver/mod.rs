@@ -171,7 +171,7 @@ fn validate_solve_input(ops: &[ResolvedOperator], input: &SolveInput) -> Result<
     input.levels.validate(input.grow)
 }
 
-fn parse_shift_locks(
+pub(super) fn parse_shift_operator_mask(
     ops: &[ResolvedOperator],
     id_to_idx: &[Option<usize>; OperatorId::COUNT],
     room: RoomKey,
@@ -232,10 +232,20 @@ fn parse_locks(
                 ..DijiangError::simple(DijiangErrorCode::InvalidLockHour)
             });
         }
-        let lock_a =
-            parse_shift_locks(ops, &id_to_idx, l.room_key, &l.locked_a, &mut global_locked)?;
-        let lock_b =
-            parse_shift_locks(ops, &id_to_idx, l.room_key, &l.locked_b, &mut global_locked)?;
+        let lock_a = parse_shift_operator_mask(
+            ops,
+            &id_to_idx,
+            l.room_key,
+            &l.locked_a,
+            &mut global_locked,
+        )?;
+        let lock_b = parse_shift_operator_mask(
+            ops,
+            &id_to_idx,
+            l.room_key,
+            &l.locked_b,
+            &mut global_locked,
+        )?;
         if lock_a.len() as u8 > slots || lock_b.len() as u8 > slots {
             return Err(DijiangError {
                 room: Some(l.room_key),
@@ -422,8 +432,9 @@ pub fn solve(input: &SolveInput) -> SolveOutput {
     let is_zero_loss_snipe = !input.clue_policy.snipe_clues.is_empty()
         && input.clue_policy.snipe_mode == ClueSnipeMode::ZeroLoss;
 
-    let (sol, progress) = if is_zero_loss_snipe {
-        // Solve the daily baseline first so zero-loss snipe strictly preserves daily clue & factory output.
+    if is_zero_loss_snipe {
+        // Solve the daily baseline first so zero-loss snipe strictly preserves daily clue & factory output,
+        // and return the finalized baseline alongside the snipe output so callers never solve daily twice.
         let daily_policy = CluePolicy {
             snipe_clues: Vec::new(),
             ..input.clue_policy.clone()
@@ -438,6 +449,12 @@ pub fn solve(input: &SolveInput) -> SolveOutput {
             Ok(res) => res,
             Err(err) => return SolveOutput::err(err),
         };
+        let daily_input = SolveInput {
+            clue_policy: daily_policy,
+            ..input.clone()
+        };
+        let daily_out =
+            finalize_solution(&ops, &daily_input, &specs, base_sol.clone(), &base_progress);
 
         let mut min_cat_scores = [0.0f64; 4];
         for (pi, &cat) in priority.iter().enumerate() {
@@ -451,7 +468,7 @@ pub fn solve(input: &SolveInput) -> SolveOutput {
             (base_wp_daily - 1e-2).max(0.0),
         ));
 
-        match run_search_pass(&SearchPass {
+        let (sol, progress) = match run_search_pass(&SearchPass {
             problem: &problem,
             clue_policy: &input.clue_policy,
             extra_center: Some(&base_sol.center),
@@ -460,9 +477,12 @@ pub fn solve(input: &SolveInput) -> SolveOutput {
         }) {
             Ok(res) => res,
             Err(_) => (base_sol, base_progress),
-        }
+        };
+        let mut out = finalize_solution(&ops, input, &specs, sol, &progress);
+        out.baseline = Some(Box::new(daily_out));
+        out
     } else {
-        match run_search_pass(&SearchPass {
+        let (sol, progress) = match run_search_pass(&SearchPass {
             problem: &problem,
             clue_policy: &input.clue_policy,
             extra_center: None,
@@ -471,8 +491,7 @@ pub fn solve(input: &SolveInput) -> SolveOutput {
         }) {
             Ok(res) => res,
             Err(err) => return SolveOutput::err(err),
-        }
-    };
-
-    finalize_solution(&ops, input, &specs, sol, &progress)
+        };
+        finalize_solution(&ops, input, &specs, sol, &progress)
+    }
 }
