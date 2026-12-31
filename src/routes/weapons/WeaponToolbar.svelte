@@ -1,5 +1,5 @@
 <script lang="ts">
-  import { Check, RefreshCw, RotateCcw, SlidersHorizontal } from "@lucide/svelte";
+  import { Check, Gift, RefreshCw, RotateCcw, SlidersHorizontal } from "@lucide/svelte";
   import { toastWithUndo } from "#lib/stores/history.svelte";
   import { rosterStore } from "#lib/stores/roster.svelte";
   import { syncHubStore } from "#lib/stores/sync-hub.svelte";
@@ -11,6 +11,7 @@
     graduatedCount,
     hasPersonalData = false,
     batchMode = $bindable(false),
+    onOpenStandardSelector,
   }: {
     ownedCount: number;
     totalCount: number;
@@ -18,6 +19,7 @@
     graduatedCount: number;
     hasPersonalData?: boolean;
     batchMode: boolean;
+    onOpenStandardSelector: () => void;
   } = $props();
 
   function handleResetWeapons() {
@@ -43,6 +45,14 @@
     </div>
 
     <div class="wt-actions">
+      <button
+        type="button"
+        class="ef-btn ef-btn--sm"
+        onclick={onOpenStandardSelector}
+      >
+        <Gift size={13} />
+        <span>常驻6★自选</span>
+      </button>
       <button
         type="button"
         class="ef-btn ef-btn--sm"

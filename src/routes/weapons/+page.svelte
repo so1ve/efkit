@@ -3,6 +3,7 @@
   import { page } from "$app/state";
   import { onMount, untrack } from "svelte";
   import RosterTabSwitch from "#lib/components/game/RosterTabSwitch.svelte";
+  import StandardSelectorModal from "#lib/components/game/StandardSelectorModal.svelte";
   import ProgressBar from "#lib/components/ui/ProgressBar.svelte";
   import { ensureAtlasCatalog, isAtlasCatalogLoaded } from "#lib/domains/atlas";
   import {
@@ -63,6 +64,7 @@
   let essenceFilter = $state<WeaponEssenceFilter>("all");
   let sortBy = $state<WeaponSortKey>("default");
   let batchMode = $state(false);
+  let selectorOpen = $state(false);
   let activeWeaponId = $state<string | null>(null);
 
   let initializedWeaponParam = false;
@@ -292,6 +294,7 @@
         graduatedCount={stats.graduated}
         {hasPersonalData}
         bind:batchMode
+        onOpenStandardSelector={() => (selectorOpen = true)}
       />
       <WeaponFilterBar
         {query}
@@ -328,6 +331,7 @@
     {/if}
 
     <WeaponDetailModal weaponId={activeWeaponId} onClose={() => openWeaponDetail(null)} />
+    <StandardSelectorModal bind:open={selectorOpen} initialTab="weapons" />
   </div>
 {:else if gate.error}
   <div class="ef-empty" role="alert">

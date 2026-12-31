@@ -32,6 +32,7 @@
   import { WEAPON_TYPE_LABEL } from "#lib/utils/format";
   import { snapshotClone } from "#lib/utils/snapshot.svelte";
   import RosterTabSwitch from "#lib/components/game/RosterTabSwitch.svelte";
+  import StandardSelectorModal from "#lib/components/game/StandardSelectorModal.svelte";
   import ProgressBar from "#lib/components/ui/ProgressBar.svelte";
   import OperatorFilterBar, {
     type OperatorSortKey,
@@ -65,6 +66,7 @@
   let sortBy = $state<OperatorSortKey>("default");
   let batchMode = $state(false);
   let visionOpen = $state(false);
+  let selectorOpen = $state(false);
   let quickEditOpId = $state<OperatorId | null>(null);
 
   onMount(() => {
@@ -268,6 +270,7 @@
         {hasPersonalData}
         bind:batchMode
         onOpenVision={() => (visionOpen = true)}
+        onOpenStandardSelector={() => (selectorOpen = true)}
       />
       <OperatorFilterBar
         {query}
@@ -307,6 +310,7 @@
     />
 
     <RosterVisionImportModal bind:open={visionOpen} onApply={handleApplyVisionRoster} />
+    <StandardSelectorModal bind:open={selectorOpen} initialTab="operators" />
   </div>
 {:else if gate.error}
   <div class="ef-empty" role="alert">

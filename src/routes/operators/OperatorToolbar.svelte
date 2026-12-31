@@ -1,5 +1,5 @@
 <script lang="ts">
-  import { Camera, Check, RefreshCw, RotateCcw, SlidersHorizontal, Sparkles } from "@lucide/svelte";
+  import { Camera, Check, Gift, RefreshCw, RotateCcw, SlidersHorizontal, Sparkles } from "@lucide/svelte";
   import { toastWithUndo } from "#lib/stores/history.svelte";
   import { rosterStore } from "#lib/stores/roster.svelte";
   import { syncHubStore } from "#lib/stores/sync-hub.svelte";
@@ -12,6 +12,7 @@
     hasPersonalData = false,
     batchMode = $bindable(false),
     onOpenVision,
+    onOpenStandardSelector,
   }: {
     ownedCount: number;
     totalCount: number;
@@ -20,6 +21,7 @@
     hasPersonalData?: boolean;
     batchMode: boolean;
     onOpenVision: () => void;
+    onOpenStandardSelector: () => void;
   } = $props();
 
   function handleMaxedAll() {
@@ -50,6 +52,14 @@
     </div>
 
     <div class="ot-actions">
+      <button
+        type="button"
+        class="ef-btn ef-btn--sm"
+        onclick={onOpenStandardSelector}
+      >
+        <Gift size={13} />
+        <span>常驻6★自选</span>
+      </button>
       <button
         type="button"
         class="ef-btn ef-btn--sm"
