@@ -11,7 +11,7 @@
   }: {
     children: Snippet;
     class?: string;
-    fadeFrom?: "surface" | "subtle";
+    fadeFrom?: "surface" | "subtle" | "raised";
     ariaLabel?: string;
   } = $props();
 
@@ -65,7 +65,11 @@
   }
 
   const fadeColor = $derived(
-    fadeFrom === "subtle" ? "var(--surface-subtle)" : "var(--surface)",
+    fadeFrom === "subtle"
+      ? "var(--surface-subtle)"
+      : fadeFrom === "raised"
+        ? "var(--surface-raised)"
+        : "var(--surface)",
   );
 </script>
 
@@ -154,5 +158,18 @@
   .strip-arrow:hover {
     border-color: var(--border-strong);
     color: var(--ink);
+  }
+  @media (max-width: 639px) {
+    .strip-fade--left {
+      width: 0.875rem;
+      padding-right: 0;
+    }
+    .strip-fade--right {
+      width: 1.25rem;
+      padding-left: 0;
+    }
+    .strip-arrow {
+      display: none;
+    }
   }
 </style>

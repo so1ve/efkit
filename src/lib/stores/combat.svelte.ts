@@ -364,7 +364,7 @@ export interface CombatSquadRosterGaps {
   readonly unownedWeapons: readonly { slotIndex: number; operatorId: OperatorId; weaponId: string }[];
   readonly sharedWeaponPeers: Readonly<Record<number, readonly OperatorId[]>>;
   readonly emptyPoolFallbackSlots: readonly number[];
-  readonly ungraduatedWeapons: readonly string[];
+  readonly essenceQueueableWeapons: readonly string[];
   readonly unplannedMembers: readonly { operatorId: OperatorId; weaponId: string }[];
 }
 
@@ -778,7 +778,7 @@ class CombatStore {
     const unownedWeapons: { slotIndex: number; operatorId: OperatorId; weaponId: string }[] = [];
     const sharedWeaponPeers: Record<number, OperatorId[]> = {};
     const emptyPoolFallbackSlots: number[] = [];
-    const ungraduatedWeapons: string[] = [];
+    const essenceQueueableWeapons: string[] = [];
     const unplannedMembers: { operatorId: OperatorId; weaponId: string }[] = [];
 
     const catalog = isCombatCatalogLoaded() ? getCombatCatalog() : null;
@@ -808,9 +808,9 @@ class CombatStore {
           hasEssenceWeapon(essenceCat, slot.weaponId) &&
           !gradSet.has(slot.weaponId) &&
           !selSet.has(slot.weaponId) &&
-          !ungraduatedWeapons.includes(slot.weaponId)
+          !essenceQueueableWeapons.includes(slot.weaponId)
         ) {
-          ungraduatedWeapons.push(slot.weaponId);
+          essenceQueueableWeapons.push(slot.weaponId);
         }
       }
       if (
@@ -864,7 +864,7 @@ class CombatStore {
       unownedWeapons,
       sharedWeaponPeers,
       emptyPoolFallbackSlots,
-      ungraduatedWeapons,
+      essenceQueueableWeapons,
       unplannedMembers,
     };
   });
@@ -1833,10 +1833,10 @@ class CombatStore {
     return txId;
   }
 
-  sendUngraduatedWeaponsToEssence(): TxId | null {
-    const missing = this.squadRosterGaps.ungraduatedWeapons;
+  sendSquadWeaponsToEssence(): TxId | null {
+    const missing = this.squadRosterGaps.essenceQueueableWeapons;
     if (missing.length === 0) {
-      toast.info("当前队伍所用武器基质均已毕业或在刷取清单中");
+      toast.info("当前队伍所用武器均已标为基质毕业或已在刷取清单中");
       return null;
     }
     return essenceStore.mergeWeapons(missing);

@@ -13,11 +13,8 @@
     Users,
   } from "@lucide/svelte";
   import type { Component } from "svelte";
-  import { OPERATOR_META } from "#lib/domains/operators/operators.gen";
-  import { PROGRESSION_SOURCE_LABELS } from "#lib/i18n/combat-core";
   import { formatMfgPairSummary } from "#lib/i18n/dijiang";
   import type { ToolRouteId } from "#lib/routes";
-  import OperatorAvatar from "#lib/components/game/OperatorAvatar.svelte";
   import { combatStore } from "#lib/stores/combat.svelte";
   import { dijiangStore } from "#lib/stores/dijiang.svelte";
   import { essenceStore } from "#lib/stores/essence.svelte";
@@ -25,10 +22,6 @@
   import { plannerStore } from "#lib/stores/planner.svelte";
   import { rosterStore } from "#lib/stores/roster.svelte";
   import { syncHubStore } from "#lib/stores/sync-hub.svelte";
-
-  const currentSquadNames = $derived(
-    combatStore.state.squad.map((s) => OPERATOR_META[s.operatorId].name),
-  );
 
   const mfgSummary = $derived(formatMfgPairSummary(dijiangStore.config.mfg));
 
@@ -49,9 +42,9 @@
       label: "战斗排轴与伤害计算",
       description: "三档自动排轴、武器与装备寻优、充能阈值拉表与多轨时间轴。",
       summary:
-        currentSquadNames.length === 4
-          ? `${PROGRESSION_SOURCE_LABELS[combatStore.state.progressionSource]} | ${currentSquadNames.join(" / ")}`
-          : "进入查看实战预设配队与自动排轴",
+        combatStore.state.savedSquads.length > 0
+          ? `已保存 ${combatStore.state.savedSquads.length} 组自建编队`
+          : "内置实战配队预设与自建编队",
       icon: Swords,
       accent: true,
     },
@@ -109,13 +102,6 @@
         </div>
         <p class="hub-card-desc">{card.description}</p>
         <div class="hub-card-foot">
-          {#if card.id === "combat" && currentSquadNames.length > 0}
-            <div class="hub-squad-avatars">
-              {#each combatStore.state.squad as slot (slot.operatorId)}
-                <OperatorAvatar name={slot.operatorId} size="xs" />
-              {/each}
-            </div>
-          {/if}
           <span class="hub-card-summary ef-trunc">{card.summary}</span>
         </div>
       </a>
@@ -265,7 +251,6 @@
     color: var(--ink-muted);
     min-width: 0;
   }
-  .hub-squad-avatars { display: inline-flex; align-items: center; gap: 2px; flex-shrink: 0; }
   .hub-card-summary { font-weight: 500; }
   .hub-account {
     display: flex;

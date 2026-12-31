@@ -30,7 +30,12 @@
     isRoster && (gaps.unownedOperators.length > 0 || gaps.unownedWeapons.length > 0),
   );
   const hasCrossActions = $derived(
-    gaps.unplannedMembers.length > 0 || gaps.ungraduatedWeapons.length > 0,
+    gaps.unplannedMembers.length > 0 || gaps.essenceQueueableWeapons.length > 0,
+  );
+  const essenceQueueableNames = $derived(
+    gaps.essenceQueueableWeapons
+      .map((wid) => getWeaponMeta(wid)?.name ?? wid)
+      .join("、"),
   );
   const hasPrimaryInsight = $derived(
     Boolean(rec || probe || hasRosterGaps || rosterPrompt),
@@ -257,14 +262,15 @@
               <span>加入养成规划 ({gaps.unplannedMembers.length})</span>
             </button>
           {/if}
-          {#if gaps.ungraduatedWeapons.length > 0}
+          {#if gaps.essenceQueueableWeapons.length > 0}
             <button
               type="button"
               class="ef-btn ef-btn--xs"
-              onclick={() => combatStore.sendUngraduatedWeaponsToEssence()}
+              title="将队伍中未标基质毕业的武器加入刷取清单：{essenceQueueableNames}"
+              onclick={() => combatStore.sendSquadWeaponsToEssence()}
             >
               <Sparkles size={11} />
-              <span>基质刷取 ({gaps.ungraduatedWeapons.length})</span>
+              <span>加入基质刷取 ({gaps.essenceQueueableWeapons.length})</span>
             </button>
           {/if}
         </div>
@@ -283,14 +289,15 @@
         <span>加入养成规划 ({gaps.unplannedMembers.length})</span>
       </button>
     {/if}
-    {#if gaps.ungraduatedWeapons.length > 0}
+    {#if gaps.essenceQueueableWeapons.length > 0}
       <button
         type="button"
         class="ef-btn ef-btn--xs ef-btn--ghost s0b-quick-btn"
-        onclick={() => combatStore.sendUngraduatedWeaponsToEssence()}
+        title="将队伍中未标基质毕业的武器加入刷取清单：{essenceQueueableNames}"
+        onclick={() => combatStore.sendSquadWeaponsToEssence()}
       >
         <Sparkles size={11} />
-        <span>未毕业武器加入基质刷取 ({gaps.ungraduatedWeapons.length})</span>
+        <span>加入基质刷取 ({gaps.essenceQueueableWeapons.length})</span>
       </button>
     {/if}
   </div>

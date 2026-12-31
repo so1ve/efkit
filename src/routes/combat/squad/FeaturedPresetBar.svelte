@@ -47,54 +47,56 @@
 </script>
 
 <div class="fpb-root">
-  <button
-    bind:this={triggerEl}
-    type="button"
-    aria-haspopup="dialog"
-    aria-expanded={browserOpen}
-    class={["ef-btn fpb-lib-btn", browserOpen && "ef-btn--dark is-open"]}
-    onclick={() => ui.openPresetBrowser(triggerEl)}
-  >
-    <LayoutGrid size={14} />
-    <span>配队库</span>
-    <span class={["fpb-count font-display-num", browserOpen && "is-open"]}>
-      {allPresets.length}
-    </span>
-    {#if hasPersonal && buildablePresets.length > 0}
-      <span
-        class={["fpb-buildable-tag font-display-num", browserOpen && "is-open"]}
-        title="个人名册可直接组建 {buildablePresets.length} 套完整预设"
-      >
-        可组 {buildablePresets.length}
+  <div class="fpb-head">
+    <button
+      bind:this={triggerEl}
+      type="button"
+      aria-haspopup="dialog"
+      aria-expanded={browserOpen}
+      class={["ef-btn fpb-lib-btn", browserOpen && "ef-btn--dark is-open"]}
+      onclick={() => ui.openPresetBrowser(triggerEl)}
+    >
+      <LayoutGrid size={14} />
+      <span>配队库</span>
+      <span class={["fpb-count font-display-num", browserOpen && "is-open"]}>
+        {allPresets.length}
       </span>
-    {/if}
-    {#if browserOpen}
-      <ChevronUp size={12} />
-    {:else}
-      <ChevronDown size={12} />
-    {/if}
-  </button>
+      {#if hasPersonal && buildablePresets.length > 0}
+        <span
+          class={["fpb-buildable-tag font-display-num", browserOpen && "is-open"]}
+          title="个人名册可直接组建 {buildablePresets.length} 套完整预设"
+        >
+          可组 {buildablePresets.length}
+        </span>
+      {/if}
+      {#if browserOpen}
+        <ChevronUp size={12} />
+      {:else}
+        <ChevronDown size={12} />
+      {/if}
+    </button>
 
-  {#if hasPersonal}
-    <div class="fpb-mode-sw" role="group" aria-label="快捷配队筛选">
-      <button
-        type="button"
-        aria-pressed={stripMode === "featured"}
-        class={["fpb-sw-btn", stripMode === "featured" && "is-on"]}
-        onclick={() => (stripMode = "featured")}
-      >
-        精选
-      </button>
-      <button
-        type="button"
-        aria-pressed={stripMode === "buildable"}
-        class={["fpb-sw-btn", stripMode === "buildable" && "is-on"]}
-        onclick={() => (stripMode = "buildable")}
-      >
-        可组
-      </button>
-    </div>
-  {/if}
+    {#if hasPersonal}
+      <div class="fpb-mode-sw" role="group" aria-label="快捷配队筛选">
+        <button
+          type="button"
+          aria-pressed={stripMode === "featured"}
+          class={["fpb-sw-btn", stripMode === "featured" && "is-on"]}
+          onclick={() => (stripMode = "featured")}
+        >
+          精选
+        </button>
+        <button
+          type="button"
+          aria-pressed={stripMode === "buildable"}
+          class={["fpb-sw-btn", stripMode === "buildable" && "is-on"]}
+          onclick={() => (stripMode = "buildable")}
+        >
+          可组
+        </button>
+      </div>
+    {/if}
+  </div>
 
   <span class="ef-vdiv fpb-sep" aria-hidden="true"></span>
 
@@ -110,7 +112,7 @@
       </button>
     </div>
   {:else}
-    <HorizontalScrollStrip class="fpb-strip" ariaLabel="快捷配队预设">
+    <HorizontalScrollStrip class="fpb-strip" fadeFrom="raised" ariaLabel="快捷配队预设">
       <div class="fpb-list">
         {#each barPresets as preset (preset.id)}
           {const grp = $derived(SQUAD_PRESET_GROUP_BY_KEY[preset.group])}
@@ -152,7 +154,31 @@
 </div>
 
 <style>
-  .fpb-root { display: flex; min-width: 0; flex: 1; align-items: center; gap: 0.375rem; }
+  .fpb-root {
+    display: flex;
+    flex-direction: column;
+    min-width: 0;
+    flex: 1;
+    align-items: stretch;
+    gap: 0.45rem;
+  }
+  .fpb-head {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 0.375rem;
+    flex-shrink: 0;
+  }
+  @media (min-width: 640px) {
+    .fpb-root {
+      flex-direction: row;
+      align-items: center;
+      gap: 0.375rem;
+    }
+    .fpb-head {
+      justify-content: flex-start;
+    }
+  }
   .fpb-lib-btn {
     flex-shrink: 0; border-radius: var(--radius-sm); font-weight: 700;
   }
@@ -164,7 +190,7 @@
   }
   .fpb-count.is-open { background: color-mix(in srgb, var(--surface) 22%, transparent); color: var(--surface); }
   .fpb-buildable-tag {
-    display: none;
+    display: inline-flex;
     border-radius: var(--radius-xs);
     background: var(--ok-bg);
     color: var(--ok);
@@ -174,7 +200,6 @@
     line-height: 1;
     font-variant-numeric: tabular-nums;
   }
-  @media (min-width: 640px) { .fpb-buildable-tag { display: inline-flex; } }
   .fpb-buildable-tag.is-open { background: color-mix(in srgb, var(--surface) 22%, transparent); color: var(--surface); }
   .fpb-mode-sw {
     display: inline-flex; flex-shrink: 0; align-items: center; height: 2rem; padding: 2px;

@@ -76,7 +76,7 @@
     { value: "all", label: "基质：全部" },
     { value: "graduated", label: "基质：已毕业" },
     { value: "queued", label: "基质：待刷中" },
-    { value: "pending", label: "基质：未毕业" },
+    { value: "pending", label: "基质：未标毕业" },
   ];
 
   const SORT_OPTIONS: readonly { value: WeaponSortKey; label: string }[] = [
