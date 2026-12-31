@@ -138,6 +138,7 @@
               ]}
               title="拖拽调整「{opName}」的连携触发顺位"
               {@attach efDraggable<ComboChipDragPayload>({
+                touchActivation: "horizontal",
                 payload: () => ({
                   channel: "combat-combo-priority",
                   operatorId: opId,

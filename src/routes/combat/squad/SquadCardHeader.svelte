@@ -6,10 +6,14 @@
     ChevronUp,
     Lock,
   } from "@lucide/svelte";
+  import DragGrip from "#lib/components/ui/DragGrip.svelte";
   import type { SlotRoleReport } from "#lib/domains/combat/api.gen";
   import { ROLE_BADGE_LABELS } from "#lib/i18n/combat-core";
   import { OPERATOR_META, type OperatorId } from "#lib/domains/operators/operators.gen";
   import { operatorAtlasHref } from "#lib/routes";
+  import { getOperatorPicture } from "#lib/utils/assets/operators";
+  import { efDraggable } from "#lib/utils/dnd.svelte";
+  import type { CombatSquadSlotDragPayload } from "../context";
 
   let {
     slotIndex,
@@ -19,6 +23,7 @@
     isMainControl,
     isMainPinned,
     showUnownedBadge = false,
+    canDragSlot = false,
     onMoveSlot,
     onTogglePinMainControl,
     onFindSubstitute,
@@ -31,22 +36,46 @@
     isMainControl: boolean;
     isMainPinned: boolean;
     showUnownedBadge?: boolean;
+    canDragSlot?: boolean;
     onMoveSlot: (delta: -1 | 1) => void;
     onTogglePinMainControl: () => void;
     onFindSubstitute?: () => void;
     onCollapseMobile?: () => void;
   } = $props();
 
-  const operatorLabel = $derived(OPERATOR_META[operatorId].name);
+  const operatorMeta = $derived(OPERATOR_META[operatorId]);
+  const operatorLabel = $derived(operatorMeta.name);
+  const portraitSrc = $derived(getOperatorPicture(operatorMeta.portrait)?.img.src);
 </script>
 
-<div class="sch-row">
+<div
+  class={["sch-row", canDragSlot && "is-draggable"]}
+  {@attach efDraggable<CombatSquadSlotDragPayload>({
+    disabled: !canDragSlot,
+    touchActivation: "horizontal",
+    payload: () => ({
+      channel: "combat-squad-slot",
+      fromIndex: slotIndex,
+      operatorId,
+    }),
+    ghost: {
+      kind: "pill",
+      badge: `0${slotIndex + 1}`,
+      label: operatorLabel,
+      iconUrl: portraitSrc,
+      tone: isMainControl ? "accent" : "dark",
+    },
+  })}
+>
   <div class="sch-left">
+    {#if canDragSlot}
+      <DragGrip title="拖动与其他站位干员互换" />
+    {/if}
     <span class={["ef-badge font-display-num sch-slot", slotIndex === 0 && "ef-badge--dark"]}>
       0{slotIndex + 1}
     </span>
 
-    <div class="sch-move-btns">
+    <div class="sch-move-btns" data-no-drag="true">
       <button type="button" class="ef-btn ef-btn--xs ef-btn--ghost ef-btn--icon sch-mv" disabled={slotIndex === 0} aria-label="将 {operatorLabel} 左移站位" onclick={() => onMoveSlot(-1)}>
         <ChevronLeft size={12} />
       </button>
@@ -67,6 +96,7 @@
       {#if onFindSubstitute}
         <button
           type="button"
+          data-no-drag="true"
           class="ef-badge ef-badge--warn sch-unowned-btn"
           title="干员名册中未标记持有，点击从已有干员中查找最佳平替"
           onclick={onFindSubstitute}
@@ -81,7 +111,7 @@
     {/if}
   </div>
 
-  <div class="sch-right">
+  <div class="sch-right" data-no-drag="true">
     <a
       href={operatorAtlasHref(operatorId)}
       class="ef-btn ef-btn--xs ef-btn--ghost ef-btn--icon sch-atlas"
@@ -119,6 +149,8 @@
 
 <style>
   .sch-row { display: flex; min-height: 1.5rem; align-items: center; justify-content: space-between; gap: 0.35rem; }
+  .sch-row.is-draggable { cursor: grab; user-select: none; -webkit-user-select: none; }
+  .sch-row.is-draggable:active { cursor: grabbing; }
   .sch-left, .sch-right { display: flex; align-items: center; gap: 0.25rem; min-width: 0; }
   .sch-slot { user-select: none; font-size: 0.6875rem; font-weight: 700; padding: 0.1rem 0.35rem; }
   .sch-move-btns { display: inline-flex; opacity: 0.72; }

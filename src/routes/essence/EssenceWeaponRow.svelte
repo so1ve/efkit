@@ -103,6 +103,7 @@
     <span
       class="eqr-grip"
       {@attach efDraggable({
+        touchActivation: "immediate",
         payload: () => ({
           channel: "essence-weapon",
           weaponId: weapon.id,

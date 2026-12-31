@@ -27,7 +27,17 @@
     align-items: center;
     justify-content: center;
     color: var(--ink-muted);
+    touch-action: none;
+    user-select: none;
+    -webkit-user-select: none;
+    -webkit-touch-callout: none;
     transition: color var(--motion-fast) ease;
+  }
+  @media (pointer: coarse) {
+    .drag-grip {
+      min-width: 1.5rem;
+      min-height: 1.75rem;
+    }
   }
   .drag-grip:hover {
     color: var(--ink);

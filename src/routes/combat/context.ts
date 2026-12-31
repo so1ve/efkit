@@ -1,6 +1,13 @@
 import { Context } from "runed";
+import type { OperatorId } from "#lib/domains/operators/operators.gen";
 
 export type CombatReferenceTab = "theorycraft" | "synergy" | "analytics" | "audit";
+
+export interface CombatSquadSlotDragPayload {
+  channel: "combat-squad-slot";
+  fromIndex: number;
+  operatorId: OperatorId;
+}
 
 export const ZH_ELITE_LABELS = ["精零", "精一", "精二", "精三", "精四"] as const;
 

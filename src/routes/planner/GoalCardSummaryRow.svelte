@@ -48,6 +48,7 @@
       <span
         class="gs-drag-wrap"
         {@attach efDraggable({
+          touchActivation: "immediate",
           payload: () => ({
             channel: "planner-goal",
             operatorId: goal.operatorId,

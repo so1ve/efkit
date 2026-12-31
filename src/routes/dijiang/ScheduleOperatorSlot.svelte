@@ -71,6 +71,7 @@
   <span
     class="sb-grip-wrap"
     {@attach efDraggable({
+      touchActivation: "immediate",
       payload: () => ({ channel: "dijiang-operator", operatorId, fromRoomKey: roomKey, fromShift: shift }),
       ghost: { kind: "pill", badge: `${roomLabel}${shift}`, label: opName },
     })}

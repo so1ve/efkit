@@ -151,12 +151,363 @@ export function reorderArrayByDrop<T>(
   return { next, toIndex: clamped };
 }
 
+export type TouchDragActivation = "immediate" | "horizontal" | "hold";
+
 export interface DraggableParams<TPayload> {
   payload: TPayload | (() => TPayload);
   ghost?: DragGhostSpec;
   disabled?: boolean;
+  /**
+   * Controls how touch/pen gestures start a drag on mobile devices:
+   * - `"immediate"`: for dedicated drag grips (`touch-action: none`, starts on 5px move or 160ms hold).
+   * - `"horizontal"`: for horizontal reorder strips on vertically scrolling pages (`touch-action: pan-y`, starts on horizontal swipe or 190ms hold).
+   * - `"hold"` (default): for clickable items inside scrollable containers (starts after 190ms stationary press; movement cancels so scrolling stays smooth).
+   */
+  touchActivation?: TouchDragActivation;
   onDragStart?: () => void;
   onDragEnd?: () => void;
+}
+
+interface TouchDropZoneEntry {
+  node: HTMLElement;
+  accept: (payload: unknown) => boolean;
+  computePosition?: (
+    clientX: number,
+    clientY: number,
+    el: HTMLElement,
+    payload: unknown,
+  ) => unknown;
+  onDrop: (payload: unknown, position: unknown) => void;
+  onStateChange?: (state: { isOver: boolean; position: unknown }) => void;
+  disabled: boolean;
+  sticky: boolean;
+}
+
+const touchDropZones = new Map<HTMLElement, TouchDropZoneEntry>();
+
+let activeTouchSession = false;
+let suppressClickTimer: ReturnType<typeof setTimeout> | null = null;
+
+function armClickSuppressor(): void {
+  if (typeof window === "undefined") return;
+  const suppress = (ev: MouseEvent) => {
+    ev.preventDefault();
+    ev.stopPropagation();
+    ev.stopImmediatePropagation();
+  };
+  window.addEventListener("click", suppress, { capture: true, once: true });
+  if (suppressClickTimer !== null) clearTimeout(suppressClickTimer);
+  suppressClickTimer = setTimeout(() => {
+    window.removeEventListener("click", suppress, { capture: true });
+    suppressClickTimer = null;
+  }, 350);
+}
+
+function isBlockedDragTarget(node: HTMLElement, target: HTMLElement | null): boolean {
+  return Boolean(
+    target &&
+      target !== node &&
+      node.contains(target) &&
+      target.closest('input, textarea, select, [data-no-drag="true"]'),
+  );
+}
+
+function resolveTouchDropTarget(
+  clientX: number,
+  clientY: number,
+  payload: unknown,
+  prev: TouchDropZoneEntry | null,
+): TouchDropZoneEntry | null {
+  if (typeof document.elementsFromPoint === "function") {
+    const stack = document.elementsFromPoint(clientX, clientY);
+    for (const el of stack) {
+      const entry = touchDropZones.get(el as HTMLElement);
+      if (entry && !entry.disabled && entry.accept(payload)) {
+        return entry;
+      }
+    }
+  }
+  if (
+    prev &&
+    prev.sticky &&
+    touchDropZones.get(prev.node) === prev &&
+    !prev.disabled &&
+    prev.accept(payload)
+  ) {
+    return prev;
+  }
+  return null;
+}
+
+function createTouchGhost(node: HTMLElement, spec?: DragGhostSpec): HTMLElement {
+  const host = document.createElement("div");
+  host.className = "ef-touch-ghost";
+  if (spec) {
+    renderDragPreview(host, spec);
+  } else {
+    const fallbackLabel = node.textContent?.replace(/\s+/g, " ").trim().slice(0, 24) || "拖动中";
+    renderDragPreview(host, { kind: "pill", label: fallbackLabel, tone: "dark" });
+  }
+  document.body.appendChild(host);
+  return host;
+}
+
+function positionTouchGhost(ghost: HTMLElement, x: number, y: number): void {
+  ghost.style.transform = `translate3d(${Math.round(x)}px, ${Math.round(y)}px, 0) translate(-50%, -125%)`;
+}
+
+function attachTouchDraggable<TPayload>(
+  node: HTMLElement,
+  params: DraggableParams<TPayload>,
+): () => void {
+  const mode: TouchDragActivation = params.touchActivation ?? "hold";
+  const prevTouchAction = node.style.touchAction;
+  if (mode === "immediate") {
+    node.style.touchAction = "none";
+  } else if (mode === "horizontal") {
+    node.style.touchAction = "pan-y";
+  }
+
+  let cleanupSession: (() => void) | null = null;
+
+  const onPointerDown = (downEv: PointerEvent) => {
+    if (
+      params.disabled ||
+      activeTouchSession ||
+      !downEv.isPrimary ||
+      downEv.pointerType === "mouse"
+    ) {
+      return;
+    }
+    if (isBlockedDragTarget(node, downEv.target as HTMLElement | null)) {
+      return;
+    }
+
+    const pointerId = downEv.pointerId;
+    const startX = downEv.clientX;
+    const startY = downEv.clientY;
+    let lastX = startX;
+    let lastY = startY;
+    let activated = false;
+    let payload: TPayload | null = null;
+    let ghostEl: HTMLElement | null = null;
+    let hoveredZone: TouchDropZoneEntry | null = null;
+    let hoveredPos: unknown = null;
+    let scrollRaf: number | null = null;
+
+    const clearHovered = () => {
+      if (!hoveredZone) return;
+      hoveredZone.node.classList.remove("ef-drop-active");
+      hoveredZone.onStateChange?.({ isOver: false, position: null });
+      hoveredZone = null;
+      hoveredPos = null;
+    };
+
+    const updateHover = (x: number, y: number) => {
+      if (!activated || payload === null) return;
+      const next = resolveTouchDropTarget(x, y, payload, hoveredZone);
+      if (next !== hoveredZone) {
+        clearHovered();
+        hoveredZone = next;
+        if (hoveredZone) {
+          hoveredZone.node.classList.add("ef-drop-active");
+        }
+      }
+      if (hoveredZone) {
+        const pos = hoveredZone.computePosition
+          ? hoveredZone.computePosition(x, y, hoveredZone.node, payload)
+          : "replace";
+        hoveredPos = pos;
+        hoveredZone.onStateChange?.({ isOver: true, position: pos });
+      }
+    };
+
+    const stopAutoScroll = () => {
+      if (scrollRaf !== null) {
+        cancelAnimationFrame(scrollRaf);
+        scrollRaf = null;
+      }
+    };
+
+    const stepAutoScroll = () => {
+      scrollRaf = null;
+      if (!activated) return;
+      const margin = 56;
+      const vh = window.innerHeight;
+      let deltaY = 0;
+      if (lastY < margin) {
+        deltaY = -Math.ceil(((margin - lastY) / margin) * 12);
+      } else if (lastY > vh - margin) {
+        deltaY = Math.ceil(((lastY - (vh - margin)) / margin) * 12);
+      }
+      if (deltaY !== 0) {
+        window.scrollBy(0, deltaY);
+        updateHover(lastX, lastY);
+        scrollRaf = requestAnimationFrame(stepAutoScroll);
+      }
+    };
+
+    const scheduleAutoScroll = () => {
+      if (!activated || scrollRaf !== null) return;
+      const margin = 56;
+      if (lastY < margin || lastY > window.innerHeight - margin) {
+        scrollRaf = requestAnimationFrame(stepAutoScroll);
+      }
+    };
+
+    const activateDrag = () => {
+      if (activated || params.disabled) return;
+      activated = true;
+      activeTouchSession = true;
+      payload =
+        typeof params.payload === "function"
+          ? (params.payload as () => TPayload)()
+          : params.payload;
+      try {
+        navigator.vibrate?.(12);
+      } catch {
+        // Ignore browsers blocking vibration without prior gesture
+      }
+      node.classList.add("ef-dragging");
+      document.body.classList.add("ef-touch-dragging");
+      params.onDragStart?.();
+      ghostEl = createTouchGhost(node, params.ghost);
+      positionTouchGhost(ghostEl, lastX, lastY);
+      updateHover(lastX, lastY);
+    };
+
+    const holdDelayMs = mode === "immediate" ? 160 : 190;
+    let holdTimer: ReturnType<typeof setTimeout> | null = setTimeout(() => {
+      holdTimer = null;
+      activateDrag();
+    }, holdDelayMs);
+
+    const clearHoldTimer = () => {
+      if (holdTimer !== null) {
+        clearTimeout(holdTimer);
+        holdTimer = null;
+      }
+    };
+
+    const finish = (commit: boolean) => {
+      clearHoldTimer();
+      stopAutoScroll();
+      window.removeEventListener("pointermove", onPointerMove);
+      window.removeEventListener("pointerup", onPointerUp);
+      window.removeEventListener("pointercancel", onPointerCancel);
+      window.removeEventListener("touchmove", onTouchMove);
+      window.removeEventListener("contextmenu", onContextMenu, { capture: true });
+      window.removeEventListener("keydown", onKeyDown);
+      window.removeEventListener("blur", onBlur);
+      cleanupSession = null;
+
+      if (!activated) return;
+
+      armClickSuppressor();
+      ghostEl?.remove();
+      ghostEl = null;
+      node.classList.remove("ef-dragging");
+      document.body.classList.remove("ef-touch-dragging");
+      activeTouchSession = false;
+
+      const finalTarget = hoveredZone;
+      const finalPayload = payload;
+      const finalPos =
+        finalTarget && finalPayload !== null
+          ? finalTarget.computePosition
+            ? finalTarget.computePosition(lastX, lastY, finalTarget.node, finalPayload)
+            : (hoveredPos ?? "replace")
+          : hoveredPos;
+      clearHovered();
+
+      if (
+        commit &&
+        finalTarget &&
+        finalPayload !== null &&
+        !finalTarget.disabled &&
+        finalTarget.accept(finalPayload)
+      ) {
+        finalTarget.onDrop(finalPayload, finalPos);
+      }
+      params.onDragEnd?.();
+    };
+
+    const onPointerMove = (moveEv: PointerEvent) => {
+      if (moveEv.pointerId !== pointerId) return;
+      lastX = moveEv.clientX;
+      lastY = moveEv.clientY;
+
+      if (!activated) {
+        const dx = Math.abs(lastX - startX);
+        const dy = Math.abs(lastY - startY);
+        const dist = Math.hypot(dx, dy);
+        if (mode === "immediate") {
+          if (dist >= 5) {
+            clearHoldTimer();
+            activateDrag();
+          }
+        } else if (mode === "horizontal") {
+          if (dx >= 8 && dx >= dy * 1.2) {
+            clearHoldTimer();
+            activateDrag();
+          } else if (dy >= 10 && dy > dx) {
+            finish(false);
+          }
+        } else if (dist >= 10) {
+          finish(false);
+        }
+        return;
+      }
+
+      if (ghostEl) positionTouchGhost(ghostEl, lastX, lastY);
+      updateHover(lastX, lastY);
+      scheduleAutoScroll();
+    };
+
+    const onTouchMove = (touchEv: TouchEvent) => {
+      if ((activated || mode === "immediate") && touchEv.cancelable) {
+        touchEv.preventDefault();
+      }
+    };
+
+    const onPointerUp = (upEv: PointerEvent) => {
+      if (upEv.pointerId !== pointerId) return;
+      lastX = upEv.clientX;
+      lastY = upEv.clientY;
+      finish(true);
+    };
+
+    const onPointerCancel = (cancelEv: PointerEvent) => {
+      if (cancelEv.pointerId !== pointerId) return;
+      finish(false);
+    };
+
+    const onContextMenu = (ctxEv: Event) => {
+      ctxEv.preventDefault();
+    };
+
+    const onKeyDown = (keyEv: KeyboardEvent) => {
+      if (keyEv.key === "Escape") finish(false);
+    };
+
+    const onBlur = () => finish(false);
+
+    cleanupSession = () => finish(false);
+    window.addEventListener("pointermove", onPointerMove);
+    window.addEventListener("pointerup", onPointerUp);
+    window.addEventListener("pointercancel", onPointerCancel);
+    window.addEventListener("touchmove", onTouchMove, { passive: false });
+    window.addEventListener("contextmenu", onContextMenu, { capture: true });
+    window.addEventListener("keydown", onKeyDown);
+    window.addEventListener("blur", onBlur);
+  };
+
+  node.addEventListener("pointerdown", onPointerDown);
+  return () => {
+    node.removeEventListener("pointerdown", onPointerDown);
+    cleanupSession?.();
+    node.style.touchAction = prevTouchAction;
+  };
 }
 
 export function efDraggable<TPayload>(
@@ -164,7 +515,7 @@ export function efDraggable<TPayload>(
 ): Attachment<HTMLElement> {
   return (node) => {
     if (params.disabled) return;
-    const cleanup = draggable({
+    const cleanupMouse = draggable({
       element: node,
       canDrag: ({ input }) => {
         if (params.disabled) return false;
@@ -172,15 +523,7 @@ export function efDraggable<TPayload>(
           input.clientX,
           input.clientY,
         ) as HTMLElement | null;
-        if (
-          target &&
-          target !== node &&
-          node.contains(target) &&
-          target.closest('input, textarea, select, [data-no-drag="true"]')
-        ) {
-          return false;
-        }
-        return true;
+        return !isBlockedDragTarget(node, target);
       },
       getInitialData: () => {
         const resolved =
@@ -209,9 +552,11 @@ export function efDraggable<TPayload>(
         params.onDragEnd?.();
       },
     });
+    const cleanupTouch = attachTouchDraggable(node, params);
     return () => {
       node.classList.remove("ef-dragging");
-      cleanup();
+      cleanupTouch();
+      cleanupMouse();
     };
   };
 }
@@ -235,6 +580,21 @@ export function efDropZone<TPayload, TPos = "replace">(
 ): Attachment<HTMLElement> {
   return (node) => {
     if (params.disabled) return;
+    const touchEntry: TouchDropZoneEntry = {
+      node,
+      accept: params.accept,
+      computePosition: params.computePosition
+        ? (x, y, el, p) => params.computePosition!(x, y, el, p as TPayload)
+        : undefined,
+      onDrop: (p, pos) => params.onDrop(p as TPayload, pos as TPos),
+      onStateChange: params.onStateChange
+        ? (s) => params.onStateChange!({ isOver: s.isOver, position: s.position as TPos | null })
+        : undefined,
+      disabled: Boolean(params.disabled),
+      sticky: Boolean(params.sticky),
+    };
+    touchDropZones.set(node, touchEntry);
+
     const cleanup = dropTargetForElements({
       element: node,
       getIsSticky: () => Boolean(params.sticky),
@@ -291,6 +651,7 @@ export function efDropZone<TPayload, TPos = "replace">(
       },
     });
     return () => {
+      touchDropZones.delete(node);
       node.classList.remove("ef-drop-active");
       cleanup();
     };

@@ -7,7 +7,8 @@
   import { combatStore } from "#lib/stores/combat.svelte";
   import { rosterStore } from "#lib/stores/roster.svelte";
   import { getItemPicture } from "#lib/utils/assets/items";
-  import { useCombatUi } from "../context";
+  import { efDropZone, isDragPayloadChannel } from "#lib/utils/dnd.svelte";
+  import { useCombatUi, type CombatSquadSlotDragPayload } from "../context";
   import OperatorPickerPopover from "./OperatorPickerPopover.svelte";
   import RoleIntentPopover from "./RoleIntentPopover.svelte";
   import SquadCardFooterStats from "./SquadCardFooterStats.svelte";
@@ -49,6 +50,8 @@
   const isPending = $derived(
     combatStore.isSolving && !combatStore.isCustom && !combatStore.activeSolution,
   );
+  const canDragSlot = $derived(!onCollapseMobile);
+  let isDropOver = $state(false);
 </script>
 
 <div
@@ -57,7 +60,21 @@
     "ef-panel csc-card",
     isFineTuning && "is-tuning",
     isMainControl && !isFineTuning && "is-main",
+    isDropOver && "ef-drop-active",
   ]}
+  {@attach efDropZone<CombatSquadSlotDragPayload>({
+    disabled: !canDragSlot,
+    accept: (p): p is CombatSquadSlotDragPayload =>
+      isDragPayloadChannel<CombatSquadSlotDragPayload>(p, "combat-squad-slot") &&
+      p.fromIndex !== slotIndex,
+    onStateChange: ({ isOver }) => {
+      isDropOver = isOver;
+    },
+    onDrop: (p) => {
+      isDropOver = false;
+      combatStore.swapSlots(p.fromIndex, slotIndex);
+    },
+  })}
 >
 
   <SquadCardHeader
@@ -68,6 +85,7 @@
     {isMainControl}
     {isMainPinned}
     {showUnownedBadge}
+    {canDragSlot}
     onMoveSlot={(delta) =>
       onMoveSlot ? onMoveSlot(delta) : combatStore.swapSlots(slotIndex, slotIndex + delta)}
     onTogglePinMainControl={() =>

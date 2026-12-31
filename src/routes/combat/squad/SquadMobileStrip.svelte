@@ -1,5 +1,5 @@
 <script lang="ts">
-  import { ChevronDown, Lock, Sparkles } from "@lucide/svelte";
+  import { ChevronDown, GripVertical, Lock, Sparkles } from "@lucide/svelte";
   import EnhancedImg from "#lib/components/ui/EnhancedImg.svelte";
   import {
     ELEMENT_COLORS,
@@ -16,7 +16,9 @@
   import { getItemPicture } from "#lib/utils/assets/items";
   import { getOperatorPicture } from "#lib/utils/assets/operators";
   import { getWeaponPicture } from "#lib/utils/assets/weapons";
+  import { efDraggable, efDropZone, isDragPayloadChannel } from "#lib/utils/dnd.svelte";
   import { rarityColorVar } from "#lib/utils/format";
+  import type { CombatSquadSlotDragPayload } from "../context";
   import CombatSquadCard from "./CombatSquadCard.svelte";
 
   let {
@@ -28,6 +30,17 @@
   } = $props();
 
   let activeSlot = $state<number | null>(null);
+  let dropOverSlot = $state<number | null>(null);
+
+  function handleSlotSwap(fromIndex: number, toIndex: number) {
+    if (fromIndex === toIndex) return;
+    combatStore.swapSlots(fromIndex, toIndex);
+    if (activeSlot === fromIndex) {
+      activeSlot = toIndex;
+    } else if (activeSlot === toIndex) {
+      activeSlot = fromIndex;
+    }
+  }
 </script>
 
 <div class="sms-root">
@@ -58,14 +71,56 @@
           (roleRep?.badge ? ROLE_BADGE_LABELS[roleRep.badge] : null) ||
           RESOLVED_ROLE_LABELS[roleRep?.resolved ?? "sub_core"],
       )}
+      {const opMeta = $derived(OPERATOR_META[slot.operatorId])}
+      {const opPic = $derived(getOperatorPicture(opMeta.portrait))}
       <button
         type="button"
+        data-testid="mobile-squad-tile-{idx}"
         aria-expanded={isSelected}
-        class={["sms-tile", isSelected && "is-selected", !isSelected && isMain && "is-main"]}
+        class={[
+          "sms-tile",
+          isSelected && "is-selected",
+          !isSelected && isMain && "is-main",
+          dropOverSlot === idx && "ef-drop-active",
+        ]}
         onclick={() => (activeSlot = isSelected ? null : idx)}
+        {@attach efDraggable<CombatSquadSlotDragPayload>({
+          touchActivation: "horizontal",
+          payload: () => ({
+            channel: "combat-squad-slot",
+            fromIndex: idx,
+            operatorId: slot.operatorId,
+          }),
+          ghost: {
+            kind: "pill",
+            badge: `0${idx + 1}`,
+            label: opMeta.name,
+            iconUrl: opPic?.img.src,
+            tone: isMain ? "accent" : "dark",
+          },
+        })}
+        {@attach efDropZone<CombatSquadSlotDragPayload>({
+          accept: (p): p is CombatSquadSlotDragPayload =>
+            isDragPayloadChannel<CombatSquadSlotDragPayload>(p, "combat-squad-slot") &&
+            p.fromIndex !== idx,
+          onStateChange: ({ isOver }) => {
+            if (isOver) {
+              dropOverSlot = idx;
+            } else if (dropOverSlot === idx) {
+              dropOverSlot = null;
+            }
+          },
+          onDrop: (p) => {
+            dropOverSlot = null;
+            handleSlotSwap(p.fromIndex, idx);
+          },
+        })}
       >
         <div class="sms-top">
-          <span class={["ef-badge font-display-num sms-num", idx === 0 && "ef-badge--dark"]}>0{idx + 1}</span>
+          <span class="sms-top-l">
+            <GripVertical size={10} class="sms-grip" aria-hidden="true" />
+            <span class={["ef-badge font-display-num sms-num", idx === 0 && "ef-badge--dark"]}>0{idx + 1}</span>
+          </span>
           <span class="sms-dots">
             {#if hasManualLock}<Lock size={10} class="sms-ico-warn" />{/if}
             {#if chargeRep && chargeRep.status !== "no_target"}
@@ -76,8 +131,8 @@
 
         <div class="sms-ava">
           <EnhancedImg
-            picture={getOperatorPicture(OPERATOR_META[slot.operatorId].portrait)}
-            alt={OPERATOR_META[slot.operatorId].name}
+            picture={opPic}
+            alt={opMeta.name}
             class="sms-ava-img"
           />
           {#if op}
@@ -156,6 +211,7 @@
     position: relative; display: flex; min-width: 0; flex-direction: column; align-items: center;
     border-radius: var(--radius-md); border: 1px solid var(--border); background: var(--surface);
     padding: 0.375rem; text-align: center; color: var(--ink);
+    user-select: none; -webkit-user-select: none; -webkit-touch-callout: none;
   }
   .sms-tile.is-main { border-color: var(--accent); }
   .sms-tile.is-selected {
@@ -167,6 +223,8 @@
     margin-bottom: 0.25rem; display: flex; width: 100%; align-items: center;
     justify-content: space-between; gap: 0.125rem; font-size: 9.5px; line-height: 1;
   }
+  .sms-top-l { display: inline-flex; align-items: center; gap: 1px; }
+  :global(.sms-grip) { color: var(--ink-muted); opacity: 0.7; flex-shrink: 0; }
   .sms-num { padding: 1px 4px; font-size: 9.5px; font-weight: 700; line-height: 1.1; }
   .sms-dots { display: inline-flex; align-items: center; gap: 2px; }
   .sms-cdot { width: 6px; height: 6px; border-radius: 999px; background: var(--ok); }

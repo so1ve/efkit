@@ -265,6 +265,22 @@
   opacity: 0.48;
 }
 
+.ef-touch-dragging,
+.ef-touch-dragging * {
+  user-select: none !important;
+  -webkit-user-select: none !important;
+  -webkit-touch-callout: none !important;
+}
+
+.ef-touch-ghost {
+  position: fixed;
+  top: 0;
+  left: 0;
+  z-index: 9999;
+  pointer-events: none;
+  will-change: transform;
+}
+
 .ef-trunc {
   min-width: 0;
   overflow: hidden;
