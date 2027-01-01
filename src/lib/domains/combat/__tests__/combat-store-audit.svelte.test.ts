@@ -3,19 +3,20 @@ import { afterAll, beforeEach, describe, expect, it, vi } from "vitest";
 import type {
   CombatReplayRequest,
   CombatReplayResponse,
-  CombatSolveRequest,
-  CombatSolveResponse,
   CombatTablesRequest,
   CombatTablesResponse,
   ComputePanelsResponse,
   OperatorPanelReport,
   SlotGearChoice,
   SlotLoadoutInput,
+  SolveQuery,
+  SolveResponse,
+  SquadRecommendation,
 } from "../api.gen";
 import * as combatCatalog from "../catalog";
 import { getActiveT4Suits } from "../catalog";
 import { computeCombatPanelsSync } from "../client";
-import type { SolveCombatOptions } from "../combat-worker-client";
+import type { SolveSessionHandle, SolveSessionOptions } from "../combat-worker-client";
 import { pickRecommendedEquipSetForSuit, resolveSquadLoadout } from "../loadout";
 import { buildTheorycraftMarkdown } from "../../../../routes/combat/sheets/markdown-export";
 import { OPERATOR_ID } from "#lib/domains/operators/operators.gen";
@@ -24,11 +25,11 @@ import {
   computeCombatTablesSync,
   makeSyntheticSolution,
   replayCombatSync,
-  solveCombatSync,
+  solveQuerySync,
   stateForPreset,
 } from "./test-helpers";
 
-type SolveOutcome = CombatSolveResponse | null;
+type SolveOutcome = SolveResponse | null;
 
 interface Deferred<T> {
   promise: Promise<T>;
@@ -92,14 +93,18 @@ function dispatchCrossTabStorage(key: string, newValue: string): void {
 }
 
 const workerMocks = vi.hoisted(() => ({
-  solveCombatAsync: vi.fn<
-    (req: CombatSolveRequest, options?: SolveCombatOptions) => Promise<SolveOutcome>
+  solveQueryAsync: vi.fn<
+    (query: SolveQuery, options?: SolveSessionOptions) => Promise<SolveOutcome>
+  >(),
+  startSolveSession: vi.fn<
+    (query: SolveQuery, options?: SolveSessionOptions) => SolveSessionHandle
   >(),
   replayCombatAsync: vi.fn<(req: CombatReplayRequest) => Promise<CombatReplayResponse>>(),
   computeCombatTablesAsync: vi.fn<(req: CombatTablesRequest) => Promise<CombatTablesResponse>>(),
   computeCombatPanelsAsync: vi.fn<
     (squad: readonly SlotLoadoutInput[]) => Promise<ComputePanelsResponse>
   >(),
+  getEnemyHpCurveAsync: vi.fn<(enemyId: string) => Promise<number[]>>(),
   invalidateCombatWorkerForWasm: vi.fn<(version: number) => void>(),
   warmCombatWorker: vi.fn<() => void>(),
 }));
@@ -127,20 +132,27 @@ async function loadStore() {
   return combatStore;
 }
 
+function querySlots(query: SolveQuery): SlotLoadoutInput[] {
+  const members = query.teams[0]?.members;
+  return members && members.kind === "fixed" ? members.slots : [];
+}
+
 function makeSyntheticSolveResponse(
-  req: CombatSolveRequest,
+  query: SolveQuery,
   overrides?: {
     mainControlSlot?: number;
     squadLoadout?: SlotGearChoice[];
+    operatorIds?: string[];
   },
-): CombatSolveResponse {
+): SolveResponse {
+  const slots = querySlots(query);
   const dummyState = stateForPreset("cryst_si_last_rite");
   const resolved = resolveSquadLoadout(dummyState.squad);
   const mainSlot = overrides?.mainControlSlot ?? 0;
-  const mainId = req.squad[mainSlot]?.operatorId ?? resolved[0].operatorId;
+  const mainId = slots[mainSlot]?.operatorId ?? resolved[0].operatorId;
   const loadout: SlotGearChoice[] =
     overrides?.squadLoadout ??
-    req.squad.map((s, slot) => ({
+    slots.map((s, slot) => ({
       slot,
       operatorId: s.operatorId,
       weaponId: s.weaponId,
@@ -151,7 +163,7 @@ function makeSyntheticSolveResponse(
   const prog = [
     {
       slot: 0,
-      operatorId: req.squad[0].operatorId,
+      operatorId: slots[0]?.operatorId ?? resolved[0].operatorId,
       action: "battle" as const,
       cue: "on_ready" as const,
       cueValue: 0,
@@ -159,32 +171,59 @@ function makeSyntheticSolveResponse(
       loopRound: 1,
     },
   ];
+  const tiers = (["easy", "standard", "limit"] as const).map((tier, i) =>
+    makeSyntheticSolution(resolved, {
+      tier,
+      mainControlSlot: mainSlot,
+      mainControlOperatorId: mainId,
+      squadLoadout: loadout,
+      program: prog,
+      totalDamage: 500_000 + i * 50_000,
+      elapsedDps: 25_000 + i * 2_500,
+    }),
+  );
+  const rec: SquadRecommendation = {
+    rank: 0,
+    status: "solved",
+    operatorIds: overrides?.operatorIds ?? slots.map((s) => s.operatorId),
+    squadInputs: slots,
+    primaryMetric: tiers[1].elapsedDps,
+    f0ProxyScore: 1,
+    diversityDistance: 0,
+    tiers,
+    derivedPolicies: [],
+    causalSignature: [],
+    simsEvaluated: 42,
+  };
   return {
     ok: true,
-    tiers: (["easy", "standard", "limit"] as const).map((tier, i) =>
-      makeSyntheticSolution(resolved, {
-        tier,
-        mainControlSlot: mainSlot,
-        mainControlOperatorId: mainId,
-        squadLoadout: loadout,
-        program: prog,
-        totalDamage: 500_000 + i * 50_000,
-        elapsedDps: 25_000 + i * 2_500,
-      }),
-    ),
-    derivedPolicies: [],
-    simsEvaluated: 42,
+    cancelled: false,
     searchComplete: true,
+    simsEvaluated: 42,
+    candidatesScreened: 1,
+    rawTop: [rec],
+    diversifiedTop: [rec],
+    multiTeamSplits: [],
+    derivedPolicies: [],
   };
 }
 
+let mockSessionSeq = 1;
+
 function defaultWorkerImpls() {
-  workerMocks.solveCombatAsync.mockImplementation(async (req, options) => {
+  workerMocks.solveQueryAsync.mockImplementation(async (query, options) => {
     if (options?.isStale?.()) return null;
-    const response = makeSyntheticSolveResponse(req);
+    const response = makeSyntheticSolveResponse(query);
     if (options?.isStale?.()) return null;
     return response;
   });
+  workerMocks.startSolveSession.mockImplementation((query, options) => ({
+    sessionId: mockSessionSeq++,
+    promise: Promise.resolve().then(() =>
+      options?.isStale?.() ? null : makeSyntheticSolveResponse(query),
+    ),
+    cancel: vi.fn(),
+  }));
   workerMocks.replayCombatAsync.mockImplementation(async (req) => replayCombatSync(req));
   workerMocks.computeCombatTablesAsync.mockImplementation(async (req) =>
     computeCombatTablesSync(req),
@@ -192,6 +231,7 @@ function defaultWorkerImpls() {
   workerMocks.computeCombatPanelsAsync.mockImplementation(async (squad) =>
     computeCombatPanelsSync(squad),
   );
+  workerMocks.getEnemyHpCurveAsync.mockResolvedValue([]);
 }
 
 describe("CombatStore audit regression suite", () => {
@@ -316,10 +356,10 @@ describe("CombatStore audit regression suite", () => {
       store.replaceState(state);
       await store.syncCompute();
 
-      let solvedPinned: CombatSolveResponse["pinnedSolution"];
-      workerMocks.solveCombatAsync.mockImplementationOnce(async (req) => {
-        const response = solveCombatSync(req);
-        solvedPinned = response.pinnedSolution;
+      let solvedPinned: SquadRecommendation["pinnedSolution"];
+      workerMocks.solveQueryAsync.mockImplementationOnce(async (query) => {
+        const response = solveQuerySync(query);
+        solvedPinned = response.rawTop[0]?.pinnedSolution;
         return response;
       });
 
@@ -338,9 +378,9 @@ describe("CombatStore audit regression suite", () => {
     store.replaceState(baseState);
 
     const lateSolve = createDeferred<SolveOutcome>();
-    let capturedReq!: CombatSolveRequest;
-    workerMocks.solveCombatAsync.mockImplementationOnce((req) => {
-      capturedReq = req;
+    let capturedQuery!: SolveQuery;
+    workerMocks.solveQueryAsync.mockImplementationOnce((query) => {
+      capturedQuery = query;
       return lateSolve.promise;
     });
 
@@ -356,7 +396,7 @@ describe("CombatStore audit regression suite", () => {
     await store.runCustomReplay();
 
     // Late auto-solve returns with a different mainControlSlot (slot 1)
-    const lateAuto = makeSyntheticSolveResponse(capturedReq, { mainControlSlot: 1 });
+    const lateAuto = makeSyntheticSolveResponse(capturedQuery, { mainControlSlot: 1 });
     lateSolve.resolve(lateAuto);
     await solvePromise;
 
@@ -366,13 +406,13 @@ describe("CombatStore audit regression suite", () => {
     expect(store.isSolving).toBe(false);
 
     // Cancelled optimizeGearForCustomProgram (outcome === null) resets isOptimizingCustomGear cleanly
-    workerMocks.solveCombatAsync.mockResolvedValueOnce(null);
+    workerMocks.solveQueryAsync.mockResolvedValueOnce(null);
     await store.optimizeGearForCustomProgram();
     expect(store.isOptimizingCustomGear).toBe(false);
 
     // Cancelled runAutoSolve (outcome === null) resets isSolving cleanly
     store.exitCustomProgram();
-    workerMocks.solveCombatAsync.mockResolvedValueOnce(null);
+    workerMocks.solveQueryAsync.mockResolvedValueOnce(null);
     await store.runAutoSolve();
     expect(store.isSolving).toBe(false);
   });
@@ -453,8 +493,8 @@ describe("CombatStore audit regression suite", () => {
     const recommendedEquips = state.squad.map((slot, idx) =>
       pickRecommendedEquipSetForSuit(slot, idx === 0 ? lockedSuitId : altSuitId),
     );
-    workerMocks.solveCombatAsync.mockImplementationOnce(async (req) => {
-      const loadout: SlotGearChoice[] = req.squad.map((s, slot) => ({
+    workerMocks.solveQueryAsync.mockImplementationOnce(async (query) => {
+      const loadout: SlotGearChoice[] = querySlots(query).map((s, slot) => ({
         slot,
         operatorId: s.operatorId,
         weaponId: slot === 0 ? "wpn_claym_0008" : s.weaponId,
@@ -462,7 +502,7 @@ describe("CombatStore audit regression suite", () => {
         changedWeapon: slot === 0,
         changedEquips: true,
       }));
-      return makeSyntheticSolveResponse(req, { squadLoadout: loadout });
+      return makeSyntheticSolveResponse(query, { squadLoadout: loadout });
     });
 
     await store.syncCompute();
@@ -489,9 +529,9 @@ describe("CombatStore audit regression suite", () => {
     const state2 = stateForPreset("cryst_si_last_rite");
     state2.gearScope = "weapons_and_equips";
     store.replaceState(state2);
-    workerMocks.solveCombatAsync.mockImplementationOnce(async (req) =>
-      makeSyntheticSolveResponse(req, {
-        squadLoadout: req.squad.map((s, slot) => ({
+    workerMocks.solveQueryAsync.mockImplementationOnce(async (query) =>
+      makeSyntheticSolveResponse(query, {
+        squadLoadout: querySlots(query).map((s, slot) => ({
           slot,
           operatorId: s.operatorId,
           weaponId: slot === 0 ? "wpn_claym_0008" : s.weaponId,
@@ -549,12 +589,12 @@ describe("CombatStore audit regression suite", () => {
     const state = stateForPreset("cryst_si_last_rite");
     store.replaceState(state);
     await store.syncCompute();
-    expect(workerMocks.solveCombatAsync).toHaveBeenCalledTimes(1);
+    expect(workerMocks.solveQueryAsync).toHaveBeenCalledTimes(1);
 
     // Switching tiers reuses the existing 3-tier solveResponse
     store.setActiveTier("limit");
     await store.syncCompute();
-    expect(workerMocks.solveCombatAsync).toHaveBeenCalledTimes(1);
+    expect(workerMocks.solveQueryAsync).toHaveBeenCalledTimes(1);
     expect(store.activeSolution?.tier).toBe("limit");
 
     // Entering and exiting custom mode without changing solve inputs skips re-solve
@@ -564,7 +604,7 @@ describe("CombatStore audit regression suite", () => {
     await store.syncCompute();
     store.exitCustomProgram();
     await store.syncCompute();
-    expect(workerMocks.solveCombatAsync).toHaveBeenCalledTimes(1);
+    expect(workerMocks.solveQueryAsync).toHaveBeenCalledTimes(1);
   });
 
   it("WASM HMR invalidates lastSolve so custom mode does not submit stale auto benchmarks", async () => {
@@ -632,11 +672,14 @@ describe("CombatStore audit regression suite", () => {
     expect(appHistory.undoCount).toBe(1);
     expect(appHistory.redoCount).toBe(1);
 
-    workerMocks.solveCombatAsync.mockImplementationOnce(async (req) => {
-      const full = makeSyntheticSolveResponse(req);
+    workerMocks.solveQueryAsync.mockImplementationOnce(async (query) => {
+      const full = makeSyntheticSolveResponse(query);
+      const rec = full.rawTop[0]!;
+      const filteredRec = { ...rec, tiers: rec.tiers.filter((t) => t.tier !== "limit") };
       return {
         ...full,
-        tiers: full.tiers.filter((t) => t.tier !== "limit"),
+        rawTop: [filteredRec],
+        diversifiedTop: [filteredRec],
       };
     });
 
@@ -825,23 +868,28 @@ describe("CombatStore audit regression suite", () => {
     expect(store.stateSignature).not.toBe(prevSig);
   });
 
-  it("tracks slot-0 background probing progress and cancels stale probes when a new solve starts", async () => {
+  it("triggers unified optimize_slot0 session for slot-0 sensitive squads and cancels it when a new solve starts", async () => {
     const store = await loadStore();
     const state = stateForPreset("cryst_si_last_rite");
     store.replaceState(state);
 
-    const prevWorker = globalThis.Worker;
-    vi.stubGlobal("Worker", class FakeWorker {});
+    const probeDeferred = createDeferred<SolveOutcome>();
+    const cancelSpy = vi.fn();
+    let capturedProbeQuery = null as SolveQuery | null;
 
-    const probeDeferreds: Array<Deferred<SolveOutcome>> = [];
-    const makeSiResponse = (req: CombatSolveRequest, elapsedDps: number): CombatSolveResponse => {
-      const base = makeSyntheticSolveResponse(req);
-      return {
-        ...base,
-        tiers: base.tiers.map((t) => ({
+    const makeSiResponse = (query: SolveQuery, elapsedDps: number, operatorIds?: string[]): SolveResponse => {
+      const base = makeSyntheticSolveResponse(query, { operatorIds });
+      const slots = querySlots(query);
+      const rec = base.rawTop[0]!;
+      const updatedRec: SquadRecommendation = {
+        ...rec,
+        primaryMetric: elapsedDps,
+        tiers: rec.tiers.map((t) => ({
           ...t,
+          elapsedMs: 20_000,
+          totalDamage: elapsedDps * 20,
           elapsedDps,
-          panels: req.squad.map(
+          panels: slots.map(
             (s) =>
               ({
                 operatorId: s.operatorId,
@@ -850,91 +898,62 @@ describe("CombatStore audit regression suite", () => {
           ),
         })),
       };
+      return { ...base, rawTop: [updatedRec], diversifiedTop: [updatedRec] };
     };
 
-    try {
-      workerMocks.solveCombatAsync.mockImplementation(async (req, options) => {
-        if (options?.priority === "probe") {
-          const d = createDeferred<SolveOutcome>();
-          probeDeferreds.push(d);
-          const res = await d.promise;
-          return options.isStale?.() ? null : res;
-        }
-        return makeSiResponse(req, 100_000);
-      });
+    workerMocks.solveQueryAsync.mockImplementation(async (query) => makeSiResponse(query, 100_000));
+    workerMocks.startSolveSession.mockImplementation((query, options) => {
+      capturedProbeQuery = query;
+      return {
+        sessionId: mockSessionSeq++,
+        promise: probeDeferred.promise.then((res) => (options?.isStale?.() ? null : res)),
+        cancel: cancelSpy,
+      };
+    });
 
-      await store.runAutoSolve();
-      await Promise.resolve();
+    await store.runAutoSolve();
+    await Promise.resolve();
 
-      expect(store.isProbingSlot0).toBe(true);
-      expect(store.slot0ProbeProgress).toEqual({
-        providerOperatorId: OPERATOR_ID.si,
-        cdReduceSec: 20,
-        completed: 0,
-        total: 3,
-        currentOperatorId: state.squad[1].operatorId,
-      });
+    expect(store.isProbingSlot0).toBe(true);
+    expect(store.slot0ProbeProgress).toEqual({ done: 0, total: 1 });
+    expect(capturedProbeQuery?.teams[0]?.formation).toBe("optimize_slot0");
 
-      // Resolve candidate 1 -> progress advances to 1/3 and probes candidate 2
-      const probeReq1 = workerMocks.solveCombatAsync.mock.calls.at(-1)?.[0];
-      expect(probeReq1).toBeDefined();
-      probeDeferreds[0].resolve(makeSiResponse(probeReq1!, 118_000));
-      await Promise.resolve();
-      await Promise.resolve();
+    // Starting a new solve immediately cancels the in-flight slot-0 session
+    const nextSolveDeferred = createDeferred<SolveOutcome>();
+    workerMocks.solveQueryAsync.mockImplementationOnce(async () => nextSolveDeferred.promise);
+    const nextSolvePromise = store.runAutoSolve();
+    expect(cancelSpy).toHaveBeenCalledTimes(1);
+    expect(store.isProbingSlot0).toBe(false);
+    expect(store.slot0ProbeProgress).toBeNull();
 
-      expect(store.isProbingSlot0).toBe(true);
-      expect(store.slot0ProbeProgress).toEqual({
-        providerOperatorId: OPERATOR_ID.si,
-        cdReduceSec: 20,
-        completed: 1,
-        total: 3,
-        currentOperatorId: state.squad[2].operatorId,
-      });
-
-      // Starting a new solve immediately cancels the in-flight probe and clears progress
-      const nextSolveDeferred = createDeferred<SolveOutcome>();
-      workerMocks.solveCombatAsync.mockImplementationOnce(async () => nextSolveDeferred.promise);
-      const nextSolvePromise = store.runAutoSolve();
-      expect(store.isProbingSlot0).toBe(false);
-      expect(store.slot0ProbeProgress).toBeNull();
-
-      nextSolveDeferred.resolve(null);
-      await nextSolvePromise;
-    } finally {
-      if (prevWorker === undefined) {
-        vi.stubGlobal("Worker", undefined);
-      } else {
-        vi.stubGlobal("Worker", prevWorker);
-      }
-    }
+    probeDeferred.resolve(null);
+    nextSolveDeferred.resolve(null);
+    await nextSolvePromise;
   });
 
-  it("does not re-solve or re-probe after applying the recommended slot-0 swap (or undoing it)", async () => {
+  it("computes and applies slot-0 swap recommendation from unified optimize_slot0 solve cleanly", async () => {
     const store = await loadStore();
-    const { appHistory } = await import("#lib/stores/history.svelte");
-    // Use an isolated timedSeconds value so prior test runs' slot0 cache entries don't collide
     const state = { ...stateForPreset("cryst_si_last_rite"), timedSeconds: 48 };
     store.replaceState(state);
     appHistory.clear();
 
-    const prevWorker = globalThis.Worker;
-    vi.stubGlobal("Worker", class FakeWorker {});
-
-    const dpsBySlot0: Record<string, number> = {
-      [state.squad[0].operatorId]: 100_000,
-      [state.squad[1].operatorId]: 102_000,
-      [state.squad[2].operatorId]: 105_000,
-      [state.squad[3].operatorId]: 125_000,
-    };
-    const makeSiResponse = (req: CombatSolveRequest): CombatSolveResponse => {
-      const base = makeSyntheticSolveResponse(req);
-      const dps = dpsBySlot0[req.squad[0].operatorId] ?? 100_000;
-      return {
-        ...base,
-        tiers: base.tiers.map((t) => ({
+    const makeSiResponse = (
+      query: SolveQuery,
+      elapsedDps: number,
+      operatorIds?: string[],
+    ): SolveResponse => {
+      const base = makeSyntheticSolveResponse(query, { operatorIds });
+      const slots = querySlots(query);
+      const rec = base.rawTop[0]!;
+      const updatedRec: SquadRecommendation = {
+        ...rec,
+        primaryMetric: elapsedDps,
+        tiers: rec.tiers.map((t) => ({
           ...t,
-          elapsedDps: dps,
-          panels: req.squad.map(
+          elapsedMs: 20_000,
+          totalDamage: elapsedDps * 20,
+          elapsedDps,
+          panels: slots.map(
             (s) =>
               ({
                 operatorId: s.operatorId,
@@ -943,47 +962,41 @@ describe("CombatStore audit regression suite", () => {
           ),
         })),
       };
+      return { ...base, rawTop: [updatedRec], diversifiedTop: [updatedRec] };
     };
 
-    try {
-      workerMocks.solveCombatAsync.mockImplementation(async (req) => makeSiResponse(req));
+    const swappedIds = [
+      state.squad[3].operatorId,
+      state.squad[1].operatorId,
+      state.squad[2].operatorId,
+      state.squad[0].operatorId,
+    ];
 
-      await store.runAutoSolve();
-      // Let all 3 sequential probe microtasks complete
-      for (let i = 0; i < 12; i++) await Promise.resolve();
+    workerMocks.solveQueryAsync.mockImplementation(async (query) =>
+      makeSiResponse(query, 100_000),
+    );
+    workerMocks.startSolveSession.mockImplementation((query) => ({
+      sessionId: mockSessionSeq++,
+      promise: Promise.resolve(makeSiResponse(query, 125_000, swappedIds)),
+      cancel: vi.fn(),
+    }));
 
-      expect(store.isProbingSlot0).toBe(false);
-      expect(store.slot0Recommendation?.recommendedSlotIndex).toBe(3);
-      expect(store.slot0Recommendation?.recommendedOperatorId).toBe(state.squad[3].operatorId);
-      const callsBeforeApply = workerMocks.solveCombatAsync.mock.calls.length;
-      expect(callsBeforeApply).toBe(4); // 1 main solve + 3 slot-0 probes
+    await store.runAutoSolve();
+    for (let i = 0; i < 6; i++) await Promise.resolve();
 
-      // Apply recommendation and run reactive syncCompute -> ZERO new worker calls
-      store.applySlot0Recommendation();
-      await store.syncCompute();
-      for (let i = 0; i < 6; i++) await Promise.resolve();
+    expect(store.isProbingSlot0).toBe(false);
+    expect(store.slot0Recommendation?.recommendedIndex).toBe(3);
+    expect(store.slot0Recommendation?.recommendedOperatorId).toBe(state.squad[3].operatorId);
+    expect(store.slot0Recommendation?.dpsGainPct).toBeCloseTo(0.25, 2);
 
-      expect(store.state.squad[0].operatorId).toBe(state.squad[3].operatorId);
-      expect(store.isProbingSlot0).toBe(false);
-      expect(store.slot0ProbeProgress).toBeNull();
-      expect(store.slot0Recommendation).toBeNull();
-      expect(workerMocks.solveCombatAsync.mock.calls.length).toBe(callsBeforeApply);
+    // Apply recommendation -> atomically swaps slot 0 and slot 3, undo restores original order
+    store.applySlot0Recommendation();
+    expect(store.state.squad[0].operatorId).toBe(state.squad[3].operatorId);
+    expect(store.state.squad[3].operatorId).toBe(state.squad[0].operatorId);
+    expect(store.slot0Recommendation).toBeNull();
 
-      // Undoing the swap back to the original order also hits cache with ZERO worker calls
-      appHistory.undo();
-      await store.syncCompute();
-      for (let i = 0; i < 6; i++) await Promise.resolve();
-
-      expect(store.state.squad[0].operatorId).toBe(state.squad[0].operatorId);
-      expect(store.isProbingSlot0).toBe(false);
-      expect(store.slot0Recommendation?.recommendedSlotIndex).toBe(3);
-      expect(workerMocks.solveCombatAsync.mock.calls.length).toBe(callsBeforeApply);
-    } finally {
-      if (prevWorker === undefined) {
-        vi.stubGlobal("Worker", undefined);
-      } else {
-        vi.stubGlobal("Worker", prevWorker);
-      }
-    }
+    appHistory.undo();
+    expect(store.state.squad[0].operatorId).toBe(state.squad[0].operatorId);
+    expect(store.state.squad[3].operatorId).toBe(state.squad[3].operatorId);
   });
 });

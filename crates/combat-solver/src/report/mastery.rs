@@ -1,25 +1,23 @@
 use crate::api::{
-    Elem, InstructionActionKind, MasteryHighlight, MasteryTier, OperatorMasteryPriorityReport,
-    ProgramInstruction, ScenarioMode, SkillMasteryEntryReport, SkillSlotKey, SlotLoadoutInput,
-    TargetInput, TierKey,
+    Elem, MasteryHighlight, MasteryTier, OperatorMasteryPriorityReport, ProgramInstruction,
+    ScenarioMode, SkillMasteryEntryReport, SkillSlotKey, SlotLoadoutInput, TargetInput, TierKey,
 };
 use crate::catalog::{CATALOG, CatalogOperator};
 use crate::engine::scheduler::{SimulationResult, execute_program};
-use crate::engine::world::SquadSlotStatic;
-use crate::operators::{
-    CompileView, MoveList, ScenarioRequirements, StartView, compile_discovered_kit,
-};
+use crate::engine::world::{SquadSlotStatic, compile_slot_program};
 use crate::report::energy::program_charge_reports;
+use crate::rules::{ActionButton, ScalarExpr};
 
-fn compiled_combo_base_cd_sec(slot: &SquadSlotStatic, slot0_elem: Elem) -> Option<f64> {
-    let st = slot.kit.initial_state(StartView { hot_start: false });
-    let view = slot.probe_world_view(slot.slot, slot0_elem);
-    let mut moves = MoveList::default();
-    slot.kit.describe_moves(&st, view, &mut moves);
-    moves
+fn compiled_combo_base_cd_sec(slot: &SquadSlotStatic) -> Option<f64> {
+    slot.program
+        .ir
+        .actions
         .iter()
-        .find(|m| m.action() == InstructionActionKind::Combo)
-        .map(|m| (m.cd_ms as f64) / 1000.0)
+        .find(|r| r.button == ActionButton::Combo)
+        .and_then(|r| match *slot.program.ir.exprs.get(r.cd_ms) {
+            ScalarExpr::Const(ms) if ms > 0.0 => Some(ms / 1000.0),
+            _ => None,
+        })
 }
 
 const SKILL_META: [(SkillSlotKey, u8); 4] = [
@@ -31,6 +29,7 @@ const SKILL_META: [(SkillSlotKey, u8); 4] = [
 
 fn recompile_slot_with_skills(
     base_slot: &SquadSlotStatic,
+    base_input: &SlotLoadoutInput,
     elite: u8,
     potential: u8,
     skill_levels: [u8; 4],
@@ -38,17 +37,13 @@ fn recompile_slot_with_skills(
     let Some(cat_op) = CATALOG.resolve_operator(base_slot.operator_id) else {
         return base_slot.clone();
     };
-    let kit = compile_discovered_kit(
-        base_slot.panel.op_idx,
-        CompileView {
-            op: cat_op,
-            elite,
-            potential: potential.min(5),
-            skill_levels,
-            wisd: base_slot.panel.stance_attrs.0,
-            will: base_slot.panel.stance_attrs.1,
-        },
-    );
+    let mut mod_input = base_input.clone();
+    mod_input.elite = elite;
+    mod_input.potential = potential.min(5);
+    mod_input.skill_levels = skill_levels;
+    let Some(program) = compile_slot_program(&mod_input, &base_slot.panel) else {
+        return base_slot.clone();
+    };
     let (_, _, _, _, plunge_mult, atk_is_phys) = cat_op.standard_attack_compile(skill_levels[0]);
     let plunge_elem = if atk_is_phys {
         Elem::Physical
@@ -56,7 +51,7 @@ fn recompile_slot_with_skills(
         cat_op.element
     };
     let mut cloned = base_slot.clone();
-    cloned.kit = kit;
+    cloned.program = program;
     cloned.finisher_mult = cat_op.finisher_mult(skill_levels[0]);
     cloned.plunge_mult = plunge_mult;
     cloned.plunge_elem = plunge_elem;
@@ -227,7 +222,6 @@ struct MasteryRefBaseline<'a> {
     ref_team_dps: f64,
     ref_ult_casts_total: u32,
     ref_combo_casts_total: u32,
-    slot0_elem: Elem,
 }
 
 #[derive(Clone, Copy)]
@@ -244,17 +238,16 @@ impl ComboCdAlignment {
         saved_slot: &SquadSlotStatic,
         all9_slot: &SquadSlotStatic,
         cat_op: &CatalogOperator,
-        slot0_elem: Elem,
         is_wisd_dominant: bool,
     ) -> Self {
-        let eff_combo_9 = compiled_combo_base_cd_sec(all9_slot, slot0_elem)
+        let eff_combo_9 = compiled_combo_base_cd_sec(all9_slot)
             .unwrap_or_else(|| {
                 inspect_catalog_mastery_delta(cat_op, SkillSlotKey::Combo, is_wisd_dominant)
                     .cd_9
                     .max(1.5)
             })
             .max(1.5);
-        let eff_combo_12 = compiled_combo_base_cd_sec(saved_slot, slot0_elem)
+        let eff_combo_12 = compiled_combo_base_cd_sec(saved_slot)
             .unwrap_or_else(|| {
                 inspect_catalog_mastery_delta(cat_op, SkillSlotKey::Combo, is_wisd_dominant)
                     .cd_12
@@ -291,6 +284,7 @@ impl OperatorMasteryEval<'_> {
     ) -> (SimulationResult, f64, bool) {
         m3_squad[self.dense_idx] = recompile_slot_with_skills(
             self.saved_slot,
+            self.inp,
             self.inp.elite.max(4),
             self.inp.potential,
             skill_levels,
@@ -321,6 +315,7 @@ impl OperatorMasteryEval<'_> {
                 * (1.0 - self.cd_align.orig_cdr).max(0.1);
             let mut aligned = recompile_slot_with_skills(
                 self.saved_slot,
+                self.inp,
                 self.inp.elite.max(4),
                 self.inp.potential,
                 skill_levels,
@@ -348,10 +343,7 @@ fn cluster_skill_tiers(
 ) -> Vec<Vec<SkillSlotKey>> {
     let mut active_indices: Vec<usize> = (0..4).filter(|&i| raw_scores[i] >= 0.35).collect();
     if active_indices.is_empty()
-        && saved_slot
-            .kit
-            .scenario_requirements()
-            .contains(ScenarioRequirements::DEFENSIVE_OR_HEALER)
+        && (saved_slot.program.summary.heals || saved_slot.program.summary.grants_shield)
     {
         active_indices = (1..4).filter(|&i| active_utility[i]).collect();
     }
@@ -422,15 +414,14 @@ fn evaluate_operator_mastery(
     ];
     let ref_pers_dmg = sim_slot_damage(base.ref_sim, dense_idx);
     let is_wisd_dominant = saved_slot.panel.stance_attrs.0 >= saved_slot.panel.stance_attrs.1;
-    let all9_slot =
-        recompile_slot_with_skills(&saved_slot, inp.elite.max(4), inp.potential, [9, 9, 9, 9]);
-    let cd_align = ComboCdAlignment::compute(
+    let all9_slot = recompile_slot_with_skills(
         &saved_slot,
-        &all9_slot,
-        cat_op,
-        base.slot0_elem,
-        is_wisd_dominant,
+        inp,
+        inp.elite.max(4),
+        inp.potential,
+        [9, 9, 9, 9],
     );
+    let cd_align = ComboCdAlignment::compute(&saved_slot, &all9_slot, cat_op, is_wisd_dominant);
     let eval = OperatorMasteryEval {
         ctx,
         base,
@@ -560,7 +551,6 @@ pub fn compute_squad_mastery_priorities(
         return Vec::new();
     }
 
-    let slot0_elem = SquadSlotStatic::slot0_elem(ctx.squad);
     let all_already_m3 = ctx.squad.iter().all(|s| {
         ctx.chosen_inputs
             .get(s.slot as usize)
@@ -574,7 +564,13 @@ pub fn compute_squad_mastery_priorities(
             .iter()
             .map(|s| {
                 let inp = &ctx.chosen_inputs[s.slot as usize];
-                recompile_slot_with_skills(s, inp.elite.max(4), inp.potential, [12, 12, 12, 12])
+                recompile_slot_with_skills(
+                    s,
+                    inp,
+                    inp.elite.max(4),
+                    inp.potential,
+                    [12, 12, 12, 12],
+                )
             })
             .collect()
     };
@@ -606,7 +602,6 @@ pub fn compute_squad_mastery_priorities(
         ref_team_dps: sim_elapsed_dps(ref_sim),
         ref_ult_casts_total,
         ref_combo_casts_total,
-        slot0_elem,
     };
 
     let mut reports = Vec::with_capacity(ctx.squad.len());

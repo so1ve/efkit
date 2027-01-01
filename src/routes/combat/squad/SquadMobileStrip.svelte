@@ -10,7 +10,7 @@
   } from "#lib/domains/combat/catalog";
   import { inspectSlotLocks } from "#lib/domains/combat/locks";
   import { OPERATOR_META } from "#lib/domains/operators/operators.gen";
-  import { RESOLVED_ROLE_LABELS, ROLE_BADGE_LABELS } from "#lib/i18n/combat-core";
+  import { formatBuildRegionBadge } from "#lib/i18n/combat-core";
   import { combatStore } from "#lib/stores/combat.svelte";
   import { getEquipPicture } from "#lib/utils/assets/equips";
   import { getItemPicture } from "#lib/utils/assets/items";
@@ -52,7 +52,7 @@
       {const op = $derived(getCombatOperator(slot.operatorId))}
       {const wpn = $derived(getCombatCatalog().weapons[slot.weaponId])}
       {const panel = $derived(snap.panel)}
-      {const roleRep = $derived(snap.roleReport)}
+      {const capRep = $derived(snap.capabilityReport)}
       {const chargeRep = $derived(snap.chargeReport)}
       {const suitPic = $derived(
         getEquipPicture(
@@ -67,9 +67,8 @@
       )}
       {const equipped = $derived(snap.consumables)}
       {const roleText = $derived(
-        (panel?.stanceBadge ? ROLE_BADGE_LABELS[panel.stanceBadge] : null) ||
-          (roleRep?.badge ? ROLE_BADGE_LABELS[roleRep.badge] : null) ||
-          RESOLVED_ROLE_LABELS[roleRep?.resolved ?? "sub_core"],
+        formatBuildRegionBadge(panel?.stanceBadge ?? capRep?.buildRegionBadge) ??
+          (isMain ? "主控" : `0${idx + 1}号`),
       )}
       {const opMeta = $derived(OPERATOR_META[slot.operatorId])}
       {const opPic = $derived(getOperatorPicture(opMeta.portrait))}

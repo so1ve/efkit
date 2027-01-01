@@ -10,8 +10,7 @@
     type CombatCatalogOperator,
   } from "#lib/domains/combat/catalog";
   import {
-    RESOLVED_ROLE_LABELS,
-    ROLE_BADGE_LABELS,
+    formatBuildRegionBadge,
     SKILL_SLOT_INDEX,
     SKILL_SLOT_LABELS,
   } from "#lib/i18n/combat-core";
@@ -154,7 +153,8 @@
   <div class="ef-resp-cards tabular-nums">
     {#each squad as slot, idx (`m-mst-${idx}-${slot.operatorId}`)}
       {const rep = $derived(masteryList.find((m) => m.slot === idx))}
-      {const rl = $derived(solution.resolvedRoles.find((r) => r.slot === idx))}
+      {const cap = $derived(solution.slotCapabilities.find((r) => r.slot === idx))}
+      {const badgeLabel = $derived(formatBuildRegionBadge(cap?.buildRegionBadge))}
       {#if rep}
         {const skipped = $derived(rep.skills.filter((s) => s.rank === 0))}
         <button type="button" class={["ef-subcard mps-mcard", idx === activeSlotIdx && "is-cur"]} onclick={() => onSelectSlot(idx)}>
@@ -162,7 +162,7 @@
             <div class="mps-op-id">
               <OperatorAvatar name={slot.operatorId} size="xs" />
               <strong>{OPERATOR_META[slot.operatorId].name}</strong>
-              <span class="ef-badge">{rl?.badge ? ROLE_BADGE_LABELS[rl.badge] : RESOLVED_ROLE_LABELS[rl?.resolved ?? "sub_core"]}</span>
+              {#if badgeLabel}<span class="ef-badge">{badgeLabel}</span>{/if}
             </div>
             <span class="mps-gain font-display-num">+{rep.fullM3TeamGainPct.toFixed(1)}%</span>
           </div>
@@ -179,7 +179,7 @@
     <table class="ef-table mps-table tabular-nums">
       <thead>
         <tr>
-          <th>干员 / 定位</th>
+          <th>干员</th>
           <th>本轴专精优先级 (= 同级并列，无严格先后)</th>
           <th>可缓 / 未施放</th>
           <th class="is-num">全专三总收益</th>
@@ -188,7 +188,8 @@
       <tbody>
         {#each squad as slot, idx (`mst-row-${idx}-${slot.operatorId}`)}
           {const rep = $derived(masteryList.find((m) => m.slot === idx))}
-          {const rl = $derived(solution.resolvedRoles.find((r) => r.slot === idx))}
+          {const cap = $derived(solution.slotCapabilities.find((r) => r.slot === idx))}
+          {const badgeLabel = $derived(formatBuildRegionBadge(cap?.buildRegionBadge))}
           {#if rep}
             {const skipped = $derived(rep.skills.filter((s) => s.rank === 0))}
             <tr
@@ -207,7 +208,7 @@
                 <div class="mps-op-id">
                   <OperatorAvatar name={slot.operatorId} size="xs" />
                   <strong>{OPERATOR_META[slot.operatorId].name}</strong>
-                  <span class="ef-badge">{rl?.badge ? ROLE_BADGE_LABELS[rl.badge] : RESOLVED_ROLE_LABELS[rl?.resolved ?? "sub_core"]}</span>
+                  {#if badgeLabel}<span class="ef-badge">{badgeLabel}</span>{/if}
                 </div>
               </td>
               <td>{@render priorityChain(rep)}</td>

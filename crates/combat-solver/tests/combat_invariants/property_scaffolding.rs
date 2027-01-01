@@ -3,11 +3,16 @@ use proptest::prelude::*;
 use proptest::sample::{Index, select};
 use proptest::test_runner::FileFailurePersistence;
 
-use super::archetypes::{ARCHETYPE_IDS, request};
+use super::archetypes::{
+    ARCHETYPE_IDS,
+    presets::{query_slots, query_slots_mut, tiers_of},
+    query,
+};
 use super::checked_dps;
 
-fn replay_request(req: &CombatSolveRequest, tier: &TierSolutionReport) -> CombatReplayRequest {
-    let mut squad = req.squad.clone();
+fn replay_request(q: &SolveQuery, tier: &TierSolutionReport) -> CombatReplayRequest {
+    let team = &q.teams[0];
+    let mut squad = query_slots(q).to_vec();
     for choice in &tier.squad_loadout {
         let slot = &mut squad[choice.slot as usize];
         slot.weapon_id.clone_from(&choice.weapon_id);
@@ -18,11 +23,10 @@ fn replay_request(req: &CombatSolveRequest, tier: &TierSolutionReport) -> Combat
     }
     CombatReplayRequest {
         tier: Some(tier.tier),
-        resolved_roles: Some(tier.resolved_roles.iter().map(|r| r.resolved).collect()),
         squad,
-        target: req.target.clone(),
-        scenario: req.scenario,
-        timed_seconds: req.timed_seconds,
+        target: team.target.clone(),
+        scenario: team.scenario,
+        timed_seconds: team.timed_seconds,
         main_control_operator_id: tier.main_control_operator_id.clone(),
         pinned_combo_priority: None,
         program: tier.program.clone(),
@@ -62,11 +66,11 @@ proptest! {
 
     #[test]
     fn prop_replay_deterministic_invariance(id in select(&ARCHETYPE_IDS), cut in any::<Index>()) {
-        let req = request(id);
-        let resp = combat::solve(&req);
+        let q = query(id);
+        let resp = combat::solve_query(&q);
         checked_dps(id, &resp);
-        for tier in &resp.tiers {
-            let mut input = replay_request(&req, tier);
+        for tier in tiers_of(&resp) {
+            let mut input = replay_request(&q, tier);
             assert_same_replay(&replay(&input), tier);
 
             input.program.truncate(cut.index(input.program.len() + 1));
@@ -78,11 +82,11 @@ proptest! {
 
     #[test]
     fn prop_tier_and_gear_scope_monotonicity(id in select(&ARCHETYPE_IDS)) {
-        let mut req = request(id);
+        let mut q = query(id);
         let mut solve = |scope, auto| {
-            req.gear_scope = scope;
-            req.auto_consumables = auto;
-            let dps = checked_dps(id, &combat::solve(&req));
+            q.teams[0].gear_scope = scope;
+            q.teams[0].auto_consumables = auto;
+            let dps = checked_dps(id, &combat::solve_query(&q));
             assert!(dps[2] >= dps[1] && dps[1] >= dps[0],"{id} {scope:?} auto={auto}: {dps:?}");
             dps
         };
@@ -101,13 +105,16 @@ proptest! {
 #[test]
 fn auto_consumables_preserves_unlocked_incumbent() {
     let id = "mifu_skill_chain";
-    let mut req = request(id);
-    req.squad[0].tactical_item_id = Some("item_inkbiter_1_wgshoal_1_1".into());
-    req.squad[0].prebattle_potion_id = Some("item_inn_drink_10".into());
-    assert!(!req.squad[0].tactical_item_locked && !req.squad[0].prebattle_potion_locked);
-    let base = checked_dps(id, &combat::solve(&req));
-    req.auto_consumables = true;
-    let assisted = checked_dps(id, &combat::solve(&req));
+    let mut q = query(id);
+    {
+        let slots = query_slots_mut(&mut q);
+        slots[0].tactical_item_id = Some("item_inkbiter_1_wgshoal_1_1".into());
+        slots[0].prebattle_potion_id = Some("item_inn_drink_10".into());
+        assert!(!slots[0].tactical_item_locked && !slots[0].prebattle_potion_locked);
+    }
+    let base = checked_dps(id, &combat::solve_query(&q));
+    q.teams[0].auto_consumables = true;
+    let assisted = checked_dps(id, &combat::solve_query(&q));
     for i in 0..3 {
         assert!(assisted[i] >= base[i], "{assisted:?} below {base:?}");
     }

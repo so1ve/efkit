@@ -4,7 +4,7 @@
   import EnhancedImg from "#lib/components/ui/EnhancedImg.svelte";
   import type { HoldKind, InstructionActionKind } from "#lib/domains/combat/api.gen";
   import { resolveCueSkillIcon } from "#lib/domains/combat/catalog";
-  import { isSpecialAccentForm } from "#lib/domains/combat/forms";
+  import { isSpecialAccentForm } from "#lib/domains/combat/forms.gen";
   import {
     buildOperatorPaletteMoves,
     resolveActiveControllerAtCursor,

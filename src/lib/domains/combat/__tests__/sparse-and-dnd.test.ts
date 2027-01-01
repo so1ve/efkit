@@ -21,7 +21,7 @@ import {
   resolveActiveControllerAtCursor,
 } from "#lib/domains/combat/timeline-editor";
 import type { CombatPlannerState } from "#lib/domains/combat/types";
-import { isSpecialAccentForm } from "#lib/domains/combat/forms";
+import { isSpecialAccentForm } from "#lib/domains/combat/forms.gen";
 import { OPERATOR_ID } from "#lib/domains/operators/operators.gen";
 import { isDragPayloadChannel, unwrapDragData, wrapDragData } from "#lib/utils/dnd.svelte";
 import {

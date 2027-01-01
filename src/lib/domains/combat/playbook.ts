@@ -3,10 +3,9 @@ import type {
   ScenarioMode,
   TierSolutionReport,
 } from "./api.gen";
-import { isMicroToggleForm } from "./forms";
+import { isMicroToggleForm } from "./forms.gen";
 import {
   getCuePlayerOps,
-  isFinalStrikeComboTrigger,
   isIsomorphicChargeLoop,
 } from "./report-metrics";
 
@@ -91,16 +90,18 @@ function deriveControllerPlan(
   executed: readonly CueInstructionReport[],
 ): PlaybookControllerPlan {
   const mainOperatorId =
-    solution.mainControlOperatorId || solution.resolvedRoles[0]?.operatorId || "";
-  const roleBySlot = new Map(solution.resolvedRoles.map((r) => [r.slot, r]));
+    solution.mainControlOperatorId || solution.slotCapabilities[0]?.operatorId || "";
+  const capBySlot = new Map(solution.slotCapabilities.map((c) => [c.slot, c]));
 
   const usesHeavyTrigger = executed.some((cue) => {
     if (cue.action === "combo") {
-      const trig =
-        cue.linkage?.kind === "combo_from_trigger"
-          ? cue.linkage.trigger
-          : roleBySlot.get(cue.slot)?.comboTrigger;
-      if (trig && isFinalStrikeComboTrigger(trig)) return true;
+      if (
+        cue.linkage?.kind === "combo_from_trigger" &&
+        cue.linkage.causalFactKey === "final_strike_impact"
+      ) {
+        return true;
+      }
+      if (capBySlot.get(cue.slot)?.isFinalStrikeCombo) return true;
     }
     const reason = cue.waitBefore?.reason;
     if (!reason) return false;
@@ -157,7 +158,7 @@ function deriveSpPlan(
   scenario: ScenarioMode,
   executed: readonly CueInstructionReport[],
 ): PlaybookSpPlan | null {
-  if (solution.resolvedRoles.length <= 1) return null;
+  if (solution.slotCapabilities.length <= 1) return null;
   const paid = executed.filter((c) => c.spCost > 0.05);
   if (!paid.length) {
     return { noSpend: true, groups: [], skippedOperatorIds: [] };
@@ -195,7 +196,7 @@ function deriveSpPlan(
   );
   if (burstGroup) groups.push(burstGroup);
 
-  const skippedOperatorIds = solution.resolvedRoles
+  const skippedOperatorIds = solution.slotCapabilities
     .filter(
       (r) =>
         !executed.some(
@@ -211,14 +212,14 @@ export function resolveComboPriorityOrder(
   solution: TierSolutionReport,
   _executed?: readonly CueInstructionReport[],
 ): PlaybookComboPriorityOrder | null {
-  const roleBySlot = new Map(solution.resolvedRoles.map((r) => [r.slot, r]));
+  const capBySlot = new Map(solution.slotCapabilities.map((r) => [r.slot, r]));
   const hasConflict = solution.issues.some((i) => i.code === "combo_priority_conflict");
 
   if (!solution.comboPrioritySlots || solution.comboPrioritySlots.length < 2) {
     return null;
   }
   const operatorIds = solution.comboPrioritySlots
-    .map((slot) => roleBySlot.get(slot)?.operatorId ?? "")
+    .map((slot) => capBySlot.get(slot)?.operatorId ?? "")
     .filter(Boolean);
   if (operatorIds.length < 2) return null;
   return {

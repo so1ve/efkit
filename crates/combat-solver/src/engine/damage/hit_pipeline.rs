@@ -1,10 +1,12 @@
-use crate::engine::observers::{HitEventKind, SimEvent, SimSink};
-use crate::engine::world::{SquadSlotStatic, WorldState};
-use crate::equipment::GearPostHitCritCtx;
-use crate::equipment::hooks::{
-    WeaponEvent, on_post_hit_crit, weapon_hit_segment_dmg_bonus, weapon_hit_segment_post,
+use crate::api::Elem;
+use crate::engine::interpreter::{
+    eval_final_strike_poise_bonus, eval_hit_segment_dmg_bonus, run_hit_segment_post_blocks,
 };
-use crate::operators::{CombatFact, HitOrder, HitSkillKind};
+use crate::engine::observers::{HitEventKind, SimEvent, SimSink};
+use crate::engine::reactions::{EventList, SyncEventDispatcher};
+use crate::engine::types::HitOrder;
+use crate::engine::world::{SquadSlotStatic, WorldState};
+use crate::rules::{BattleEvent, BuffStat, EventHeader, EventKind, EventPhase, HitSkillKind};
 
 use super::breakdown::{HitTraceContext, record_hit};
 use super::zones::accumulate_hit_zones;
@@ -23,7 +25,8 @@ pub fn apply_poise_and_check_stagger(
     source_slot: u8,
     squad: &[SquadSlotStatic],
     raw_poise: f64,
-    pending_facts: &mut crate::operators::FactList,
+    program_index: Option<usize>,
+    pending_events: &mut EventList,
 ) {
     if raw_poise <= 0.0 {
         return;
@@ -40,11 +43,18 @@ pub fn apply_poise_and_check_stagger(
     let added = raw_poise * (1.0 + poise_bonus);
     world.target.poise_current += added;
     let enemy = world.target.enemy;
+    let hdr = EventHeader {
+        actor: Some(source_slot),
+        instigator: Some(source_slot),
+        controller: world.current_controller_slot(),
+        phase: EventPhase::DeferredReaction,
+        program_index,
+    };
     if let Some(enemy) = enemy {
         for pct in &enemy.poise_knots {
             let threshold = pct * world.target.poise_max;
             if before < threshold && world.target.poise_current >= threshold {
-                pending_facts.push(CombatFact::StaggerNodeReached);
+                pending_events.push(BattleEvent::simple(hdr, EventKind::StaggerNodeReached));
             }
         }
     }
@@ -53,33 +63,8 @@ pub fn apply_poise_and_check_stagger(
         let duration = enemy.and_then(|e| e.stagger_seconds).unwrap_or(8.0);
         world.target.stagger_until_ms = now + (duration * 1000.0).round() as u64;
         world.target.finisher_ready = world.target.conditions.enable_finisher;
-        pending_facts.push(CombatFact::TargetStaggered);
+        pending_events.push(BattleEvent::simple(hdr, EventKind::TargetStaggered));
     }
-}
-
-#[inline]
-fn apply_post_hit_crit_procs(
-    world: &mut WorldState,
-    slot_idx: usize,
-    slot_static: &SquadSlotStatic,
-    hit: &HitOrder,
-    hits: usize,
-    c_rate: f64,
-) {
-    let panel = &slot_static.panel;
-    let event = world.gear_event();
-    let sw = &mut world.active_slots_mut()[slot_idx];
-    on_post_hit_crit(
-        &GearPostHitCritCtx {
-            event,
-            hit_kind: hit.kind,
-            hits,
-            c_rate,
-            suit_passive: &panel.suit_passive,
-        },
-        &mut sw.weapon_rt,
-        &mut sw.suit_rt,
-    );
 }
 
 #[derive(Clone, Copy, PartialEq, Eq)]
@@ -89,35 +74,53 @@ pub enum DamageKind {
     Arts,
 }
 
-pub fn deal_hit_damage<S: SimSink>(
+#[allow(clippy::too_many_arguments)]
+pub fn deal_hit_damage<S: SimSink, D: SyncEventDispatcher>(
     world: &mut WorldState,
     slot_idx: usize,
     squad: &[SquadSlotStatic],
     hit: &HitOrder,
     kind: DamageKind,
-    pending_facts: &mut crate::operators::FactList,
+    dispatcher: &mut D,
+    pending_events: &mut EventList,
     sink: &mut S,
 ) -> f64 {
+    let program_index = sink.source().program_index;
     if hit.mult <= 0.0 && hit.flat_damage <= 0.0 {
         if hit.poise > 0.0 {
-            apply_poise_and_check_stagger(world, slot_idx as u8, squad, hit.poise, pending_facts);
+            apply_poise_and_check_stagger(
+                world,
+                slot_idx as u8,
+                squad,
+                hit.poise,
+                program_index,
+                pending_events,
+            );
         }
         return 0.0;
     }
 
     let mut boosted;
     let hit = if hit.is_final_strike && world.current_controller_slot() == slot_idx as u8 {
-        pending_facts.push(CombatFact::FinalStrikeImpact {
-            controller_slot: slot_idx as u8,
-            infliction: world.target.primary.active_inflict_elem(),
-            frozen: world.target.primary.is_frozen(world.clock.combat_ms),
-            target_was_clean: world.target.break_stacks == 0
-                && world.target.primary.inflict_stacks == 0,
-        });
+        let mut fs_ev = BattleEvent::simple(
+            EventHeader {
+                actor: Some(slot_idx as u8),
+                instigator: Some(slot_idx as u8),
+                controller: slot_idx as u8,
+                phase: EventPhase::DeferredReaction,
+                program_index,
+            },
+            EventKind::FinalStrikeImpact,
+        );
+        fs_ev.elem = world.target.primary.active_inflict_elem();
+        fs_ev.flag_a = world.target.break_stacks == 0 && world.target.primary.inflict_stacks == 0;
+        fs_ev.flag_b = world.target.primary.is_frozen(world.clock.combat_ms);
+        pending_events.push(fs_ev);
+
         boosted = hit.clone();
-        boosted.poise *= 1.0 + squad[slot_idx].panel.weapon_passive.final_strike_poise();
+        boosted.poise *= 1.0 + eval_final_strike_poise_bonus(world, squad, slot_idx);
         for buff in &world.buffs {
-            if let crate::operators::BuffStat::FinalStrike { poise } = buff.stat
+            if let BuffStat::FinalStrike { poise } = buff.stat
                 && buff.expires_combat_ms > world.clock.combat_ms
                 && buff.target.applies_to_slot(buff.owner_slot, slot_idx as u8)
             {
@@ -154,9 +157,16 @@ pub fn deal_hit_damage<S: SimSink>(
             HitSkillKind::Battle | HitSkillKind::Combo | HitSkillKind::Ultimate
         )
     {
-        pending_facts.push(CombatFact::AmplifiedSkillHit {
-            source_slot: slot_u8,
-        });
+        pending_events.push(BattleEvent::simple(
+            EventHeader {
+                actor: Some(slot_u8),
+                instigator: Some(slot_u8),
+                controller: world.current_controller_slot(),
+                phase: EventPhase::DeferredReaction,
+                program_index,
+            },
+            EventKind::AmplifiedSkillHit,
+        ));
     }
     let ability_scalar = panel.ability_scalar(zones.all_attr_pct);
     let runtime_atk = (((r.base_atk_total as f64) * (1.0 + zones.runtime_atk_pct) + r.flat_atk)
@@ -197,19 +207,18 @@ pub fn deal_hit_damage<S: SimSink>(
 
     let mut total_expected = 0.0;
     let mut wb_sum = 0.0;
+    let has_seg = slot_static.program.has_hit_segment_modifiers;
 
     for _ in 0..hits {
-        let wb_bonus = weapon_hit_segment_dmg_bonus(
-            &panel.weapon_passive,
-            &world.active_slots()[slot_idx].weapon_rt,
-            hit_elem,
-            now,
-        );
+        let wb_bonus = if has_seg {
+            eval_hit_segment_dmg_bonus(world, squad, slot_idx, hit, is_reaction)
+        } else {
+            0.0
+        };
         wb_sum += wb_bonus;
         let seg_dmg = base_expected * (1.0 + zones.dmg_bonus + wb_bonus).max(0.0);
         total_expected += seg_dmg;
 
-        // Exclude subsequent true damage settlements from the pool.
         for pool in &mut world.target.damage_pools {
             if pool.expires_combat_ms > now && pool.rate > 0.0 {
                 pool.accumulated += seg_dmg * pool.rate;
@@ -225,39 +234,60 @@ pub fn deal_hit_damage<S: SimSink>(
             }
         }
 
-        weapon_hit_segment_post(
-            &panel.weapon_passive,
-            &mut world.active_slots_mut()[slot_idx].weapon_rt,
-            c_rate,
-            now,
-        );
+        if has_seg {
+            run_hit_segment_post_blocks(world, squad, slot_idx, hit, is_reaction, c_rate);
+        }
     }
 
-    // Apply poise AFTER damage calculation (matching official hit resolution order)
     if hit.poise > 0.0 {
-        apply_poise_and_check_stagger(world, slot_u8, squad, hit.poise, pending_facts);
-    }
-
-    if !is_reaction && panel.weapon_passive.listens_to_hit() {
-        crate::engine::reactions::weapon_event(
+        apply_poise_and_check_stagger(
             world,
-            slot_idx,
+            slot_u8,
             squad,
-            WeaponEvent::Hit {
-                kind: hit.kind,
-                final_strike: hit.is_final_strike,
-                controller: world.current_controller_slot() == slot_u8,
-                cold: world.target.primary.active_inflict_elem() == Some(crate::api::Elem::Cryst),
-            },
-            sink,
+            hit.poise,
+            program_index,
+            pending_events,
         );
     }
-    // Apply crit stacks after damage.
-    if !is_reaction && c_rate > 0.0 {
-        apply_post_hit_crit_procs(world, slot_idx, slot_static, hit, hits, c_rate);
+
+    if !is_reaction {
+        if (slot_static.program.event_interest_mask & EventKind::HitDealt.bit()) != 0 {
+            let mut hit_ev = BattleEvent::simple(
+                EventHeader {
+                    actor: Some(slot_u8),
+                    instigator: Some(slot_u8),
+                    controller: world.current_controller_slot(),
+                    phase: EventPhase::AfterHit,
+                    program_index,
+                },
+                EventKind::HitDealt,
+            );
+            hit_ev.skill_kind = Some(hit.kind);
+            hit_ev.flag_a = hit.is_final_strike;
+            hit_ev.flag_b = world.current_controller_slot() == slot_u8;
+            hit_ev.flag_c = world.target.primary.active_inflict_elem() == Some(Elem::Cryst);
+            dispatcher.dispatch_sync(world, EventPhase::AfterHit, hit_ev, pending_events, sink);
+        }
+        if c_rate > 0.0
+            && (slot_static.program.event_interest_mask & EventKind::PostHitCrit.bit()) != 0
+        {
+            let mut crit_ev = BattleEvent::simple(
+                EventHeader {
+                    actor: Some(slot_u8),
+                    instigator: Some(slot_u8),
+                    controller: world.current_controller_slot(),
+                    phase: EventPhase::AfterHit,
+                    program_index,
+                },
+                EventKind::PostHitCrit,
+            );
+            crit_ev.skill_kind = Some(hit.kind);
+            crit_ev.count = hits.min(255) as u8;
+            crit_ev.scalar_a = c_rate;
+            dispatcher.dispatch_sync(world, EventPhase::AfterHit, crit_ev, pending_events, sink);
+        }
     }
 
-    // Optional first-order partial derivatives for gear adaptation (skipped on beam hot path!)
     if S::SENSITIVITY
         && let Some(sens_arr) = sink.sensitivity_mut()
         && let Some(sens) = sens_arr.get_mut(slot_idx)
@@ -357,21 +387,27 @@ pub fn settle_fixed_true_damage<S: SimSink>(
     slot_idx: usize,
     squad: &[SquadSlotStatic],
     order: FixedTrueDamageOrder,
-    pending_facts: &mut crate::operators::FactList,
+    pending_events: &mut EventList,
     sink: &mut S,
 ) -> f64 {
+    let source = sink.source();
     if order.poise > 0.0 {
-        apply_poise_and_check_stagger(world, slot_idx as u8, squad, order.poise, pending_facts);
+        apply_poise_and_check_stagger(
+            world,
+            slot_idx as u8,
+            squad,
+            order.poise,
+            source.program_index,
+            pending_events,
+        );
     }
     if order.amount <= 0.0 {
         return 0.0;
     }
-    // IMPORTANT: True damage pool settlement does NOT recursively re-record into any DamageRecordingPool!
     world.total_damage += order.amount;
     world.active_slots_mut()[slot_idx].stats.true_damage += order.amount;
 
     if S::ENABLED {
-        let source = sink.source();
         sink.emit(SimEvent::HitDealt {
             program_index: source.program_index,
             press_slot: source.press_slot.map(|s| world.formation_slot(s)),

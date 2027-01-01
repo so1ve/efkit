@@ -1,3 +1,5 @@
+#![allow(dead_code)]
+
 use endfield_combat_solver::api::*;
 use endfield_combat_solver::catalog::CATALOG;
 
@@ -24,7 +26,7 @@ pub fn default_target() -> TargetInput {
     }
 }
 
-pub fn mk_op(key: &str, role: RoleIntent) -> SlotLoadoutInput {
+pub fn mk_op(key: &str) -> SlotLoadoutInput {
     let cat = &*CATALOG;
     let op = cat
         .resolve_operator(key)
@@ -45,7 +47,6 @@ pub fn mk_op(key: &str, role: RoleIntent) -> SlotLoadoutInput {
         weapon_pool: None,
         equip_ids: default_equips(),
         equip_forge: 3,
-        role_intent: role,
         weapon_locked: false,
         equip_locked: [false; 4],
         locked_suit_id: None,
@@ -60,4 +61,46 @@ pub fn mk_op(key: &str, role: RoleIntent) -> SlotLoadoutInput {
         extra_ult_charge: 0.0,
         extra_arts_intensity: 0.0,
     }
+}
+
+pub fn fixed_query(
+    squad: Vec<SlotLoadoutInput>,
+    target: TargetInput,
+    scenario: ScenarioMode,
+    timed_seconds: f64,
+    gear_scope: GearScope,
+) -> SolveQuery {
+    SolveQuery {
+        teams: vec![TeamQuery {
+            members: MemberDomain::Fixed { slots: squad },
+            formation: FormationMode::Fixed,
+            controller: ControllerDomain::Auto,
+            gear_scope,
+            program: ProgramDomainInput::Search,
+            target,
+            scenario,
+            timed_seconds,
+            tier_set: TierSet::All,
+            pinned_combo_priority: None,
+            derived_policies: Vec::new(),
+            auto_consumables: false,
+        }],
+        roster: RosterInput::default(),
+        inventory: InventoryInput::default(),
+        fidelity: SolveFidelity::Full,
+        ranking: RankingOptions::default(),
+    }
+}
+
+pub fn tiers_of(resp: &SolveResponse) -> &[TierSolutionReport] {
+    resp.raw_top
+        .first()
+        .map(|r| r.tiers.as_slice())
+        .unwrap_or(&[])
+}
+
+pub fn pinned_of(resp: &SolveResponse) -> Option<&TierSolutionReport> {
+    resp.raw_top
+        .first()
+        .and_then(|r| r.pinned_solution.as_ref())
 }

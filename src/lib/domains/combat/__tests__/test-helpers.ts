@@ -2,11 +2,11 @@ import { expect } from "vitest";
 import type {
   CombatReplayRequest,
   CombatReplayResponse,
-  CombatSolveRequest,
-  CombatSolveResponse,
   CombatTablesRequest,
   CombatTablesResponse,
   CueInstructionReport,
+  SolveQuery,
+  SolveResponse,
   TierSolutionReport,
 } from "#lib/domains/combat/api.gen";
 import { getCombatPresetById } from "#lib/domains/combat/presets";
@@ -15,7 +15,7 @@ import type { CombatPlannerState, ResolvedSlotLoadout } from "#lib/domains/comba
 import {
   compute_combat_tables_json,
   replay_combat_json,
-  solve_combat_json,
+  SolveSession,
 } from "#lib/wasm/combat/endfield_combat_solver.js";
 import { combatWasm } from "#lib/domains/combat/wasm";
 
@@ -25,9 +25,17 @@ function assertTestWasmReady(): void {
   }
 }
 
-export function solveCombatSync(req: CombatSolveRequest): CombatSolveResponse {
+export function solveQuerySync(query: SolveQuery): SolveResponse {
   assertTestWasmReady();
-  return JSON.parse(solve_combat_json(JSON.stringify(req))) as CombatSolveResponse;
+  const session = new SolveSession(JSON.stringify(query));
+  try {
+    while (!session.is_done()) {
+      session.advance(10_000);
+    }
+    return JSON.parse(session.result()) as SolveResponse;
+  } finally {
+    session.free();
+  }
 }
 
 export function replayCombatSync(req: CombatReplayRequest): CombatReplayResponse {
@@ -112,12 +120,12 @@ export function makeSyntheticSolution(
     mainControlOperatorId: squad[0].operatorId,
     comboPrioritySlots: squad.map((_, slot) => slot),
     comboPriorityConstrained: false,
-    resolvedRoles: squad.map((s, slot) => ({
+    slotCapabilities: squad.map((s, slot) => ({
       slot,
       operatorId: s.operatorId,
-      intent: "auto",
-      resolved: slot === 0 ? "primary_core" : slot === 1 ? "sub_core" : "pure_support",
-      comboTrigger: "arts_inflict_applied",
+      comboTriggerKey: "arts_inflict_applied",
+      isReactiveCombo: false,
+      isFinalStrikeCombo: false,
     })),
     squadLoadout: [],
     panels: [],

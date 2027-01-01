@@ -2,7 +2,6 @@ import type { AtlasOperator } from "#lib/domains/atlas";
 import type {
   BuffCoverageSpan,
   ChargeUltReport,
-  ComboTriggerKind,
   CueInstructionReport,
   CueWaitReport,
   EnemyBadgeEntry,
@@ -39,9 +38,9 @@ import {
   hasBadgeLabel,
 } from "./combat-buff-keys";
 import {
-  COMBO_TRIGGER_LABELS,
-  COMBO_TRIGGER_SHORT_LABELS,
   ELEM_LABELS,
+  formatComboTriggerLabel,
+  formatComboTriggerShortLabel,
   formatSpBars,
   HOLD_KIND_SHORT_LABELS,
   resolveOperatorName,
@@ -118,7 +117,7 @@ export function formatBuffCoverageGroupLabels(keys: readonly string[]): string[]
 function formatStanceLockoutShort(stanceKey: string): string {
   switch (stanceKey) {
     case "typhoeus_revelation_8":
-      return COMBO_TRIGGER_SHORT_LABELS.revelation_eight_stacks;
+      return formatComboTriggerShortLabel("revelation_eight_stacks");
     case "camille_ult_hunt":
       return "等追猎";
     case "si_ink_pool":
@@ -210,14 +209,14 @@ function formatStanceLockoutDetail(
 }
 
 function comboWaitLabel(
-  trigger: ComboTriggerKind,
+  triggerKey: string,
   squad: readonly string[] = [],
 ): string {
   const elements = new Set(squad.map((id) => getCombatOperator(id)?.element));
   const cold = elements.has("Cryst");
   const fire = elements.has("Fire");
   const natural = elements.has("Natural");
-  switch (trigger) {
+  switch (triggerKey) {
     case "cryst_or_fire_inflict_consumed":
       if (cold !== fire) return cold ? "等吞寒冷" : "等吞灼热";
       break;
@@ -232,7 +231,7 @@ function comboWaitLabel(
       if (fire !== natural) return fire ? "等燃烧" : "等腐蚀";
       break;
   }
-  return COMBO_TRIGGER_SHORT_LABELS[trigger];
+  return formatComboTriggerShortLabel(triggerKey);
 }
 
 function resolveSpRegenTarget(ctx: CueWaitDetailContext): {
@@ -295,7 +294,7 @@ export function formatCueWaitPill(
       isCausal = false;
       break;
     case "combo_trigger":
-      reasonShort = comboWaitLabel(wait.reason.trigger, ctx.squadOperatorIds);
+      reasonShort = comboWaitLabel(wait.reason.triggerKey, ctx.squadOperatorIds);
       break;
     case "skill_cooldown":
       reasonShort = `${SKILL_SLOT_LABELS[wait.reason.skill]}CD`;
@@ -438,7 +437,7 @@ export function formatCueWaitDetail(
         wait.reason.sourceSlot,
         ctx,
       );
-      const triggerDesc = COMBO_TRIGGER_LABELS[wait.reason.trigger];
+      const triggerDesc = formatComboTriggerLabel(wait.reason.triggerKey);
       reasonLine = srcRef
         ? `等待 ${srcRef} 达成连携触发条件（${triggerDesc}）`
         : `等待主控 ${ctrlName} 达成连携触发条件（${triggerDesc}）`;
@@ -839,7 +838,7 @@ export function formatInspectorPreLinkage(
           cue.linkage.sourceSlot,
           ctx,
         );
-        const trig = COMBO_TRIGGER_LABELS[cue.linkage.trigger];
+        const trig = formatComboTriggerLabel(cue.linkage.triggerKey);
         parts.push(srcRef ? `由 ${srcRef} 触发（${trig}）` : `触发条件：${trig}`);
         break;
       }

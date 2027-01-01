@@ -2,7 +2,7 @@ import type { OperatorId } from "#lib/domains/operators/operators.gen";
 import type { EquipForgeLevel, OperatorPotential } from "#lib/domains/operators/progression";
 import type {
   DerivedMovePolicyMode, Elem, GearScope,
-  ProgramInstruction, RoleIntent, ScenarioMode,
+  ProgramInstruction, ScenarioMode,
   SlotLoadoutInput, TargetConditions, TargetInput, TierKey,
 } from "./api.gen";
 export * from "./api.gen";
@@ -66,7 +66,6 @@ export interface SlotUserInput {
   weaponLevel: number;
   weaponRanks: [number, number, number];
   equipForge: 0 | 1 | 2 | 3;
-  roleIntent: RoleIntent;
   weaponOverride: string | null;
   suitOverride: string | null;
   equipOverrides: [string | null, string | null, string | null, string | null];

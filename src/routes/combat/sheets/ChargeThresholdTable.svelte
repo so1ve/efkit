@@ -3,7 +3,7 @@
   import OperatorAvatar from "#lib/components/game/OperatorAvatar.svelte";
   import type { SlotChargeReport, TierSolutionReport } from "#lib/domains/combat/api.gen";
   import { CONSUMABLE_LABELS } from "#lib/i18n/combat-consumables";
-  import { RESOLVED_ROLE_LABELS, ROLE_BADGE_LABELS } from "#lib/i18n/combat-core";
+  import { formatBuildRegionBadge } from "#lib/i18n/combat-core";
   import { formatChargeMargin, formatChargeStatus, formatLimitingCast } from "#lib/i18n/combat-reports";
   import type { ResolvedSlotLoadout } from "#lib/domains/combat/types";
   import { OPERATOR_META } from "#lib/domains/operators/operators.gen";
@@ -38,14 +38,15 @@
   <div class="ef-resp-cards tabular-nums">
     {#each squad as slot, idx (`m-thr-${idx}-${slot.operatorId}`)}
       {const ch = $derived(solution.chargeBySlot.find((c) => c.slot === idx))}
-      {const rl = $derived(solution.resolvedRoles.find((r) => r.slot === idx))}
+      {const cap = $derived(solution.slotCapabilities.find((r) => r.slot === idx))}
+      {const badgeLabel = $derived(formatBuildRegionBadge(cap?.buildRegionBadge))}
       {#if ch}
         <button type="button" class={["ef-subcard ctt-mcard", idx === activeSlotIdx && "is-cur"]} onclick={() => onSelectSlot(idx)}>
           <div class="ctt-mtop">
             <div class="ctt-op-id">
               <OperatorAvatar name={slot.operatorId} size="xs" />
               <strong>{OPERATOR_META[slot.operatorId].name}</strong>
-              <span class="ef-badge">{rl?.badge ? ROLE_BADGE_LABELS[rl.badge] : RESOLVED_ROLE_LABELS[rl?.resolved ?? "sub_core"]}</span>
+              {#if badgeLabel}<span class="ef-badge">{badgeLabel}</span>{/if}
             </div>
             <div class="ctt-mstat">
               {#if ch.status === "no_target" || ch.status === "hot_start_full"}
@@ -83,7 +84,7 @@
     <table class="ef-table ctt-table tabular-nums">
       <thead>
         <tr>
-          <th>干员 / 实际定位</th>
+          <th>干员</th>
           <th class="is-num">大招能量</th>
           <th class="is-num">全队耗技转化</th>
           <th class="is-num">战技基础能</th>
@@ -97,7 +98,8 @@
       <tbody>
         {#each squad as slot, idx (`thr-${idx}-${slot.operatorId}`)}
           {const ch = $derived(solution.chargeBySlot.find((c) => c.slot === idx))}
-          {const rl = $derived(solution.resolvedRoles.find((r) => r.slot === idx))}
+          {const cap = $derived(solution.slotCapabilities.find((r) => r.slot === idx))}
+          {const badgeLabel = $derived(formatBuildRegionBadge(cap?.buildRegionBadge))}
           {#if ch}
             <tr
               class={["ctt-row", idx === activeSlotIdx && "is-cur"]}
@@ -115,7 +117,7 @@
                 <div class="ctt-op-id">
                   <OperatorAvatar name={slot.operatorId} size="xs" />
                   <strong>{OPERATOR_META[slot.operatorId].name}</strong>
-                  <span class="ef-badge">{rl?.badge ? ROLE_BADGE_LABELS[rl.badge] : RESOLVED_ROLE_LABELS[rl?.resolved ?? "sub_core"]}</span>
+                  {#if badgeLabel}<span class="ef-badge">{badgeLabel}</span>{/if}
                 </div>
               </td>
               <td class="is-num ctt-semi">

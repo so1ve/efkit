@@ -1,14 +1,15 @@
 use rustc_hash::FxHashMap;
 
 use crate::api::{
-    AttrKey, Elem, GearStatContributionReport, OperatorPanelReport, SlotLoadoutInput,
+    AttrKey, Elem, GearStatContributionReport, OperatorPanelReport, SlotLoadoutInput, StanceId,
 };
 use crate::catalog::CATALOG;
-use crate::operators::{CompileView, OperatorId, compile_discovered_kit};
+use crate::kits::{OperatorId, build_operator_ir};
+use crate::rules::{DefinitionContext, EffectOp, EntitySelector};
 
 use super::stats::{
     StatSink, apply_equip_mod, apply_suit_static_bonus, apply_weapon_permanent_stats,
-    resolve_active_suit,
+    eval_static_expr, resolve_active_suit,
 };
 
 #[inline]
@@ -221,13 +222,13 @@ pub fn populate_panel_gear_contributions(
     };
 
     let (stance_wisd, stance_will) = match report.stance_id {
-        crate::api::StanceId::WillDominant => (0, 1000),
-        crate::api::StanceId::WisdDominant => (1000, 0),
-        crate::api::StanceId::Default => (report.wisd_val, report.will_val),
+        StanceId::WillDominant => (0, 1000),
+        StanceId::WisdDominant => (1000, 0),
+        StanceId::Default => (report.wisd_val, report.will_val),
     };
-    let kit = compile_discovered_kit(
+    let op_ir = build_operator_ir(
         op_idx,
-        CompileView {
+        &DefinitionContext {
             op,
             elite: loadout.elite,
             potential: loadout.potential.min(5),
@@ -236,7 +237,30 @@ pub fn populate_panel_gear_contributions(
             will: stance_will,
         },
     );
-    report.slot0_cd_reduce_sec = (kit.build_profile().slot0_combo_cd_reduce_ms as f64) / 1000.0;
+    // Derive slot-0 combo CD reduction directly from IR ops (zero hardcoded profile table).
+    let slot0_cd_reduce_ms = op_ir
+        .effects
+        .ops
+        .iter()
+        .filter_map(|op| match *op {
+            EffectOp::ReduceComboCd {
+                target: EntitySelector::Formation(0),
+                amount_ms,
+            } => Some(eval_static_expr(
+                &op_ir.exprs,
+                &op_ir.preds,
+                [
+                    report.str_val,
+                    report.agi_val,
+                    report.wisd_val,
+                    report.will_val,
+                ],
+                amount_ms,
+            )),
+            _ => None,
+        })
+        .fold(0.0_f64, f64::max);
+    report.slot0_cd_reduce_sec = slot0_cd_reduce_ms / 1000.0;
 
     let mut rows: FxHashMap<&'static str, GearStatContributionReport> = FxHashMap::default();
 

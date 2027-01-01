@@ -466,7 +466,79 @@ impl CompiledEquipMod {
     }
 }
 
-pub use crate::equipment::suits::SuitStaticBonus;
+#[derive(Clone, Copy, Debug)]
+pub struct SuitStaticBonus {
+    pub raw_attrs: [f64; 4],
+    pub hp_flat: f64,
+    pub hp_pct: f64,
+    pub combo_cd_reduction: f64,
+    pub ult_charge_eff: f64,
+    pub arts_intensity: f64,
+    pub crit_rate: f64,
+    pub poise_bonus: f64,
+    pub permanent_atk_pct: f64,
+    pub all_skill_dmg_bonus: f64,
+    pub all_dmg_bonus: f64,
+    pub spell_dmg_bonus: f64,
+    pub heal_output_bonus: f64,
+    pub dmg_taken_scalar: f64,
+}
+
+impl Default for SuitStaticBonus {
+    fn default() -> Self {
+        Self {
+            raw_attrs: [0.0; 4],
+            hp_flat: 0.0,
+            hp_pct: 0.0,
+            combo_cd_reduction: 0.0,
+            ult_charge_eff: 0.0,
+            arts_intensity: 0.0,
+            crit_rate: 0.0,
+            poise_bonus: 0.0,
+            permanent_atk_pct: 0.0,
+            all_skill_dmg_bonus: 0.0,
+            all_dmg_bonus: 0.0,
+            spell_dmg_bonus: 0.0,
+            heal_output_bonus: 0.0,
+            dmg_taken_scalar: 1.0,
+        }
+    }
+}
+
+impl SuitStaticBonus {
+    pub fn from_suit_ir(ir: &crate::rules::KitIr) -> Self {
+        use crate::rules::{ModifierOp, ModifierPhase, ModifierStat, ScalarExpr};
+        let mut out = Self::default();
+        for m in &ir.modifiers {
+            if m.phase != ModifierPhase::Panel {
+                continue;
+            }
+            let ScalarExpr::Const(v) = *ir.exprs.get(m.value) else {
+                continue;
+            };
+            match (m.stat, m.op) {
+                (ModifierStat::RawAttr(ak), ModifierOp::Add) => out.raw_attrs[ak.idx()] += v,
+                (ModifierStat::HpFlat, ModifierOp::Add) => out.hp_flat += v,
+                (ModifierStat::HpPct, ModifierOp::Add) => out.hp_pct += v,
+                (ModifierStat::ComboCdReduction, ModifierOp::Add) => out.combo_cd_reduction += v,
+                (ModifierStat::UltChargeEff, ModifierOp::Add) => out.ult_charge_eff += v,
+                (ModifierStat::ArtsIntensity, ModifierOp::Add) => out.arts_intensity += v,
+                (ModifierStat::CritRate, ModifierOp::Add) => out.crit_rate += v,
+                (ModifierStat::PoiseBonus, ModifierOp::Add) => out.poise_bonus += v,
+                (ModifierStat::AtkPct, ModifierOp::Add) => out.permanent_atk_pct += v,
+                (ModifierStat::AllSkillDmg, ModifierOp::Add) => out.all_skill_dmg_bonus += v,
+                (ModifierStat::AllDmg, ModifierOp::Add) => out.all_dmg_bonus += v,
+                (ModifierStat::SpellDmg, ModifierOp::Add) => out.spell_dmg_bonus += v,
+                (ModifierStat::HealOutput, ModifierOp::Add) => out.heal_output_bonus += v,
+                (ModifierStat::DmgTakenScalar, ModifierOp::Mul) if v > 0.0 && v < 1.0 => {
+                    out.dmg_taken_scalar *= v;
+                }
+                _ => {}
+            }
+        }
+        out
+    }
+}
 
 #[derive(Clone, Debug, Deserialize)]
 #[serde(rename_all = "camelCase")]
@@ -601,6 +673,7 @@ pub struct CombatCatalogIndex {
     pub equip_idx_by_id: FxHashMap<String, usize>,
     pub equips_by_part: [Vec<usize>; 3],
     pub active_suit_ids: Vec<String>,
+    pub recommendable_suit_ids: Vec<String>,
 }
 
 impl CombatCatalogIndex {
@@ -618,8 +691,8 @@ impl CombatCatalogIndex {
         let mut suit_piece_counts: FxHashMap<String, usize> = FxHashMap::default();
 
         for suit in raw.suits.values_mut() {
-            suit.static_bonus =
-                crate::equipment::suits::compile_suit_spec(&suit.id, &suit.bb).static_bonus;
+            let ir = crate::kits::compile_suit_ir(&suit.id, &suit.bb);
+            suit.static_bonus = SuitStaticBonus::from_suit_ir(&ir);
         }
 
         for (idx, eq) in raw.t4_equips.iter_mut().enumerate() {
@@ -647,6 +720,12 @@ impl CombatCatalogIndex {
             .collect();
         active_suit_ids.sort();
 
+        let recommendable_suit_ids: Vec<String> = active_suit_ids
+            .iter()
+            .filter(|sid| sid.as_str() != crate::kits::suits::STARTER_SUIT_ID)
+            .cloned()
+            .collect();
+
         let tactical_item_idx_by_id = raw
             .tactical_items
             .iter()
@@ -667,6 +746,7 @@ impl CombatCatalogIndex {
             equip_idx_by_id,
             equips_by_part,
             active_suit_ids,
+            recommendable_suit_ids,
         })
     }
 

@@ -26,8 +26,8 @@
   } from "#lib/i18n/combat-consumables";
   import {
     ELEM_LABELS,
+    formatBuildRegionBadge,
     PROFESSION_LABELS,
-    ROLE_BADGE_LABELS,
   } from "#lib/i18n/combat-core";
   import { operatorAtlasHref } from "#lib/routes";
   import { combatStore } from "#lib/stores/combat.svelte";
@@ -115,7 +115,7 @@
               {PROFESSION_LABELS[op.profession] ? `${PROFESSION_LABELS[op.profession]} / ` : ""}
               {WEAPON_TYPE_LABEL[op.weaponType] ?? "武器"}
             </small>
-            {#if panel?.stanceBadge}<span class="ef-badge">{ROLE_BADGE_LABELS[panel.stanceBadge]}</span>{/if}
+            {#if panel?.stanceBadge}<span class="ef-badge">{formatBuildRegionBadge(panel.stanceBadge)}</span>{/if}
           </div>
           <div class="csi-id-sub tabular-nums">
             <span>{ZH_ELITE_LABELS[resolved.elite] ?? ELITE_LABELS[resolved.elite]} Lv.{resolved.level}</span>

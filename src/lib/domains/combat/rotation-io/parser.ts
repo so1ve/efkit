@@ -12,7 +12,7 @@ import type {
   ScenarioMode,
   SectionKind,
 } from "../api.gen";
-import { OPERATOR_FORM_SPECS, PICKUP_OPERATOR_IDS } from "../forms";
+import { OPERATOR_FORM_SPECS, PICKUP_OPERATOR_IDS } from "../forms.gen";
 import { sanitizeProgram } from "../state";
 import {
   CUE_SUFFIXES,

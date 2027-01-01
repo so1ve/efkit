@@ -10,12 +10,10 @@ import {
 import {
   DERIVED_POLICY_MODE_LABELS,
   formatDerivedPolicyMeta,
-  RESOLVED_ROLE_LABELS,
 } from "#lib/i18n/combat-core";
 import type {
   DerivedPolicyMeta,
   GearScope,
-  ResolvedRole,
   TierSolutionReport,
 } from "./api.gen";
 import {
@@ -42,7 +40,6 @@ export interface SlotLockState {
   readonly suitLocked: boolean;
   readonly lockedEquipSlots: readonly (0 | 1 | 2 | 3)[];
   readonly equipLockKind: EquipLockKind;
-  readonly roleLocked: boolean;
   readonly tacticalLocked: boolean;
   readonly potionLocked: boolean;
   readonly hasAnyLock: boolean;
@@ -51,7 +48,6 @@ export interface SlotLockState {
 export type CombatLockItemKind =
   | "main_control"
   | "combo_priority"
-  | "role"
   | "weapon"
   | "suit"
   | "equip_full"
@@ -109,7 +105,6 @@ export function inspectSlotLocks(
         : suitLocked
           ? "suit"
           : "none";
-  const roleLocked = slot.roleIntent !== "auto";
   const tacticalLocked = !slot.tacticalItemAuto && slot.tacticalItemId !== null;
   const potionLocked =
     !slot.prebattlePotionAuto && slot.prebattlePotionId !== null;
@@ -121,13 +116,11 @@ export function inspectSlotLocks(
     suitLocked,
     lockedEquipSlots,
     equipLockKind,
-    roleLocked,
     tacticalLocked,
     potionLocked,
     hasAnyLock:
       weaponLocked ||
       equipLockKind !== "none" ||
-      roleLocked ||
       tacticalLocked ||
       potionLocked,
   };
@@ -225,22 +218,6 @@ export function buildCombatLockItems(params: {
     const opId = slot.operatorId;
     const opName = OPERATOR_META[opId].name;
     const locks = inspectSlotLocks(slot, state.gearScope);
-
-    if (locks.roleLocked) {
-      const roleLabel = RESOLVED_ROLE_LABELS[slot.roleIntent as ResolvedRole];
-      items.push({
-        id: `role-${idx}-${opId}`,
-        kind: "role",
-        tone: "locked",
-        tag: "定位",
-        operatorId: opId,
-        slotIndex: idx,
-        value: roleLabel,
-        title: `${opName}：已锁定定位为${roleLabel}`,
-        clearLabel: `解锁 ${opName} 定位锁定`,
-        actionTarget: "none",
-      });
-    }
 
     if (locks.weaponLocked && slot.weaponOverride) {
       const weaponName =

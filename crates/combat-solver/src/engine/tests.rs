@@ -3,16 +3,23 @@ mod operators_ak;
 mod operators_lz;
 
 use super::damage::{BuffOrigin, upsert_buff};
+use super::interpreter::{resolve_attack_chain, resolve_combo_trigger_key, resolve_presentation};
 use super::observers::{EventLogSink, NoopSink, SimSink, Source};
 use super::reactions::*;
 use super::scheduler::{SimStepper, SimulationResult, execute_program_observed};
+use super::types::{BuffRequest, HitOrder, MoveBlock, MoveList, SimMoveList};
 use super::world::{SquadSlotStatic, WorldState, compile_squad_static};
 use crate::api::*;
 use crate::build::panel::compute_squad_panels;
 use crate::catalog::CATALOG;
-use crate::equipment::suits::CompiledSuitPassive;
-use crate::operators::*;
+use crate::compile::CompiledSlotProgram;
+use crate::kits::{OperatorId, build_operator_ir, compile_suit_ir};
 use crate::report::projection::{ProjectedTrace, project_events};
+use crate::rules::{
+    ArtsAnomalyKind, AttackChainSpec, BattleEvent, BuffConsumeOn, BuffStat, DefinitionContext,
+    EventHeader, EventKind, EventPhase, FormId, HitSkillKind, PhysAnomalyKind, StateTags,
+    TargetScope,
+};
 use InstructionActionKind::{Battle, Combo, Hold, Ultimate};
 use ScenarioMode::{HotBurst, Sustained};
 
@@ -30,7 +37,6 @@ pub fn input(key: &str) -> SlotLoadoutInput {
         weapon_pool: None,
         equip_ids: Default::default(),
         equip_forge: 0,
-        role_intent: RoleIntent::Auto,
         weapon_locked: false,
         equip_locked: [false; 4],
         locked_suit_id: None,
@@ -48,15 +54,100 @@ pub fn input(key: &str) -> SlotLoadoutInput {
 }
 
 fn compile(inputs: &[SlotLoadoutInput]) -> Vec<SquadSlotStatic> {
+    let mut bare: Vec<SlotLoadoutInput> = inputs.to_vec();
+    for inp in &mut bare {
+        inp.weapon_id.clear();
+        inp.equip_ids = Default::default();
+    }
     let panels = compute_squad_panels(inputs);
-    let mut team = compile_squad_static(inputs, &panels, &[]);
+    let mut team = compile_squad_static(&bare, &panels);
     for s in &mut team {
-        s.panel.weapon_passive = Default::default();
         s.panel.arts_intensity_f64 = 0.0;
         s.panel.report.poise_bonus = 0.0;
         s.panel.report.ult_charge_eff = 1.0;
     }
     team
+}
+
+fn attach_suit_to_slot(slot: &mut SquadSlotStatic, suit_id: &str) {
+    let cat_op = CATALOG.resolve_operator(slot.operator_id).unwrap();
+    let op_ir = build_operator_ir(
+        slot.panel.op_idx,
+        &DefinitionContext {
+            op: cat_op,
+            elite: 4,
+            potential: 0,
+            skill_levels: [12; 4],
+            wisd: slot.panel.stance_attrs.0,
+            will: slot.panel.stance_attrs.1,
+        },
+    );
+    let suit_ir = compile_suit_ir(suit_id, &CATALOG.raw.suits[suit_id].bb);
+    slot.program =
+        CompiledSlotProgram::compile(&[&op_ir, &suit_ir], None, cat_op.main_attr, cat_op.sub_attr)
+            .unwrap();
+}
+
+fn attach_suit_with_potential(slot: &mut SquadSlotStatic, potential: u8, suit_id: &str) {
+    let cat_op = CATALOG.resolve_operator(slot.operator_id).unwrap();
+    let op_ir = build_operator_ir(
+        slot.panel.op_idx,
+        &DefinitionContext {
+            op: cat_op,
+            elite: 4,
+            potential: potential.min(5),
+            skill_levels: [12; 4],
+            wisd: slot.panel.stance_attrs.0,
+            will: slot.panel.stance_attrs.1,
+        },
+    );
+    let suit_ir = compile_suit_ir(suit_id, &CATALOG.raw.suits[suit_id].bb);
+    slot.program =
+        CompiledSlotProgram::compile(&[&op_ir, &suit_ir], None, cat_op.main_attr, cat_op.sub_attr)
+            .unwrap();
+}
+
+fn form_key(slot: &SquadSlotStatic, form: FormId) -> &'static str {
+    if form == FormId::PLUNGE {
+        return "plunge";
+    }
+    slot.program
+        .ir
+        .actions
+        .iter()
+        .find(|a| a.form == form)
+        .map(|a| a.form_key)
+        .unwrap_or("")
+}
+
+fn open_prompt(
+    world: &mut WorldState,
+    slot: u8,
+    team: &[SquadSlotStatic],
+    dur_ms: u64,
+    stacks: u8,
+) {
+    let trig = resolve_combo_trigger_key(&team[slot as usize].program);
+    world.open_prompt_for_slot_with_prog(slot, None, None, trig, None, dur_ms, stacks, None);
+}
+
+fn attack_chain(team: &[SquadSlotStatic], world: &WorldState, slot: usize) -> AttackChainSpec {
+    resolve_attack_chain(
+        &team[slot].program,
+        &world.active_slots()[slot].regs,
+        world,
+        team,
+        slot,
+    )
+}
+
+fn has_attachment(world: &WorldState, key: &str) -> bool {
+    let now = world.clock.combat_ms;
+    world
+        .target
+        .attachments
+        .iter()
+        .any(|a| a.key == key && a.expires_combat_ms > now)
 }
 
 #[test]
@@ -74,8 +165,8 @@ fn static_move_forms_are_unique_and_in_bounds_in_default_and_active_states() {
                 let bit = mv.form.mask_bit(3);
                 assert_eq!(mask & bit, 0, "{op:?} {mv:?}");
                 mask |= bit;
-                if let Some(prior) = seen.insert(mv.form, team[0].kit.form_key(mv.form)) {
-                    assert_eq!(prior, team[0].kit.form_key(mv.form), "{op:?} {:?}", mv.form);
+                if let Some(prior) = seen.insert(mv.form, form_key(&team[0], mv.form)) {
+                    assert_eq!(prior, form_key(&team[0], mv.form), "{op:?} {:?}", mv.form);
                 }
             }
         };
@@ -86,14 +177,7 @@ fn static_move_forms_are_unique_and_in_bounds_in_default_and_active_states() {
         for action in [Battle, Combo, Ultimate] {
             let mut active = SimStepper::new(&team, &target(), HotBurst, None, 0);
             if action == Combo && op == OperatorId::ArgentFlow {
-                active.world.open_prompt_for_slot(
-                    0,
-                    None,
-                    team[0].kit.combo_trigger(),
-                    4000,
-                    1,
-                    None,
-                );
+                open_prompt(&mut active.world, 0, &team, 4000, 1);
             }
             if active.step_instruction(0, &press(0, action), &mut exec) {
                 active.advance_by_combat_ms(1000);
@@ -152,14 +236,19 @@ fn move_scratch_describes_only_the_current_slot() {
             1,
             "{op:?}"
         );
-        let state = &step.world.active_slots()[0].local_state;
-        let view = step.world.make_world_view(0, &team);
         for mv in moves.iter().filter(|m| m.form != FormId::PLUNGE) {
-            let display = team[0].kit.describe_move_presentation(state, view, mv.form);
+            let display = resolve_presentation(
+                &team[0].program,
+                &step.world.active_slots()[0].regs,
+                &step.world,
+                &team,
+                0,
+                mv.form,
+            );
             assert!(
                 !display.action_key.is_empty(),
                 "{op:?} {}",
-                team[0].kit.form_key(mv.form)
+                form_key(&team[0], mv.form)
             );
             assert_eq!(
                 mv.tags.contains(StateTags::ENHANCED_BASIC),
@@ -255,7 +344,7 @@ fn apply(
     team: &[SquadSlotStatic],
     elem: Elem,
     scope: TargetScope,
-    facts: &mut crate::operators::FactList,
+    facts: &mut EventList,
     trace: &mut EventLogSink,
 ) {
     apply_arts_infliction(
@@ -269,6 +358,7 @@ fn apply(
             duration: None,
             enh_rate: 1.0,
         },
+        &mut NoopDispatcher,
         facts,
         trace,
     );
@@ -279,7 +369,7 @@ fn reaction(
     team: &[SquadSlotStatic],
     elem: Elem,
     level: u8,
-) -> (DamageBreakdownReport, crate::operators::FactList) {
+) -> (DamageBreakdownReport, EventList) {
     let starter = if elem == Elem::Fire {
         Elem::Pulse
     } else {
@@ -296,7 +386,7 @@ fn reaction(
         program_index: Some(0),
         press_slot: None,
     });
-    let mut facts = crate::operators::FactList::new();
+    let mut facts = EventList::new();
     apply(
         world,
         team,
@@ -317,13 +407,13 @@ fn physical(
     world: &mut WorldState,
     team: &[SquadSlotStatic],
     kind: PhysAnomalyKind,
-) -> (Option<DamageBreakdownReport>, crate::operators::FactList) {
+) -> (Option<DamageBreakdownReport>, EventList) {
     let mut trace = EventLogSink::new(true);
     trace.replace_source(Source {
         program_index: Some(0),
         press_slot: None,
     });
-    let mut facts = crate::operators::FactList::new();
+    let mut facts = EventList::new();
     apply_phys_anomaly(
         world,
         0,
@@ -335,6 +425,7 @@ fn physical(
             from_battle: true,
             crush_mult_scale: 1.0,
         },
+        &mut NoopDispatcher,
         &mut facts,
         &mut trace,
     );
@@ -355,9 +446,11 @@ fn cross_element_hit_uses_consumed_layers_and_arts_level() {
             let (hit, facts) = reaction(&mut w, &team, element, level);
             near(hit.skill_multiplier, 0.8 * f64::from(1 + level));
             near(hit.level_coeff, 1.0 + 89.0 / 196.0);
-            assert!(facts.iter().any(
-                |f| matches!(f,CombatFact::ArtsAnomalyApplied { levels, .. } if *levels == level)
-            ));
+            assert!(
+                facts
+                    .iter()
+                    .any(|f| f.kind == EventKind::ArtsAnomalyApplied && f.count == level)
+            );
             assert_eq!(w.target.primary.inflict_stacks, 0);
         }
     }
@@ -395,7 +488,7 @@ fn conduct_refreshes_without_adding_levels_and_corruption_ramps_from_existing_sh
         assert_eq!(w.target.primary.conduct_until_ms, 800 + duration);
         near(w.target.conduct_vuln, 0.08 + 0.04 * f64::from(level));
         w.advance_combat_time(duration);
-        assert_eq!(w.make_world_view(0, &team).target_conduct_level, 0);
+        assert!(!w.target.primary.is_conduct(w.clock.combat_ms));
         let start = w.clock.combat_ms;
         reaction(&mut w, &team, Elem::Natural, level);
         let cap = f64::from(8 + 4 * level);
@@ -457,7 +550,8 @@ fn burning_ticks_ten_times_and_refresh_or_consume_cancels_old_ticks() {
             burning: true,
             ..Default::default()
         },
-        &mut crate::operators::FactList::new(),
+        &mut NoopDispatcher,
+        &mut EventList::new(),
         &mut NoopSink,
     );
     let before = step.world.active_slots()[0].stats.reaction_damage;
@@ -502,7 +596,7 @@ fn infliction_refresh_and_expiry_apply_to_both_auras() {
             &team,
             Elem::Pulse,
             TargetScope::AllTargets,
-            &mut crate::operators::FactList::new(),
+            &mut EventList::new(),
             &mut EventLogSink::new(true),
         );
         w.advance_combat_time(19999);
@@ -518,7 +612,7 @@ fn infliction_refresh_and_expiry_apply_to_both_auras() {
         &team,
         Elem::Fire,
         TargetScope::AllTargets,
-        &mut crate::operators::FactList::new(),
+        &mut EventList::new(),
         &mut trace,
     );
     assert!(
@@ -539,7 +633,7 @@ fn physical_control_requires_break_and_fracture_duration_uses_spent_stacks() {
         assert_eq!(
             facts
                 .iter()
-                .any(|f| matches!(f, CombatFact::TargetControlApplied)),
+                .any(|f| f.kind == EventKind::TargetControlApplied),
             level > 1
         );
         if level == 1 {
@@ -586,7 +680,6 @@ fn preserving_a_settled_final_strike_restarts_last_rite_at_stage_one() {
 fn burst_window_includes_delayed_pool_settlement_but_excludes_lead_in() {
     let mut req = CombatReplayRequest {
         tier: None,
-        resolved_roles: None,
         squad: vec![input("endministrator"), input("si")],
         target: target(),
         scenario: Sustained,
@@ -798,12 +891,7 @@ fn enhanced_form_drains_in_sustained_without_taking_control() {
     step.advance_by_combat_ms(2_000);
 
     let sw = &step.world.active_slots()[slot];
-    assert!(
-        team[slot]
-            .kit
-            .attack_chain_spec(&sw.local_state, step.world.clock.combat_ms)
-            .is_enhanced_form
-    );
+    assert!(attack_chain(&team, &step.world, slot).is_enhanced_form);
     let expiry = sw.energy_lock_until_ms;
     assert!(expiry > step.world.clock.combat_ms);
     assert_eq!(step.world.forced_controller, None);
@@ -939,9 +1027,9 @@ fn link_is_shared_consumed_once_and_expires_after_channel() {
     let mut step = SimStepper::new(&team, &target(), HotBurst, None, 0);
     assert!(step.step_instruction(0, &press(0, Ultimate), &mut MoveList::default()));
     step.advance_by_combat_ms(899);
-    assert_eq!(step.world.make_world_view(1, &team).link_stacks, 1);
+    assert_eq!(step.world.link_stacks, 1);
     step.advance_by_combat_ms(1);
-    assert_eq!(step.world.make_world_view(1, &team).link_stacks, 0);
+    assert_eq!(step.world.link_stacks, 0);
 }
 
 #[test]
@@ -953,9 +1041,7 @@ fn crystal_starts_on_ally_combo_impact_and_consumption_notifies_alesh_once() {
         assert_eq!(sim.executed_mask, [true; 3]);
         assert_eq!(trace.cue_records[2].press_combat_ms, 1000);
         assert_eq!(
-            sim.world
-                .make_world_view(1, &team)
-                .has_target_attachment("originium_crystal"),
+            has_attachment(&sim.world, "originium_crystal"),
             horizon < 6260
         );
         assert_eq!(
@@ -968,11 +1054,7 @@ fn crystal_starts_on_ally_combo_impact_and_consumption_notifies_alesh_once() {
         program.extend([wait(700), press(slot, Battle), press(2, Combo)]);
         let (sim, trace) = run(&team, &target(), None, &program);
         assert_eq!(sim.executed_mask, [true; 6]);
-        assert!(
-            !sim.world
-                .make_world_view(1, &team)
-                .has_target_attachment("originium_crystal")
-        );
+        assert!(!has_attachment(&sim.world, "originium_crystal"));
         assert_eq!(
             trace
                 .hits
@@ -1000,7 +1082,8 @@ fn crystal_starts_on_ally_combo_impact_and_consumption_notifies_alesh_once() {
         &team,
         &HitOrder::new(Elem::Physical, 1.0, HitSkillKind::Battle, "battle", 0.0),
         super::damage::DamageKind::Direct,
-        &mut crate::operators::FactList::new(),
+        &mut NoopDispatcher,
+        &mut EventList::new(),
         &mut trace,
     );
     near(trace.breakdowns[0].vuln_mult, 1.32);
@@ -1011,29 +1094,27 @@ fn target_conditions_default_off_and_drive_enemy_attacks_guards_and_overheal() {
     let dummy: TargetInput = serde_json::from_str("{}").unwrap();
     assert_eq!(dummy.conditions, TargetConditions::default());
     let mut team = squad(&["snowshine", "ember"]);
-    team[1].panel.suit_passive = CompiledSuitPassive::compile("suit_heal01", &Default::default());
+    attach_suit_to_slot(&mut team[1], "suit_heal01");
     let active:TargetInput=serde_json::from_str(r#"{"conditions":{"enemyAttacks":true,"allowTargetKill":true,"targetBelowHalfHp":true,"assumeOverheal":true}}"#).unwrap();
     assert!(!active.conditions.enable_finisher);
     assert!(active.conditions.target_below_half_hp && active.conditions.allow_target_kill);
     for (target, red) in [(&dummy, 0.15), (&active, 0.30)] {
         let mut step = SimStepper::new(&team, target, HotBurst, None, 0);
-        assert_eq!(
-            step.world.make_world_view(1, &team).conditions,
-            target.conditions
-        );
-        assert_eq!(step.world.gear_event().conditions, target.conditions);
-        on_heal_proc_gear_hooks(
-            &mut step.world,
-            1,
-            &team,
-            HealProcEvent {
-                source: Some(HitSkillKind::Combo),
-                recipient: 0,
-                overhealed: false,
-                overflow_hp: 0.0,
+        assert_eq!(step.world.target.conditions, target.conditions);
+        let mut ev = BattleEvent::simple(
+            EventHeader {
+                actor: Some(1),
+                instigator: Some(1),
+                controller: step.world.current_controller_slot(),
+                phase: EventPhase::ImmediateReaction,
+                program_index: None,
             },
-            &mut NoopSink,
+            EventKind::Healed,
         );
+        ev.recipient_slot = Some(0);
+        ev.skill_kind = Some(HitSkillKind::Combo);
+        ev.flag_b = target.conditions.assume_overheal;
+        step.dispatch_test_sync(EventPhase::ImmediateReaction, ev, &mut NoopSink);
         near(
             step.world
                 .buffs
@@ -1140,8 +1221,15 @@ fn runtime_attributes_floor_each_stat_and_refresh_replaces_buff_metadata() {
         w.runtime_wisd_will(0, &team),
         (scalar(AttrKey::Wisd) as i32, scalar(AttrKey::Will) as i32)
     );
-    let refreshed = BuffRequest::self_atk("refresh", 0.12, 5000)
-        .with_consume_on(BuffConsumeOn::NextCast(HitSkillKind::Battle));
+    let mut refreshed = BuffRequest::new(
+        "refresh",
+        BuffTarget::SelfOnly,
+        BuffStat::AtkPct,
+        ElemFilter::All,
+        0.12,
+        5000,
+    );
+    refreshed.consume_on = BuffConsumeOn::NextCast(HitSkillKind::Battle);
     upsert_buff(&mut w, 0, BuffOrigin::Operator, &refreshed, &mut NoopSink);
     near(w.runtime_all_attr_pct(0), 0.0);
     assert_eq!(w.buffs.len(), 1);
@@ -1195,7 +1283,7 @@ fn next_cast_suits_apply_to_the_correct_whole_skill_once() {
     ];
     let (_, base) = run(&team, &t, None, &program);
     for (suit, combo_up, battle_up) in [("suit_atk02", 0.2, 0.0), ("suit_attri01", 0.0, 0.3)] {
-        team[1].panel.suit_passive = CompiledSuitPassive::compile(suit, &Default::default());
+        attach_suit_to_slot(&mut team[1], suit);
         let (sim, trace) = run(&team, &t, None, &program);
         assert_eq!(sim.executed_mask, [true; 4]);
         for (i, bonus) in [(1, combo_up), (2, battle_up), (3, 0.0)] {
@@ -1440,7 +1528,6 @@ fn trace_polish_aerial_volley_tail_cap_and_substantive_wait_priority() {
     t4.target_count = 4;
     let rep_aerial = crate::replay(&CombatReplayRequest {
         tier: None,
-        resolved_roles: None,
         squad: vec![input("typhoeus"), input("kay")],
         target: t4.clone(),
         scenario: HotBurst,
@@ -1491,7 +1578,6 @@ fn trace_polish_aerial_volley_tail_cap_and_substantive_wait_priority() {
     //     attribute Typhoeus's airborne shots to Kay in tail_span.
     let rep_kay_tail = crate::replay(&CombatReplayRequest {
         tier: None,
-        resolved_roles: None,
         squad: vec![input("typhoeus"), input("kay")],
         target: t4,
         scenario: HotBurst,
@@ -1524,7 +1610,6 @@ fn trace_polish_aerial_volley_tail_cap_and_substantive_wait_priority() {
     yv.extra_ult_charge = 500.0;
     let rep_yv_fixed = crate::replay(&CombatReplayRequest {
         tier: None,
-        resolved_roles: None,
         squad: vec![yv],
         target: target(),
         scenario: HotBurst,
@@ -1545,7 +1630,6 @@ fn trace_polish_aerial_volley_tail_cap_and_substantive_wait_priority() {
 
     let rep_ty_short = crate::replay(&CombatReplayRequest {
         tier: None,
-        resolved_roles: None,
         squad: vec![input("typhoeus")],
         target: target(),
         scenario: ScenarioMode::Timed,
@@ -1567,7 +1651,6 @@ fn trace_polish_aerial_volley_tail_cap_and_substantive_wait_priority() {
     // 1D: substantive ComboTrigger wait cause is preserved over transient animation/input locks.
     let rep_wait = crate::replay(&CombatReplayRequest {
         tier: None,
-        resolved_roles: None,
         squad: vec![input("laevatain"), input("camille")],
         target: target(),
         scenario: HotBurst,
@@ -1630,7 +1713,6 @@ fn p0_3_initial_controller_slot_concurrent_takeover_block_and_span_closure() {
     // ForcedTakeover controller_span closes at stance expiry and transitions to Base.
     let rep = crate::replay(&CombatReplayRequest {
         tier: None,
-        resolved_roles: None,
         squad: vec![input("tangtang"), input("yvonne")],
         target: target(),
         scenario: HotBurst,
@@ -1671,7 +1753,6 @@ fn p0_4_tail_span_damage_conservation_without_double_count_or_truncation() {
     //    and post-stance ground basic attacks up to 10s must be conserved.
     let rep_yv = crate::replay(&CombatReplayRequest {
         tier: None,
-        resolved_roles: None,
         squad: vec![input("yvonne")],
         target: target(),
         scenario: HotBurst,
@@ -1690,7 +1771,6 @@ fn p0_4_tail_span_damage_conservation_without_double_count_or_truncation() {
     // 2. Typhoeus Timed 8s single Battle: post-volley ground basic attacks (2.12s..8.0s) must not be truncated.
     let rep_ty = crate::replay(&CombatReplayRequest {
         tier: None,
-        resolved_roles: None,
         squad: vec![input("typhoeus")],
         target: target(),
         scenario: ScenarioMode::Timed,
@@ -1722,7 +1802,6 @@ fn p1_1_audit_flags_short_buff_expiring_before_anchor_payoff_despite_enhanced_sw
     // then expires before Laevatain's 4-molten Battle finisher (is_anchor_hit).
     let rep = crate::replay(&CombatReplayRequest {
         tier: Some(TierKey::Standard),
-        resolved_roles: None,
         squad: vec![input("laevatain"), input("gilberta")],
         target: target(),
         scenario: Sustained,
@@ -1744,7 +1823,6 @@ fn p1_1_audit_flags_short_buff_expiring_before_anchor_payoff_despite_enhanced_sw
     let _ = rep;
     let rep = crate::replay(&CombatReplayRequest {
         tier: Some(TierKey::Standard),
-        resolved_roles: None,
         squad: vec![input("laevatain"), input("gilberta")],
         target: target(),
         scenario: HotBurst,
@@ -1844,10 +1922,7 @@ fn p1_3_ground_footwork_blocked_during_yvonne_ult_and_typhoeus_aerial() {
 #[test]
 fn p1_4_endministrator_crystal_unlocks_grizzled_edge_1_5x_and_talent2_phys_vuln() {
     let mut team = compile(&[input("chen_qianyu"), potential("endministrator", 3)]);
-    team[1].panel.suit_passive = CompiledSuitPassive::compile(
-        "suit_crush_fracture",
-        &CATALOG.raw.suits["suit_crush_fracture"].bb,
-    );
+    attach_suit_with_potential(&mut team[1], 3, "suit_crush_fracture");
 
     // 1. Battle Crush with active originium_crystal:
     //    - endministrator_crystal_shatter benefits from Talent 2 +20% Phys Vuln (1.20x),
@@ -1867,11 +1942,7 @@ fn p1_4_endministrator_crystal_unlocks_grizzled_edge_1_5x_and_talent2_phys_vuln(
     );
     assert_eq!(sim.executed_mask, [true; 5]);
     assert_eq!(sim.world.refunded_sp_milli, 50_000);
-    assert!(
-        !sim.world
-            .make_world_view(1, &team)
-            .has_target_attachment("originium_crystal")
-    );
+    assert!(!has_attachment(&sim.world, "originium_crystal"));
     let shatters: Vec<_> = trace
         .hits
         .iter()
@@ -1908,12 +1979,7 @@ fn p1_4_endministrator_crystal_unlocks_grizzled_edge_1_5x_and_talent2_phys_vuln(
         ],
     );
     assert_eq!(ult_sim.executed_mask, [true; 5]);
-    assert!(
-        !ult_sim
-            .world
-            .make_world_view(1, &team)
-            .has_target_attachment("originium_crystal")
-    );
+    assert!(!has_attachment(&ult_sim.world, "originium_crystal"));
     assert_eq!(ult_sim.world.active_slots()[1].energy_milli, 15_000);
     for key in ["endministrator_crystal_shatter", "ultimate"] {
         let h = ult_trace
@@ -1995,9 +2061,9 @@ fn p1_5_multi_target_and_hot_start_combo_prompt_consistency() {
     assert!(matches!(
         hot_ok_trace.cue_records[0].linkage,
         Some(CueLinkageKind::ComboFromTrigger {
-            trigger: ComboTriggerKind::RevelationEightStacks,
+            ref trigger_key,
             ..
-        })
+        }) if trigger_key == "revelation_eight_stacks"
     ));
 
     let (hot_exp, hot_exp_trace) = run(
@@ -2010,7 +2076,7 @@ fn p1_5_multi_target_and_hot_start_combo_prompt_consistency() {
     assert_eq!(
         hot_exp_trace.cue_records[1].blocked_reason,
         Some(MoveBlockReason::MissingComboPrompt {
-            trigger: ComboTriggerKind::RevelationEightStacks,
+            trigger_key: "revelation_eight_stacks".to_string(),
         })
     );
 }
@@ -2020,7 +2086,6 @@ fn p1_6_damage_pool_natural_expiry_attribution_and_derived_followup_linkages() {
     // 1. Si natural 20s DamagePoolExpiry attributes fixed true damage to cues[0].total_damage.
     let rep_si = crate::replay(&CombatReplayRequest {
         tier: None,
-        resolved_roles: None,
         squad: vec![input("si"), input("endministrator")],
         target: target(),
         scenario: ScenarioMode::Timed,
@@ -2123,59 +2188,95 @@ fn p1_7_and_p2_2_tables_solemn_phalanx_will_partition_and_timed_total_damage_ran
     let ardelia_idx = OperatorId::from_id_or_alias(&cat_ardelia.id).unwrap();
     let auras_single =
         crate::build::panel::collect_team_panel_auras(std::slice::from_ref(&ardelia));
-    let usp02_tuples = crate::build::domain::enumerate_equip_tuples_for_suit(
-        &crate::build::domain::EquipTupleQuery {
+    let ardelia_ir = build_operator_ir(
+        ardelia_idx,
+        &DefinitionContext {
             op: cat_ardelia,
-            op_idx: ardelia_idx,
-            forge_idx: 3,
-            equip_locked: [false; 4],
-            incumbent_equips: &ardelia.equip_ids,
-            target_suit_id: Some("suit_usp02"),
-            has_weapon_stance_threshold: true,
+            elite: ardelia.elite,
+            potential: ardelia.potential,
+            skill_levels: ardelia.skill_levels,
+            wisd: 0,
+            will: 0,
         },
     );
-    let has_will_gt_wisd_tuple = usp02_tuples.iter().any(|eqs| {
-        let mut s = ardelia.clone();
-        s.equip_ids = eqs.clone();
-        crate::build::panel::compute_single_slot_panel(&s, &auras_single).is_some_and(|p| {
-            p.report.active_suit_id.as_deref() == Some("suit_usp02")
-                && p.report.will_val > p.report.wisd_val
-        })
-    });
+    let ardelia_prog = CompiledSlotProgram::compile(
+        &[&ardelia_ir],
+        None,
+        cat_ardelia.main_attr,
+        cat_ardelia.sub_attr,
+    )
+    .unwrap();
+    let ardelia_mono = crate::build::pareto::build_slot_monotonicity_profile(
+        cat_ardelia,
+        &ardelia_prog.summary,
+        true,
+        false,
+    );
+    let mut has_will_gt_wisd_tuple = false;
+    crate::build::pareto::SlotEquipUniverse::build(
+        cat_ardelia,
+        &ardelia,
+        &ardelia_mono,
+        &[Some("suit_usp02")],
+    )
+    .groups[0]
+        .for_each_tuple(|ids, _, _| {
+            if has_will_gt_wisd_tuple {
+                return;
+            }
+            let mut s = ardelia.clone();
+            s.equip_ids = ids.map(str::to_string);
+            if crate::build::panel::compute_single_slot_panel(&s, &auras_single).is_some_and(|p| {
+                p.report.active_suit_id.as_deref() == Some("suit_usp02")
+                    && p.report.will_val > p.report.wisd_val
+            }) {
+                has_will_gt_wisd_tuple = true;
+            }
+        });
     assert!(
         has_will_gt_wisd_tuple,
-        "enumerate_equip_tuples_for_suit must retain Will > Wisd suit_usp02 tuples for Ardelia + wpn_funnel_0016"
+        "SlotEquipUniverse must retain Will > Wisd suit_usp02 tuples for Ardelia + wpn_funnel_0016"
     );
 
-    let equip_carry = |key: &str, suit_id: &str| -> SlotLoadoutInput {
+    let equip_carry = |key: &str, suit_id: &'static str| -> SlotLoadoutInput {
         let mut s = maxed(key);
         let cat_op = CATALOG.resolve_operator(key).unwrap();
         let idx = OperatorId::from_id_or_alias(&cat_op.id).unwrap();
         let ca = crate::build::panel::collect_team_panel_auras(std::slice::from_ref(&s));
-        let tuples = crate::build::domain::enumerate_equip_tuples_for_suit(
-            &crate::build::domain::EquipTupleQuery {
+        let op_ir = build_operator_ir(
+            idx,
+            &DefinitionContext {
                 op: cat_op,
-                op_idx: idx,
-                forge_idx: 3,
-                equip_locked: [false; 4],
-                incumbent_equips: &s.equip_ids,
-                target_suit_id: Some(suit_id),
-                has_weapon_stance_threshold: false,
+                elite: s.elite,
+                potential: s.potential,
+                skill_levels: s.skill_levels,
+                wisd: 0,
+                will: 0,
             },
         );
-        s.equip_ids = tuples
-            .into_iter()
-            .max_by(|a, b| {
-                let mut sa = s.clone();
-                sa.equip_ids = a.clone();
-                let mut sb = s.clone();
-                sb.equip_ids = b.clone();
-                let pa = crate::build::panel::compute_single_slot_panel(&sa, &ca)
-                    .map_or(0.0, |p| p.report.panel_atk * (1.0 + p.report.crit_rate));
-                let pb = crate::build::panel::compute_single_slot_panel(&sb, &ca)
-                    .map_or(0.0, |p| p.report.panel_atk * (1.0 + p.report.crit_rate));
-                pa.total_cmp(&pb)
-            })
+        let prog = CompiledSlotProgram::compile(&[&op_ir], None, cat_op.main_attr, cat_op.sub_attr)
+            .unwrap();
+        let mono = crate::build::pareto::build_slot_monotonicity_profile(
+            cat_op,
+            &prog.summary,
+            false,
+            false,
+        );
+        let base =
+            crate::build::panel::SlotPreGearBase::from_slot(cat_op, &s, &s.weapon_id, &ca).unwrap();
+        let suit_static = CATALOG.raw.suits[suit_id].static_bonus;
+        let mut best: Option<(f64, [&'static str; 4])> = None;
+        crate::build::pareto::SlotEquipUniverse::build(cat_op, &s, &mono, &[Some(suit_id)]).groups
+            [0]
+        .for_each_tuple(|ids, _, vec| {
+            let p = base.eval_fast_equip_vec(false, &suit_static, vec);
+            let sc = p.panel_atk * (1.0 + p.crit_rate);
+            if best.is_none_or(|(prev, _)| sc > prev) {
+                best = Some((sc, ids));
+            }
+        });
+        s.equip_ids = best
+            .map(|(_, ids)| ids.map(str::to_string))
             .expect("carry suit tuple");
         s
     };
@@ -2248,7 +2349,7 @@ fn p1_7_and_p2_2_tables_solemn_phalanx_will_partition_and_timed_total_damage_ran
 }
 
 #[test]
-fn p2_3_and_p2_4_charge_ult_pickup_cap_and_role_controller_profile_finalization() {
+fn p2_3_charge_ult_pickup_cap() {
     // P2-3: Kay Lv.12 ChargeLoop Ultimate spawns 2 snacks (+20 SP direct + 2*15 SP = 50 SP);
     //       a 3rd Pickup (+15 SP) from Talent 2 stagger honey cake must NOT inflate charge_ult.sp_recovered to 65 SP.
     let mut low_poise_target = target();
@@ -2259,7 +2360,6 @@ fn p2_3_and_p2_4_charge_ult_pickup_cap_and_role_controller_profile_finalization(
     };
     let rep_kay = crate::replay(&CombatReplayRequest {
         tier: None,
-        resolved_roles: None,
         squad: vec![input("kay"), input("endministrator")],
         target: low_poise_target,
         scenario: HotBurst,
@@ -2282,47 +2382,6 @@ fn p2_3_and_p2_4_charge_ult_pickup_cap_and_role_controller_profile_finalization(
         .as_ref()
         .expect("Kay ChargeLoop Ult must carry charge_ult report");
     near(charge_ult.sp_recovered, 50.0);
-
-    // P2-4: UltimateChargeProfile finalizes against actual (ResolvedRole, is_controlled).
-    let inputs = vec![input("rossi"), input("typhoeus")];
-    let panels = compute_squad_panels(&inputs);
-    let tmpl = crate::build::domain::PreCompiledSquadTemplate::build(&inputs, &panels);
-
-    // 1) Rossi as PrimaryCore (slot 0, controlled) vs Typhoeus as SubCore (slot 1, off-controller):
-    let sq_off = tmpl.instantiate_with_roles(
-        &panels,
-        &[
-            ResolvedRole::PrimaryCore,
-            ResolvedRole::SubCore,
-            ResolvedRole::PureSupport,
-            ResolvedRole::PureSupport,
-        ],
-    );
-    let prof_ctrl0 = tmpl.ult_profiles_for(&sq_off, 0);
-    assert!(!prof_ctrl0[0].seeds_reaction_or_infliction);
-    assert_eq!(
-        prof_ctrl0[1].convertible_sp_gain_milli, 0,
-        "off-controller Typhoeus 5th shot does not recover 23 SP"
-    );
-
-    // Switching active controller to slot 1 (Typhoeus) enables Typhoeus's 23 SP 5th-shot profile.
-    let prof_ctrl1 = tmpl.ult_profiles_for(&sq_off, 1);
-    assert_eq!(prof_ctrl1[1].convertible_sp_gain_milli, 23_000);
-
-    // 2) Rossi manually set to SubCore unlocks seeds_reaction_or_infliction = true.
-    let sq_rossi_sub = tmpl.instantiate_with_roles(
-        &panels,
-        &[
-            ResolvedRole::SubCore,
-            ResolvedRole::PrimaryCore,
-            ResolvedRole::PureSupport,
-            ResolvedRole::PureSupport,
-        ],
-    );
-    assert!(
-        tmpl.ult_profiles_for(&sq_rossi_sub, 0)[0].seeds_reaction_or_infliction,
-        "SubCore Rossi Ultimate must expose Fire infliction seeding"
-    );
 }
 
 #[test]
@@ -2332,7 +2391,6 @@ fn purrchena_non_damaging_parry_reports_triggered_counter() {
         t.conditions.enemy_attacks = attacks;
         let report = crate::replay(&CombatReplayRequest {
             tier: None,
-            resolved_roles: None,
             squad: vec![input("purrchena")],
             target: t,
             scenario: HotBurst,
@@ -2371,7 +2429,6 @@ fn replay_tracks_global_combo_priority_order_and_flags_contradictions() {
     let replay_with = |program: Vec<ProgramInstruction>| {
         crate::replay(&CombatReplayRequest {
             tier: None,
-            resolved_roles: None,
             squad: squad_inputs.clone(),
             target: target(),
             scenario: Sustained,
@@ -2445,7 +2502,6 @@ fn pinned_combo_priority_enforces_order_on_replay_and_solve() {
     // Firing Camille (slot 2) ahead of Si (slot 1) on the first trigger violates pinned Si > Camille.
     let rep_conflict = crate::replay(&CombatReplayRequest {
         tier: None,
-        resolved_roles: None,
         squad: squad_inputs.clone(),
         target: target(),
         scenario: Sustained,
@@ -2470,7 +2526,6 @@ fn pinned_combo_priority_enforces_order_on_replay_and_solve() {
     // Matching pinned order (Si before Camille) has zero conflict.
     let rep_clean = crate::replay(&CombatReplayRequest {
         tier: None,
-        resolved_roles: None,
         squad: squad_inputs.clone(),
         target: target(),
         scenario: Sustained,
@@ -2498,21 +2553,17 @@ fn pinned_combo_priority_enforces_order_on_replay_and_solve() {
         squad_inputs[1].operator_id.clone(),
         squad_inputs[3].operator_id.clone(),
     ];
-    let solved = crate::solve(&CombatSolveRequest {
-        squad: squad_inputs,
-        target: target(),
-        scenario: ScenarioMode::HotBurst,
-        timed_seconds: 15.0,
-        gear_scope: GearScope::KeepWeapons,
-        pinned_main_control: None,
-        pinned_combo_priority: Some(pinned_cam_first),
-        weapon_copy_limits: None,
-        derived_policies: Vec::new(),
-        pinned_program: None,
-        auto_consumables: false,
-    });
-    assert!(solved.ok && !solved.tiers.is_empty());
-    for tier in &solved.tiers {
+    let mut query = SolveQuery::fixed_squad(
+        squad_inputs,
+        target(),
+        ScenarioMode::HotBurst,
+        GearScope::KeepWeapons,
+    );
+    query.teams[0].timed_seconds = 15.0;
+    query.teams[0].pinned_combo_priority = Some(pinned_cam_first);
+    let solved = crate::solve_query(&query);
+    assert!(solved.ok && !solved.raw_top.is_empty() && !solved.raw_top[0].tiers.is_empty());
+    for tier in &solved.raw_top[0].tiers {
         assert_eq!(tier.combo_priority_slots, vec![0, 2, 1, 3]);
         assert!(
             !tier

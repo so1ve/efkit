@@ -8,8 +8,17 @@ export interface WasmLoaderConfig {
 
 export interface WasmLoader {
   isReady(): boolean;
+  getMemory(): WebAssembly.Memory | null;
   initSync(module: WasmSyncInitInput): void;
   ensureReady(): Promise<void>;
+}
+
+function extractMemory(out: unknown): WebAssembly.Memory | null {
+  if (out && typeof out === "object" && "memory" in out) {
+    const mem = (out as { memory?: unknown }).memory;
+    if (mem instanceof WebAssembly.Memory) return mem;
+  }
+  return null;
 }
 
 /**
@@ -18,6 +27,7 @@ export interface WasmLoader {
  */
 export function createWasmLoader(config: WasmLoaderConfig): WasmLoader {
   let ready = false;
+  let memory: WebAssembly.Memory | null = null;
   let initPromise: Promise<void> | null = null;
 
   return {
@@ -25,9 +35,13 @@ export function createWasmLoader(config: WasmLoaderConfig): WasmLoader {
       return ready;
     },
 
+    getMemory(): WebAssembly.Memory | null {
+      return memory;
+    },
+
     initSync(module: WasmSyncInitInput): void {
       if (ready) return;
-      config.initSync({ module });
+      memory = extractMemory(config.initSync({ module }));
       ready = true;
     },
 
@@ -38,7 +52,7 @@ export function createWasmLoader(config: WasmLoaderConfig): WasmLoader {
           const moduleUrl = import.meta.env.DEV
             ? `${config.wasmUrl}${config.wasmUrl.includes("?") ? "&" : "?"}t=${Date.now()}`
             : config.wasmUrl;
-          await config.init({ module_or_path: moduleUrl });
+          memory = extractMemory(await config.init({ module_or_path: moduleUrl }));
           ready = true;
         })().catch((err: unknown) => {
           initPromise = null;

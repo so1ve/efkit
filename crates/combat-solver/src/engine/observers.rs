@@ -1,7 +1,8 @@
 use super::clock::DualClock;
 use super::damage::SlotDamageSensitivity;
+use super::types::{BuffRequest, MovePresentation};
 use crate::api::*;
-use crate::operators::{BuffRequest, MovePresentation, StateTags};
+use crate::rules::StateTags;
 
 /// Attribution is local to an effect batch, including nested reactions.
 #[derive(Clone, Copy, Default)]
@@ -268,7 +269,10 @@ pub enum SimEvent {
     },
     ComboPromptOpened {
         slot: u8,
-        trigger: ComboTriggerKind,
+        trigger_key: &'static str,
+        source_slot: Option<u8>,
+        source_program_index: Option<usize>,
+        causal_fact_key: Option<&'static str>,
         controller_slot: u8,
         clock: DualClock,
         ready_combat_ms: u64,

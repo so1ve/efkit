@@ -1,4 +1,4 @@
-use endfield_combat_solver::api::{CombatSolveResponse, TierKey};
+use endfield_combat_solver::api::{SolveResponse, TierKey};
 
 #[path = "combat_invariants/archetypes.rs"]
 pub mod archetypes;
@@ -11,13 +11,14 @@ mod property_scaffolding;
 #[path = "combat_invariants/solver_contract.rs"]
 mod solver_contract;
 
-use fixtures::{default_target, mk_op};
+use fixtures::{default_target, fixed_query, mk_op, pinned_of, tiers_of};
 
-fn checked_dps(id: &str, resp: &CombatSolveResponse) -> [f64; 3] {
+fn checked_dps(id: &str, resp: &SolveResponse) -> [f64; 3] {
     assert!(resp.ok, "{id}: {:?}", resp.error);
-    assert_eq!(resp.tiers.len(), 3, "{id}");
+    let tiers = tiers_of(resp);
+    assert_eq!(tiers.len(), 3, "{id}");
     let dps = [TierKey::Easy, TierKey::Standard, TierKey::Limit].map(|tier| {
-        let report = resp.tiers.iter().find(|t| t.tier == tier).unwrap();
+        let report = tiers.iter().find(|t| t.tier == tier).unwrap();
         assert!(
             report.feasible,
             "{id} {tier:?}: {:?}",

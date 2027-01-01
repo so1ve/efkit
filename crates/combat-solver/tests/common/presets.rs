@@ -1,8 +1,10 @@
+#![allow(dead_code)]
+
 use std::sync::LazyLock;
 
 use endfield_combat_solver::api::*;
 use endfield_combat_solver::catalog::{CATALOG, CombatCatalogIndex};
-use endfield_combat_solver::operators::OperatorId;
+use endfield_combat_solver::kits::OperatorId;
 use serde::Deserialize;
 
 const RAW_PRESETS_JSON: &str = include_str!("../../../../src/lib/data/combat-presets.json");
@@ -57,11 +59,7 @@ fn default_seed_equips() -> [String; 4] {
     ]
 }
 
-pub fn mk_slot(
-    op_id: OperatorId,
-    role_intent: RoleIntent,
-    override_weapon_id: Option<&str>,
-) -> SlotLoadoutInput {
+pub fn mk_slot(op_id: OperatorId, override_weapon_id: Option<&str>) -> SlotLoadoutInput {
     let c = cat();
     let op = c
         .resolve_operator(op_id.as_char_id())
@@ -92,7 +90,6 @@ pub fn mk_slot(
         weapon_pool: None,
         equip_ids: default_seed_equips(),
         equip_forge: 3,
-        role_intent,
         weapon_locked: override_valid.is_some(),
         equip_locked: [false; 4],
         locked_suit_id: None,
@@ -120,29 +117,73 @@ pub fn preset_by_id(id: &str) -> &'static RawPresetDef {
         .unwrap_or_else(|| panic!("preset {id} not found"))
 }
 
-pub fn build_preset_req(preset: &RawPresetDef, gear_scope: GearScope) -> CombatSolveRequest {
+pub fn fixed_query(
+    squad: Vec<SlotLoadoutInput>,
+    target: TargetInput,
+    scenario: ScenarioMode,
+    timed_seconds: f64,
+    gear_scope: GearScope,
+) -> SolveQuery {
+    SolveQuery {
+        teams: vec![TeamQuery {
+            members: MemberDomain::Fixed { slots: squad },
+            formation: FormationMode::Fixed,
+            controller: ControllerDomain::Auto,
+            gear_scope,
+            program: ProgramDomainInput::Search,
+            target,
+            scenario,
+            timed_seconds,
+            tier_set: TierSet::All,
+            pinned_combo_priority: None,
+            derived_policies: Vec::new(),
+            auto_consumables: false,
+        }],
+        roster: RosterInput::default(),
+        inventory: InventoryInput::default(),
+        fidelity: SolveFidelity::Full,
+        ranking: RankingOptions::default(),
+    }
+}
+
+pub fn build_preset_query(preset: &RawPresetDef, gear_scope: GearScope) -> SolveQuery {
     let squad = preset
         .slots
         .iter()
-        .map(|s| {
-            mk_slot(
-                op_id_from_slug(&s.slug),
-                RoleIntent::Auto,
-                s.override_weapon_id.as_deref(),
-            )
-        })
+        .map(|s| mk_slot(op_id_from_slug(&s.slug), s.override_weapon_id.as_deref()))
         .collect();
-    CombatSolveRequest {
+    fixed_query(
         squad,
-        target: default_target(),
-        scenario: ScenarioMode::Sustained,
-        timed_seconds: 30.0,
+        default_target(),
+        ScenarioMode::Sustained,
+        30.0,
         gear_scope,
-        pinned_main_control: None,
-        pinned_combo_priority: None,
-        weapon_copy_limits: None,
-        derived_policies: Vec::new(),
-        auto_consumables: false,
-        pinned_program: None,
+    )
+}
+
+pub fn query_slots(query: &SolveQuery) -> &[SlotLoadoutInput] {
+    match &query.teams[0].members {
+        MemberDomain::Fixed { slots } => slots,
+        MemberDomain::Complete { .. } => &[],
     }
+}
+
+pub fn query_slots_mut(query: &mut SolveQuery) -> &mut Vec<SlotLoadoutInput> {
+    match &mut query.teams[0].members {
+        MemberDomain::Fixed { slots } => slots,
+        MemberDomain::Complete { .. } => panic!("expected fixed squad"),
+    }
+}
+
+pub fn tiers_of(resp: &SolveResponse) -> &[TierSolutionReport] {
+    resp.raw_top
+        .first()
+        .map(|r| r.tiers.as_slice())
+        .unwrap_or(&[])
+}
+
+pub fn pinned_of(resp: &SolveResponse) -> Option<&TierSolutionReport> {
+    resp.raw_top
+        .first()
+        .and_then(|r| r.pinned_solution.as_ref())
 }

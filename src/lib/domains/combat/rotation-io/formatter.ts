@@ -8,7 +8,7 @@ import type {
   ProgramInstruction,
   ScenarioMode,
 } from "../api.gen";
-import { getOperatorFormSpec } from "../forms";
+import { getOperatorFormSpec } from "../forms.gen";
 import { CUE_SUFFIXES } from "./keywords";
 
 interface SquadMemberLike {

@@ -1,6 +1,10 @@
-use crate::api::{AttrKey, BuffTarget, ComboTriggerKind, Elem, ElemFilter};
-use crate::equipment::hooks::{suit_runtime_arts_intensity_bonus, suit_runtime_crit_rate_bonus};
-use crate::operators::{BuffConsumeOn, BuffStackMode, BuffStat, ComboPromptSummary, HitSkillKind};
+use crate::api::{AttrKey, BuffTarget, Elem, ElemFilter};
+use crate::engine::interpreter::eval_runtime_panel_modifiers;
+use crate::engine::types::ComboPromptSummary;
+use crate::rules::{
+    BattleEvent, BuffConsumeOn, BuffStackMode, BuffStat, EventHeader, EventKind, EventPhase,
+    HitSkillKind,
+};
 
 use super::state::WorldState;
 use super::static_squad::SquadSlotStatic;
@@ -40,7 +44,8 @@ pub struct ComboOpportunityInstance {
     pub trigger_event_seq: u16,
     pub source_program_index_plus_one: u16,
     pub source_slot_plus_one: u8,
-    pub trigger: ComboTriggerKind,
+    pub trigger_key: &'static str,
+    pub causal_event_kind: Option<EventKind>,
     pub consumed_stacks: u8,
     pub elem: Option<Elem>,
 }
@@ -107,23 +112,12 @@ impl BuffEntry {
         if self.target != BuffTarget::Enemy || self.value <= 0.0 {
             return 0;
         }
-        // Spell triggers require a dedicated elemental debuff. Physical
-        // triggers also count vulnerability covering all damage types.
         match self.elem_filter {
             ElemFilter::Exact(elem) => 1 << elem.idx(),
             filter if filter.matches(Elem::Physical) => 1 << Elem::Physical.idx(),
             _ => 0,
         }
     }
-}
-
-#[derive(Default)]
-pub(super) struct ViewStats {
-    pub attr_pct: f64,
-    pub defense_pct: f64,
-    pub crit_rate: f64,
-    pub arts_intensity: f64,
-    pub vuln_mask: u8,
 }
 
 #[derive(Clone, Copy, Debug)]
@@ -136,8 +130,7 @@ pub struct OneShotSpRefundCoupon {
 }
 
 /// Transitively closed partial order of committed global in-game Combo Skill
-/// priority constraints (`u > v`) across a rotation. Packed as 4x4-bit nibbles
-/// in `after_bits` (4 bytes total with `conflict_count`, zero `WorldState` bloat).
+/// priority constraints (`u > v`) across a rotation.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash)]
 pub struct ComboPrecedence {
     after_bits: u16,
@@ -145,8 +138,6 @@ pub struct ComboPrecedence {
 }
 
 impl ComboPrecedence {
-    /// Seeds a deterministic total order (`order[0] > order[1] > ...`) over distinct
-    /// dense squad slot indices (`< 4`).
     pub fn from_dense_order(order: &[usize]) -> Self {
         let mut p = Self::default();
         let mut seen = 0u8;
@@ -219,8 +210,6 @@ impl ComboPrecedence {
         false
     }
 
-    /// Records that `higher` fired ahead of every competing ready slot in `competing_mask`.
-    /// Returns `false` if any edge contradicts an already-committed order.
     pub fn record_choice(&mut self, higher: usize, competing_mask: u8) -> bool {
         if higher >= 4 {
             return true;
@@ -249,9 +238,6 @@ impl ComboPrecedence {
         ok
     }
 
-    /// Resolves a deterministic total in-game priority order (formation slot indices,
-    /// highest priority first) that satisfies all recorded acyclic constraints while
-    /// preserving default squad slot order for unconstrained pairs.
     pub fn resolve_total_order(
         &self,
         squad_len: usize,
@@ -318,34 +304,14 @@ impl WorldState {
             .filter(|p| p.expires_ms() > self.clock.combat_ms)
     }
 
-    #[cfg(test)]
-    pub fn open_prompt_for_slot(
-        &mut self,
-        slot: u8,
-        source_slot: Option<u8>,
-        trigger: ComboTriggerKind,
-        dur_combat_ms: u64,
-        consumed_stacks: u8,
-        elem: Option<Elem>,
-    ) {
-        self.open_prompt_for_slot_with_prog(
-            slot,
-            source_slot,
-            None,
-            trigger,
-            dur_combat_ms,
-            consumed_stacks,
-            elem,
-        );
-    }
-
     #[allow(clippy::too_many_arguments)]
     pub fn open_prompt_for_slot_with_prog(
         &mut self,
         slot: u8,
         source_slot: Option<u8>,
         source_program_index: Option<usize>,
-        trigger: ComboTriggerKind,
+        trigger_key: &'static str,
+        causal_event_kind: Option<EventKind>,
         dur_combat_ms: u64,
         consumed_stacks: u8,
         elem: Option<Elem>,
@@ -361,13 +327,14 @@ impl WorldState {
             .and_then(|idx| u16::try_from(idx.saturating_add(1)).ok())
             .unwrap_or(0);
         let seq = self.next_combo_trigger_seq.max(1);
-        // Refresh existing unexpired prompt from the same trigger reason on the same slot
-        // (multiple simultaneous hits within one trigger only give 1 combo opportunity, NOT 2!)
         if let Some(existing) = entry
             && existing.expires_ms() > now
         {
             existing.source_slot_plus_one = src_plus_one;
-            existing.trigger = trigger;
+            existing.trigger_key = trigger_key;
+            if causal_event_kind.is_some() {
+                existing.causal_event_kind = causal_event_kind;
+            }
             if exp > existing.expires_combat_ms {
                 existing.expires_combat_ms = exp;
             }
@@ -386,7 +353,8 @@ impl WorldState {
             trigger_event_seq: seq,
             source_program_index_plus_one: prog_plus_one,
             source_slot_plus_one: src_plus_one,
-            trigger,
+            trigger_key,
+            causal_event_kind,
             consumed_stacks,
             elem,
         });
@@ -429,18 +397,25 @@ impl WorldState {
         &mut self,
         key: &str,
         consumer_slot: u8,
-    ) -> Option<crate::operators::CombatFact> {
+        program_index: Option<usize>,
+    ) -> Option<BattleEvent> {
         let pos = self.target.attachments.iter().position(|a| a.key == key)?;
         let att = self.target.attachments.remove(pos);
-        Some(crate::operators::CombatFact::AttachmentConsumed {
-            kind: att.kind,
-            owner_slot: att.owner_slot,
-            consumer_slot,
-        })
+        let mut ev = BattleEvent::simple(
+            EventHeader {
+                actor: Some(consumer_slot),
+                instigator: Some(att.owner_slot),
+                controller: self.current_controller_slot(),
+                phase: EventPhase::DeferredReaction,
+                program_index,
+            },
+            EventKind::AttachmentConsumed,
+        );
+        ev.attachment_kind = Some(att.kind);
+        ev.key = Some(att.key);
+        Some(ev)
     }
 
-    /// A shared aura retains each owner's lifetime. Only the strongest live
-    /// source applying to this recipient contributes, with ties by squad slot.
     pub fn effective_buffs(&self, slot: u8) -> impl Iterator<Item = &BuffEntry> {
         self.buffs
             .iter()
@@ -500,44 +475,20 @@ impl WorldState {
         )
     }
 
-    // Fact listeners need these stats together. Visit the active buffs once
-    // per view, keeping the same stacking rules as the individual queries.
-    pub(super) fn view_stats(&self, slot: usize, squad: &[SquadSlotStatic]) -> ViewStats {
+    pub fn runtime_crit_rate(&self, slot_idx: usize, squad: &[SquadSlotStatic]) -> f64 {
         let now = self.clock.combat_ms;
-        let panel = &squad[slot].panel;
-        let mut stats = ViewStats {
-            crit_rate: panel.report.crit_rate,
-            ..ViewStats::default()
-        };
+        let slot_u8 = slot_idx as u8;
+        let mut crit = squad[slot_idx].panel.report.crit_rate;
         for b in &self.buffs {
-            if b.expires_combat_ms <= now {
-                continue;
-            }
-            match b.stat {
-                BuffStat::Vuln => stats.vuln_mask |= b.vuln_mask(),
-                BuffStat::AllAttrPct if b.target.applies_to_slot(b.owner_slot, slot as u8) => {
-                    stats.attr_pct += b.value
-                }
-                BuffStat::CritRate if b.target.applies_to_slot(b.owner_slot, slot as u8) => {
-                    stats.crit_rate += b.value
-                }
-                BuffStat::DefensePct if self.buff_applies(b, slot as u8) => {
-                    stats.defense_pct += b.value
-                }
-                BuffStat::ArtsIntensity if self.buff_applies(b, slot as u8) => {
-                    stats.arts_intensity += b.value
-                }
-                _ => {}
+            if b.expires_combat_ms > now
+                && b.stat == BuffStat::CritRate
+                && b.target.applies_to_slot(b.owner_slot, slot_u8)
+            {
+                crit += b.value;
             }
         }
-        stats.crit_rate += suit_runtime_crit_rate_bonus(
-            &panel.suit_passive,
-            &self.active_slots()[slot].suit_rt,
-            now,
-        );
-        stats.crit_rate = stats.crit_rate.clamp(0.0, 1.0);
-        stats.arts_intensity = self.arts_intensity_with_bonus(slot, squad, stats.arts_intensity);
-        stats
+        let (rt_crit, _) = eval_runtime_panel_modifiers(self, squad, slot_idx);
+        (crit + rt_crit).clamp(0.0, 1.0)
     }
 
     pub fn runtime_arts_intensity(&self, slot_idx: usize, squad: &[SquadSlotStatic]) -> f64 {
@@ -554,14 +505,8 @@ impl WorldState {
         squad: &[SquadSlotStatic],
         bonus: f64,
     ) -> f64 {
-        let now = self.clock.combat_ms;
-        let mut em = squad[slot_idx].panel.arts_intensity_f64 + bonus;
-        em += suit_runtime_arts_intensity_bonus(
-            &squad[slot_idx].panel.suit_passive,
-            &self.active_slots()[slot_idx].suit_rt,
-            now,
-        );
-        em.max(0.0)
+        let (_, rt_arts) = eval_runtime_panel_modifiers(self, squad, slot_idx);
+        (squad[slot_idx].panel.arts_intensity_f64 + bonus + rt_arts).max(0.0)
     }
 
     pub fn target_vuln_elem_mask(&self) -> u8 {
@@ -583,7 +528,6 @@ mod tests {
         assert!(!p.has_conflict());
         assert_eq!(p.resolve_total_order(4, |i| i as u8), vec![0, 1, 2, 3]);
 
-        // Slot 3 ahead of slot 2, and slot 2 ahead of slot 1 -> implies 3 > 1.
         assert!(p.record_choice(3, 1 << 2));
         assert!(p.record_choice(2, 1 << 1));
         assert!(p.has_constraints());
@@ -591,11 +535,8 @@ mod tests {
         assert!(p.would_conflict(1, 1 << 3));
         assert!(p.would_conflict(2, 1 << 3));
         assert!(!p.would_conflict(0, 1 << 3));
-
-        // Unconstrained slot 0 keeps default slot-0 priority; 3 > 2 > 1 strictly ordered.
         assert_eq!(p.resolve_total_order(4, |i| i as u8), vec![0, 3, 2, 1]);
 
-        // Attempting a cycle (1 > 3) records a conflict without corrupting the acyclic order.
         assert!(!p.record_choice(1, 1 << 3));
         assert_eq!(p.conflict_count, 1);
         assert_eq!(p.resolve_total_order(4, |i| i as u8), vec![0, 3, 2, 1]);

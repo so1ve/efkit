@@ -20,7 +20,7 @@
     formatBadgeValue,
     formatBuffKey,
   } from "#lib/i18n/combat-buff-keys";
-  import { ROLE_BADGE_LABELS } from "#lib/i18n/combat-core";
+  import { formatBuildRegionBadge } from "#lib/i18n/combat-core";
   import { formatHitKey } from "#lib/i18n/combat-hit-keys";
   import {
     formatBuffCoverageGroupLabels,
@@ -72,7 +72,7 @@
   });
   const activeStance = $derived.by(() => {
     const badge = solution.panels.find((p) => p.operatorId === cue.operatorId)?.stanceBadge;
-    return badge ? ROLE_BADGE_LABELS[badge] : null;
+    return formatBuildRegionBadge(badge);
   });
   const skillOverview = $derived(
     resolveStepSkillOverview(atlasCatalog?.operators[cue.operatorId], cue, activeStance),

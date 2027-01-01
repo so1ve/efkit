@@ -110,7 +110,7 @@
       return;
     }
     const pieces = pickRecommendedEquipSetForSuit(
-      { operatorId: op.id, roleIntent: "auto" },
+      { operatorId: op.id },
       suitId,
     );
     rosterStore.updateEntry(op.id, { equipIds: pieces });

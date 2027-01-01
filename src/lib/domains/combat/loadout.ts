@@ -26,7 +26,6 @@ import type {
   CombatRosterEntry,
   GearOverrideSource,
   ResolvedSlotLoadout,
-  RoleIntent,
   SlotGearChoice,
   SlotLoadoutInput,
   SlotUserInput,
@@ -135,15 +134,13 @@ function createNeutralEquipIds(opId: OperatorId): [string, string, string, strin
 export function pickRecommendedEquipSetForSuit(
   slot: {
     operatorId: OperatorId;
-    roleIntent: RoleIntent;
     equipIds?: readonly [string, string, string, string];
   },
   suitId: string,
 ): [string, string, string, string] {
   const op = getCombatOperator(slot.operatorId);
   if (!op) return slot.equipIds ? [...slot.equipIds] : ["", "", "", ""];
-  const wantCharge =
-    slot.roleIntent === "pure_support" || suitId === "suit_atb01" || suitId === "suit_usp02";
+  const wantCharge = suitId === "suit_atb01" || suitId === "suit_usp02";
   return pickEquipsByAttrs(op.mainAttr, op.subAttr, suitId, wantCharge);
 }
 
@@ -163,7 +160,6 @@ export function createBareSlotLoadoutInput(
     weaponRanks: [1, 1, 1],
     equipIds: ["", "", "", ""],
     equipForge: 0,
-    roleIntent: "auto",
     weaponLocked: false,
     tacticalItemLocked: false,
     prebattlePotionLocked: false,
@@ -182,7 +178,6 @@ export function createSlotUserInput(
   operatorId: OperatorId,
   opts?: {
     rosterEntry?: CombatRosterEntry;
-    roleIntent?: RoleIntent;
     weaponOverride?: string | null;
     suitOverride?: string | null;
     equipOverrides?: [string | null, string | null, string | null, string | null];
@@ -202,7 +197,6 @@ export function createSlotUserInput(
     weaponLevel: weaponLv,
     weaponRanks: r ? clampWeaponRanks(r.weaponRanks, [9, 9, 4]) : [9, 9, 4],
     equipForge: r ? clampEquipForge(r.equipForge, 3) : 3,
-    roleIntent: opts?.roleIntent ?? "auto",
     weaponOverride: opts?.weaponOverride ?? null,
     suitOverride: opts?.suitOverride ?? null,
     equipOverrides: opts?.equipOverrides ? [...opts.equipOverrides] : [null, null, null, null],
@@ -419,7 +413,6 @@ export function clearAllSlotOverrides(
   const clearEquips = gearScope !== "locked_only";
   return {
     ...slot,
-    roleIntent: "auto",
     weaponOverride: clearWeapon ? null : slot.weaponOverride,
     suitOverride: clearEquips ? null : slot.suitOverride,
     equipOverrides: clearEquips ? [null, null, null, null] : [...slot.equipOverrides],

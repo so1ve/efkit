@@ -29,25 +29,20 @@ import {
 import {
   clearAllSlotOverrides,
   createSlotUserInput,
-  hasAutoConsumables,
-  resolveValidRosterEquipIds,
   toPlainSlotLoadoutInput,
-  toSolverSlotInput,
 } from "./loadout";
 import { inspectSlotLocks } from "./locks";
 import { getCombatPresets, isCombatPresetsLoaded } from "./presets";
 import {
   applyProgressionSourceToSquad,
   resolveEffectiveRosterWeaponId,
-  resolveWeaponStatsForPoolEntry,
 } from "./progression";
+import { buildFixedSquadQuery } from "./query";
 import type {
   CombatPlannedGoalMap,
-  CombatPlannedGoalOverlay,
   CombatPlannerState,
   CombatReplayRequest,
   CombatRosterEntry,
-  CombatSolveRequest,
   CombatTablesRequest,
   CombatWeaponMap,
   CueConditionKind,
@@ -59,19 +54,17 @@ import type {
   ProgramInstruction,
   ProgressionSource,
   ResolvedSlotLoadout,
-  RoleIntent,
   RosterStage,
   SavedSquadSnapshot,
   ScenarioMode,
   SceneConditions,
   SectionKind,
   SlotLoadoutInput,
-  SlotRoleReport,
   SlotUserInput,
+  SolveQuery,
   TargetCount,
   TierKey,
   TierSolutionReport,
-  WeaponCandidateInput,
   WeaponPoolMode,
 } from "./types";
 
@@ -91,7 +84,6 @@ export const EXTRA_STAT_BOUNDS = {
 export type AutoConsumablesScopeMode = "all" | "tactical" | "potion" | "off";
 
 const DEFAULT_PRESET_ID = "cryst_si_last_rite";
-const ROLES = new Set<RoleIntent>(["auto", "primary_core", "sub_core", "pure_support"]);
 const SCENARIOS = new Set<ScenarioMode>(["sustained", "hot_burst", "timed"]);
 const TIERS = new Set<TierKey>(["easy", "standard", "limit"]);
 const SOURCES = new Set<ProgressionSource>([
@@ -413,48 +405,7 @@ function buildExecBase(
   };
 }
 
-function buildOwnedWeaponPoolForSlot(
-  operatorId: OperatorId,
-  weapons: CombatWeaponMap,
-  source: ProgressionSource,
-  rosterStage: RosterStage,
-  plannedGoal?: CombatPlannedGoalOverlay | null,
-): WeaponCandidateInput[] {
-  if (!isCombatCatalogLoaded()) return [];
-  const catalog = getCombatCatalog();
-  const op = catalog.operators[operatorId];
-  if (!op) return [];
-  const pool: WeaponCandidateInput[] = [];
-  for (const [wid, entry] of Object.entries(weapons)) {
-    if (!entry?.owned || (entry.count ?? 1) <= 0) continue;
-    const wMeta = catalog.weapons[wid];
-    if (!wMeta || wMeta.weaponType !== op.weaponType) continue;
-    const plannedLv =
-      plannedGoal?.includeWeapon && plannedGoal.weaponId === wid
-        ? plannedGoal.weaponLevel
-        : undefined;
-    const stats = resolveWeaponStatsForPoolEntry(wid, entry, source, rosterStage, plannedLv);
-    pool.push({
-      weaponId: wid,
-      weaponLevel: stats.weaponLevel,
-      weaponRanks: stats.weaponRanks,
-    });
-  }
-  pool.sort((a, b) => a.weaponId.localeCompare(b.weaponId));
-  return pool;
-}
-
-function buildWeaponCopyLimits(weapons: CombatWeaponMap): Record<string, number> {
-  const limits: Record<string, number> = {};
-  for (const [wid, entry] of Object.entries(weapons)) {
-    if (!entry?.owned) continue;
-    const count = Math.max(1, Math.min(99, Math.round(entry.count ?? 1)));
-    limits[wid] = count;
-  }
-  return limits;
-}
-
-export function buildCombatSolveRequest(
+export function buildCombatSolveQuery(
   state: CombatPlannerState,
   roster?: Readonly<Partial<Record<OperatorId, CombatRosterEntry>>>,
   options?: {
@@ -462,74 +413,22 @@ export function buildCombatSolveRequest(
     weapons?: CombatWeaponMap;
     plannedGoals?: CombatPlannedGoalMap;
   },
-): CombatSolveRequest {
-  const workingSquad = applyProgressionSourceToSquad(state.squad, state.progressionSource, roster, {
-    weapons: options?.weapons,
-    rosterStage: state.rosterStage,
-    plannedGoals: options?.plannedGoals,
-  });
-  const useRosterWeapons = state.progressionSource === "roster" && Boolean(roster);
-  const useOwnedPool =
-    state.gearScope === "weapons_and_equips" &&
-    state.weaponPoolMode === "owned" &&
-    Boolean(options?.weapons);
-  const weaponCopyLimits =
-    useOwnedPool && state.weaponCopyStrict && options?.weapons
-      ? buildWeaponCopyLimits(options.weapons)
-      : undefined;
-
-  return {
-    squad: workingSquad.map((slot) => {
-      const r = useRosterWeapons ? roster?.[slot.operatorId] : undefined;
-      const plannedGoal =
-        useRosterWeapons && state.rosterStage === "planned"
-          ? options?.plannedGoals?.[slot.operatorId]
-          : undefined;
-      const base = toSolverSlotInput(
-        slot,
-        useRosterWeapons ? resolveEffectiveRosterWeaponId(slot, r, plannedGoal) : null,
-        r ? resolveValidRosterEquipIds(r) : null,
-      );
-      if (useOwnedPool && !base.weaponLocked && options?.weapons) {
-        base.weaponPool = buildOwnedWeaponPoolForSlot(
-          slot.operatorId,
-          options.weapons,
-          state.progressionSource,
-          state.rosterStage,
-          plannedGoal,
-        );
-      }
-      return base;
-    }),
-    target: buildTargetInput(state.target),
-    scenario: state.scenario,
-    timedSeconds: effectiveWindowSeconds(state),
-    gearScope: state.gearScope,
-    autoConsumables: hasAutoConsumables(workingSquad),
-    pinnedMainControl: state.pinnedMainControl,
-    ...(state.pinnedComboPriority && state.pinnedComboPriority.length >= 2
-      ? { pinnedComboPriority: [...state.pinnedComboPriority] }
-      : {}),
-    ...(weaponCopyLimits ? { weaponCopyLimits } : {}),
-    derivedPolicies: Object.entries(state.derivedPolicies)
-      .filter(([, m]) => m && m !== "auto")
-      .sort(([a], [b]) => a.localeCompare(b))
-      .map(([key, mode]) => ({ key, mode })),
-    ...(options?.pinCurrentProgram && state.customProgram
-      ? { pinnedProgram: state.customProgram }
-      : {}),
-  };
+): SolveQuery {
+  return buildFixedSquadQuery(state, roster, options);
 }
 
 export function solveContextSignature(
   state: CombatPlannerState,
-  request: CombatSolveRequest,
+  query: SolveQuery,
 ): string {
   // `target.level` only scales enemy max HP (`hpCutPct`) in Rust `trace.rs` and has zero
   // effect on DPS, rotation, or gear choices. Exclude it so level edits refresh in 0ms.
-  const levelAgnosticRequest: CombatSolveRequest = {
-    ...request,
-    target: { ...request.target, level: 0 },
+  const levelAgnosticQuery: SolveQuery = {
+    ...query,
+    teams: query.teams.map((t) => ({
+      ...t,
+      target: { ...t.target, level: 0 },
+    })),
   };
   return JSON.stringify([
     state.progressionSource,
@@ -538,7 +437,7 @@ export function solveContextSignature(
     state.weaponCopyStrict,
     state.timedSeconds,
     state.hotBurstSeconds,
-    levelAgnosticRequest,
+    levelAgnosticQuery,
   ]);
 }
 
@@ -577,18 +476,15 @@ export function buildCombatReplayRequest(
     mainControlOperatorId?: OperatorId;
     program: ProgramInstruction[];
     autoSolution?: TierSolutionReport | null;
-    resolvedRoles?: readonly SlotRoleReport[];
   },
 ): CombatReplayRequest {
   const auto = opts.autoSolution;
-  const roles = opts.resolvedRoles?.length ? opts.resolvedRoles : auto?.resolvedRoles;
   return {
     ...buildExecBase(state, opts),
     ...(state.pinnedComboPriority && state.pinnedComboPriority.length >= 2
       ? { pinnedComboPriority: [...state.pinnedComboPriority] }
       : {}),
     tier: state.activeTier,
-    resolvedRoles: roles?.length ? roles.map((role) => role.resolved) : undefined,
     benchmarkProgram: auto?.feasible ? auto.program : undefined,
   };
 }
@@ -771,7 +667,6 @@ function sanitizeSquadTuple(
       weaponLevel: clampInt(entry.weaponLevel, 1, MAX_OPERATOR_LEVEL, MAX_OPERATOR_LEVEL),
       weaponRanks: clampWeaponRanks(entry.weaponRanks, [9, 9, 4]),
       equipForge: clampEquipForge(entry.equipForge, MAX_EQUIP_FORGE),
-      roleIntent: inSet(ROLES, entry.roleIntent, "auto"),
       ...validateOverrides(
         optStr(entry.weaponOverride),
         optStr(entry.suitOverride),
@@ -1036,19 +931,16 @@ export function hydrateCombatStateWithCatalog(
 }
 
 export function summarizeCombatOverrides(state: CombatPlannerState) {
-  let roleCount = 0;
   let weaponCount = 0;
   let equipLockCount = 0;
   for (const slot of state.squad) {
     const locks = inspectSlotLocks(slot, state.gearScope);
-    if (locks.roleLocked) roleCount += 1;
     if (locks.weaponLocked) weaponCount += 1;
     if (locks.equipLockKind !== "none") equipLockCount += 1;
   }
   return {
     pinnedMainControl: state.pinnedMainControl,
     pinnedComboPriority: state.pinnedComboPriority !== null,
-    roleCount,
     weaponCount,
     equipLockCount,
     policyCount: Object.values(state.derivedPolicies).filter((mode) => mode !== "auto").length,

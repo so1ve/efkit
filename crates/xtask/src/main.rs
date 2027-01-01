@@ -1,3 +1,4 @@
+mod isolation;
 mod ts_bindings;
 mod wasm;
 
@@ -19,6 +20,7 @@ fn print_usage() {
         "Usage: cargo xtask <command> [options]\n\n\
          Commands:\n  \
            ts-bindings [--check]   Generate or verify Rust -> TypeScript API bindings\n  \
+           check-isolation         Run AST-level static isolation & prod-CJK gate\n  \
            build-wasm              Build combat (MT) and dijiang (ST) WASM solvers into src/lib/wasm"
     );
 }
@@ -37,6 +39,7 @@ fn main() -> ExitCode {
                 return ExitCode::FAILURE;
             }
         },
+        Some("check-isolation") if args.len() == 1 => isolation::run(&root),
         Some("build-wasm") if args.len() == 1 => wasm::build(&root),
         Some("-h" | "--help" | "help") => {
             print_usage();

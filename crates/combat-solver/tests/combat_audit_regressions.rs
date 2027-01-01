@@ -2,6 +2,36 @@ use endfield_combat_solver as combat;
 use endfield_combat_solver::api::*;
 use endfield_combat_solver::catalog::CATALOG;
 
+#[path = "common/presets.rs"]
+mod presets;
+use presets::{fixed_query, pinned_of, tiers_of};
+
+#[allow(clippy::too_many_arguments)]
+fn solve_opts(
+    squad: Vec<SlotLoadoutInput>,
+    target: TargetInput,
+    scenario: ScenarioMode,
+    timed_seconds: f64,
+    gear_scope: GearScope,
+    pinned_main_control: Option<&str>,
+    auto_consumables: bool,
+    pinned_program: Option<Vec<ProgramInstruction>>,
+    derived_policies: Vec<DerivedPolicyEntry>,
+) -> SolveResponse {
+    let mut q = fixed_query(squad, target, scenario, timed_seconds, gear_scope);
+    if let Some(ctrl) = pinned_main_control {
+        q.teams[0].controller = ControllerDomain::Pinned {
+            operator_id: ctrl.to_string(),
+        };
+    }
+    q.teams[0].auto_consumables = auto_consumables;
+    if let Some(program) = pinned_program {
+        q.teams[0].program = ProgramDomainInput::Fixed { program };
+    }
+    q.teams[0].derived_policies = derived_policies;
+    combat::solve_query(&q)
+}
+
 fn default_equips() -> [String; 4] {
     let cat = &*CATALOG;
     [
@@ -81,7 +111,6 @@ fn mk_op(key: &str) -> SlotLoadoutInput {
         weapon_pool: None,
         equip_ids: default_equips(),
         equip_forge: 3,
-        role_intent: RoleIntent::Auto,
         weapon_locked: false,
         equip_locked: [false; 4],
         locked_suit_id: None,
@@ -132,7 +161,6 @@ fn replay(
     let ctrl = CATALOG.resolve_operator(ctrl_op).unwrap().id.clone();
     let resp = combat::replay(&CombatReplayRequest {
         tier: None,
-        resolved_roles: None,
         squad,
         target,
         scenario,
@@ -735,19 +763,16 @@ fn c_p0_10_negative_extra_stats_clamped_non_negative() {
 // =========================================================================
 #[test]
 fn c_p1_2_mifu_chain_and_tangtang_plunge_policies() {
-    // Mifu: solve with mifu_combo_chain forbidden vs preferred doesn't leak forbidden chains
-    let mut req = CombatSolveRequest {
-        squad: vec![mk_op("mifu"), mk_op("perlica")],
-        target: default_target(),
-        scenario: ScenarioMode::HotBurst,
-        timed_seconds: 15.0,
-        gear_scope: GearScope::LockedOnly,
-        pinned_main_control: Some("mifu".into()),
-        pinned_combo_priority: None,
-        weapon_copy_limits: None,
-        auto_consumables: false,
-        pinned_program: None,
-        derived_policies: vec![
+    let resp = solve_opts(
+        vec![mk_op("mifu"), mk_op("perlica")],
+        default_target(),
+        ScenarioMode::HotBurst,
+        15.0,
+        GearScope::LockedOnly,
+        Some("mifu"),
+        false,
+        None,
+        vec![
             DerivedPolicyEntry {
                 key: "mifu_combo_chain".into(),
                 mode: DerivedMovePolicyMode::Forbid,
@@ -757,20 +782,25 @@ fn c_p1_2_mifu_chain_and_tangtang_plunge_policies() {
                 mode: DerivedMovePolicyMode::Forbid,
             },
         ],
-    };
-    let resp = combat::solve(&req);
+    );
     assert!(resp.ok, "mifu solve failed: {:?}", resp.error);
 
-    // Tangtang: forbidding tangtang_plunge excludes Plunge steps
-    req.squad = vec![mk_op("tangtang"), mk_op("perlica")];
-    req.pinned_main_control = Some("tangtang".into());
-    req.derived_policies = vec![DerivedPolicyEntry {
-        key: "tangtang_plunge".into(),
-        mode: DerivedMovePolicyMode::Forbid,
-    }];
-    let tt_resp = combat::solve(&req);
+    let tt_resp = solve_opts(
+        vec![mk_op("tangtang"), mk_op("perlica")],
+        default_target(),
+        ScenarioMode::HotBurst,
+        15.0,
+        GearScope::LockedOnly,
+        Some("tangtang"),
+        false,
+        None,
+        vec![DerivedPolicyEntry {
+            key: "tangtang_plunge".into(),
+            mode: DerivedMovePolicyMode::Forbid,
+        }],
+    );
     assert!(tt_resp.ok, "tangtang solve failed: {:?}", tt_resp.error);
-    for tier in &tt_resp.tiers {
+    for tier in tiers_of(&tt_resp) {
         assert!(
             !tier
                 .program
@@ -782,13 +812,8 @@ fn c_p1_2_mifu_chain_and_tangtang_plunge_policies() {
     }
 }
 
-// =========================================================================
-// C-P1-4: Non-monotonic <50% tactical item threshold (Perlica solo, all
-// lock combos feasible & auto_consumables never lowers pre-selected DPS).
-// =========================================================================
 fn perlica_threshold_repro() -> (SlotLoadoutInput, TargetInput, Vec<ProgramInstruction>) {
     let mut perlica = mk_op("perlica");
-    perlica.role_intent = RoleIntent::PrimaryCore;
     perlica.equip_ids = zero_charge_equips();
     let mut target = default_target();
     target.target_count = 2;
@@ -808,7 +833,6 @@ fn perlica_threshold_repro() -> (SlotLoadoutInput, TargetInput, Vec<ProgramInstr
 fn c_p1_4_non_monotonic_tactical_threshold_and_auto_consumables_monotonicity() {
     let (perlica, target, prog) = perlica_threshold_repro();
 
-    // Test representative equip_locked masks (including only-hand unlocked & all unlocked)
     for mask in [
         [true, false, true, true],
         [false, false, true, true],
@@ -816,20 +840,18 @@ fn c_p1_4_non_monotonic_tactical_threshold_and_auto_consumables_monotonicity() {
     ] {
         let mut p = perlica.clone();
         p.equip_locked = mask;
-        let resp = combat::solve(&CombatSolveRequest {
-            squad: vec![p],
-            target: target.clone(),
-            scenario: ScenarioMode::Sustained,
-            timed_seconds: 0.0,
-            gear_scope: GearScope::KeepWeapons,
-            pinned_main_control: Some("perlica".into()),
-            pinned_combo_priority: None,
-            weapon_copy_limits: None,
-            auto_consumables: true,
-            pinned_program: Some(prog.clone()),
-            derived_policies: Vec::new(),
-        });
-        let pinned = resp.pinned_solution.expect("missing pinned solution");
+        let resp = solve_opts(
+            vec![p],
+            target.clone(),
+            ScenarioMode::Sustained,
+            0.0,
+            GearScope::KeepWeapons,
+            Some("perlica"),
+            true,
+            Some(prog.clone()),
+            Vec::new(),
+        );
+        let pinned = pinned_of(&resp).expect("missing pinned solution");
         assert!(
             pinned.feasible,
             "equip_locked={mask:?} must find feasible low-charge + tactical item solution (issues={:?})",
@@ -837,41 +859,34 @@ fn c_p1_4_non_monotonic_tactical_threshold_and_auto_consumables_monotonicity() {
         );
     }
 
-    // Pre-selected unlocked consumables: turning auto_consumables ON must never drop DPS
     for scope in [GearScope::KeepWeapons, GearScope::WeaponsAndEquips] {
         let mut p = perlica.clone();
         p.tactical_item_id = Some("item_inkbiter_1_wgshoal_1_1".into());
         p.prebattle_potion_id = Some("item_inn_drink_10".into());
-        let off = combat::solve(&CombatSolveRequest {
-            squad: vec![p.clone()],
-            target: target.clone(),
-            scenario: ScenarioMode::Sustained,
-            timed_seconds: 0.0,
-            gear_scope: scope,
-            pinned_main_control: Some("perlica".into()),
-            pinned_combo_priority: None,
-            weapon_copy_limits: None,
-            auto_consumables: false,
-            pinned_program: Some(prog.clone()),
-            derived_policies: Vec::new(),
-        })
-        .pinned_solution
-        .unwrap();
-        let on = combat::solve(&CombatSolveRequest {
-            squad: vec![p],
-            target: target.clone(),
-            scenario: ScenarioMode::Sustained,
-            timed_seconds: 0.0,
-            gear_scope: scope,
-            pinned_main_control: Some("perlica".into()),
-            pinned_combo_priority: None,
-            weapon_copy_limits: None,
-            auto_consumables: true,
-            pinned_program: Some(prog.clone()),
-            derived_policies: Vec::new(),
-        })
-        .pinned_solution
-        .unwrap();
+        let off_resp = solve_opts(
+            vec![p.clone()],
+            target.clone(),
+            ScenarioMode::Sustained,
+            0.0,
+            scope,
+            Some("perlica"),
+            false,
+            Some(prog.clone()),
+            Vec::new(),
+        );
+        let off = pinned_of(&off_resp).unwrap();
+        let on_resp = solve_opts(
+            vec![p],
+            target.clone(),
+            ScenarioMode::Sustained,
+            0.0,
+            scope,
+            Some("perlica"),
+            true,
+            Some(prog.clone()),
+            Vec::new(),
+        );
+        let on = pinned_of(&on_resp).unwrap();
         assert!(off.feasible && on.feasible);
         assert!(
             on.elapsed_dps + 1e-3 >= off.elapsed_dps,
@@ -882,13 +897,9 @@ fn c_p1_4_non_monotonic_tactical_threshold_and_auto_consumables_monotonicity() {
     }
 }
 
-// =========================================================================
-// C-P1-5: locked_only starter suit allows consumable trials without equipLocked.
-// =========================================================================
 #[test]
 fn c_p1_5_locked_only_starter_suit_allows_auto_consumables() {
     let mut perlica = mk_op("perlica");
-    perlica.role_intent = RoleIntent::PrimaryCore;
     perlica.equip_ids = suit_equips("suit_generaltype");
     perlica.equip_locked = [false; 4];
 
@@ -902,38 +913,32 @@ fn c_p1_5_locked_only_starter_suit_allows_auto_consumables() {
         step(0, "perlica", InstructionActionKind::Ultimate),
     ];
 
-    let unlocked = combat::solve(&CombatSolveRequest {
-        squad: vec![perlica.clone()],
-        target: target.clone(),
-        scenario: ScenarioMode::Sustained,
-        timed_seconds: 0.0,
-        gear_scope: GearScope::LockedOnly,
-        pinned_main_control: Some("perlica".into()),
-        pinned_combo_priority: None,
-        weapon_copy_limits: None,
-        auto_consumables: true,
-        pinned_program: Some(prog.clone()),
-        derived_policies: Vec::new(),
-    })
-    .pinned_solution
-    .unwrap();
+    let unlocked_resp = solve_opts(
+        vec![perlica.clone()],
+        target.clone(),
+        ScenarioMode::Sustained,
+        0.0,
+        GearScope::LockedOnly,
+        Some("perlica"),
+        true,
+        Some(prog.clone()),
+        Vec::new(),
+    );
+    let unlocked = pinned_of(&unlocked_resp).unwrap();
 
     perlica.equip_locked = [true; 4];
-    let locked = combat::solve(&CombatSolveRequest {
-        squad: vec![perlica],
+    let locked_resp = solve_opts(
+        vec![perlica],
         target,
-        scenario: ScenarioMode::Sustained,
-        timed_seconds: 0.0,
-        gear_scope: GearScope::LockedOnly,
-        pinned_main_control: Some("perlica".into()),
-        pinned_combo_priority: None,
-        weapon_copy_limits: None,
-        auto_consumables: true,
-        pinned_program: Some(prog),
-        derived_policies: Vec::new(),
-    })
-    .pinned_solution
-    .unwrap();
+        ScenarioMode::Sustained,
+        0.0,
+        GearScope::LockedOnly,
+        Some("perlica"),
+        true,
+        Some(prog),
+        Vec::new(),
+    );
+    let locked = pinned_of(&locked_resp).unwrap();
 
     assert!(unlocked.feasible && locked.feasible);
     assert!(
@@ -944,14 +949,9 @@ fn c_p1_5_locked_only_starter_suit_allows_auto_consumables() {
     );
 }
 
-// =========================================================================
-// C-P1-6: Pinned manual program without Ultimate optimizes DPS instead of
-// fabricating a PrimaryCore Ultimate charge requirement.
-// =========================================================================
 #[test]
 fn c_p1_6_no_ult_pinned_program_does_not_optimize_for_missing_ult() {
     let mut perlica = mk_op("perlica");
-    perlica.role_intent = RoleIntent::PrimaryCore;
     perlica.equip_ids = zero_charge_equips();
     perlica.tactical_item_id = None;
     perlica.tactical_item_locked = true;
@@ -963,21 +963,18 @@ fn c_p1_6_no_ult_pinned_program_does_not_optimize_for_missing_ult() {
         step(0, "perlica", InstructionActionKind::Battle),
     ];
 
-    let auto_sol = combat::solve(&CombatSolveRequest {
-        squad: vec![perlica.clone()],
-        target: target.clone(),
-        scenario: ScenarioMode::Sustained,
-        timed_seconds: 0.0,
-        gear_scope: GearScope::LockedOnly,
-        pinned_main_control: Some("perlica".into()),
-        pinned_combo_priority: None,
-        weapon_copy_limits: None,
-        auto_consumables: true,
-        pinned_program: Some(prog.clone()),
-        derived_policies: Vec::new(),
-    })
-    .pinned_solution
-    .unwrap();
+    let auto_resp = solve_opts(
+        vec![perlica.clone()],
+        target.clone(),
+        ScenarioMode::Sustained,
+        0.0,
+        GearScope::LockedOnly,
+        Some("perlica"),
+        true,
+        Some(prog.clone()),
+        Vec::new(),
+    );
+    let auto_sol = pinned_of(&auto_resp).unwrap().clone();
 
     let mut with_atk = perlica.clone();
     with_atk.prebattle_potion_id = Some("item_inn_drink_10".into());
@@ -1236,23 +1233,20 @@ fn p2_1_launch_airborne_duration_enables_gilberta_extend_airborne() {
 // =========================================================================
 #[test]
 fn p2_3_solo_si_sustained_charge_loop_closes_ultimate() {
-    let mut si = mk_op("si");
-    si.role_intent = RoleIntent::PrimaryCore;
-    let resp = combat::solve(&CombatSolveRequest {
-        squad: vec![si],
-        target: default_target(),
-        scenario: ScenarioMode::Sustained,
-        timed_seconds: 0.0,
-        gear_scope: GearScope::LockedOnly,
-        pinned_main_control: Some("si".into()),
-        pinned_combo_priority: None,
-        weapon_copy_limits: None,
-        auto_consumables: true,
-        pinned_program: None,
-        derived_policies: Vec::new(),
-    });
+    let si = mk_op("si");
+    let resp = solve_opts(
+        vec![si],
+        default_target(),
+        ScenarioMode::Sustained,
+        0.0,
+        GearScope::LockedOnly,
+        Some("si"),
+        true,
+        None,
+        Vec::new(),
+    );
     assert!(resp.ok, "solo si solve failed: {:?}", resp.error);
-    let std_tier = &resp.tiers[1];
+    let std_tier = &tiers_of(&resp)[1];
     assert!(
         std_tier.feasible,
         "solo si must find a feasible sustained loop (issues={:?})",
@@ -1265,34 +1259,26 @@ fn p2_3_solo_si_sustained_charge_loop_closes_ultimate() {
     );
 }
 
-// =========================================================================
-// P2 #4: Bounded final polish inserts ready ultimate follow-up in Sustained and
-// prunes newly redundant steps on the winning loadout.
-// =========================================================================
 #[test]
 fn p2_4_final_polish_inserts_sustained_p2_and_prunes_redundant_step() {
-    // 1. cryst_si_last_rite (locked_only, sustained, auto_consumables=true):
-    // Limit tier should include Arcane's ultimate follow-up if Arcane casts Ultimate.
-    let si_lr = combat::solve(&CombatSolveRequest {
-        squad: vec![
+    let si_lr = solve_opts(
+        vec![
             mk_op("last_rite"),
             mk_op("si"),
             mk_op("liino"),
             mk_op("arcane"),
         ],
-        target: default_target(),
-        scenario: ScenarioMode::Sustained,
-        timed_seconds: 0.0,
-        gear_scope: GearScope::LockedOnly,
-        pinned_main_control: Some("last_rite".into()),
-        pinned_combo_priority: None,
-        weapon_copy_limits: None,
-        auto_consumables: true,
-        pinned_program: None,
-        derived_policies: Vec::new(),
-    });
+        default_target(),
+        ScenarioMode::Sustained,
+        0.0,
+        GearScope::LockedOnly,
+        Some("last_rite"),
+        true,
+        None,
+        Vec::new(),
+    );
     assert!(si_lr.ok);
-    let limit = &si_lr.tiers[2];
+    let limit = &tiers_of(&si_lr)[2];
     assert!(limit.feasible);
     let arcane_cast_p1 = limit.program.iter().any(|p| p.slot == 3 && p.is_base_ult());
     let arcane_cast_p2 = limit
@@ -1306,31 +1292,28 @@ fn p2_4_final_polish_inserts_sustained_p2_and_prunes_redundant_step() {
         );
     }
 
-    // 2. fire_laevatain_si (weapons_and_equips, sustained, auto_consumables=true):
-    // Verify no single non-Ultimate step deletion improves DPS while preserving casts & cleanliness.
-    let fire_req = CombatSolveRequest {
-        squad: vec![
-            mk_op("laevatain"),
-            mk_op("si"),
-            mk_op("liino"),
-            mk_op("arcane"),
-        ],
-        target: default_target(),
-        scenario: ScenarioMode::Sustained,
-        timed_seconds: 0.0,
-        gear_scope: GearScope::WeaponsAndEquips,
-        pinned_main_control: Some("laevatain".into()),
-        pinned_combo_priority: None,
-        weapon_copy_limits: None,
-        auto_consumables: true,
-        pinned_program: None,
-        derived_policies: Vec::new(),
-    };
-    let fire = combat::solve(&fire_req);
+    let fire_squad = vec![
+        mk_op("laevatain"),
+        mk_op("si"),
+        mk_op("liino"),
+        mk_op("arcane"),
+    ];
+    let fire_target = default_target();
+    let fire = solve_opts(
+        fire_squad.clone(),
+        fire_target.clone(),
+        ScenarioMode::Sustained,
+        0.0,
+        GearScope::WeaponsAndEquips,
+        Some("laevatain"),
+        true,
+        None,
+        Vec::new(),
+    );
     assert!(fire.ok);
-    let fire_limit = &fire.tiers[2];
+    let fire_limit = &tiers_of(&fire)[2];
     assert!(fire_limit.feasible);
-    let mut solved_sq = fire_req.squad.clone();
+    let mut solved_sq = fire_squad;
     for choice in &fire_limit.squad_loadout {
         let s = &mut solved_sq[choice.slot as usize];
         s.weapon_id.clone_from(&choice.weapon_id);
@@ -1354,15 +1337,8 @@ fn p2_4_final_polish_inserts_sustained_p2_and_prunes_redundant_step() {
         trial.remove(i);
         let cand = combat::replay(&CombatReplayRequest {
             tier: Some(TierKey::Limit),
-            resolved_roles: Some(
-                fire_limit
-                    .resolved_roles
-                    .iter()
-                    .map(|r| r.resolved)
-                    .collect(),
-            ),
             squad: solved_sq.clone(),
-            target: fire_req.target.clone(),
+            target: fire_target.clone(),
             scenario: ScenarioMode::Sustained,
             timed_seconds: 0.0,
             main_control_operator_id: fire_limit.main_control_operator_id.clone(),
@@ -1393,10 +1369,6 @@ fn p2_4_final_polish_inserts_sustained_p2_and_prunes_redundant_step() {
     }
 }
 
-// =========================================================================
-// Linkage, Player Operations & Charge-Accelerating Ultimates Regressions
-// =========================================================================
-
 #[test]
 fn indirect_final_strike_combos_and_link_ordering_fire_laevatain() {
     let squad = vec![
@@ -1405,25 +1377,22 @@ fn indirect_final_strike_combos_and_link_ordering_fire_laevatain() {
         mk_op("camille"),
         mk_op("antal"),
     ];
-    let resp = combat::solve(&CombatSolveRequest {
+    let resp = solve_opts(
         squad,
-        target: default_target(),
-        scenario: ScenarioMode::Sustained,
-        timed_seconds: 0.0,
-        gear_scope: GearScope::KeepWeapons,
-        pinned_main_control: Some("chr_0016_laevat".into()),
-        pinned_combo_priority: None,
-        weapon_copy_limits: None,
-        auto_consumables: false,
-        pinned_program: None,
-        derived_policies: Vec::new(),
-    });
+        default_target(),
+        ScenarioMode::Sustained,
+        0.0,
+        GearScope::KeepWeapons,
+        Some("chr_0016_laevat"),
+        false,
+        None,
+        Vec::new(),
+    );
     assert!(resp.ok, "solve failed: {:?}", resp.error);
-    let std_tier = &resp.tiers[1];
+    let tiers = tiers_of(&resp);
+    let std_tier = &tiers[1];
     assert!(std_tier.feasible, "issues: {:?}", std_tier.issues);
 
-    // Both Si (slot 1) and Camille (slot 2) must fire an early Combo (< 8.5s) via
-    // Laevatain's Final Strike Fire absorption rather than timing out at 250ms.
     let early_si_combo = std_tier
         .cues
         .iter()
@@ -1453,12 +1422,10 @@ fn indirect_final_strike_combos_and_link_ordering_fire_laevatain() {
     assert!(
         std_tier.cues.iter().any(|c| {
             matches!(
-                c.linkage,
-                Some(CueLinkageKind::ComboFromTrigger {
-                    trigger: ComboTriggerKind::FireInflictConsumed
-                        | ComboTriggerKind::CrystOrFireInflictConsumed,
-                    ..
-                })
+                c.linkage.as_ref(),
+                Some(CueLinkageKind::ComboFromTrigger { trigger_key, .. })
+                    if trigger_key == "fire_inflict_consumed"
+                        || trigger_key == "cryst_or_fire_inflict_consumed"
             )
         }),
         "expected ComboFromTrigger linkage on Fire-consumed combos"
@@ -1468,10 +1435,7 @@ fn indirect_final_strike_combos_and_link_ordering_fire_laevatain() {
         "expected causal wait_before reports on cues"
     );
 
-    // PureSupport Ultimates (Si slot 1, Camille slot 2, Antal slot 3) must not steal
-    // active Link in BurstPayoff across any tier, and FFI grants_link / consumed_link_stacks
-    // accounting must remain consistent.
-    for tier_rep in &resp.tiers {
+    for tier_rep in tiers {
         assert!(tier_rep.feasible, "tier {:?} infeasible", tier_rep.tier);
         assert!(
             tier_rep.cues.iter().any(|c| c.grants_link),
@@ -1493,20 +1457,6 @@ fn indirect_final_strike_combos_and_link_ordering_fire_laevatain() {
                     tier_rep.tier,
                     consumer.action
                 );
-                let consumer_is_pure_support = tier_rep
-                    .resolved_roles
-                    .iter()
-                    .any(|r| r.slot == consumer.slot && r.resolved == ResolvedRole::PureSupport);
-                assert!(
-                    !((cue.section == SectionKind::BurstPayoff
-                        || consumer.section == SectionKind::BurstPayoff)
-                        && consumer_is_pure_support
-                        && consumer.is_base_ult()),
-                    "tier {:?}: PureSupport Ultimate (slot {}) stole BurstPayoff Link at step #{idx}: {:?}",
-                    tier_rep.tier,
-                    consumer.slot,
-                    consumer
-                );
             }
         }
     }
@@ -1514,7 +1464,6 @@ fn indirect_final_strike_combos_and_link_ordering_fire_laevatain() {
 
 #[test]
 fn off_controller_zhuang_fangyi_switches_controller_and_forced_takeover_persists() {
-    // 1. Palette exposes SwitchController for every occupied squad slot.
     let panels_resp = combat::compute_panels(&ComputePanelsRequest {
         squad: vec![mk_op("perlica"), mk_op("zhuang_fangyi")],
     });
@@ -1531,27 +1480,24 @@ fn off_controller_zhuang_fangyi_switches_controller_and_forced_takeover_persists
         );
     }
 
-    // 2. Off-controller Zhuang Fangyi in HotBurst: solver emits SwitchController so she
-    //    actually performs her 3-stage enhanced basic attacks during her 25s Ultimate.
-    let mut perlica = mk_op("perlica");
-    perlica.role_intent = RoleIntent::PureSupport;
-    let mut zhuang = mk_op("zhuang_fangyi");
-    zhuang.role_intent = RoleIntent::PrimaryCore;
-    let solve_resp = combat::solve(&CombatSolveRequest {
-        squad: vec![perlica, zhuang, mk_op("arcane"), mk_op("liino")],
-        target: default_target(),
-        scenario: ScenarioMode::HotBurst,
-        timed_seconds: 22.0,
-        gear_scope: GearScope::KeepWeapons,
-        pinned_main_control: Some("perlica".into()),
-        pinned_combo_priority: None,
-        weapon_copy_limits: None,
-        auto_consumables: false,
-        pinned_program: None,
-        derived_policies: Vec::new(),
-    });
+    let solve_resp = solve_opts(
+        vec![
+            mk_op("perlica"),
+            mk_op("zhuang_fangyi"),
+            mk_op("arcane"),
+            mk_op("liino"),
+        ],
+        default_target(),
+        ScenarioMode::HotBurst,
+        22.0,
+        GearScope::KeepWeapons,
+        Some("perlica"),
+        false,
+        None,
+        Vec::new(),
+    );
     assert!(solve_resp.ok, "solve failed: {:?}", solve_resp.error);
-    let std_tier = &solve_resp.tiers[1];
+    let std_tier = &tiers_of(&solve_resp)[1];
     assert!(std_tier.feasible);
     assert!(
         std_tier.cues.iter().any(|c| {
@@ -1732,27 +1678,24 @@ fn active_controller_footwork_pickup_kay_and_ardelia_respects_custom_duration() 
 
 #[test]
 fn charge_accelerating_ultimates_vs_pure_burst_ultimates_and_ffi_badges() {
-    // 1. Mimino (Physical 12s Vuln) must NEVER leak into ChargeLoop, while Pogranichnik is eligible.
-    let phys_resp = combat::solve(&CombatSolveRequest {
-        squad: vec![
+    let phys_resp = solve_opts(
+        vec![
             mk_op("endministrator"),
             mk_op("mimino"),
             mk_op("pogranichnik"),
             mk_op("chen_qianyu"),
         ],
-        target: default_target(),
-        scenario: ScenarioMode::Sustained,
-        timed_seconds: 0.0,
-        gear_scope: GearScope::KeepWeapons,
-        pinned_main_control: None,
-        pinned_combo_priority: None,
-        weapon_copy_limits: None,
-        auto_consumables: false,
-        pinned_program: None,
-        derived_policies: Vec::new(),
-    });
+        default_target(),
+        ScenarioMode::Sustained,
+        0.0,
+        GearScope::KeepWeapons,
+        None,
+        false,
+        None,
+        Vec::new(),
+    );
     assert!(phys_resp.ok, "{:?}", phys_resp.error);
-    for tier in &phys_resp.tiers {
+    for tier in tiers_of(&phys_resp) {
         assert!(tier.feasible);
         assert!(
             !tier.cues.iter().any(|c| {
@@ -1826,27 +1769,24 @@ fn charge_accelerating_ultimates_vs_pure_burst_ultimates_and_ffi_badges() {
     assert_eq!(ake_cu.role, ChargeUltRole::SpBattery);
     assert!(ake_cu.sp_recovered >= 79.0);
 
-    // 3. fire_laevatain_si with auto_consumables: Arcane stays out of ChargeLoop while Camille can accelerate ChargeLoop.
-    let fire_si_resp = combat::solve(&CombatSolveRequest {
-        squad: vec![
+    let fire_si_resp = solve_opts(
+        vec![
             mk_op("laevatain"),
             mk_op("si"),
             mk_op("camille"),
             mk_op("arcane"),
         ],
-        target: default_target(),
-        scenario: ScenarioMode::Sustained,
-        timed_seconds: 0.0,
-        gear_scope: GearScope::KeepWeapons,
-        pinned_main_control: Some("laevatain".into()),
-        pinned_combo_priority: None,
-        weapon_copy_limits: None,
-        auto_consumables: true,
-        pinned_program: None,
-        derived_policies: Vec::new(),
-    });
+        default_target(),
+        ScenarioMode::Sustained,
+        0.0,
+        GearScope::KeepWeapons,
+        Some("laevatain"),
+        true,
+        None,
+        Vec::new(),
+    );
     assert!(fire_si_resp.ok, "{:?}", fire_si_resp.error);
-    for tier in &fire_si_resp.tiers {
+    for tier in tiers_of(&fire_si_resp) {
         assert!(tier.feasible);
         assert!(
             !tier.cues.iter().any(|c| {
@@ -1862,22 +1802,19 @@ fn charge_accelerating_ultimates_vs_pure_burst_ultimates_and_ffi_badges() {
 
 #[test]
 fn dynamic_inflight_probes_enemy_reaction_defaults_and_multilane_spans() {
-    // 1. Fluorite 3260ms sticky bomb unlocks Kay Combo via dynamic in-flight probing (< 7.5s).
-    let fk_resp = combat::solve(&CombatSolveRequest {
-        squad: vec![mk_op("fluorite"), mk_op("kay")],
-        target: default_target(),
-        scenario: ScenarioMode::Timed,
-        timed_seconds: 12.0,
-        gear_scope: GearScope::KeepWeapons,
-        pinned_main_control: Some("fluorite".into()),
-        pinned_combo_priority: None,
-        weapon_copy_limits: None,
-        auto_consumables: false,
-        pinned_program: None,
-        derived_policies: Vec::new(),
-    });
+    let fk_resp = solve_opts(
+        vec![mk_op("fluorite"), mk_op("kay")],
+        default_target(),
+        ScenarioMode::Timed,
+        12.0,
+        GearScope::KeepWeapons,
+        Some("fluorite"),
+        false,
+        None,
+        Vec::new(),
+    );
     assert!(fk_resp.ok, "{:?}", fk_resp.error);
-    let fk_std = &fk_resp.tiers[1];
+    let fk_std = &tiers_of(&fk_resp)[1];
     assert!(
         fk_std.cues.iter().any(|c| {
             c.slot == 1 && c.action == InstructionActionKind::Combo && c.press_combat_ms < 7_500
@@ -2101,27 +2038,24 @@ fn wait_cause_distinguishes_tactical_energy_inflight_energy_and_binding_animatio
         Some(CueWaitKind::TacticalEnergy { .. })
     ));
 
-    // 4. Full solve of pulse_zhuang_fangyi_conduct without consumables never emits TacticalEnergy.
-    let zfy_resp = combat::solve(&CombatSolveRequest {
-        squad: vec![
+    let zfy_resp = solve_opts(
+        vec![
             mk_op("zhuang_fangyi"),
             mk_op("perlica"),
             mk_op("arcane"),
             mk_op("liino"),
         ],
-        target: default_target(),
-        scenario: ScenarioMode::Sustained,
-        timed_seconds: 0.0,
-        gear_scope: GearScope::KeepWeapons,
-        pinned_main_control: Some("zhuang_fangyi".into()),
-        pinned_combo_priority: None,
-        weapon_copy_limits: None,
-        auto_consumables: false,
-        pinned_program: None,
-        derived_policies: Vec::new(),
-    });
+        default_target(),
+        ScenarioMode::Sustained,
+        0.0,
+        GearScope::KeepWeapons,
+        Some("zhuang_fangyi"),
+        false,
+        None,
+        Vec::new(),
+    );
     assert!(zfy_resp.ok, "{:?}", zfy_resp.error);
-    for tier in &zfy_resp.tiers {
+    for tier in tiers_of(&zfy_resp) {
         assert!(
             tier.tactical_item_events.is_empty(),
             "expected zero tactical item events when auto_consumables is false"
@@ -2147,32 +2081,31 @@ fn wait_cause_distinguishes_tactical_energy_inflight_energy_and_binding_animatio
 fn natural_typhoeus_super_four_target_orders_liino_ult_before_typhoeus_and_closes_arcane_p2() {
     let mut target = default_target();
     target.target_count = 4;
-    let resp = combat::solve(&CombatSolveRequest {
-        squad: vec![
+    let resp = solve_opts(
+        vec![
             mk_op("typhoeus"),
             mk_op("kay"),
             mk_op("arcane"),
             mk_op("liino"),
         ],
         target,
-        scenario: ScenarioMode::Sustained,
-        timed_seconds: 0.0,
-        gear_scope: GearScope::KeepWeapons,
-        pinned_main_control: None,
-        pinned_combo_priority: None,
-        weapon_copy_limits: None,
-        auto_consumables: false,
-        pinned_program: None,
-        derived_policies: Vec::new(),
-    });
+        ScenarioMode::Sustained,
+        0.0,
+        GearScope::KeepWeapons,
+        None,
+        false,
+        None,
+        Vec::new(),
+    );
     assert!(
         resp.ok,
         "4-target natural_typhoeus_super failed: {:?}",
         resp.error
     );
-    assert_eq!(resp.tiers.len(), 3);
+    let tiers = tiers_of(&resp);
+    assert_eq!(tiers.len(), 3);
 
-    for tier in &resp.tiers {
+    for tier in tiers {
         assert!(
             tier.feasible,
             "tier {:?} infeasible: {:?}",
@@ -2218,9 +2151,9 @@ fn natural_typhoeus_super_four_target_orders_liino_ult_before_typhoeus_and_close
         }
 
         let arcane_is_will = tier
-            .resolved_roles
+            .slot_capabilities
             .iter()
-            .any(|r| r.slot == 2 && r.badge == Some(RoleBadgeKey::ArcaneWill));
+            .any(|r| r.slot == 2 && r.build_region_badge.as_deref() == Some("arcane_will"));
         if arcane_is_will
             && let Some(arc_ult) = tier.cues.iter().find(|c| c.slot == 2 && c.is_base_ult())
         {
@@ -2392,44 +2325,30 @@ fn p0_1_non_primary_squads_never_promote_pure_support_or_will_locked_arcane() {
         ),
     ];
 
-    for (label, squad, pure_support_slots) in cases {
-        let resp = combat::solve(&CombatSolveRequest {
+    for (label, squad, _legacy_support_slots) in cases {
+        let resp = solve_opts(
             squad,
-            target: default_target(),
-            scenario: ScenarioMode::Sustained,
-            timed_seconds: 0.0,
-            gear_scope: GearScope::WeaponsAndEquips,
-            pinned_main_control: None,
-            pinned_combo_priority: None,
-            weapon_copy_limits: None,
-            auto_consumables: false,
-            pinned_program: None,
-            derived_policies: Vec::new(),
-        });
+            default_target(),
+            ScenarioMode::Sustained,
+            0.0,
+            GearScope::WeaponsAndEquips,
+            None,
+            false,
+            None,
+            Vec::new(),
+        );
         assert!(resp.ok, "{label} failed: {:?}", resp.error);
-        for tier in &resp.tiers {
+        for tier in tiers_of(&resp) {
             assert!(tier.feasible, "{label} {:?} infeasible", tier.tier);
-            for r in &tier.resolved_roles {
-                if pure_support_slots.contains(&r.slot) || r.badge == Some(RoleBadgeKey::ArcaneWill)
-                {
-                    assert_ne!(
-                        r.resolved,
-                        ResolvedRole::PrimaryCore,
-                        "{label} {:?} promoted PureSupport slot {} ({}, badge={:?}) to PrimaryCore: {:?}",
-                        tier.tier,
-                        r.slot,
-                        r.operator_id,
-                        r.badge,
-                        tier.resolved_roles
-                    );
-                }
+            if label == "cryst_si_tangtang_carry_will_fully_locked" {
+                assert_eq!(tier.panels[2].stance_id, StanceId::WillDominant);
             }
         }
     }
 }
 
 #[test]
-fn p0_2_endgame_ultimate_recovery_includes_primary_core_yvonne_and_burst_lead_in_pogranichnik() {
+fn p0_2_endgame_ultimate_recovery_includes_yvonne_and_burst_lead_in_pogranichnik() {
     let mut target2 = default_target();
     target2.target_count = 2;
     let yvonne_squad = vec![
@@ -2438,34 +2357,30 @@ fn p0_2_endgame_ultimate_recovery_includes_primary_core_yvonne_and_burst_lead_in
         mk_op("xaihi"),
         mk_op("arcane"),
     ];
-    let ac0 = combat::solve(&CombatSolveRequest {
-        squad: yvonne_squad.clone(),
-        target: target2.clone(),
-        scenario: ScenarioMode::Timed,
-        timed_seconds: 45.0,
-        gear_scope: GearScope::WeaponsAndEquips,
-        pinned_main_control: None,
-        pinned_combo_priority: None,
-        weapon_copy_limits: None,
-        auto_consumables: false,
-        pinned_program: None,
-        derived_policies: Vec::new(),
-    });
-    let ac1 = combat::solve(&CombatSolveRequest {
-        squad: yvonne_squad,
-        target: target2,
-        scenario: ScenarioMode::Timed,
-        timed_seconds: 45.0,
-        gear_scope: GearScope::WeaponsAndEquips,
-        pinned_main_control: None,
-        pinned_combo_priority: None,
-        weapon_copy_limits: None,
-        auto_consumables: true,
-        pinned_program: None,
-        derived_policies: Vec::new(),
-    });
+    let ac0 = solve_opts(
+        yvonne_squad.clone(),
+        target2.clone(),
+        ScenarioMode::Timed,
+        45.0,
+        GearScope::WeaponsAndEquips,
+        None,
+        false,
+        None,
+        Vec::new(),
+    );
+    let ac1 = solve_opts(
+        yvonne_squad,
+        target2,
+        ScenarioMode::Timed,
+        45.0,
+        GearScope::WeaponsAndEquips,
+        None,
+        true,
+        None,
+        Vec::new(),
+    );
     assert!(ac0.ok && ac1.ok, "{:?} {:?}", ac0.error, ac1.error);
-    for (t0, t1) in ac0.tiers.iter().zip(&ac1.tiers) {
+    for (t0, t1) in tiers_of(&ac0).iter().zip(tiers_of(&ac1)) {
         assert!(t1.feasible && t1.total_damage + 1e-4 >= t0.total_damage);
         let yv_casts = t1
             .charge_by_slot
@@ -2474,31 +2389,30 @@ fn p0_2_endgame_ultimate_recovery_includes_primary_core_yvonne_and_burst_lead_in
             .map_or(0, |c| c.ult_casts);
         assert!(
             yv_casts >= 1,
-            "cryst_yvonne_freeze tc2 Timed ac1 {:?} left PrimaryCore Yvonne with ult_casts == 0",
+            "cryst_yvonne_freeze tc2 Timed ac1 {:?} left Yvonne with ult_casts == 0",
             t1.tier
         );
     }
 
-    let rossi_wheelchair = combat::solve(&CombatSolveRequest {
-        squad: vec![
+    let rossi_wheelchair = solve_opts(
+        vec![
             mk_preset_op("rossi"),
             mk_preset_op("ember"),
             mk_preset_op("wulfgard"),
             mk_preset_op("pogranichnik"),
         ],
-        target: default_target(),
-        scenario: ScenarioMode::Sustained,
-        timed_seconds: 0.0,
-        gear_scope: GearScope::WeaponsAndEquips,
-        pinned_main_control: None,
-        pinned_combo_priority: None,
-        weapon_copy_limits: None,
-        auto_consumables: false,
-        pinned_program: None,
-        derived_policies: Vec::new(),
-    });
+        default_target(),
+        ScenarioMode::Sustained,
+        0.0,
+        GearScope::WeaponsAndEquips,
+        None,
+        false,
+        None,
+        Vec::new(),
+    );
     assert!(rossi_wheelchair.ok, "{:?}", rossi_wheelchair.error);
-    for tier in &rossi_wheelchair.tiers {
+    let rw_tiers = tiers_of(&rossi_wheelchair);
+    for tier in rw_tiers {
         assert!(tier.feasible);
         let pog_casts = tier
             .charge_by_slot
@@ -2507,39 +2421,14 @@ fn p0_2_endgame_ultimate_recovery_includes_primary_core_yvonne_and_burst_lead_in
             .map_or(0, |c| c.ult_casts);
         assert!(
             pog_casts >= 1,
-            "hybrid_rossi_ember_wheelchair {:?} missed Pogranichnik Ultimate in lead-in window (all_dps={:?}, len={}, dps={:.1}, tail_var={}, slack={:?}, charges={:?}, steps={:?})",
+            "hybrid_rossi_ember_wheelchair {:?} missed Pogranichnik Ultimate in lead-in window (all_dps={:?}, len={}, dps={:.1})",
             tier.tier,
-            rossi_wheelchair
-                .tiers
+            rw_tiers
                 .iter()
-                .map(|t| (
-                    t.tier,
-                    t.elapsed_dps,
-                    t.program.len(),
-                    t.charge_by_slot
-                        .iter()
-                        .find(|c| c.slot == 3)
-                        .map_or(0, |c| c.ult_casts)
-                ))
+                .map(|t| (t.tier, t.elapsed_dps, t.program.len()))
                 .collect::<Vec<_>>(),
             tier.program.len(),
             tier.elapsed_dps,
-            tier.has_tail_variation,
-            tier.tightest_slack_ms,
-            tier.charge_by_slot
-                .iter()
-                .map(|c| (c.slot, c.status, c.actual_eff, c.required_eff, c.ult_casts))
-                .collect::<Vec<_>>(),
-            tier.cues
-                .iter()
-                .map(|c| (
-                    c.program_index,
-                    c.section,
-                    c.loop_round,
-                    &c.operator_id,
-                    &c.action_key
-                ))
-                .collect::<Vec<_>>()
         );
     }
 }
@@ -2588,22 +2477,20 @@ fn p0_3_sustained_controller_closure_and_two_round_repeatability() {
     let mut checked_transition_tiers = 0usize;
     for (label, ops, pin, auto_consumables) in cases {
         let base_squad: Vec<_> = ops.into_iter().map(mk_preset_op).collect();
-        let resp = combat::solve(&CombatSolveRequest {
-            squad: base_squad.clone(),
-            target: default_target(),
-            scenario: ScenarioMode::Sustained,
-            timed_seconds: 0.0,
-            gear_scope: GearScope::KeepWeapons,
-            pinned_main_control: pin.map(str::to_string),
-            pinned_combo_priority: None,
-            weapon_copy_limits: None,
+        let resp = solve_opts(
+            base_squad.clone(),
+            default_target(),
+            ScenarioMode::Sustained,
+            0.0,
+            GearScope::KeepWeapons,
+            pin,
             auto_consumables,
-            pinned_program: None,
-            derived_policies: Vec::new(),
-        });
+            None,
+            Vec::new(),
+        );
         assert!(resp.ok, "{label} solve failed: {:?}", resp.error);
 
-        for tier in &resp.tiers {
+        for tier in tiers_of(&resp) {
             assert!(tier.feasible, "{label} {:?} infeasible", tier.tier);
             let last_ctrl = tier
                 .cues
@@ -2677,7 +2564,6 @@ fn p0_3_sustained_controller_closure_and_two_round_repeatability() {
 
             let rep2 = combat::replay(&CombatReplayRequest {
                 tier: Some(tier.tier),
-                resolved_roles: Some(tier.resolved_roles.iter().map(|r| r.resolved).collect()),
                 squad: apply_solved_loadout(&base_squad, tier),
                 target: default_target(),
                 scenario: ScenarioMode::Sustained,
@@ -2734,26 +2620,24 @@ fn p0_3_sustained_controller_closure_and_two_round_repeatability() {
 fn p0_5_multi_stage_and_free_followups_complete_without_orphans() {
     // 1. Rossi free 0-SP `rossi_combo_p2` during takeover & `<= 250ms` precise timing
     for (scenario, timed_seconds) in [(ScenarioMode::HotBurst, 20.0), (ScenarioMode::Timed, 45.0)] {
-        let resp = combat::solve(&CombatSolveRequest {
-            squad: vec![
+        let resp = solve_opts(
+            vec![
                 mk_op("laevatain"),
                 mk_op("rossi"),
                 mk_op("wulfgard"),
                 mk_op("gilberta"),
             ],
-            target: default_target(),
+            default_target(),
             scenario,
             timed_seconds,
-            gear_scope: GearScope::KeepWeapons,
-            pinned_main_control: None,
-            pinned_combo_priority: None,
-            weapon_copy_limits: None,
-            auto_consumables: true,
-            pinned_program: None,
-            derived_policies: Vec::new(),
-        });
+            GearScope::KeepWeapons,
+            None,
+            true,
+            None,
+            Vec::new(),
+        );
         assert!(resp.ok, "{scenario:?} failed: {:?}", resp.error);
-        for tier in &resp.tiers {
+        for tier in tiers_of(&resp) {
             for (idx, cue) in tier.cues.iter().enumerate() {
                 if cue.slot == 1
                     && cue.action == InstructionActionKind::Combo
@@ -2787,26 +2671,24 @@ fn p0_5_multi_stage_and_free_followups_complete_without_orphans() {
 
     // 2. Si zero orphaned `si_ink_open`, zero 0-damage `si_ink_close` across all tiers (including Easy),
     //    and PureSupport Arcane closes `ultimate follow-up`.
-    let si_resp = combat::solve(&CombatSolveRequest {
-        squad: vec![
+    let si_resp = solve_opts(
+        vec![
             mk_op("si"),
             mk_op("last_rite"),
             mk_op("tangtang"),
             mk_op("arcane"),
         ],
-        target: default_target(),
-        scenario: ScenarioMode::Sustained,
-        timed_seconds: 0.0,
-        gear_scope: GearScope::KeepWeapons,
-        pinned_main_control: None,
-        pinned_combo_priority: None,
-        weapon_copy_limits: None,
-        auto_consumables: true,
-        pinned_program: None,
-        derived_policies: Vec::new(),
-    });
+        default_target(),
+        ScenarioMode::Sustained,
+        0.0,
+        GearScope::KeepWeapons,
+        None,
+        true,
+        None,
+        Vec::new(),
+    );
     assert!(si_resp.ok, "{:?}", si_resp.error);
-    for tier in &si_resp.tiers {
+    for tier in tiers_of(&si_resp) {
         for (idx, cue) in tier.cues.iter().enumerate() {
             if cue.form_id == "si_ink_open" {
                 let closer = tier.cues[idx + 1..].iter().find(|c| {
@@ -2856,26 +2738,24 @@ fn p0_5_multi_stage_and_free_followups_complete_without_orphans() {
 fn p1_1_timed_advances_buffer_ult_and_short_window_ult_covers_stance_battle() {
     let mut target4 = default_target();
     target4.target_count = 4;
-    let lr_gilb = combat::solve(&CombatSolveRequest {
-        squad: vec![
+    let lr_gilb = solve_opts(
+        vec![
             mk_op("last_rite"),
             mk_op("tangtang"),
             mk_op("xaihi"),
             mk_op("gilberta"),
         ],
-        target: target4,
-        scenario: ScenarioMode::Timed,
-        timed_seconds: 45.0,
-        gear_scope: GearScope::KeepWeapons,
-        pinned_main_control: None,
-        pinned_combo_priority: None,
-        weapon_copy_limits: None,
-        auto_consumables: false,
-        pinned_program: None,
-        derived_policies: Vec::new(),
-    });
+        target4,
+        ScenarioMode::Timed,
+        45.0,
+        GearScope::KeepWeapons,
+        None,
+        false,
+        None,
+        Vec::new(),
+    );
     assert!(lr_gilb.ok, "{:?}", lr_gilb.error);
-    let std_timed = &lr_gilb.tiers[1];
+    let std_timed = &tiers_of(&lr_gilb)[1];
     if let (Some(gilb_u), Some(lr_u)) = (
         std_timed
             .cues
@@ -2894,26 +2774,24 @@ fn p1_1_timed_advances_buffer_ult_and_short_window_ult_covers_stance_battle() {
         );
     }
 
-    let laev_gilb = combat::solve(&CombatSolveRequest {
-        squad: vec![
+    let laev_gilb = solve_opts(
+        vec![
             mk_op("laevatain"),
             mk_op("wulfgard"),
             mk_op("gilberta"),
             mk_op("akekuri"),
         ],
-        target: default_target(),
-        scenario: ScenarioMode::Sustained,
-        timed_seconds: 0.0,
-        gear_scope: GearScope::KeepWeapons,
-        pinned_main_control: None,
-        pinned_combo_priority: None,
-        weapon_copy_limits: None,
-        auto_consumables: false,
-        pinned_program: None,
-        derived_policies: Vec::new(),
-    });
+        default_target(),
+        ScenarioMode::Sustained,
+        0.0,
+        GearScope::KeepWeapons,
+        None,
+        false,
+        None,
+        Vec::new(),
+    );
     assert!(laev_gilb.ok, "{:?}", laev_gilb.error);
-    let std_sust = &laev_gilb.tiers[1];
+    let std_sust = &tiers_of(&laev_gilb)[1];
     if std_sust.cues.iter().any(|c| c.slot == 2 && c.is_base_ult()) {
         let covered_carry_payoff = std_sust.multi_lane.hits.iter().any(|h| {
             h.slot == 0
@@ -2931,26 +2809,24 @@ fn p1_1_timed_advances_buffer_ult_and_short_window_ult_covers_stance_battle() {
 
 #[test]
 fn p1_2_protects_burst_links_from_zero_damage_casts_and_caps_high_sp_non_sp_stalls() {
-    let laev_budget = combat::solve(&CombatSolveRequest {
-        squad: vec![
+    let laev_budget = solve_opts(
+        vec![
             mk_op("laevatain"),
             mk_op("wulfgard"),
             mk_op("antal"),
             mk_op("akekuri"),
         ],
-        target: default_target(),
-        scenario: ScenarioMode::Sustained,
-        timed_seconds: 0.0,
-        gear_scope: GearScope::WeaponsAndEquips,
-        pinned_main_control: None,
-        pinned_combo_priority: None,
-        weapon_copy_limits: None,
-        auto_consumables: true,
-        pinned_program: None,
-        derived_policies: Vec::new(),
-    });
+        default_target(),
+        ScenarioMode::Sustained,
+        0.0,
+        GearScope::WeaponsAndEquips,
+        None,
+        true,
+        None,
+        Vec::new(),
+    );
     assert!(laev_budget.ok, "{:?}", laev_budget.error);
-    for tier in &laev_budget.tiers {
+    for tier in tiers_of(&laev_budget) {
         for (idx, cue) in tier.cues.iter().enumerate() {
             if !cue.grants_link {
                 continue;
@@ -2978,26 +2854,24 @@ fn p1_2_protects_burst_links_from_zero_damage_casts_and_caps_high_sp_non_sp_stal
 
     let mut target4 = default_target();
     target4.target_count = 4;
-    let laev_si = combat::solve(&CombatSolveRequest {
-        squad: vec![
+    let laev_si = solve_opts(
+        vec![
             mk_op("laevatain"),
             mk_op("si"),
             mk_op("camille"),
             mk_op("arcane"),
         ],
-        target: target4,
-        scenario: ScenarioMode::Sustained,
-        timed_seconds: 0.0,
-        gear_scope: GearScope::WeaponsAndEquips,
-        pinned_main_control: None,
-        pinned_combo_priority: None,
-        weapon_copy_limits: None,
-        auto_consumables: false,
-        pinned_program: None,
-        derived_policies: Vec::new(),
-    });
+        target4,
+        ScenarioMode::Sustained,
+        0.0,
+        GearScope::WeaponsAndEquips,
+        None,
+        false,
+        None,
+        Vec::new(),
+    );
     assert!(laev_si.ok, "{:?}", laev_si.error);
-    for tier in &laev_si.tiers {
+    for tier in tiers_of(&laev_si) {
         for cue in &tier.cues {
             if let Some(ref wait) = cue.wait_before
                 && matches!(
@@ -3030,39 +2904,37 @@ fn p2_1_auto_consumables_preserves_monotonicity_with_pruned_screen_budget() {
         mk_op("arcane"),
         mk_op("liino"),
     ];
-    let base = combat::solve(&CombatSolveRequest {
-        squad: squad.clone(),
-        target: default_target(),
-        scenario: ScenarioMode::Timed,
-        timed_seconds: 45.0,
-        gear_scope: GearScope::WeaponsAndEquips,
-        pinned_main_control: None,
-        pinned_combo_priority: None,
-        weapon_copy_limits: None,
-        auto_consumables: false,
-        pinned_program: None,
-        derived_policies: Vec::new(),
-    });
-    let assisted = combat::solve(&CombatSolveRequest {
+    let base = solve_opts(
+        squad.clone(),
+        default_target(),
+        ScenarioMode::Timed,
+        45.0,
+        GearScope::WeaponsAndEquips,
+        None,
+        false,
+        None,
+        Vec::new(),
+    );
+    let assisted = solve_opts(
         squad,
-        target: default_target(),
-        scenario: ScenarioMode::Timed,
-        timed_seconds: 45.0,
-        gear_scope: GearScope::WeaponsAndEquips,
-        pinned_main_control: None,
-        pinned_combo_priority: None,
-        weapon_copy_limits: None,
-        auto_consumables: true,
-        pinned_program: None,
-        derived_policies: Vec::new(),
-    });
+        default_target(),
+        ScenarioMode::Timed,
+        45.0,
+        GearScope::WeaponsAndEquips,
+        None,
+        true,
+        None,
+        Vec::new(),
+    );
     assert!(
         base.ok && assisted.ok,
         "{:?} {:?}",
         base.error,
         assisted.error
     );
-    for (b, a) in base.tiers.iter().zip(&assisted.tiers) {
+    let base_tiers = tiers_of(&base);
+    let assisted_tiers = tiers_of(&assisted);
+    for (b, a) in base_tiers.iter().zip(assisted_tiers) {
         assert!(a.feasible);
         assert!(
             a.total_damage + 1e-4 >= b.total_damage,
@@ -3073,13 +2945,11 @@ fn p2_1_auto_consumables_preserves_monotonicity_with_pruned_screen_budget() {
         );
     }
     assert!(
-        assisted
-            .tiers
+        assisted_tiers
             .windows(2)
             .all(|w| w[1].total_damage + 1e-4 >= w[0].total_damage),
         "non-monotonic assisted tiers: {:?}",
-        assisted
-            .tiers
+        assisted_tiers
             .iter()
             .map(|t| (t.tier, t.total_damage))
             .collect::<Vec<_>>()
@@ -3100,66 +2970,48 @@ fn p0_2_yvonne_xaihi_p5_timed_45s_auto_consumables_monotonic_across_tiers() {
     let mut target = default_target();
     target.target_count = 2;
 
-    let base = combat::solve(&CombatSolveRequest {
-        squad: squad.clone(),
-        target: target.clone(),
-        scenario: ScenarioMode::Timed,
-        timed_seconds: 45.0,
-        gear_scope: GearScope::WeaponsAndEquips,
-        pinned_main_control: None,
-        pinned_combo_priority: None,
-        weapon_copy_limits: None,
-        auto_consumables: false,
-        pinned_program: None,
-        derived_policies: Vec::new(),
-    });
-    let base_squad_clone = squad.clone();
-    let target_clone = target.clone();
-    let assisted = combat::solve(&CombatSolveRequest {
+    let base = solve_opts(
+        squad.clone(),
+        target.clone(),
+        ScenarioMode::Timed,
+        45.0,
+        GearScope::WeaponsAndEquips,
+        None,
+        false,
+        None,
+        Vec::new(),
+    );
+    let assisted = solve_opts(
         squad,
         target,
-        scenario: ScenarioMode::Timed,
-        timed_seconds: 45.0,
-        gear_scope: GearScope::WeaponsAndEquips,
-        pinned_main_control: None,
-        pinned_combo_priority: None,
-        weapon_copy_limits: None,
-        auto_consumables: true,
-        pinned_program: None,
-        derived_policies: Vec::new(),
-    });
+        ScenarioMode::Timed,
+        45.0,
+        GearScope::WeaponsAndEquips,
+        None,
+        true,
+        None,
+        Vec::new(),
+    );
     assert!(
         base.ok && assisted.ok,
         "{:?} {:?}",
         base.error,
         assisted.error
     );
-    for (b, a) in base.tiers.iter().zip(&assisted.tiers) {
+    let base_tiers = tiers_of(&base);
+    let assisted_tiers = tiers_of(&assisted);
+    for (b, a) in base_tiers.iter().zip(assisted_tiers) {
         assert!(a.feasible, "tier {:?} infeasible", a.tier);
-        let primary_slots: Vec<u8> = a
-            .resolved_roles
+        let total_ults: u32 = a
+            .charge_by_slot
             .iter()
-            .filter(|r| r.resolved == ResolvedRole::PrimaryCore)
-            .map(|r| r.slot)
-            .collect();
+            .map(|c| u32::from(c.ult_casts))
+            .sum();
         assert!(
-            !primary_slots.is_empty(),
-            "tier {:?} expected at least one resolved PrimaryCore",
+            total_ults >= 1,
+            "tier {:?} expected at least one Ultimate under Timed 45s autoConsumables",
             a.tier
         );
-        for slot in primary_slots {
-            let ults = a
-                .charge_by_slot
-                .iter()
-                .find(|c| c.slot == slot)
-                .map_or(0, |c| c.ult_casts);
-            assert!(
-                ults >= 1,
-                "tier {:?} resolved PrimaryCore slot {slot} expected ult_casts >= 1 under Timed 45s autoConsumables, got 0 (total_damage={})",
-                a.tier,
-                a.total_damage
-            );
-        }
         assert!(
             a.total_damage + 1e-4 >= b.total_damage,
             "tier {:?} autoConsumables total_damage {} < noConsumables {}",
@@ -3169,102 +3021,39 @@ fn p0_2_yvonne_xaihi_p5_timed_45s_auto_consumables_monotonic_across_tiers() {
         );
     }
     assert!(
-        assisted
-            .tiers
+        assisted_tiers
             .windows(2)
             .all(|w| w[1].total_damage + 1e-4 >= w[0].total_damage),
         "expected Easy <= Standard <= Limit total_damage on cryst_yvonne_freeze (xaihi P5, tc2, Timed 45s, ac1), got {:?}",
-        assisted
-            .tiers
+        assisted_tiers
             .iter()
             .map(|t| (t.tier, t.total_damage))
-            .collect::<Vec<_>>()
-    );
-
-    // When Yvonne is explicitly PrimaryCore, she must cast >= 1 Ultimate across all tiers.
-    let mut explicit_squad = base_squad_clone;
-    explicit_squad[0].role_intent = RoleIntent::PrimaryCore;
-    let explicit_assisted = combat::solve(&CombatSolveRequest {
-        squad: explicit_squad,
-        target: target_clone,
-        scenario: ScenarioMode::Timed,
-        timed_seconds: 45.0,
-        gear_scope: GearScope::WeaponsAndEquips,
-        pinned_main_control: None,
-        pinned_combo_priority: None,
-        weapon_copy_limits: None,
-        auto_consumables: true,
-        pinned_program: None,
-        derived_policies: Vec::new(),
-    });
-    assert!(explicit_assisted.ok, "{:?}", explicit_assisted.error);
-    let yvonne_id = &explicit_assisted.tiers[0].squad_loadout[0].operator_id;
-    for a in &explicit_assisted.tiers {
-        assert!(a.feasible, "explicit Yvonne tier {:?} infeasible", a.tier);
-        let yvonne_ults = a
-            .by_operator
-            .iter()
-            .find(|o| &o.operator_id == yvonne_id)
-            .map_or(0, |o| o.ult_casts);
-        assert!(
-            yvonne_ults >= 1,
-            "explicit PrimaryCore Yvonne tier {:?} expected ult_casts >= 1, got 0",
-            a.tier
-        );
-    }
-    assert!(
-        explicit_assisted
-            .tiers
-            .windows(2)
-            .all(|w| w[1].total_damage + 1e-4 >= w[0].total_damage),
-        "expected monotonic tiers for explicit PrimaryCore Yvonne, got {:?}",
-        explicit_assisted
-            .tiers
-            .iter()
-            .map(|t| (
-                t.tier,
-                t.total_damage,
-                t.feasible,
-                t.issues
-                    .iter()
-                    .map(|i| (i.severity, i.code))
-                    .collect::<Vec<_>>(),
-                t.squad_loadout
-                    .iter()
-                    .map(|g| (&g.weapon_id, &g.tactical_item_id, &g.prebattle_potion_id))
-                    .collect::<Vec<_>>()
-            ))
             .collect::<Vec<_>>()
     );
 }
 
 #[test]
 fn easy_tier_synthesizes_periodic_human_loop_and_retains_essential_mechanics() {
-    // 1. Stateful self-stacking carry + persistent stance opener (Laevatain + Si + Liino + Arcane):
-    // Easy must prime into a periodic `!has_tail_variation` loop (with Opener separated),
-    // trigger full-stack molten Combustion + Combos every round, omit 25-SP ink micro-pools,
-    // and stay >= 85% of Standard DPS.
-    let fire_resp = combat::solve(&CombatSolveRequest {
-        squad: vec![
+    let fire_resp = solve_opts(
+        vec![
             mk_op("laevatain"),
             mk_op("si"),
             mk_op("liino"),
             mk_op("arcane"),
         ],
-        target: default_target(),
-        scenario: ScenarioMode::Sustained,
-        timed_seconds: 30.0,
-        gear_scope: GearScope::KeepWeapons,
-        pinned_main_control: None,
-        pinned_combo_priority: None,
-        weapon_copy_limits: None,
-        auto_consumables: false,
-        pinned_program: None,
-        derived_policies: Vec::new(),
-    });
+        default_target(),
+        ScenarioMode::Sustained,
+        30.0,
+        GearScope::KeepWeapons,
+        None,
+        false,
+        None,
+        Vec::new(),
+    );
     assert!(fire_resp.ok, "{:?}", fire_resp.error);
-    let fire_easy = &fire_resp.tiers[0];
-    let fire_std = &fire_resp.tiers[1];
+    let fire_tiers = tiers_of(&fire_resp);
+    let fire_easy = &fire_tiers[0];
+    let fire_std = &fire_tiers[1];
     assert!(
         fire_easy.charge_repeat_count >= 2 && !fire_easy.has_tail_variation,
         "expected isomorphic multi-round Easy loop on fire_laevatain_liino_hyper, got repeats={} var={}",
@@ -3318,29 +3107,26 @@ fn easy_tier_synthesizes_periodic_human_loop_and_retains_essential_mechanics() {
         fire_std.cues.last()
     );
 
-    // 2. Plunge & freeze reaction team (Yvonne + Tangtang + Xaihi + Arcane):
-    // Easy must synthesize an isomorphic repeating charge loop and retain Plunge + Combos.
-    let yv_resp = combat::solve(&CombatSolveRequest {
-        squad: vec![
+    let yv_resp = solve_opts(
+        vec![
             mk_op("yvonne"),
             mk_op("tangtang"),
             mk_op("xaihi"),
             mk_op("arcane"),
         ],
-        target: default_target(),
-        scenario: ScenarioMode::Sustained,
-        timed_seconds: 30.0,
-        gear_scope: GearScope::KeepWeapons,
-        pinned_main_control: None,
-        pinned_combo_priority: None,
-        weapon_copy_limits: None,
-        auto_consumables: false,
-        pinned_program: None,
-        derived_policies: Vec::new(),
-    });
+        default_target(),
+        ScenarioMode::Sustained,
+        30.0,
+        GearScope::KeepWeapons,
+        None,
+        false,
+        None,
+        Vec::new(),
+    );
     assert!(yv_resp.ok, "{:?}", yv_resp.error);
-    let yv_easy = &yv_resp.tiers[0];
-    let yv_std = &yv_resp.tiers[1];
+    let yv_tiers = tiers_of(&yv_resp);
+    let yv_easy = &yv_tiers[0];
+    let yv_std = &yv_tiers[1];
     assert!(
         yv_easy.charge_repeat_count >= 2 && !yv_easy.has_tail_variation,
         "expected isomorphic multi-round Easy loop on cryst_yvonne_freeze, got repeats={} var={}",
@@ -3361,31 +3147,26 @@ fn easy_tier_synthesizes_periodic_human_loop_and_retains_essential_mechanics() {
         yv_std.elapsed_dps
     );
 
-    // 3. 20s pool-gated Cryo plunge team (Si + Last Rite + Tangtang + Arcane):
-    // Easy must retain Plunge + Combos, keep button count <= Standard, close any paired
-    // si_ink_open -> si_ink_close with real damage, and satisfy Easy's >= 1000ms coverage
-    // slack margin without warnings.
-    let ice_resp = combat::solve(&CombatSolveRequest {
-        squad: vec![
+    let ice_resp = solve_opts(
+        vec![
             mk_op("si"),
             mk_op("last_rite"),
             mk_op("tangtang"),
             mk_op("arcane"),
         ],
-        target: default_target(),
-        scenario: ScenarioMode::Sustained,
-        timed_seconds: 30.0,
-        gear_scope: GearScope::KeepWeapons,
-        pinned_main_control: None,
-        pinned_combo_priority: None,
-        weapon_copy_limits: None,
-        auto_consumables: false,
-        pinned_program: None,
-        derived_policies: Vec::new(),
-    });
+        default_target(),
+        ScenarioMode::Sustained,
+        30.0,
+        GearScope::KeepWeapons,
+        None,
+        false,
+        None,
+        Vec::new(),
+    );
     assert!(ice_resp.ok, "{:?}", ice_resp.error);
-    let ice_easy = &ice_resp.tiers[0];
-    let ice_std = &ice_resp.tiers[1];
+    let ice_tiers = tiers_of(&ice_resp);
+    let ice_easy = &ice_tiers[0];
+    let ice_std = &ice_tiers[1];
     assert!(
         ice_easy.feasible && ice_easy.charge_repeat_count >= 2,
         "expected feasible multi-round Easy loop on cryst_si_last_rite, got repeats={} var={}",
@@ -3430,55 +3211,35 @@ fn easy_tier_synthesizes_periodic_human_loop_and_retains_essential_mechanics() {
 
 #[test]
 fn round2_burst_closure_p2_ordering_and_easy_periodicity() {
-    // 1. Flagship `natural_typhoeus_super` (KeepWeapons & WeaponsAndEquips):
-    //    - Easy synthesizes a strictly isomorphic periodic loop (`charge_repeat_count >= 2 && !has_tail_variation`).
-    //    - PureSupport Arcane never prematurely closes `arcane_ult_p2` before `typhoeus:ultimate`.
-    //    - BurstPayoff closes cleanly without trailing next-cycle charge filler.
     for scope in [GearScope::KeepWeapons, GearScope::WeaponsAndEquips] {
-        let resp = combat::solve(&CombatSolveRequest {
-            squad: vec![
+        let resp = solve_opts(
+            vec![
                 mk_op("typhoeus"),
                 mk_op("kay"),
                 mk_op("arcane"),
                 mk_op("liino"),
             ],
-            target: default_target(),
-            scenario: ScenarioMode::Sustained,
-            timed_seconds: 0.0,
-            gear_scope: scope,
-            pinned_main_control: None,
-            pinned_combo_priority: None,
-            weapon_copy_limits: None,
-            auto_consumables: false,
-            pinned_program: None,
-            derived_policies: Vec::new(),
-        });
+            default_target(),
+            ScenarioMode::Sustained,
+            0.0,
+            scope,
+            None,
+            false,
+            None,
+            Vec::new(),
+        );
         assert!(resp.ok, "{scope:?}: {:?}", resp.error);
-        let easy = &resp.tiers[0];
+        let tiers = tiers_of(&resp);
+        let easy = &tiers[0];
         assert!(
             easy.charge_repeat_count >= 2 && !easy.has_tail_variation,
-            "natural_typhoeus_super ({scope:?}) Easy must synthesize an isomorphic periodic loop, got repeats={} var={} easy_dps={:.1} std_dps={:.1} roles={:?} cues={:?}",
+            "natural_typhoeus_super ({scope:?}) Easy must synthesize an isomorphic periodic loop, got repeats={} var={} easy_dps={:.1} std_dps={:.1}",
             easy.charge_repeat_count,
             easy.has_tail_variation,
             easy.elapsed_dps,
-            resp.tiers[1].elapsed_dps,
-            easy.resolved_roles
-                .iter()
-                .map(|r| (r.slot, r.resolved, r.badge))
-                .collect::<Vec<_>>(),
-            easy.cues
-                .iter()
-                .map(|c| (
-                    c.program_index,
-                    c.slot,
-                    c.action,
-                    &c.form_id,
-                    c.section,
-                    c.loop_round
-                ))
-                .collect::<Vec<_>>()
+            tiers[1].elapsed_dps,
         );
-        for tier in &resp.tiers[..2] {
+        for tier in &tiers[..2] {
             let typh_ult = tier
                 .cues
                 .iter()
@@ -3489,26 +3250,10 @@ fn round2_burst_closure_p2_ordering_and_easy_periodicity() {
             if let (Some(tu), Some(p2)) = (typh_ult, arc_p2) {
                 assert!(
                     p2.program_index > tu.program_index,
-                    "natural_typhoeus_super ({scope:?}) {:?} closed arcane_ult_p2 (#{}) before typhoeus:ultimate (#{}), roles={:?}, cues={:?}",
+                    "natural_typhoeus_super ({scope:?}) {:?} closed arcane_ult_p2 (#{}) before typhoeus:ultimate (#{})",
                     tier.tier,
                     p2.program_index,
                     tu.program_index,
-                    tier.resolved_roles
-                        .iter()
-                        .map(|r| (r.slot, r.resolved, r.badge))
-                        .collect::<Vec<_>>(),
-                    tier.cues
-                        .iter()
-                        .map(|c| (
-                            c.program_index,
-                            c.slot,
-                            c.action,
-                            &c.form_id,
-                            c.section,
-                            c.press_combat_ms,
-                            c.release_combat_ms
-                        ))
-                        .collect::<Vec<_>>()
                 );
             }
             let last_non_switch = tier
@@ -3526,28 +3271,24 @@ fn round2_burst_closure_p2_ordering_and_easy_periodicity() {
         }
     }
 
-    // 2. `cryst_si_tangtang_carry`: never tack a back-to-back `[si_ink_open, si_ink_close]` pair
-    //    onto the end of BurstPayoff after all Ultimates and ultimate follow-ups have finished.
-    let si_tt = combat::solve(&CombatSolveRequest {
-        squad: vec![
+    let si_tt = solve_opts(
+        vec![
             mk_op("si"),
             mk_op("tangtang"),
             mk_op("arcane"),
             mk_op("liino"),
         ],
-        target: default_target(),
-        scenario: ScenarioMode::Sustained,
-        timed_seconds: 0.0,
-        gear_scope: GearScope::KeepWeapons,
-        pinned_main_control: None,
-        pinned_combo_priority: None,
-        weapon_copy_limits: None,
-        auto_consumables: false,
-        pinned_program: None,
-        derived_policies: Vec::new(),
-    });
+        default_target(),
+        ScenarioMode::Sustained,
+        0.0,
+        GearScope::KeepWeapons,
+        None,
+        false,
+        None,
+        Vec::new(),
+    );
     assert!(si_tt.ok, "{:?}", si_tt.error);
-    for tier in &si_tt.tiers {
+    for tier in tiers_of(&si_tt) {
         let len = tier.cues.len();
         if len >= 2 {
             assert!(
@@ -3559,126 +3300,83 @@ fn round2_burst_closure_p2_ordering_and_easy_periodicity() {
         }
     }
 
-    // 3. Multi-stage `Standard` charge segmentation (`phys_mifu_argent_flow_crush` & `natural_arcane_main`)
-    //    and isomorphic `Easy` synthesis (`natural_arcane_main` & `pulse_zhuang_fangyi_arclight`).
-    let mifu_af = combat::solve(&CombatSolveRequest {
-        squad: vec![
+    let mifu_af = solve_opts(
+        vec![
             mk_op("mifu"),
             mk_op("argent_flow"),
             mk_op("chen_qianyu"),
             mk_op("pogranichnik"),
         ],
-        target: default_target(),
-        scenario: ScenarioMode::Sustained,
-        timed_seconds: 0.0,
-        gear_scope: GearScope::KeepWeapons,
-        pinned_main_control: None,
-        pinned_combo_priority: None,
-        weapon_copy_limits: None,
-        auto_consumables: false,
-        pinned_program: None,
-        derived_policies: Vec::new(),
-    });
+        default_target(),
+        ScenarioMode::Sustained,
+        0.0,
+        GearScope::KeepWeapons,
+        None,
+        false,
+        None,
+        Vec::new(),
+    );
     assert!(mifu_af.ok, "{:?}", mifu_af.error);
     assert!(
-        mifu_af.tiers[1].charge_repeat_count >= 2,
+        tiers_of(&mifu_af)[1].charge_repeat_count >= 2,
         "phys_mifu_argent_flow_crush Standard must segment charge rounds >= 2, got {}",
-        mifu_af.tiers[1].charge_repeat_count
+        tiers_of(&mifu_af)[1].charge_repeat_count
     );
 
-    let arc_main = combat::solve(&CombatSolveRequest {
-        squad: vec![
+    let arc_main = solve_opts(
+        vec![
             mk_op("arcane"),
             mk_op("perlica"),
             mk_op("gilberta"),
             mk_op("liino"),
         ],
-        target: default_target(),
-        scenario: ScenarioMode::Sustained,
-        timed_seconds: 0.0,
-        gear_scope: GearScope::KeepWeapons,
-        pinned_main_control: None,
-        pinned_combo_priority: None,
-        weapon_copy_limits: None,
-        auto_consumables: false,
-        pinned_program: None,
-        derived_policies: Vec::new(),
-    });
+        default_target(),
+        ScenarioMode::Sustained,
+        0.0,
+        GearScope::KeepWeapons,
+        None,
+        false,
+        None,
+        Vec::new(),
+    );
     assert!(arc_main.ok, "{:?}", arc_main.error);
+    let arc_tiers = tiers_of(&arc_main);
     assert!(
-        arc_main.tiers[0].charge_repeat_count >= 2 && !arc_main.tiers[0].has_tail_variation,
-        "natural_arcane_main Easy must synthesize an isomorphic periodic loop, got ctrl={} repeats={} var={} easy_dps={:.1} std_dps={:.1} cues={:?}",
-        arc_main.tiers[0].main_control_operator_id,
-        arc_main.tiers[0].charge_repeat_count,
-        arc_main.tiers[0].has_tail_variation,
-        arc_main.tiers[0].elapsed_dps,
-        arc_main.tiers[1].elapsed_dps,
-        arc_main.tiers[0]
-            .cues
-            .iter()
-            .map(|c| (
-                c.program_index,
-                c.slot,
-                c.action,
-                &c.form_id,
-                c.section,
-                c.loop_round
-            ))
-            .collect::<Vec<_>>()
+        arc_tiers[0].charge_repeat_count >= 2 && !arc_tiers[0].has_tail_variation,
+        "natural_arcane_main Easy must synthesize an isomorphic periodic loop, got repeats={} var={}",
+        arc_tiers[0].charge_repeat_count,
+        arc_tiers[0].has_tail_variation,
     );
     assert!(
-        arc_main.tiers[1].charge_repeat_count >= 2,
+        arc_tiers[1].charge_repeat_count >= 2,
         "natural_arcane_main Standard must segment charge rounds >= 2"
     );
 
-    let zfy_arc = combat::solve(&CombatSolveRequest {
-        squad: vec![
+    let zfy_arc = solve_opts(
+        vec![
             mk_op("zhuang_fangyi"),
             mk_op("perlica"),
             mk_op("arclight"),
             mk_op("arcane"),
         ],
-        target: default_target(),
-        scenario: ScenarioMode::Sustained,
-        timed_seconds: 0.0,
-        gear_scope: GearScope::KeepWeapons,
-        pinned_main_control: None,
-        pinned_combo_priority: None,
-        weapon_copy_limits: None,
-        auto_consumables: false,
-        pinned_program: None,
-        derived_policies: Vec::new(),
-    });
+        default_target(),
+        ScenarioMode::Sustained,
+        0.0,
+        GearScope::KeepWeapons,
+        None,
+        false,
+        None,
+        Vec::new(),
+    );
     assert!(zfy_arc.ok, "{:?}", zfy_arc.error);
+    let zfy_tiers = tiers_of(&zfy_arc);
     assert!(
-        zfy_arc.tiers[0].charge_repeat_count >= 2
-            && !zfy_arc.tiers[0].has_tail_variation
-            && zfy_arc.tiers[0].button_press_count <= zfy_arc.tiers[1].button_press_count,
-        "pulse_zhuang_fangyi_arclight Easy must synthesize a compact isomorphic periodic loop: easy(rep={}, var={}, btn={}, dps={:.1}) vs std(rep={}, var={}, btn={}, dps={:.1}) cues={:?}",
-        zfy_arc.tiers[0].charge_repeat_count,
-        zfy_arc.tiers[0].has_tail_variation,
-        zfy_arc.tiers[0].button_press_count,
-        zfy_arc.tiers[0].elapsed_dps,
-        zfy_arc.tiers[1].charge_repeat_count,
-        zfy_arc.tiers[1].has_tail_variation,
-        zfy_arc.tiers[1].button_press_count,
-        zfy_arc.tiers[1].elapsed_dps,
-        zfy_arc.tiers[0]
-            .cues
-            .iter()
-            .map(|c| (
-                c.program_index,
-                c.slot,
-                c.action,
-                &c.form_id,
-                c.section,
-                c.loop_round
-            ))
-            .collect::<Vec<_>>(),
+        zfy_tiers[0].charge_repeat_count >= 2
+            && !zfy_tiers[0].has_tail_variation
+            && zfy_tiers[0].button_press_count <= zfy_tiers[1].button_press_count,
+        "pulse_zhuang_fangyi_arclight Easy must synthesize a compact isomorphic periodic loop",
     );
 
-    // 4. Periodic Easy loops on dual-core / long-buff electric & hybrid teams and clean Standard
-    //    burst endings on freeze / honey teams.
     for (label, ops, scope) in [
         (
             "pulse_argent_flow_hyper_thunder",
@@ -3701,61 +3399,48 @@ fn round2_burst_closure_p2_ordering_and_easy_periodicity() {
             GearScope::WeaponsAndEquips,
         ),
     ] {
-        let solved = combat::solve(&CombatSolveRequest {
-            squad: ops.into_iter().map(mk_op).collect(),
-            target: default_target(),
-            scenario: ScenarioMode::Sustained,
-            timed_seconds: 0.0,
-            gear_scope: scope,
-            pinned_main_control: None,
-            pinned_combo_priority: None,
-            weapon_copy_limits: None,
-            auto_consumables: false,
-            pinned_program: None,
-            derived_policies: Vec::new(),
-        });
+        let solved = solve_opts(
+            ops.into_iter().map(mk_op).collect(),
+            default_target(),
+            ScenarioMode::Sustained,
+            0.0,
+            scope,
+            None,
+            false,
+            None,
+            Vec::new(),
+        );
         assert!(solved.ok, "{label}: {:?}", solved.error);
-        let easy = &solved.tiers[0];
-        let std = &solved.tiers[1];
+        let st = tiers_of(&solved);
+        let easy = &st[0];
+        let std = &st[1];
         assert!(
             !easy.has_tail_variation
                 && (easy.charge_repeat_count >= 2
                     || easy.button_press_count <= std.button_press_count),
-            "{label} ({scope:?}) Easy must synthesize a clean non-varying loop, got easy=(dps={:.1} repeats={} var={} btn={} elapsed={}ms) std=(dps={:.1} repeats={} var={} btn={} elapsed={}ms)",
-            easy.elapsed_dps,
-            easy.charge_repeat_count,
-            easy.has_tail_variation,
-            easy.button_press_count,
-            easy.elapsed_ms,
-            std.elapsed_dps,
-            std.charge_repeat_count,
-            std.has_tail_variation,
-            std.button_press_count,
-            std.elapsed_ms,
+            "{label} ({scope:?}) Easy must synthesize a clean non-varying loop",
         );
     }
 
-    let yvonne_freeze = combat::solve(&CombatSolveRequest {
-        squad: vec![
+    let yvonne_freeze = solve_opts(
+        vec![
             mk_op("yvonne"),
             mk_op("tangtang"),
             mk_op("xaihi"),
             mk_op("arcane"),
         ],
-        target: default_target(),
-        scenario: ScenarioMode::Sustained,
-        timed_seconds: 0.0,
-        gear_scope: GearScope::KeepWeapons,
-        pinned_main_control: None,
-        pinned_combo_priority: None,
-        weapon_copy_limits: None,
-        auto_consumables: false,
-        pinned_program: None,
-        derived_policies: Vec::new(),
-    });
+        default_target(),
+        ScenarioMode::Sustained,
+        0.0,
+        GearScope::KeepWeapons,
+        None,
+        false,
+        None,
+        Vec::new(),
+    );
     assert!(yvonne_freeze.ok, "{:?}", yvonne_freeze.error);
     assert_eq!(
-        yvonne_freeze.tiers[1]
+        tiers_of(&yvonne_freeze)[1]
             .cues
             .last()
             .map(|c| (c.action, c.form_id.as_str())),
@@ -3763,27 +3448,25 @@ fn round2_burst_closure_p2_ordering_and_easy_periodicity() {
         "cryst_yvonne_freeze Standard must close cleanly on arcane_ult_p2 without trailing yvonne:battle",
     );
 
-    let kay_honey = combat::solve(&CombatSolveRequest {
-        squad: vec![
+    let kay_honey = solve_opts(
+        vec![
             mk_op("kay"),
             mk_op("gilberta"),
             mk_op("fluorite"),
             mk_op("liino"),
         ],
-        target: default_target(),
-        scenario: ScenarioMode::Sustained,
-        timed_seconds: 0.0,
-        gear_scope: GearScope::KeepWeapons,
-        pinned_main_control: None,
-        pinned_combo_priority: None,
-        weapon_copy_limits: None,
-        auto_consumables: false,
-        pinned_program: None,
-        derived_policies: Vec::new(),
-    });
+        default_target(),
+        ScenarioMode::Sustained,
+        0.0,
+        GearScope::KeepWeapons,
+        None,
+        false,
+        None,
+        Vec::new(),
+    );
     assert!(kay_honey.ok, "{:?}", kay_honey.error);
     assert_ne!(
-        kay_honey.tiers[1].cues.last().map(|c| c.action),
+        tiers_of(&kay_honey)[1].cues.last().map(|c| c.action),
         Some(InstructionActionKind::Battle),
         "natural_kay_carry_honey Standard must not end on trailing gilberta:battle filler",
     );
@@ -3795,27 +3478,26 @@ fn pinned_tangtang_multi_target_si_tangtang_arcane_liino_closes_arcane_ult_p2_an
     two_targets.target_count = 2;
 
     for scope in [GearScope::KeepWeapons, GearScope::WeaponsAndEquips] {
-        let solved = combat::solve(&CombatSolveRequest {
-            squad: vec![
+        let solved = solve_opts(
+            vec![
                 mk_op("si"),
                 mk_op("tangtang"),
                 mk_op("arcane"),
                 mk_op("liino"),
             ],
-            target: two_targets.clone(),
-            scenario: ScenarioMode::Sustained,
-            timed_seconds: 0.0,
-            gear_scope: scope,
-            pinned_main_control: Some("chr_0027_tangtang".to_string()),
-            pinned_combo_priority: None,
-            weapon_copy_limits: None,
-            auto_consumables: false,
-            pinned_program: None,
-            derived_policies: Vec::new(),
-        });
+            two_targets.clone(),
+            ScenarioMode::Sustained,
+            0.0,
+            scope,
+            Some("chr_0027_tangtang"),
+            false,
+            None,
+            Vec::new(),
+        );
         assert!(solved.ok, "{scope:?}: {:?}", solved.error);
+        let st = tiers_of(&solved);
 
-        for tier in &solved.tiers {
+        for tier in st {
             assert!(tier.feasible, "{scope:?} {:?} must be feasible", tier.tier);
             assert!(tier.program.iter().all(|inst| {
                 inst.action != InstructionActionKind::Hold
@@ -3843,18 +3525,8 @@ fn pinned_tangtang_multi_target_si_tangtang_arcane_liino_closes_arcane_ult_p2_an
             assert_eq!(
                 arcane_p2s.len(),
                 arcane_ults.len(),
-                "{scope:?} {:?} must close every Arcane Ultimate with ultimate follow-up (ults={arcane_ults:?}, cues={:?})",
+                "{scope:?} {:?} must close every Arcane Ultimate with ultimate follow-up",
                 tier.tier,
-                tier.cues
-                    .iter()
-                    .map(|c| format!(
-                        "#{} s{}:{:?}({})",
-                        c.program_index + 1,
-                        c.slot,
-                        c.action,
-                        c.form_id
-                    ))
-                    .collect::<Vec<_>>(),
             );
             for p2 in &arcane_p2s {
                 assert!(
@@ -3896,17 +3568,17 @@ fn pinned_tangtang_multi_target_si_tangtang_arcane_liino_closes_arcane_ult_p2_an
             }
         }
         assert!(
-            solved.tiers[1].elapsed_dps > 82_000.0,
+            st[1].elapsed_dps > 82_000.0,
             "{scope:?} Standard DPS with a playable second Ultimate, got {}",
-            solved.tiers[1].elapsed_dps,
+            st[1].elapsed_dps,
         );
         assert!(
-            solved.tiers[0].elapsed_dps <= solved.tiers[1].elapsed_dps + 1e-6
-                && solved.tiers[1].elapsed_dps <= solved.tiers[2].elapsed_dps + 1e-6,
+            st[0].elapsed_dps <= st[1].elapsed_dps + 1e-6
+                && st[1].elapsed_dps <= st[2].elapsed_dps + 1e-6,
             "{scope:?} tiers must be monotonically ordered: Easy={:.0} Standard={:.0} Limit={:.0}",
-            solved.tiers[0].elapsed_dps,
-            solved.tiers[1].elapsed_dps,
-            solved.tiers[2].elapsed_dps,
+            st[0].elapsed_dps,
+            st[1].elapsed_dps,
+            st[2].elapsed_dps,
         );
     }
 }

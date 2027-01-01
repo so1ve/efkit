@@ -3,8 +3,11 @@ use std::time::Instant;
 use endfield_combat_solver as combat;
 use endfield_combat_solver::api::*;
 use endfield_combat_solver::catalog::CATALOG;
-use endfield_combat_solver::operators::OperatorId;
-use endfield_combat_solver::solve_combat_json;
+use endfield_combat_solver::kits::OperatorId;
+
+#[path = "common/presets.rs"]
+mod presets;
+use presets::{fixed_query, tiers_of};
 
 fn default_equips() -> [String; 4] {
     let cat = &*CATALOG;
@@ -43,7 +46,6 @@ fn mk_op(key: &str) -> SlotLoadoutInput {
             weapon_pool: None,
             equip_ids: default_equips(),
             equip_forge: 3,
-            role_intent: RoleIntent::Auto,
             weapon_locked: false,
             equip_locked: [false; 4],
             locked_suit_id: None,
@@ -79,7 +81,6 @@ fn mk_op(key: &str) -> SlotLoadoutInput {
         weapon_pool: None,
         equip_ids: default_equips(),
         equip_forge: 3,
-        role_intent: RoleIntent::Auto,
         weapon_locked: false,
         equip_locked: [false; 4],
         locked_suit_id: None,
@@ -96,11 +97,7 @@ fn mk_op(key: &str) -> SlotLoadoutInput {
     }
 }
 
-fn mk_op_with_weapon_and_role(
-    key: &str,
-    wpn_override: Option<&str>,
-    role: RoleIntent,
-) -> SlotLoadoutInput {
+fn mk_op_with_weapon(key: &str, wpn_override: Option<&str>) -> SlotLoadoutInput {
     let cat = &*CATALOG;
     let op = cat
         .resolve_operator(key)
@@ -119,7 +116,6 @@ fn mk_op_with_weapon_and_role(
         weapon_pool: None,
         equip_ids: default_equips(),
         equip_forge: 3,
-        role_intent: role,
         weapon_locked: wpn_override.is_some(),
         equip_locked: [false; 4],
         locked_suit_id: None,
@@ -167,25 +163,21 @@ fn test_ice_team_three_tiers_single_combo_and_multi_slash_coverage() {
     ];
     let target = default_target();
 
-    let solve_req = CombatSolveRequest {
-        squad: squad.clone(),
-        target: target.clone(),
-        scenario: ScenarioMode::Sustained,
-        timed_seconds: 45.0,
-        gear_scope: GearScope::KeepWeapons,
-        pinned_main_control: None,
-        pinned_combo_priority: None,
-        weapon_copy_limits: None,
-        derived_policies: Vec::new(),
-        auto_consumables: false,
-        pinned_program: None,
-    };
-    let raw_json = solve_combat_json(&serde_json::to_string(&solve_req).unwrap());
-    let resp: CombatSolveResponse = serde_json::from_str(&raw_json).unwrap();
+    let query = fixed_query(
+        squad.clone(),
+        target.clone(),
+        ScenarioMode::Sustained,
+        45.0,
+        GearScope::KeepWeapons,
+    );
+    let query_rt: SolveQuery =
+        serde_json::from_str(&serde_json::to_string(&query).unwrap()).unwrap();
+    let resp = combat::solve_query(&query_rt);
     assert!(resp.ok, "solve failed: {:?}", resp.error);
-    assert_eq!(resp.tiers.len(), 3);
+    let tiers = tiers_of(&resp);
+    assert_eq!(tiers.len(), 3);
 
-    let std_tier = &resp.tiers[1];
+    let std_tier = &tiers[1];
     assert_eq!(std_tier.tier, TierKey::Standard);
     assert!(
         std_tier.feasible,
@@ -215,12 +207,12 @@ fn test_ice_team_three_tiers_single_combo_and_multi_slash_coverage() {
         std_tier.charge_repeat_count
     );
     assert!(
-        resp.tiers[2].elapsed_dps + 1.0 >= resp.tiers[1].elapsed_dps
-            && resp.tiers[1].elapsed_dps + 1.0 >= resp.tiers[0].elapsed_dps,
+        tiers[2].elapsed_dps + 1.0 >= tiers[1].elapsed_dps
+            && tiers[1].elapsed_dps + 1.0 >= tiers[0].elapsed_dps,
         "Expected Limit >= Standard >= Easy DPS, got Easy={}, Std={}, Limit={}",
-        resp.tiers[0].elapsed_dps,
-        resp.tiers[1].elapsed_dps,
-        resp.tiers[2].elapsed_dps
+        tiers[0].elapsed_dps,
+        tiers[1].elapsed_dps,
+        tiers[2].elapsed_dps
     );
     assert!(
         !std_tier.multi_lane.controller_chains.is_empty(),
@@ -374,7 +366,6 @@ fn test_ice_team_three_tiers_single_combo_and_multi_slash_coverage() {
     fake_squad.swap(0, 1);
     let replay = combat::replay(&CombatReplayRequest {
         tier: None,
-        resolved_roles: None,
         squad: fake_squad,
         target: target.clone(),
         scenario: ScenarioMode::HotBurst,
@@ -417,7 +408,7 @@ fn test_multi_archetype_offmeta_and_physical_teams() {
     let cat = &*CATALOG;
     let target = default_target();
 
-    // 1. Fire + Off-meta J.E.T. 小刻 (`wpn_lance_0011`) + PureSupport 狼卫 (must NOT steal Fire stacks!)
+    // 1. Fire + Off-meta J.E.T. Kay (`wpn_lance_0011`) + Wulfgard + Ardelia
     let jet_wpn_id = cat
         .raw
         .weapons
@@ -426,26 +417,21 @@ fn test_multi_archetype_offmeta_and_physical_teams() {
         .map(|w| w.id.as_str())
         .unwrap();
     let fire_squad = vec![
-        mk_op_with_weapon_and_role("laevatain", None, RoleIntent::PrimaryCore),
-        mk_op_with_weapon_and_role("kay", Some(jet_wpn_id), RoleIntent::Auto),
-        mk_op_with_weapon_and_role("wulfgard", None, RoleIntent::PureSupport),
-        mk_op_with_weapon_and_role("ardelia", None, RoleIntent::PureSupport),
+        mk_op_with_weapon("laevatain", None),
+        mk_op_with_weapon("kay", Some(jet_wpn_id)),
+        mk_op_with_weapon("wulfgard", None),
+        mk_op_with_weapon("ardelia", None),
     ];
-    let fire_resp = combat::solve(&CombatSolveRequest {
-        squad: fire_squad,
-        target: target.clone(),
-        scenario: ScenarioMode::Sustained,
-        timed_seconds: 0.0,
-        gear_scope: GearScope::KeepWeapons,
-        pinned_main_control: None,
-        pinned_combo_priority: None,
-        weapon_copy_limits: None,
-        derived_policies: Vec::new(),
-        auto_consumables: false,
-        pinned_program: None,
-    });
+    let fire_resp = combat::solve_query(&fixed_query(
+        fire_squad,
+        target.clone(),
+        ScenarioMode::Sustained,
+        0.0,
+        GearScope::KeepWeapons,
+    ));
     assert!(fire_resp.ok);
-    let fire_std = &fire_resp.tiers[1];
+    let fire_tiers = tiers_of(&fire_resp);
+    let fire_std = &fire_tiers[1];
     assert!(
         fire_std.feasible,
         "Fire tier must be feasible: {:?} | charge={:?} | cues={:?}",
@@ -457,46 +443,28 @@ fn test_multi_archetype_offmeta_and_physical_teams() {
             .map(|c| (&c.operator_id, &c.action_key, &c.blocked_reason))
             .collect::<Vec<_>>()
     );
-    assert_eq!(
-        fire_std.resolved_roles[1].resolved,
-        ResolvedRole::SubCore,
-        "Locked J.E.T. on 小刻 must auto-resolve to SubCore"
-    );
-    for tier in &fire_resp.tiers {
-        assert_eq!(tier.resolved_roles[2].resolved, ResolvedRole::PureSupport);
-        assert!(
-            tier.cues
-                .iter()
-                .all(|c| !(c.operator_id == OperatorId::Wulfgard.as_char_id()
-                    && c.form_id == "battle_consume")),
-            "{:?} support consumed a team reaction",
-            tier.tier
-        );
-    }
+    assert_eq!(fire_std.slot_capabilities.len(), 4);
+    assert!(fire_std.elapsed_dps > 20_000.0);
+    assert!(fire_std.by_operator[1].total_damage > 0.0);
 
-    // 2. Physical Team (`管理员 / 黎风 / 骏卫 / 陈千语`)
+    // 2. Physical Team (Endministrator / Lifeng / Pogranichnik / Chen Qianyu)
     let phys_squad = vec![
-        mk_op_with_weapon_and_role("endministrator", None, RoleIntent::Auto),
-        mk_op_with_weapon_and_role("lifeng", None, RoleIntent::Auto),
-        mk_op_with_weapon_and_role("pogranichnik", None, RoleIntent::Auto),
-        mk_op_with_weapon_and_role("chen_qianyu", None, RoleIntent::Auto),
+        mk_op_with_weapon("endministrator", None),
+        mk_op_with_weapon("lifeng", None),
+        mk_op_with_weapon("pogranichnik", None),
+        mk_op_with_weapon("chen_qianyu", None),
     ];
-    let phys_resp = combat::solve(&CombatSolveRequest {
-        squad: phys_squad,
+    let phys_resp = combat::solve_query(&fixed_query(
+        phys_squad,
         target,
-        scenario: ScenarioMode::Timed,
-        timed_seconds: 35.0,
-        gear_scope: GearScope::WeaponsAndEquips,
-        pinned_main_control: None,
-        pinned_combo_priority: None,
-        weapon_copy_limits: None,
-        derived_policies: Vec::new(),
-        auto_consumables: false,
-        pinned_program: None,
-    });
+        ScenarioMode::Timed,
+        35.0,
+        GearScope::WeaponsAndEquips,
+    ));
     assert!(phys_resp.ok);
-    assert!(phys_resp.tiers[1].combat_ms <= 35_050);
-    assert!(phys_resp.tiers[1].total_damage > 500_000.0);
+    let phys_std = &tiers_of(&phys_resp)[1];
+    assert!(phys_std.combat_ms <= 35_050);
+    assert!(phys_std.total_damage > 500_000.0);
 }
 
 #[test]
@@ -512,21 +480,19 @@ fn test_sparse_squad_derived_policies_strict_forms_audit_and_non_stacking_gear()
         mk_op("last_rite"),
         mk_op("tangtang"),
     ];
-    let sparse_res = combat::solve(&CombatSolveRequest {
-        squad: sparse_squad,
-        target: target.clone(),
-        scenario: ScenarioMode::Sustained,
-        timed_seconds: 0.0,
-        gear_scope: GearScope::WeaponsAndEquips,
-        pinned_main_control: Some(OperatorId::LastRite.as_char_id().to_string()),
-        pinned_combo_priority: None,
-        weapon_copy_limits: None,
-        derived_policies: Vec::new(),
-        auto_consumables: false,
-        pinned_program: None,
-    });
+    let mut sparse_q = fixed_query(
+        sparse_squad,
+        target.clone(),
+        ScenarioMode::Sustained,
+        0.0,
+        GearScope::WeaponsAndEquips,
+    );
+    sparse_q.teams[0].controller = ControllerDomain::Pinned {
+        operator_id: OperatorId::LastRite.as_char_id().to_string(),
+    };
+    let sparse_res = combat::solve_query(&sparse_q);
     assert!(sparse_res.ok, "sparse solve failed: {:?}", sparse_res.error);
-    let sp_std = &sparse_res.tiers[1];
+    let sp_std = &tiers_of(&sparse_res)[1];
     assert_eq!(
         sp_std.main_control_slot, 2,
         "Pinned 别礼 in formation slot 03 must report main_control_slot == 2"
@@ -551,40 +517,36 @@ fn test_sparse_squad_derived_policies_strict_forms_audit_and_non_stacking_gear()
         mk_op("arcane"),
         mk_op("liino"),
     ];
-    let mut nat_req = CombatSolveRequest {
-        squad: nat_squad,
-        target: target.clone(),
-        scenario: ScenarioMode::Sustained,
-        timed_seconds: 0.0,
-        gear_scope: GearScope::KeepWeapons,
-        pinned_main_control: None,
-        pinned_combo_priority: None,
-        weapon_copy_limits: None,
-        derived_policies: vec![
-            DerivedPolicyEntry {
-                key: "liino_toggle".into(),
-                mode: DerivedMovePolicyMode::Prefer,
-            },
-            DerivedPolicyEntry {
-                key: "kay_pickup".into(),
-                mode: DerivedMovePolicyMode::Prefer,
-            },
-        ],
-        auto_consumables: false,
-        pinned_program: None,
-    };
+    let mut nat_q = fixed_query(
+        nat_squad,
+        target.clone(),
+        ScenarioMode::Sustained,
+        0.0,
+        GearScope::KeepWeapons,
+    );
+    nat_q.teams[0].derived_policies = vec![
+        DerivedPolicyEntry {
+            key: "liino_toggle".into(),
+            mode: DerivedMovePolicyMode::Prefer,
+        },
+        DerivedPolicyEntry {
+            key: "kay_pickup".into(),
+            mode: DerivedMovePolicyMode::Prefer,
+        },
+    ];
     // With free controller selection, canceling the stance can cost a
     // delayed aerial hit its team ATK buff. Prefer must allow a clean route.
-    let free = combat::solve(&nat_req);
-    assert!(free.ok && free.tiers[1].feasible);
+    let free = combat::solve_query(&nat_q);
+    let free_std = &tiers_of(&free)[1];
+    assert!(free.ok && free_std.feasible);
     assert!(
-        free.tiers[1]
+        free_std
             .cues
             .iter()
             .any(|c| c.action == InstructionActionKind::Pickup)
     );
     assert!(
-        free.tiers[1]
+        free_std
             .issues
             .iter()
             .all(|i| i.code != AuditIssueCode::BuffCoverageDropped)
@@ -592,10 +554,12 @@ fn test_sparse_squad_derived_policies_strict_forms_audit_and_non_stacking_gear()
 
     // Keep the same controller for both policies so the two preferred
     // actions can be exercised together without sacrificing coverage.
-    nat_req.pinned_main_control = Some("kay".into());
-    let nat_prefer = combat::solve(&nat_req);
+    nat_q.teams[0].controller = ControllerDomain::Pinned {
+        operator_id: "kay".into(),
+    };
+    let nat_prefer = combat::solve_query(&nat_q);
     assert!(nat_prefer.ok);
-    let nat_std = &nat_prefer.tiers[1];
+    let nat_std = &tiers_of(&nat_prefer)[1];
     assert!(
         nat_std.cues.iter().any(|c| c.form_id == "liino_cancel"),
         "Prefer liino_toggle must weave liino_cancel"
@@ -608,12 +572,12 @@ fn test_sparse_squad_derived_policies_strict_forms_audit_and_non_stacking_gear()
         "Prefer kay_pickup must weave Pickup"
     );
 
-    for policy in &mut nat_req.derived_policies {
+    for policy in &mut nat_q.teams[0].derived_policies {
         policy.mode = DerivedMovePolicyMode::Forbid;
     }
-    let nat_forbid = combat::solve(&nat_req);
+    let nat_forbid = combat::solve_query(&nat_q);
     assert!(nat_forbid.ok);
-    for t in &nat_forbid.tiers {
+    for t in tiers_of(&nat_forbid) {
         assert!(
             t.cues
                 .iter()
@@ -628,28 +592,24 @@ fn test_sparse_squad_derived_policies_strict_forms_audit_and_non_stacking_gear()
         mk_op("camille"),
         mk_op("arcane"),
     ];
-    let fire_cam = combat::solve(&CombatSolveRequest {
-        squad: fire_cam_squad,
-        target: target.clone(),
-        scenario: ScenarioMode::HotBurst,
-        timed_seconds: 0.0,
-        gear_scope: GearScope::KeepWeapons,
-        pinned_main_control: None,
-        pinned_combo_priority: None,
-        weapon_copy_limits: None,
-        derived_policies: vec![DerivedPolicyEntry {
-            key: "camille_hunt".into(),
-            mode: DerivedMovePolicyMode::Prefer,
-        }],
-        auto_consumables: false,
-        pinned_program: None,
-    });
+    let mut fire_cam_q = fixed_query(
+        fire_cam_squad,
+        target.clone(),
+        ScenarioMode::HotBurst,
+        0.0,
+        GearScope::KeepWeapons,
+    );
+    fire_cam_q.teams[0].derived_policies = vec![DerivedPolicyEntry {
+        key: "camille_hunt".into(),
+        mode: DerivedMovePolicyMode::Prefer,
+    }];
+    let fire_cam = combat::solve_query(&fire_cam_q);
     assert!(
-        fire_cam.tiers[1]
+        tiers_of(&fire_cam)[1]
             .cues
             .iter()
             .any(|c| c.form_id == "camille_hunt"),
-        "camille_hunt must be synthesized after 卡缪 Ultimate"
+        "camille_hunt must be synthesized after Camille Ultimate"
     );
 
     let mim_squad = vec![
@@ -658,24 +618,20 @@ fn test_sparse_squad_derived_policies_strict_forms_audit_and_non_stacking_gear()
         mk_op("pogranichnik"),
         mk_op("endministrator"),
     ];
-    let mim_res = combat::solve(&CombatSolveRequest {
-        squad: mim_squad,
-        target: target.clone(),
-        scenario: ScenarioMode::Sustained,
-        timed_seconds: 0.0,
-        gear_scope: GearScope::KeepWeapons,
-        pinned_main_control: None,
-        pinned_combo_priority: None,
-        weapon_copy_limits: None,
-        derived_policies: vec![DerivedPolicyEntry {
-            key: "mimino_unit_detonate".into(),
-            mode: DerivedMovePolicyMode::Prefer,
-        }],
-        auto_consumables: false,
-        pinned_program: None,
-    });
+    let mut mim_q = fixed_query(
+        mim_squad,
+        target.clone(),
+        ScenarioMode::Sustained,
+        0.0,
+        GearScope::KeepWeapons,
+    );
+    mim_q.teams[0].derived_policies = vec![DerivedPolicyEntry {
+        key: "mimino_unit_detonate".into(),
+        mode: DerivedMovePolicyMode::Prefer,
+    }];
+    let mim_res = combat::solve_query(&mim_q);
     assert!(
-        mim_res.tiers[1]
+        tiers_of(&mim_res)[1]
             .cues
             .iter()
             .any(|c| c.form_id == "mimino_cancel"),
@@ -754,7 +710,6 @@ fn test_sparse_squad_derived_policies_strict_forms_audit_and_non_stacking_gear()
     ];
     let manual_rep = combat::replay(&CombatReplayRequest {
         tier: None,
-        resolved_roles: None,
         squad: ice_squad.clone(),
         target: target.clone(),
         scenario: ScenarioMode::HotBurst,
@@ -795,24 +750,18 @@ fn test_sparse_squad_derived_policies_strict_forms_audit_and_non_stacking_gear()
     );
 
     // 4. Short 6.0s Timed Challenge must respect 6.0s horizon instead of clamping to 10.0s!
-    let short_timed = combat::solve(&CombatSolveRequest {
-        squad: ice_squad,
-        target: target.clone(),
-        scenario: ScenarioMode::Timed,
-        timed_seconds: 6.0,
-        gear_scope: GearScope::LockedOnly,
-        pinned_main_control: None,
-        pinned_combo_priority: None,
-        weapon_copy_limits: None,
-        derived_policies: Vec::new(),
-        auto_consumables: false,
-        pinned_program: None,
-    });
+    let short_timed = combat::solve_query(&fixed_query(
+        ice_squad,
+        target.clone(),
+        ScenarioMode::Timed,
+        6.0,
+        GearScope::LockedOnly,
+    ));
     assert!(short_timed.ok);
     assert!(
-        short_timed.tiers[1].combat_ms <= 6_050,
+        tiers_of(&short_timed)[1].combat_ms <= 6_050,
         "6.0s Timed challenge must stop at ~6000ms combat clock, got {}",
-        short_timed.tiers[1].combat_ms
+        tiers_of(&short_timed)[1].combat_ms
     );
 
     // 5. Same-suit team aura (`suit_atb01` 拓荒) worn by 2 supports must NOT double-stack!
@@ -878,7 +827,6 @@ fn test_sparse_squad_derived_policies_strict_forms_audit_and_non_stacking_gear()
     ];
     let rep1 = combat::replay(&CombatReplayRequest {
         tier: None,
-        resolved_roles: None,
         squad: s1,
         target: target.clone(),
         scenario: ScenarioMode::HotBurst,
@@ -892,7 +840,6 @@ fn test_sparse_squad_derived_policies_strict_forms_audit_and_non_stacking_gear()
     .unwrap();
     let rep2 = combat::replay(&CombatReplayRequest {
         tier: None,
-        resolved_roles: None,
         squad: s2,
         target,
         scenario: ScenarioMode::HotBurst,
@@ -942,27 +889,22 @@ fn test_rayon_solve_deterministic_across_repeated_runs() {
     ];
 
     for (label, squad, gear_scope) in cases {
-        let req = CombatSolveRequest {
+        let q = fixed_query(
             squad,
-            target: target.clone(),
-            scenario: ScenarioMode::Sustained,
-            timed_seconds: 0.0,
+            target.clone(),
+            ScenarioMode::Sustained,
+            0.0,
             gear_scope,
-            pinned_main_control: None,
-            pinned_combo_priority: None,
-            weapon_copy_limits: None,
-            derived_policies: Vec::new(),
-            auto_consumables: false,
-            pinned_program: None,
-        };
+        );
         let t0 = Instant::now();
-        let first = combat::solve(&req);
+        let first = combat::solve_query(&q);
         let first_ms = t0.elapsed().as_secs_f64() * 1000.0;
         assert!(first.ok, "solve failed on {label}: {:?}", first.error);
         assert!(first.search_complete, "search_complete false on {label}");
         assert!(first.sims_evaluated > 0, "sims_evaluated == 0 on {label}");
-        assert_eq!(first.tiers.len(), 3, "expected 3 tiers on {label}");
-        for tier in &first.tiers {
+        let first_tiers = tiers_of(&first);
+        assert_eq!(first_tiers.len(), 3, "expected 3 tiers on {label}");
+        for tier in first_tiers {
             assert!(
                 tier.elapsed_dps > 0.0 && !tier.program.is_empty(),
                 "invalid tier {:?} on {label}",
@@ -972,7 +914,7 @@ fn test_rayon_solve_deterministic_across_repeated_runs() {
         let first_json = serde_json::to_string(&first).unwrap();
 
         for run_idx in 1..=2 {
-            let repeat = combat::solve(&req);
+            let repeat = combat::solve_query(&q);
             let repeat_json = serde_json::to_string(&repeat).unwrap();
             assert_eq!(
                 first_json, repeat_json,

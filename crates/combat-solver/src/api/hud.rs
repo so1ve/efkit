@@ -1,8 +1,7 @@
 use serde::{Deserialize, Serialize};
 
 use super::{
-    BuffCategory, BuffScope, BuffStatKind, BuffTarget, ComboTriggerKind, Elem, ElemFilter,
-    InstructionActionKind,
+    BuffCategory, BuffScope, BuffStatKind, BuffTarget, Elem, ElemFilter, InstructionActionKind,
 };
 
 #[derive(Clone, Debug, Serialize, Deserialize)]
@@ -158,7 +157,16 @@ pub struct HudBadgeSpec {
 #[serde(rename_all = "camelCase")]
 pub struct ComboPromptSpan {
     pub slot: u8,
-    pub trigger: ComboTriggerKind,
+    pub trigger_key: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[cfg_attr(feature = "ts-export", ts(optional))]
+    pub source_slot: Option<u8>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[cfg_attr(feature = "ts-export", ts(optional, type = "number"))]
+    pub source_program_index: Option<usize>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[cfg_attr(feature = "ts-export", ts(optional))]
+    pub causal_fact_key: Option<String>,
     pub controller_slot: u8,
     #[cfg_attr(feature = "ts-export", ts(type = "number"))]
     pub opened_elapsed_ms: u64,

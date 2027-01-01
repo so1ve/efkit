@@ -1,10 +1,10 @@
 use endfield_combat_solver as combat;
 use endfield_combat_solver::api::*;
 use endfield_combat_solver::catalog::CATALOG;
-use endfield_combat_solver::operators::OperatorId;
+use endfield_combat_solver::kits::OperatorId;
 
-use super::archetypes::presets::{build_preset_req, preset_by_id};
-use super::fixtures::{default_target, mk_op};
+use super::archetypes::presets::{build_preset_query, preset_by_id, query_slots};
+use super::fixtures::{default_target, fixed_query, mk_op, pinned_of, tiers_of};
 
 const TRAINING: [usize; 4] = [0, 14, 7, 7];
 const HOT_WORK: [usize; 4] = [133, 140, 135, 135];
@@ -13,10 +13,10 @@ fn equips(ids: [usize; 4]) -> [String; 4] {
     ids.map(|i| CATALOG.raw.t4_equips[i].id.clone())
 }
 
-fn solve_ok(req: &CombatSolveRequest) -> CombatSolveResponse {
-    let resp = combat::solve(req);
+fn solve_ok(q: &SolveQuery) -> SolveResponse {
+    let resp = combat::solve_query(q);
     assert!(resp.ok, "solve failed: {:?}", resp.error);
-    assert_eq!(resp.tiers.len(), 3);
+    assert_eq!(tiers_of(&resp).len(), 3);
     resp
 }
 
@@ -38,17 +38,17 @@ fn apply_gear(base: &[SlotLoadoutInput], gear: &[SlotGearChoice]) -> Vec<SlotLoa
 /// locked-weapon flex-to-core branch on the identical 4-operator squad.
 #[test]
 fn h1_free_weapons_dominates_locked_weapon_flex_branch() {
-    let locked_req = build_preset_req(
+    let locked_q = build_preset_query(
         preset_by_id("natural_kay_jet_offmeta"),
         GearScope::WeaponsAndEquips,
     );
-    let free_req = build_preset_req(
+    let free_q = build_preset_query(
         preset_by_id("natural_typhoeus_super"),
         GearScope::WeaponsAndEquips,
     );
-    let locked = solve_ok(&locked_req);
-    let free = solve_ok(&free_req);
-    for (l_tier, f_tier) in locked.tiers.iter().zip(&free.tiers) {
+    let locked = solve_ok(&locked_q);
+    let free = solve_ok(&free_q);
+    for (l_tier, f_tier) in tiers_of(&locked).iter().zip(tiers_of(&free)) {
         assert!(l_tier.feasible && f_tier.feasible);
         assert!(
             f_tier.elapsed_dps + 1e-3 >= l_tier.elapsed_dps,
@@ -69,9 +69,10 @@ fn h2_tier_isolated_screening_is_monotonic_and_clean() {
         "hybrid_si_rossi_arcane_gilberta",
         "pulse_zhuang_fangyi_conduct",
     ] {
-        let req = build_preset_req(preset_by_id(preset_id), GearScope::WeaponsAndEquips);
-        let resp = solve_ok(&req);
-        let [easy, std, lim] = [&resp.tiers[0], &resp.tiers[1], &resp.tiers[2]];
+        let q = build_preset_query(preset_by_id(preset_id), GearScope::WeaponsAndEquips);
+        let resp = solve_ok(&q);
+        let tiers = tiers_of(&resp);
+        let [easy, std, lim] = [&tiers[0], &tiers[1], &tiers[2]];
         assert!(easy.feasible && std.feasible && lim.feasible);
         assert!(
             lim.elapsed_dps + 1e-4 >= std.elapsed_dps && std.elapsed_dps + 1e-4 >= easy.elapsed_dps,
@@ -81,14 +82,15 @@ fn h2_tier_isolated_screening_is_monotonic_and_clean() {
             lim.elapsed_dps
         );
         // Replaying each tier's own winning gear & program reproduces exact DPS cleanly.
+        let team = &q.teams[0];
+        let base_slots = query_slots(&q);
         for tier in [easy, std, lim] {
             let rep = combat::replay(&CombatReplayRequest {
                 tier: Some(tier.tier),
-                resolved_roles: Some(tier.resolved_roles.iter().map(|r| r.resolved).collect()),
-                squad: apply_gear(&req.squad, &tier.squad_loadout),
-                target: req.target.clone(),
-                scenario: req.scenario,
-                timed_seconds: req.timed_seconds,
+                squad: apply_gear(base_slots, &tier.squad_loadout),
+                target: team.target.clone(),
+                scenario: team.scenario,
+                timed_seconds: team.timed_seconds,
                 main_control_operator_id: tier.main_control_operator_id.clone(),
                 pinned_combo_priority: None,
                 program: tier.program.clone(),
@@ -116,13 +118,14 @@ fn h2_tier_isolated_screening_is_monotonic_and_clean() {
 /// must be discovered naturally in both Easy and Standard without short-horizon eviction.
 #[test]
 fn h3_h4_delayed_deploy_chain_survives_easy_and_standard() {
-    let req = build_preset_req(
+    let q = build_preset_query(
         preset_by_id("phys_endministrator_mimino_pogranichnik"),
         GearScope::WeaponsAndEquips,
     );
-    let resp = solve_ok(&req);
+    let resp = solve_ok(&q);
+    let tiers = tiers_of(&resp);
     let mimino_id = OperatorId::Mimino.as_char_id();
-    for tier in &resp.tiers {
+    for tier in tiers {
         assert!(tier.feasible, "{:?} infeasible", tier.tier);
         let mimino_contrib = tier
             .by_operator
@@ -137,8 +140,8 @@ fn h3_h4_delayed_deploy_chain_survives_easy_and_standard() {
             mimino_contrib.combo_casts
         );
     }
-    let easy = &resp.tiers[0];
-    let std = &resp.tiers[1];
+    let easy = &tiers[0];
+    let std = &tiers[1];
     assert!(
         !(easy.elapsed_dps < std.elapsed_dps && easy.button_press_count > std.button_press_count),
         "Easy inverted on Mimino preset: easy={:.1}/{}p vs std={:.1}/{}p",
@@ -153,7 +156,7 @@ fn h3_h4_delayed_deploy_chain_survives_easy_and_standard() {
 /// without appending a redundant extra full charge round.
 #[test]
 fn h6_inflight_hit_closes_ult_without_redundant_charge_round() {
-    let mut rossi = mk_op("rossi", RoleIntent::Auto);
+    let mut rossi = mk_op("rossi");
     rossi.weapon_id = CATALOG
         .resolve_operator("rossi")
         .unwrap()
@@ -162,24 +165,18 @@ fn h6_inflight_hit_closes_ult_without_redundant_charge_round() {
     rossi.weapon_ranks = [9; 3];
     rossi.equip_ids = equips(TRAINING);
     rossi.equip_locked = [true; 4];
-    let req = CombatSolveRequest {
-        squad: vec![rossi],
-        target: TargetInput {
+    let q = fixed_query(
+        vec![rossi],
+        TargetInput {
             poise: 200.0,
             ..default_target()
         },
-        scenario: ScenarioMode::Sustained,
-        timed_seconds: 15.0,
-        gear_scope: GearScope::LockedOnly,
-        pinned_main_control: None,
-        pinned_combo_priority: None,
-        weapon_copy_limits: None,
-        auto_consumables: false,
-        pinned_program: None,
-        derived_policies: Vec::new(),
-    };
-    let resp = solve_ok(&req);
-    let easy = &resp.tiers[0];
+        ScenarioMode::Sustained,
+        15.0,
+        GearScope::LockedOnly,
+    );
+    let resp = solve_ok(&q);
+    let easy = &tiers_of(&resp)[0];
     assert!(easy.feasible);
     assert!(
         easy.charge_repeat_count <= 4,
@@ -193,12 +190,12 @@ fn h6_inflight_hit_closes_ult_without_redundant_charge_round() {
 /// with non-zero settlement damage and zero orphaned pool opens across tiers.
 #[test]
 fn h7_damage_pool_pairs_close_with_real_damage() {
-    let req = build_preset_req(
+    let q = build_preset_query(
         preset_by_id("hybrid_si_rossi_arcane_gilberta"),
         GearScope::WeaponsAndEquips,
     );
-    let resp = solve_ok(&req);
-    for tier in &resp.tiers {
+    let resp = solve_ok(&q);
+    for tier in tiers_of(&resp) {
         assert!(tier.feasible);
         for (idx, cue) in tier.cues.iter().enumerate() {
             if cue.form_id == "si_ink_open" {
@@ -234,10 +231,11 @@ fn h10_easy_never_inverts_against_standard_on_known_inversion_presets() {
             GearScope::WeaponsAndEquips,
         ),
     ] {
-        let req = build_preset_req(preset_by_id(preset_id), scope);
-        let resp = solve_ok(&req);
-        let easy = &resp.tiers[0];
-        let std = &resp.tiers[1];
+        let q = build_preset_query(preset_by_id(preset_id), scope);
+        let resp = solve_ok(&q);
+        let tiers = tiers_of(&resp);
+        let easy = &tiers[0];
+        let std = &tiers[1];
         assert!(easy.feasible && std.feasible);
         assert!(
             !(easy.elapsed_dps + 1e-3 < std.elapsed_dps
@@ -257,36 +255,33 @@ fn h10_easy_never_inverts_against_standard_on_known_inversion_presets() {
     }
 }
 
-/// Section 7.3 / H11: Sustained multi-PrimaryCore squads enforce that ALL allowed
-/// PrimaryCore slots cast Ultimate across every tier.
+/// Section 7.3 / H11: Sustained multi-carry physical squad casts key ultimates cleanly
+/// without requiring any legacy role tags.
 #[test]
-fn h11_multi_primary_sustained_casts_all_primary_ultimates() {
-    let req = CombatSolveRequest {
-        squad: vec![
-            mk_op("endministrator", RoleIntent::PrimaryCore),
-            mk_op("mifu", RoleIntent::PrimaryCore),
-            mk_op("chen_qianyu", RoleIntent::Auto),
-            mk_op("pogranichnik", RoleIntent::Auto),
+fn h11_multi_carry_sustained_casts_ultimates_cleanly() {
+    let q = fixed_query(
+        vec![
+            mk_op("endministrator"),
+            mk_op("mifu"),
+            mk_op("chen_qianyu"),
+            mk_op("pogranichnik"),
         ],
-        target: default_target(),
-        scenario: ScenarioMode::Sustained,
-        timed_seconds: 0.0,
-        gear_scope: GearScope::KeepWeapons,
-        pinned_main_control: None,
-        pinned_combo_priority: None,
-        weapon_copy_limits: None,
-        auto_consumables: false,
-        pinned_program: None,
-        derived_policies: Vec::new(),
-    };
-    let resp = solve_ok(&req);
-    for tier in &resp.tiers {
+        default_target(),
+        ScenarioMode::Sustained,
+        0.0,
+        GearScope::KeepWeapons,
+    );
+    let resp = solve_ok(&q);
+    for tier in tiers_of(&resp) {
         assert!(tier.feasible, "{:?} infeasible", tier.tier);
-        assert_eq!(tier.resolved_roles[0].resolved, ResolvedRole::PrimaryCore);
-        assert_eq!(tier.resolved_roles[1].resolved, ResolvedRole::PrimaryCore);
+        let total_ults: u32 = tier
+            .charge_by_slot
+            .iter()
+            .map(|c| u32::from(c.ult_casts))
+            .sum();
         assert!(
-            tier.charge_by_slot[0].ult_casts >= 1 && tier.charge_by_slot[1].ult_casts >= 1,
-            "H11: {:?} failed to cast both PrimaryCore ultimates: {:?}",
+            total_ults >= 2,
+            "H11: {:?} should cast multiple squad ultimates: {:?}",
             tier.tier,
             tier.charge_by_slot
                 .iter()
@@ -296,72 +291,22 @@ fn h11_multi_primary_sustained_casts_all_primary_ultimates() {
     }
 }
 
-/// Section 7.3 / M1 & M2: Demoting an Auto primary when another slot is explicit
-/// PrimaryCore matches replay roles; fully locked high-charge gear stays clean
-/// without phantom charge penalties.
+/// Section 7.3 / M2: Fully locked high-charge gear stays clean without phantom charge penalties.
 #[test]
-fn m1_m2_demoted_role_and_locked_charge_consistency() {
-    // M1: explicit PrimaryCore on slot 1 forces slot 0 (Rossi, default PrimaryCore) to SubCore.
-    let req = CombatSolveRequest {
-        squad: vec![
-            mk_op("rossi", RoleIntent::Auto),
-            mk_op("perlica", RoleIntent::PrimaryCore),
-        ],
-        target: default_target(),
-        scenario: ScenarioMode::Sustained,
-        timed_seconds: 0.0,
-        gear_scope: GearScope::KeepWeapons,
-        pinned_main_control: None,
-        pinned_combo_priority: None,
-        weapon_copy_limits: None,
-        auto_consumables: false,
-        pinned_program: None,
-        derived_policies: Vec::new(),
-    };
-    let resp = solve_ok(&req);
-    for tier in &resp.tiers {
-        assert!(tier.feasible);
-        assert_eq!(tier.resolved_roles[0].resolved, ResolvedRole::SubCore);
-        assert_eq!(tier.resolved_roles[1].resolved, ResolvedRole::PrimaryCore);
-        let rep = combat::replay(&CombatReplayRequest {
-            tier: Some(tier.tier),
-            resolved_roles: None,
-            squad: apply_gear(&req.squad, &tier.squad_loadout),
-            target: req.target.clone(),
-            scenario: req.scenario,
-            timed_seconds: req.timed_seconds,
-            main_control_operator_id: tier.main_control_operator_id.clone(),
-            pinned_combo_priority: None,
-            program: tier.program.clone(),
-            benchmark_program: None,
-        })
-        .report
-        .unwrap();
-        assert_eq!(rep.resolved_roles[0].resolved, ResolvedRole::SubCore);
-        assert_eq!(rep.resolved_roles[1].resolved, ResolvedRole::PrimaryCore);
-    }
-
-    // M2: locked high-charge gear (`extra_ult_charge` + locked charge equips) reports actual_eff >= 1.4
-    // and solves cleanly without deficit.
-    let mut locked_op = mk_op("endministrator", RoleIntent::PrimaryCore);
+fn m2_locked_charge_consistency() {
+    let mut locked_op = mk_op("endministrator");
     locked_op.equip_locked = [true; 4];
     locked_op.weapon_locked = true;
     locked_op.extra_ult_charge = 50.0;
-    let locked_req = CombatSolveRequest {
-        squad: vec![locked_op],
-        target: default_target(),
-        scenario: ScenarioMode::Sustained,
-        timed_seconds: 0.0,
-        gear_scope: GearScope::LockedOnly,
-        pinned_main_control: None,
-        pinned_combo_priority: None,
-        weapon_copy_limits: None,
-        auto_consumables: false,
-        pinned_program: None,
-        derived_policies: Vec::new(),
-    };
-    let locked_resp = solve_ok(&locked_req);
-    for tier in &locked_resp.tiers {
+    let locked_q = fixed_query(
+        vec![locked_op],
+        default_target(),
+        ScenarioMode::Sustained,
+        0.0,
+        GearScope::LockedOnly,
+    );
+    let locked_resp = solve_ok(&locked_q);
+    for tier in tiers_of(&locked_resp) {
         assert!(tier.feasible);
         let ch = &tier.charge_by_slot[0];
         assert!(
@@ -377,11 +322,7 @@ fn m1_m2_demoted_role_and_locked_charge_consistency() {
 /// precise subwindow still lands `rossi_combo_p2` with `is_precise_timing: true`.
 #[test]
 fn m7_precise_subwindow_allows_stop_clock_ult_interleaving() {
-    let squad = vec![
-        mk_op("rossi", RoleIntent::PrimaryCore),
-        mk_op("gilberta", RoleIntent::Auto),
-        mk_op("si", RoleIntent::Auto),
-    ];
+    let squad = vec![mk_op("rossi"), mk_op("gilberta"), mk_op("si")];
     let mk_inst =
         |slot: u8, action: InstructionActionKind, form_id: Option<&str>| ProgramInstruction {
             slot,
@@ -405,7 +346,6 @@ fn m7_precise_subwindow_allows_stop_clock_ult_interleaving() {
     ];
     let rep = combat::replay(&CombatReplayRequest {
         tier: None,
-        resolved_roles: None,
         squad: squad.clone(),
         target: default_target(),
         scenario: ScenarioMode::HotBurst,
@@ -444,12 +384,12 @@ fn m7_precise_subwindow_allows_stop_clock_ult_interleaving() {
 /// execute a full Cycle 2 when replayed back-to-back from the real end-of-Cycle-1 state.
 #[test]
 fn m12_sustained_without_controller_switch_repeats_cleanly_in_cycle_two() {
-    let req = build_preset_req(
+    let q = build_preset_query(
         preset_by_id("phys_endministrator_mimino_pogranichnik"),
         GearScope::KeepWeapons,
     );
-    let resp = solve_ok(&req);
-    let std = &resp.tiers[1];
+    let resp = solve_ok(&q);
+    let std = &tiers_of(&resp)[1];
     assert!(std.feasible);
     assert!(
         !std.program
@@ -464,11 +404,11 @@ fn m12_sustained_without_controller_switch_repeats_cleanly_in_cycle_two() {
             .filter(|p| p.section != SectionKind::Opener)
             .cloned(),
     );
+    let team = &q.teams[0];
     let rep = combat::replay(&CombatReplayRequest {
         tier: Some(TierKey::Standard),
-        resolved_roles: Some(std.resolved_roles.iter().map(|r| r.resolved).collect()),
-        squad: apply_gear(&req.squad, &std.squad_loadout),
-        target: req.target.clone(),
+        squad: apply_gear(query_slots(&q), &std.squad_loadout),
+        target: team.target.clone(),
         scenario: ScenarioMode::Sustained,
         timed_seconds: 0.0,
         main_control_operator_id: std.main_control_operator_id.clone(),
@@ -493,34 +433,31 @@ fn m12_sustained_without_controller_switch_repeats_cleanly_in_cycle_two() {
 /// pool ownership and matches the dense squad's DPS and program (modulo slot index).
 #[test]
 fn l1_sparse_slot_preserves_pool_ownership_and_slot0_element() {
-    let mut s0 = mk_op("last_rite", RoleIntent::PrimaryCore);
-    let mut s2 = mk_op("si", RoleIntent::Auto);
+    let mut s0 = mk_op("last_rite");
+    let mut s2 = mk_op("si");
     for s in [&mut s0, &mut s2] {
         s.equip_locked = [true; 4];
         s.weapon_locked = true;
     }
-    let dense_req = CombatSolveRequest {
-        squad: vec![s0.clone(), s2.clone()],
-        target: default_target(),
-        scenario: ScenarioMode::HotBurst,
-        timed_seconds: 20.0,
-        gear_scope: GearScope::LockedOnly,
-        pinned_main_control: Some("last_rite".into()),
-        pinned_combo_priority: None,
-        weapon_copy_limits: None,
-        auto_consumables: false,
-        pinned_program: None,
-        derived_policies: Vec::new(),
+    let mut dense_q = fixed_query(
+        vec![s0.clone(), s2.clone()],
+        default_target(),
+        ScenarioMode::HotBurst,
+        20.0,
+        GearScope::LockedOnly,
+    );
+    dense_q.teams[0].controller = ControllerDomain::Pinned {
+        operator_id: "last_rite".into(),
     };
     let mut empty = s0.clone();
     empty.operator_id.clear();
-    let sparse_req = CombatSolveRequest {
-        squad: vec![s0, empty.clone(), empty, s2],
-        ..dense_req.clone()
+    let mut sparse_q = dense_q.clone();
+    sparse_q.teams[0].members = MemberDomain::Fixed {
+        slots: vec![s0, empty.clone(), empty, s2],
     };
-    let dense = solve_ok(&dense_req);
-    let sparse = solve_ok(&sparse_req);
-    for (d, s) in dense.tiers.iter().zip(&sparse.tiers) {
+    let dense = solve_ok(&dense_q);
+    let sparse = solve_ok(&sparse_q);
+    for (d, s) in tiers_of(&dense).iter().zip(tiers_of(&sparse)) {
         assert!(d.feasible && s.feasible);
         assert!(
             (d.total_damage - s.total_damage).abs() < 1e-2,
@@ -532,17 +469,17 @@ fn l1_sparse_slot_preserves_pool_ownership_and_slot0_element() {
     }
 }
 
-/// Section 7.3 / L2: Enabling `auto_consumables` must NEVER drop direct manual replay
-/// of `pinned_program` when stance/role constraints leave zero auto hypotheses.
+/// Section 7.3 / L2: Enabling `auto_consumables` with a fixed manual program preserves
+/// direct replay & consumable optimization on `pinned_solution`.
 #[test]
-fn l2_pinned_manual_replay_preserved_with_auto_consumables_and_stance_conflict() {
-    let mut arcane = mk_op("arcane", RoleIntent::PureSupport);
+fn l2_pinned_manual_replay_preserved_with_auto_consumables() {
+    let mut arcane = mk_op("arcane");
     arcane.weapon_id = CATALOG
         .resolve_operator("arcane")
         .unwrap()
         .default_weapon_id
         .clone();
-    arcane.equip_ids = equips(HOT_WORK); // HOT_WORK -> WisdDominant, conflicts with PureSupport
+    arcane.equip_ids = equips(HOT_WORK);
     arcane.equip_locked = [true; 4];
     arcane.weapon_locked = true;
     let manual_step = ProgramInstruction {
@@ -557,24 +494,21 @@ fn l2_pinned_manual_replay_preserved_with_auto_consumables_and_stance_conflict()
         section: SectionKind::ChargeLoop,
         loop_round: 0,
     };
-    let req = CombatSolveRequest {
-        squad: vec![arcane],
-        target: default_target(),
-        scenario: ScenarioMode::HotBurst,
-        timed_seconds: 15.0,
-        gear_scope: GearScope::LockedOnly,
-        pinned_main_control: None,
-        pinned_combo_priority: None,
-        weapon_copy_limits: None,
-        auto_consumables: true,
-        pinned_program: Some(vec![manual_step]),
-        derived_policies: Vec::new(),
+    let mut q = fixed_query(
+        vec![arcane],
+        default_target(),
+        ScenarioMode::HotBurst,
+        15.0,
+        GearScope::LockedOnly,
+    );
+    q.teams[0].auto_consumables = true;
+    q.teams[0].program = ProgramDomainInput::Fixed {
+        program: vec![manual_step],
     };
-    let resp = combat::solve(&req);
-    assert!(!resp.ok && resp.tiers.is_empty());
-    let manual = resp
-        .pinned_solution
-        .expect("L2: auto_consumables must preserve manual pinned_solution replay");
+    let resp = combat::solve_query(&q);
+    assert!(resp.ok, "{:?}", resp.error);
+    let manual =
+        pinned_of(&resp).expect("L2: auto_consumables must preserve manual pinned_solution replay");
     assert!(manual.feasible && manual.total_damage > 0.0);
 }
 
@@ -583,7 +517,7 @@ fn l2_pinned_manual_replay_preserved_with_auto_consumables_and_stance_conflict()
 /// `auto_consumables` must retain the lower-charge potion and stay feasible.
 #[test]
 fn m11_non_monotonic_threshold_consumable_retains_lower_charge_solution() {
-    let mut perlica = mk_op("perlica", RoleIntent::PrimaryCore);
+    let mut perlica = mk_op("perlica");
     perlica.equip_ids = equips(TRAINING);
     perlica.equip_locked = [true; 4];
     perlica.weapon_locked = true;
@@ -615,22 +549,20 @@ fn m11_non_monotonic_threshold_consumable_retains_lower_charge_solution() {
         mk_step(InstructionActionKind::Ultimate, None),
     ];
 
-    let resp = combat::solve(&CombatSolveRequest {
-        squad: vec![perlica],
+    let mut q = fixed_query(
+        vec![perlica],
         target,
-        scenario: ScenarioMode::Sustained,
-        timed_seconds: 0.0,
-        gear_scope: GearScope::LockedOnly,
-        pinned_main_control: Some("perlica".into()),
-        pinned_combo_priority: None,
-        weapon_copy_limits: None,
-        auto_consumables: true,
-        pinned_program: Some(prog),
-        derived_policies: Vec::new(),
-    });
-    let pinned = resp
-        .pinned_solution
-        .expect("M11: pinned_solution must be returned");
+        ScenarioMode::Sustained,
+        0.0,
+        GearScope::LockedOnly,
+    );
+    q.teams[0].controller = ControllerDomain::Pinned {
+        operator_id: "perlica".into(),
+    };
+    q.teams[0].auto_consumables = true;
+    q.teams[0].program = ProgramDomainInput::Fixed { program: prog };
+    let resp = combat::solve_query(&q);
+    let pinned = pinned_of(&resp).expect("M11: pinned_solution must be returned");
     assert!(
         pinned.feasible && pinned.charge_by_slot[0].ult_casts >= 1,
         "M11: auto_consumables must retain lower-charge potion that preserves the second <50% tactical trigger (issues={:?})",

@@ -1,7 +1,7 @@
 import { describe, expect, it } from "vitest";
 import { formatPrebattlePotionEffects } from "#lib/i18n/combat-consumables";
 import { clearAllSlotOverrides, lockResolvedIntoUserInput, resolveSquadLoadout, toPlainSlotLoadoutInput } from "../loadout";
-import { buildCombatSolveRequest, hydrateCombatStateWithCatalog, resetCombatOverridesToAuto, sanitizeCombatState } from "../state";
+import { buildCombatSolveQuery, hydrateCombatStateWithCatalog, resetCombatOverridesToAuto, sanitizeCombatState } from "../state";
 import { OPERATOR_ID } from "#lib/domains/operators/operators.gen";
 
 const stew = "item_dog_1_slimeml_1_1";
@@ -43,7 +43,9 @@ describe("combat consumable loadouts", () => {
     expect(state.savedSquads).toEqual([]);
     expect(state.squad.map((slot) => slot.operatorId)).toEqual(version10.squad.map((slot) => slot.operatorId));
     for (const slot of state.squad) expect(slot).toMatchObject({ tacticalItemId: null, prebattlePotionId: null });
-    for (const slot of buildCombatSolveRequest(state).squad) {
+    const team0 = buildCombatSolveQuery(state).teams[0]!;
+    const slots = team0.members.kind === "fixed" ? team0.members.slots : [];
+    for (const slot of slots) {
       expect(slot).not.toHaveProperty("tacticalItemId");
       expect(slot).not.toHaveProperty("prebattlePotionId");
     }
@@ -64,8 +66,10 @@ describe("combat consumable loadouts", () => {
     const equippedFfi = { tacticalItemId: stew, prebattlePotionId: legacy, tacticalItemLocked: true, prebattlePotionLocked: true };
     expect(state.squad[0]).toMatchObject(equippedInput);
     for (const slot of state.squad.slice(1)) expect(slot).toMatchObject({ tacticalItemId: null, prebattlePotionId: null, tacticalItemAuto: false, prebattlePotionAuto: false });
-    expect(buildCombatSolveRequest(state).autoConsumables).toBe(false);
-    expect(buildCombatSolveRequest(state).squad[0]).toMatchObject(equippedFfi);
+    const qTeam = buildCombatSolveQuery(state).teams[0]!;
+    const qSlots = qTeam.members.kind === "fixed" ? qTeam.members.slots : [];
+    expect(qTeam.autoConsumables).toBe(false);
+    expect(qSlots[0]).toMatchObject(equippedFfi);
     expect(toPlainSlotLoadoutInput(resolveSquadLoadout(state.squad)[0])).toMatchObject(equippedFfi);
     const cleared = { tacticalItemId: null, prebattlePotionId: null, tacticalItemAuto: false, prebattlePotionAuto: false };
     expect(clearAllSlotOverrides(state.squad[0])).toMatchObject(cleared);
@@ -92,9 +96,9 @@ describe("combat consumable loadouts", () => {
     expect(state.squad[2]).toMatchObject({ tacticalItemAuto: true, prebattlePotionAuto: true });
 
     const alternate = "item_inkbiter_1_wgshoal_1_1";
-    const request = buildCombatSolveRequest(state);
-    expect(request.autoConsumables).toBe(true);
-    const [first, second] = request.squad;
+    const team0 = buildCombatSolveQuery(state).teams[0]!;
+    expect(team0.autoConsumables).toBe(true);
+    const [first, second] = team0.members.kind === "fixed" ? team0.members.slots : [];
     expect(first).toMatchObject({ tacticalItemLocked: false, prebattlePotionLocked: true });
     expect(first).not.toHaveProperty("tacticalItemId");
     expect(first).not.toHaveProperty("prebattlePotionId");
@@ -123,10 +127,11 @@ describe("combat consumable loadouts", () => {
         ...version10.squad.slice(1),
       ],
     });
-    const singleReq = buildCombatSolveRequest(singleSlot);
-    expect(singleReq.autoConsumables).toBe(true);
-    expect(singleReq.squad[0]).toMatchObject({ tacticalItemLocked: false, prebattlePotionLocked: true });
-    for (const s of singleReq.squad.slice(1)) {
+    const singleTeam = buildCombatSolveQuery(singleSlot).teams[0]!;
+    const singleSlots = singleTeam.members.kind === "fixed" ? singleTeam.members.slots : [];
+    expect(singleTeam.autoConsumables).toBe(true);
+    expect(singleSlots[0]).toMatchObject({ tacticalItemLocked: false, prebattlePotionLocked: true });
+    for (const s of singleSlots.slice(1)) {
       expect(s).toMatchObject({ tacticalItemLocked: true, prebattlePotionLocked: true });
     }
   });

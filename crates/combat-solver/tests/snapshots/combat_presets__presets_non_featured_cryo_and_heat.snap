@@ -5,74 +5,71 @@ expression: snaps
 cryst_budget_estella_snowshine:
   easy:
     main_control: snowshine
-    cycle_kind: sustained_loop
-    charge_repeats: 1
-    elapsed_sec: 29.6
-    elapsed_dps_k: 31.4
-    button_presses: 16
+    cycle_kind: multi_charge_burst
+    charge_repeats: 2
+    elapsed_sec: 25.8
+    elapsed_dps_k: 27
+    button_presses: 13
   standard:
     main_control: snowshine
-    cycle_kind: sustained_loop
-    charge_repeats: 1
-    elapsed_sec: 29.6
-    elapsed_dps_k: 32.8
-    button_presses: 16
+    cycle_kind: multi_charge_burst
+    charge_repeats: 2
+    elapsed_sec: 25.8
+    elapsed_dps_k: 27
+    button_presses: 13
   limit:
     main_control: snowshine
-    cycle_kind: sustained_loop
-    charge_repeats: 1
-    elapsed_sec: 29.6
-    elapsed_dps_k: 32.8
-    button_presses: 16
+    cycle_kind: multi_charge_burst
+    charge_repeats: 2
+    elapsed_sec: 27.7
+    elapsed_dps_k: 28.5
+    button_presses: 14
   std_loadout:
-    - "estella: wpn_lance_0011 / suit_attri01"
+    - "estella: wpn_lance_0011 / suit_atk02"
     - "alesh: wpn_sword_0020 / suit_atb01"
-    - "snowshine: wpn_claym_0006 / suit_phy01"
-    - "xaihi: wpn_funnel_0010 / suit_usp02"
+    - "snowshine: wpn_claym_0006 / suit_atk02"
+    - "xaihi: wpn_funnel_0010 / scatter"
   std_mastery:
-    - "estella: combo > ultimate = battle"
-    - "alesh: ultimate > battle > combo"
+    - "estella: combo > battle = ultimate"
+    - "alesh: ultimate > battle = combo"
     - "snowshine: attack"
-    - "xaihi: ultimate > combo"
+    - "xaihi: ultimate"
   std_steps:
     - "#1 estella battle"
-    - "#2 xaihi battle"
-    - "#3 alesh battle"
-    - "#4 xaihi combo"
-    - "#5 estella combo"
-    - "#6 alesh combo"
-    - "#7 estella battle"
-    - "#8 xaihi battle"
-    - "#9 xaihi ultimate"
-    - "#10 alesh battle"
-    - "#11 xaihi combo"
-    - "#12 estella combo"
-    - "#13 alesh combo"
-    - "#14 alesh ultimate"
-    - "#15 estella battle"
-    - "#16 estella ultimate"
+    - "#2 alesh battle"
+    - "#3 estella combo"
+    - "#4 alesh combo"
+    - "#5 estella battle"
+    - "#6 estella battle"
+    - "#7 alesh battle"
+    - "#8 estella combo"
+    - "#9 alesh combo"
+    - "#10 estella battle"
+    - "#11 xaihi ult"
+    - "#12 estella ult"
+    - "#13 alesh ult"
 cryst_last_rite_xaihi_si_perlica:
   easy:
     main_control: last_rite
-    cycle_kind: sustained_loop
-    charge_repeats: 1
-    elapsed_sec: 31
-    elapsed_dps_k: 84.3
-    button_presses: 17
+    cycle_kind: multi_charge_burst
+    charge_repeats: 2
+    elapsed_sec: 48.7
+    elapsed_dps_k: 74.1
+    button_presses: 23
   standard:
     main_control: last_rite
     cycle_kind: multi_charge_burst
     charge_repeats: 2
-    elapsed_sec: 68.6
-    elapsed_dps_k: 87.2
-    button_presses: 34
+    elapsed_sec: 50
+    elapsed_dps_k: 82.6
+    button_presses: 28
   limit:
     main_control: last_rite
     cycle_kind: multi_charge_burst
     charge_repeats: 2
-    elapsed_sec: 68.6
-    elapsed_dps_k: 87.2
-    button_presses: 34
+    elapsed_sec: 50
+    elapsed_dps_k: 83.9
+    button_presses: 28
   std_loadout:
     - "last_rite: wpn_claym_0013 / suit_burst01"
     - "xaihi: wpn_funnel_0010 / suit_usp02"
@@ -81,115 +78,113 @@ cryst_last_rite_xaihi_si_perlica:
   std_mastery:
     - "last_rite: attack = combo > ultimate > battle"
     - "xaihi: ultimate > battle > combo"
-    - "si: combo > battle = ultimate"
-    - "perlica: combo"
+    - "si: combo > ultimate = battle"
+    - "perlica: combo > ultimate"
   std_steps:
     - "#1 si battle"
-    - "#2 xaihi battle"
+    - "#2 last_rite battle"
     - "#3 last_rite battle"
-    - "#4 xaihi combo"
+    - "#4 last_rite battle"
     - "#5 perlica combo"
-    - "#6 perlica battle"
-    - "#7 si combo"
-    - "#8 last_rite battle"
-    - "#9 last_rite battle"
-    - "#10 si battle"
+    - "#6 last_rite combo"
+    - "#7 xaihi battle"
+    - "#8 si combo"
+    - "#9 xaihi combo"
+    - "#10 last_rite battle"
     - "#11 perlica combo"
-    - "#12 last_rite combo"
-    - "#13 si combo"
+    - "#12 si battle"
+    - "#13 last_rite combo"
     - "#14 last_rite battle"
-    - "#15 xaihi battle"
-    - "#16 xaihi combo"
-    - "#17 last_rite battle"
-    - "#18 perlica combo"
-    - "#19 last_rite combo"
-    - "#20 perlica ultimate"
-    - "#21 last_rite battle"
-    - "#22 si combo"
-    - "#23 last_rite battle"
-    - "#24 xaihi battle"
-    - "#25 xaihi ultimate"
-    - "#26 si ultimate"
-    - "#27 xaihi combo"
-    - "#28 perlica combo"
-    - "#29 si battle"
-    - "#30 last_rite combo"
-    - "#31 last_rite ultimate"
-    - "#32 si combo"
-    - "#33 si si_ink_open"
-    - "#34 si si_ink_close"
+    - "#15 si combo"
+    - "#16 perlica ult"
+    - "#17 si si_ink_open"
+    - "#18 si ult"
+    - "#19 si si_ink_close"
+    - "#20 xaihi ult"
+    - "#21 last_rite ult"
+    - "#22 last_rite battle"
+    - "#23 si battle"
+    - "#24 si si_ink_open"
+    - "#25 last_rite combo"
+    - "#26 perlica combo"
+    - "#27 si combo"
+    - "#28 si si_ink_close"
 cryst_si_last_rite_xaihi_fluorite:
   easy:
     main_control: last_rite
     cycle_kind: sustained_loop
     charge_repeats: 1
-    elapsed_sec: 35.8
-    elapsed_dps_k: 84
-    button_presses: 18
+    elapsed_sec: 40
+    elapsed_dps_k: 84.6
+    button_presses: 22
   standard:
     main_control: last_rite
-    cycle_kind: sustained_loop
-    charge_repeats: 1
-    elapsed_sec: 35.8
-    elapsed_dps_k: 84.5
-    button_presses: 18
+    cycle_kind: multi_charge_burst
+    charge_repeats: 2
+    elapsed_sec: 40
+    elapsed_dps_k: 84.6
+    button_presses: 22
   limit:
     main_control: last_rite
-    cycle_kind: sustained_loop
-    charge_repeats: 1
-    elapsed_sec: 35.8
-    elapsed_dps_k: 84.6
-    button_presses: 18
+    cycle_kind: multi_charge_burst
+    charge_repeats: 2
+    elapsed_sec: 37.7
+    elapsed_dps_k: 91.2
+    button_presses: 22
   std_loadout:
     - "last_rite: wpn_claym_0013 / suit_burst01"
-    - "si: wpn_claym_0018 / scatter"
+    - "si: wpn_claym_0018 / suit_atk02"
     - "xaihi: wpn_funnel_0010 / suit_usp02"
-    - "fluorite: wpn_pistol_0005 / suit_atb01"
+    - "fluorite: wpn_pistol_0005 / scatter"
   std_mastery:
     - "last_rite: combo = attack = ultimate > battle"
-    - "si: ultimate = combo > battle"
+    - "si: combo > battle = ultimate"
     - "xaihi: ultimate > battle > combo"
-    - "fluorite: combo"
+    - "fluorite: combo = ultimate"
   std_steps:
-    - "#1 xaihi battle"
-    - "#2 xaihi combo"
-    - "#3 last_rite battle"
-    - "#4 si battle"
-    - "#5 last_rite combo"
-    - "#6 fluorite combo"
-    - "#7 si combo"
-    - "#8 xaihi battle"
-    - "#9 last_rite battle"
-    - "#10 xaihi combo"
-    - "#11 last_rite battle"
-    - "#12 xaihi ultimate"
-    - "#13 si ultimate"
-    - "#14 last_rite battle"
-    - "#15 xaihi battle"
-    - "#16 last_rite combo"
-    - "#17 si combo"
-    - "#18 last_rite ultimate"
+    - "#1 si battle"
+    - "#2 last_rite battle"
+    - "#3 fluorite combo"
+    - "#4 last_rite combo"
+    - "#5 xaihi battle"
+    - "#6 last_rite battle"
+    - "#7 last_rite battle"
+    - "#8 xaihi combo"
+    - "#9 last_rite combo"
+    - "#10 last_rite battle"
+    - "#11 si combo"
+    - "#12 xaihi battle"
+    - "#13 xaihi combo"
+    - "#14 si battle"
+    - "#15 xaihi ult"
+    - "#16 fluorite ult"
+    - "#17 si si_ink_open"
+    - "#18 last_rite combo"
+    - "#19 si ult"
+    - "#20 last_rite ult"
+    - "#21 si si_ink_close"
+    - "#22 si combo"
 cryst_si_tangtang_arcane_xaihi:
   easy:
-    main_control: tangtang
+    main_control: si
     cycle_kind: multi_charge_burst
-    charge_repeats: 2
-    elapsed_sec: 49.4
-    elapsed_dps_k: 88.4
-    button_presses: 25
+    charge_repeats: 3
+    elapsed_sec: 112.7
+    elapsed_dps_k: 69.4
+    button_presses: 44
   standard:
-    main_control: tangtang
+    main_control: si
     cycle_kind: multi_charge_burst
-    charge_repeats: 2
-    elapsed_sec: 47.9
-    elapsed_dps_k: 98.1
-    button_presses: 25
+    charge_repeats: 3
+    elapsed_sec: 112.7
+    elapsed_dps_k: 69.4
+    button_presses: 44
   limit:
-    main_control: tangtang
+    main_control: arcane
     cycle_kind: multi_charge_burst
     charge_repeats: 2
-    elapsed_sec: 47.9
-    elapsed_dps_k: 98.1
+    elapsed_sec: 51
+    elapsed_dps_k: 87.8
     button_presses: 25
   std_loadout:
     - "si: wpn_claym_0018 / suit_atk02"
@@ -197,252 +192,251 @@ cryst_si_tangtang_arcane_xaihi:
     - "arcane: wpn_funnel_0016 / suit_fire_natr01 (arcane_wisd)"
     - "xaihi: wpn_funnel_0010 / suit_usp02"
   std_mastery:
-    - "si: combo > ultimate > battle"
-    - "tangtang: combo > battle > attack > ultimate"
+    - "si: combo = attack > battle > ultimate"
+    - "tangtang: battle > combo > ultimate"
     - "arcane: combo > ultimate > battle"
     - "xaihi: ultimate > battle = combo"
   std_steps:
-    - "#1 xaihi battle"
-    - "#2 tangtang battle"
-    - "#3 xaihi combo"
-    - "#4 arcane combo"
-    - "#5 tangtang combo"
+    - "#1 si battle"
+    - "#2 tangtang combo"
+    - "#3 xaihi battle"
+    - "#4 xaihi combo"
+    - "#5 arcane combo"
     - "#6 arcane arcane_detonate"
     - "#7 si combo"
-    - "#8 si battle"
-    - "#9 xaihi battle"
-    - "#10 xaihi combo"
+    - "#8 tangtang battle"
+    - "#9 tangtang combo"
+    - "#10 tangtang battle"
     - "#11 arcane combo"
-    - "#12 tangtang combo"
-    - "#13 arcane arcane_detonate"
-    - "#14 si combo"
-    - "#15 tangtang battle"
-    - "#16 arcane ultimate"
-    - "#17 xaihi ultimate"
-    - "#18 si ultimate"
-    - "#19 tangtang combo"
-    - "#20 tangtang ultimate"
-    - "#21 tangtang plunge"
+    - "#12 si battle"
+    - "#13 tangtang combo"
+    - "#14 xaihi battle"
+    - "#15 xaihi combo"
+    - "#16 arcane combo"
+    - "#17 arcane arcane_detonate"
+    - "#18 si combo"
+    - "#19 tangtang battle"
+    - "#20 tangtang combo"
+    - "#21 tangtang battle"
     - "#22 arcane combo"
-    - "#23 arcane arcane_detonate"
-    - "#24 si combo"
-    - "#25 arcane arcane_ult_p2"
+    - "#23 si battle"
+    - "#24 tangtang combo"
+    - "#25 xaihi battle"
+    - "#26 xaihi combo"
+    - "#27 arcane combo"
+    - "#28 arcane arcane_detonate"
+    - "#29 si combo"
+    - "#30 tangtang battle"
+    - "#31 tangtang combo"
+    - "#32 tangtang battle"
+    - "#33 arcane combo"
+    - "#34 arcane ult"
+    - "#35 xaihi ult"
+    - "#36 si ult"
+    - "#37 tangtang combo"
+    - "#38 si battle"
+    - "#39 tangtang ult"
+    - "#40 arcane arcane_ult_p2"
+    - "#41 si plunge"
+    - "#42 arcane combo"
+    - "#43 arcane arcane_detonate"
+    - "#44 si combo"
 cryst_yvonne_alesh_freeze:
   easy:
     main_control: yvonne
     cycle_kind: multi_charge_burst
     charge_repeats: 2
-    elapsed_sec: 53.6
-    elapsed_dps_k: 53.2
-    button_presses: 23
+    elapsed_sec: 53.7
+    elapsed_dps_k: 40.8
+    button_presses: 20
   standard:
     main_control: yvonne
     cycle_kind: multi_charge_burst
     charge_repeats: 2
-    elapsed_sec: 53.6
-    elapsed_dps_k: 53.6
-    button_presses: 23
+    elapsed_sec: 46.7
+    elapsed_dps_k: 49.8
+    button_presses: 20
   limit:
     main_control: yvonne
     cycle_kind: multi_charge_burst
     charge_repeats: 2
-    elapsed_sec: 53.6
-    elapsed_dps_k: 53.6
-    button_presses: 23
+    elapsed_sec: 46.7
+    elapsed_dps_k: 50.3
+    button_presses: 20
   std_loadout:
     - "yvonne: wpn_pistol_0010 / suit_criti01"
     - "xaihi: wpn_funnel_0010 / suit_usp02"
     - "alesh: wpn_sword_0020 / suit_atb01"
     - "arcane: wpn_funnel_0016 / suit_usp02 (arcane_will)"
   std_mastery:
-    - "yvonne: attack = ultimate = combo > battle"
+    - "yvonne: ultimate = attack > battle > combo"
     - "xaihi: ultimate > battle > combo"
-    - "alesh: battle > ultimate > combo"
-    - "arcane: ultimate = combo"
+    - "alesh: ultimate > combo"
+    - "arcane: combo > ultimate"
   std_steps:
-    - "#1 arcane battle"
-    - "#2 arcane combo"
-    - "#3 yvonne battle"
-    - "#4 yvonne combo"
-    - "#5 xaihi battle"
-    - "#6 xaihi combo"
-    - "#7 alesh battle"
-    - "#8 arcane battle"
-    - "#9 yvonne combo"
-    - "#10 arcane combo"
-    - "#11 xaihi battle"
-    - "#12 yvonne battle"
-    - "#13 arcane ultimate"
-    - "#14 xaihi combo"
-    - "#15 xaihi ultimate"
-    - "#16 yvonne combo"
-    - "#17 yvonne ultimate"
-    - "#18 alesh ultimate"
-    - "#19 arcane combo"
-    - "#20 yvonne battle"
-    - "#21 alesh combo"
-    - "#22 alesh battle"
-    - "#23 arcane arcane_ult_p2"
+    - "#1 xaihi battle"
+    - "#2 xaihi combo"
+    - "#3 arcane combo"
+    - "#4 yvonne battle"
+    - "#5 yvonne battle"
+    - "#6 yvonne combo"
+    - "#7 xaihi battle"
+    - "#8 xaihi combo"
+    - "#9 arcane combo"
+    - "#10 xaihi battle"
+    - "#11 yvonne battle"
+    - "#12 xaihi combo"
+    - "#13 yvonne combo"
+    - "#14 xaihi ult"
+    - "#15 arcane ult"
+    - "#16 yvonne ult"
+    - "#17 alesh combo"
+    - "#18 alesh ult"
+    - "#19 yvonne battle"
+    - "#20 arcane arcane_ult_p2"
 fire_laevatain_antal_akekuri:
   easy:
-    main_control: laevatain
-    cycle_kind: multi_charge_burst
-    charge_repeats: 3
-    elapsed_sec: 80.3
-    elapsed_dps_k: 50.7
-    button_presses: 31
-  standard:
-    main_control: laevatain
-    cycle_kind: multi_charge_burst
-    charge_repeats: 3
-    elapsed_sec: 80.3
-    elapsed_dps_k: 50.8
-    button_presses: 31
-  limit:
-    main_control: laevatain
-    cycle_kind: multi_charge_burst
-    charge_repeats: 3
-    elapsed_sec: 80.3
-    elapsed_dps_k: 50.8
-    button_presses: 31
-  std_loadout:
-    - "laevatain: wpn_sword_0006 / suit_fire_natr01"
-    - "wulfgard: wpn_pistol_0009 / suit_fire_natr01"
-    - "antal: wpn_funnel_0008 / suit_combo_cd01"
-    - "akekuri: wpn_sword_0012 / scatter"
-  std_mastery:
-    - "laevatain: ultimate = battle > attack = combo"
-    - "wulfgard: combo"
-    - "antal: ultimate = battle > combo"
-    - "akekuri: ultimate > combo"
-  std_steps:
-    - "#1 antal battle"
-    - "#2 wulfgard battle"
-    - "#3 wulfgard combo"
-    - "#4 akekuri battle"
-    - "#5 antal combo"
-    - "#6 laevatain laevatain_battle_molten"
-    - "#7 laevatain combo"
-    - "#8 wulfgard battle"
-    - "#9 wulfgard combo"
-    - "#10 akekuri battle"
-    - "#11 antal combo"
-    - "#12 laevatain laevatain_battle_molten"
-    - "#13 laevatain combo"
-    - "#14 akekuri battle"
-    - "#15 wulfgard combo"
-    - "#16 akekuri battle"
-    - "#17 antal combo"
-    - "#18 laevatain laevatain_battle_molten"
-    - "#19 laevatain combo"
-    - "#20 laevatain ultimate"
-    - "#21 antal battle"
-    - "#22 antal ultimate"
-    - "#23 wulfgard ultimate"
-    - "#24 laevatain combo"
-    - "#25 akekuri ultimate"
-    - "#26 wulfgard combo"
-    - "#27 antal combo"
-    - "#28 laevatain laevatain_battle_ult"
-    - "#29 akekuri combo"
-    - "#30 laevatain laevatain_battle_ult"
-    - "#31 laevatain combo"
-fire_laevatain_ember_sustain:
-  easy:
-    main_control: laevatain
+    main_control: wulfgard
     cycle_kind: multi_charge_burst
     charge_repeats: 2
-    elapsed_sec: 79.8
-    elapsed_dps_k: 67
-    button_presses: 32
+    elapsed_sec: 86.2
+    elapsed_dps_k: 41.3
+    button_presses: 24
   standard:
-    main_control: laevatain
+    main_control: wulfgard
     cycle_kind: multi_charge_burst
-    charge_repeats: 3
-    elapsed_sec: 75.1
-    elapsed_dps_k: 73.6
-    button_presses: 41
+    charge_repeats: 2
+    elapsed_sec: 86.2
+    elapsed_dps_k: 41.3
+    button_presses: 24
   limit:
-    main_control: laevatain
+    main_control: wulfgard
     cycle_kind: multi_charge_burst
-    charge_repeats: 3
-    elapsed_sec: 74.7
-    elapsed_dps_k: 73.7
-    button_presses: 41
+    charge_repeats: 2
+    elapsed_sec: 86.2
+    elapsed_dps_k: 41.3
+    button_presses: 24
+  std_loadout:
+    - "laevatain: wpn_sword_0006 / suit_burst01"
+    - "wulfgard: wpn_pistol_0009 / suit_attri01"
+    - "antal: wpn_funnel_0008 / suit_usp02"
+    - "akekuri: wpn_sword_0012 / suit_atb01"
+  std_mastery:
+    - "laevatain: ultimate > battle > combo"
+    - "wulfgard: attack > battle > combo"
+    - "antal: ultimate = battle > combo"
+    - "akekuri: ultimate"
+  std_steps:
+    - "#1 laevatain battle"
+    - "#2 wulfgard battle"
+    - "#3 wulfgard combo"
+    - "#4 laevatain battle"
+    - "#5 laevatain laevatain_battle_molten"
+    - "#6 antal battle"
+    - "#7 laevatain battle"
+    - "#8 wulfgard battle"
+    - "#9 wulfgard combo"
+    - "#10 laevatain battle"
+    - "#11 laevatain laevatain_battle_molten"
+    - "#12 antal battle"
+    - "#13 wulfgard battle"
+    - "#14 wulfgard ult"
+    - "#15 laevatain ult"
+    - "#16 akekuri ult"
+    - "#17 laevatain combo"
+    - "#18 wulfgard battle"
+    - "#19 laevatain laevatain_battle_ult"
+    - "#20 wulfgard combo"
+    - "#21 antal combo"
+    - "#22 antal ult"
+    - "#23 laevatain laevatain_battle_ult"
+    - "#24 wulfgard switch_controller"
+fire_laevatain_ember_sustain:
+  easy:
+    main_control: ember
+    cycle_kind: multi_charge_burst
+    charge_repeats: 2
+    elapsed_sec: 73.4
+    elapsed_dps_k: 69.6
+    button_presses: 31
+  standard:
+    main_control: ember
+    cycle_kind: multi_charge_burst
+    charge_repeats: 2
+    elapsed_sec: 73.4
+    elapsed_dps_k: 69.6
+    button_presses: 31
+  limit:
+    main_control: ember
+    cycle_kind: multi_charge_burst
+    charge_repeats: 2
+    elapsed_sec: 73.4
+    elapsed_dps_k: 69.7
+    button_presses: 31
   std_loadout:
     - "camille: wpn_lance_0015 / suit_atb01"
-    - "si: wpn_claym_0018 / suit_atb01"
+    - "si: wpn_claym_0018 / suit_atk02"
     - "laevatain: wpn_sword_0006 / suit_fire_natr01"
     - "ember: wpn_claym_0007 / suit_phy01"
   std_mastery:
     - "camille: combo > ultimate > battle"
-    - "si: combo = ultimate > battle"
-    - "laevatain: battle = ultimate > attack > combo"
-    - "ember: ultimate"
+    - "si: combo > ultimate = battle"
+    - "laevatain: battle = ultimate > combo"
+    - "ember: attack"
   std_steps:
     - "#1 si battle"
-    - "#2 si si_ink_open"
-    - "#3 camille combo"
+    - "#2 camille battle"
+    - "#3 camille battle"
     - "#4 si combo"
-    - "#5 si si_ink_close"
-    - "#6 si battle"
-    - "#7 si si_ink_open"
-    - "#8 si si_ink_close"
-    - "#9 si battle"
+    - "#5 laevatain battle"
+    - "#6 camille combo"
+    - "#7 laevatain laevatain_battle_molten"
+    - "#8 si battle"
+    - "#9 camille battle"
     - "#10 camille battle"
-    - "#11 si si_ink_open"
-    - "#12 si combo"
+    - "#11 si combo"
+    - "#12 laevatain battle"
     - "#13 camille combo"
     - "#14 laevatain laevatain_battle_molten"
-    - "#15 si ultimate"
-    - "#16 si si_ink_close"
-    - "#17 laevatain combo"
-    - "#18 si battle"
-    - "#19 si si_ink_open"
-    - "#20 camille combo"
-    - "#21 si combo"
-    - "#22 camille battle"
-    - "#23 si si_ink_close"
-    - "#24 si battle"
-    - "#25 laevatain laevatain_battle_molten"
-    - "#26 camille combo"
-    - "#27 si combo"
-    - "#28 si si_ink_open"
-    - "#29 laevatain combo"
-    - "#30 laevatain ultimate"
-    - "#31 laevatain laevatain_battle_ult"
-    - "#32 si ultimate"
-    - "#33 camille ultimate"
-    - "#34 ember ultimate"
-    - "#35 camille camille_hunt"
-    - "#36 laevatain laevatain_battle_ult"
-    - "#37 laevatain combo"
-    - "#38 si si_ink_close"
-    - "#39 camille combo"
-    - "#40 si combo"
-    - "#41 laevatain laevatain_battle_ult"
+    - "#15 laevatain combo"
+    - "#16 laevatain ult"
+    - "#17 si battle"
+    - "#18 si combo"
+    - "#19 camille ult"
+    - "#20 si ult"
+    - "#21 camille combo"
+    - "#22 laevatain laevatain_battle_ult"
+    - "#23 camille camille_hunt"
+    - "#24 camille battle"
+    - "#25 laevatain combo"
+    - "#26 si si_ink_open"
+    - "#27 camille combo"
+    - "#28 laevatain laevatain_battle_ult"
+    - "#29 si combo"
+    - "#30 si si_ink_close"
+    - "#31 ember switch_controller"
 fire_laevatain_si_ardelia_arcane:
   easy:
     main_control: laevatain
-    cycle_kind: multi_charge_burst
-    charge_repeats: 2
-    elapsed_sec: 76.9
-    elapsed_dps_k: 85.9
-    button_presses: 32
+    cycle_kind: sustained_loop
+    charge_repeats: 1
+    elapsed_sec: 66.2
+    elapsed_dps_k: 88.3
+    button_presses: 31
   standard:
     main_control: laevatain
     cycle_kind: multi_charge_burst
     charge_repeats: 2
-    elapsed_sec: 76.9
-    elapsed_dps_k: 86.4
-    button_presses: 32
+    elapsed_sec: 66.2
+    elapsed_dps_k: 88.3
+    button_presses: 31
   limit:
     main_control: laevatain
     cycle_kind: multi_charge_burst
     charge_repeats: 2
-    elapsed_sec: 76.9
-    elapsed_dps_k: 86.4
-    button_presses: 32
+    elapsed_sec: 66.2
+    elapsed_dps_k: 88.3
+    button_presses: 31
   std_loadout:
     - "laevatain: wpn_sword_0006 / suit_fire_natr01"
     - "si: wpn_claym_0018 / suit_atk02"
@@ -450,109 +444,100 @@ fire_laevatain_si_ardelia_arcane:
     - "arcane: wpn_funnel_0016 / suit_usp02 (arcane_will)"
   std_mastery:
     - "laevatain: ultimate > battle > attack > combo"
-    - "si: combo > ultimate = battle"
-    - "ardelia: battle > ultimate > combo"
-    - "arcane: combo"
-  std_steps:
-    - "#1 ardelia battle"
-    - "#2 ardelia ardelia_pickup"
-    - "#3 ardelia ardelia_pickup"
-    - "#4 ardelia combo"
-    - "#5 si battle"
-    - "#6 arcane combo"
-    - "#7 laevatain combo"
-    - "#8 ardelia battle"
-    - "#9 si combo"
-    - "#10 laevatain battle"
-    - "#11 laevatain laevatain_battle_molten"
-    - "#12 si battle"
-    - "#13 ardelia combo"
-    - "#14 arcane combo"
-    - "#15 si combo"
-    - "#16 laevatain combo"
-    - "#17 ardelia battle"
-    - "#18 ardelia combo"
-    - "#19 ardelia battle"
-    - "#20 si battle"
-    - "#21 arcane ultimate"
-    - "#22 laevatain combo"
-    - "#23 arcane combo"
-    - "#24 si combo"
-    - "#25 laevatain ultimate"
-    - "#26 arcane arcane_ult_p2"
-    - "#27 laevatain laevatain_battle_ult"
-    - "#28 ardelia ultimate"
-    - "#29 si ultimate"
-    - "#30 laevatain combo"
-    - "#31 laevatain laevatain_battle_ult"
-    - "#32 si combo"
-fire_laevatain_wulfgard_si_arcane:
-  easy:
-    main_control: laevatain
-    cycle_kind: multi_charge_burst
-    charge_repeats: 2
-    elapsed_sec: 64.4
-    elapsed_dps_k: 86.5
-    button_presses: 32
-  standard:
-    main_control: laevatain
-    cycle_kind: multi_charge_burst
-    charge_repeats: 4
-    elapsed_sec: 69
-    elapsed_dps_k: 92.1
-    button_presses: 37
-  limit:
-    main_control: laevatain
-    cycle_kind: multi_charge_burst
-    charge_repeats: 4
-    elapsed_sec: 69.1
-    elapsed_dps_k: 92.4
-    button_presses: 37
-  std_loadout:
-    - "laevatain: wpn_sword_0006 / suit_fire_natr01"
-    - "wulfgard: wpn_pistol_0013 / suit_fire_natr01"
-    - "si: wpn_claym_0018 / suit_atk02"
-    - "arcane: wpn_funnel_0016 / suit_usp02 (arcane_will)"
-  std_mastery:
-    - "laevatain: ultimate > battle > attack = combo"
-    - "wulfgard: combo"
-    - "si: combo > ultimate = battle"
+    - "si: combo > battle = ultimate"
+    - "ardelia: combo = battle > ultimate"
     - "arcane: combo"
   std_steps:
     - "#1 si battle"
     - "#2 arcane combo"
-    - "#3 wulfgard combo"
-    - "#4 si si_ink_open"
-    - "#5 si combo"
-    - "#6 si si_ink_close"
-    - "#7 si battle"
+    - "#3 si combo"
+    - "#4 laevatain battle"
+    - "#5 ardelia combo"
+    - "#6 laevatain combo"
+    - "#7 ardelia battle"
     - "#8 laevatain laevatain_battle_molten"
-    - "#9 si si_ink_open"
-    - "#10 laevatain combo"
-    - "#11 si si_ink_close"
+    - "#9 laevatain combo"
+    - "#10 laevatain battle"
+    - "#11 ardelia combo"
     - "#12 si battle"
-    - "#13 si si_ink_open"
-    - "#14 arcane combo"
-    - "#15 si combo"
-    - "#16 wulfgard combo"
+    - "#13 arcane combo"
+    - "#14 si combo"
+    - "#15 ardelia combo"
+    - "#16 ardelia battle"
     - "#17 laevatain laevatain_battle_molten"
-    - "#18 si si_ink_close"
-    - "#19 laevatain combo"
-    - "#20 laevatain battle"
-    - "#21 si battle"
-    - "#22 arcane combo"
-    - "#23 arcane ultimate"
-    - "#24 si combo"
-    - "#25 wulfgard ultimate"
-    - "#26 laevatain combo"
+    - "#18 arcane ult"
+    - "#19 si ult"
+    - "#20 ardelia ult"
+    - "#21 laevatain ult"
+    - "#22 si si_ink_open"
+    - "#23 si si_ink_close"
+    - "#24 laevatain combo"
+    - "#25 si battle"
+    - "#26 arcane combo"
     - "#27 arcane arcane_ult_p2"
-    - "#28 laevatain ultimate"
-    - "#29 laevatain laevatain_battle_ult"
-    - "#30 laevatain combo"
-    - "#31 si ultimate"
-    - "#32 wulfgard combo"
-    - "#33 laevatain laevatain_battle_ult"
-    - "#34 arcane combo"
-    - "#35 si combo"
-    - "#36 laevatain combo"
-    - "#37 laevatain laevatain_battle_ult"
+    - "#28 si si_ink_open"
+    - "#29 si combo"
+    - "#30 laevatain laevatain_battle_ult"
+    - "#31 si si_ink_close"
+fire_laevatain_wulfgard_si_arcane:
+  easy:
+    main_control: wulfgard
+    cycle_kind: multi_charge_burst
+    charge_repeats: 2
+    elapsed_sec: 74
+    elapsed_dps_k: 65.8
+    button_presses: 29
+  standard:
+    main_control: wulfgard
+    cycle_kind: multi_charge_burst
+    charge_repeats: 2
+    elapsed_sec: 74
+    elapsed_dps_k: 65.8
+    button_presses: 29
+  limit:
+    main_control: wulfgard
+    cycle_kind: multi_charge_burst
+    charge_repeats: 2
+    elapsed_sec: 74
+    elapsed_dps_k: 66.2
+    button_presses: 29
+  std_loadout:
+    - "laevatain: wpn_sword_0006 / suit_fire_natr01"
+    - "wulfgard: wpn_pistol_0013 / suit_combo_cd01"
+    - "si: wpn_claym_0018 / suit_atk02"
+    - "arcane: wpn_funnel_0016 / suit_usp02 (arcane_will)"
+  std_mastery:
+    - "laevatain: ultimate > battle > combo"
+    - "wulfgard: attack = combo"
+    - "si: combo = ultimate = battle"
+    - "arcane: combo"
+  std_steps:
+    - "#1 si battle"
+    - "#2 wulfgard combo"
+    - "#3 si combo"
+    - "#4 arcane combo"
+    - "#5 laevatain battle"
+    - "#6 laevatain laevatain_battle_molten"
+    - "#7 laevatain combo"
+    - "#8 arcane battle"
+    - "#9 si battle"
+    - "#10 wulfgard combo"
+    - "#11 si combo"
+    - "#12 arcane combo"
+    - "#13 laevatain battle"
+    - "#14 laevatain laevatain_battle_molten"
+    - "#15 laevatain combo"
+    - "#16 arcane battle"
+    - "#17 arcane ult"
+    - "#18 wulfgard combo"
+    - "#19 si battle"
+    - "#20 laevatain ult"
+    - "#21 arcane combo"
+    - "#22 si ult"
+    - "#23 laevatain laevatain_battle_ult"
+    - "#24 wulfgard combo"
+    - "#25 arcane arcane_ult_p2"
+    - "#26 si combo"
+    - "#27 laevatain combo"
+    - "#28 wulfgard switch_controller"
+    - "#29 laevatain laevatain_battle_molten"

@@ -2,7 +2,6 @@ import { browser } from "$app/env";
 import { toast } from "svelte-sonner";
 import type {
   CombatReplayResponse,
-  CombatSolveResponse,
   CombatTablesResponse,
   ComputePanelsResponse,
   CueInstructionReport,
@@ -11,11 +10,13 @@ import type {
   OperatorPaletteReport,
   OperatorPanelReport,
   ProgramInstruction,
-  RoleIntent,
   ScenarioMode,
+  SearchProgress,
+  SlotCapabilityReport,
   SlotChargeReport,
   SlotGearChoice,
-  SlotRoleReport,
+  SolveResponse,
+  SquadRecommendation,
   TierKey,
   TierSolutionReport,
 } from "#lib/domains/combat/api.gen";
@@ -33,8 +34,10 @@ import {
   getEnemyHpCurveAsync,
   invalidateCombatWorkerForWasm,
   replayCombatAsync,
-  solveCombatAsync,
+  solveQueryAsync,
+  startSolveSession,
   warmCombatWorker,
+  type SolveSessionHandle,
 } from "#lib/domains/combat/combat-worker-client";
 import {
   clearAllSlotOverrides,
@@ -58,7 +61,15 @@ import {
   type CombatSquadPreset,
 } from "#lib/domains/combat/presets";
 import type { ProgressionProfile } from "#lib/domains/combat/progression";
-import type { Slot0Recommendation } from "#lib/domains/combat/slot0-advice";
+import {
+  buildFixedSquadQuery,
+} from "#lib/domains/combat/query";
+import {
+  buildSlot0RecommendationFromSolve,
+  buildSquadUserInputsFromRecommendation,
+  extractPrimaryRecommendation,
+  type Slot0Recommendation,
+} from "#lib/domains/combat/results";
 import {
   applyAutoConsumablesScope,
   applyPrebattlePotionToAllSlots,
@@ -66,7 +77,7 @@ import {
   applySavedSquadSnapshot,
   areTierSolutionsIdentical,
   buildCombatReplayRequest,
-  buildCombatSolveRequest,
+  buildCombatSolveQuery,
   clearAllConsumablesInState,
   clearManualConsumablesInState,
   countActiveSceneConditions,
@@ -130,7 +141,6 @@ import {
   formatCombatError,
   GEAR_SCOPE_LABELS,
   PROGRESSION_SOURCE_LABELS,
-  ROLE_INTENT_LABELS,
   ROSTER_STAGE_LABELS,
   SCENARIO_LABELS,
   TIER_LABELS,
@@ -145,10 +155,6 @@ import {
 import { clampInt, mapTuple4 } from "#lib/utils/math";
 import { snapshotClone } from "#lib/utils/snapshot.svelte";
 import { registerWasmHotReload } from "#lib/wasm-hmr";
-import {
-  Slot0ProbeController,
-  type Slot0ProbeProgress,
-} from "./combat-slot0-probe.svelte";
 import { CombatTablesController } from "./combat-tables.svelte";
 import { essenceStore } from "./essence.svelte";
 import { appHistory, toastWithUndo } from "./history.svelte";
@@ -279,9 +285,6 @@ function describeSlotPatchMeta(
         label: patch.weaponOverride ? `指定${opName}武器` : `解锁${opName}武器`,
       };
     }
-    if (key === "roleIntent") {
-      return { label: `调整${opName}定位` };
-    }
   }
   if (keys.length > 0 && keys.every((k) => EXTRA_STAT_KEYS.has(k))) {
     return { label: `调整${opName}额外面板` };
@@ -352,7 +355,7 @@ export interface CombatSlotSnapshot {
   readonly slotIndex: 0 | 1 | 2 | 3;
   readonly resolved: ResolvedSlotLoadout;
   readonly panel: OperatorPanelReport | null;
-  readonly roleReport: SlotRoleReport | undefined;
+  readonly capabilityReport: SlotCapabilityReport | undefined;
   readonly chargeReport: SlotChargeReport | undefined;
   readonly consumables: CombatSlotConsumablesView;
   readonly isMainControl: boolean;
@@ -383,12 +386,15 @@ function isTargetLevelOnlyChange(
 }
 
 class CombatStore {
-  private readonly slot0Probe = new Slot0ProbeController();
   private readonly tables = new CombatTablesController();
+  private slot0SessionHandle: SolveSessionHandle | null = null;
+  private slot0OptSeq = 0;
 
   // Async WASM worker outputs (strictly one-way: NEVER written back to persisted state!)
   catalogReady = $state(false);
   isSolving = $state(false);
+  isProbingSlot0State = $state(false);
+  solveProgress = $state<SearchProgress | null>(null);
   isOptimizingCustomGear = $state(false);
   isReplaying = $state(false);
   solveError = $state<string | null>(null);
@@ -400,7 +406,12 @@ class CombatStore {
     squadKey: string;
     nonTargetSignature: string;
     target: EnemyTargetConfig;
-    response: CombatSolveResponse;
+    response: SolveResponse;
+  } | null>(null);
+  private slot0Cached = $state<{
+    wasmGeneration: number;
+    sourceSignature: string;
+    recommendation: Slot0Recommendation;
   } | null>(null);
 
   panelsResponse = $state<ComputePanelsResponse | null>(null);
@@ -408,15 +419,15 @@ class CombatStore {
   private customReplayProgramKey = $state<string | null>(null);
 
   /**
-   * Stores one-way optimized gear (along with solved main control and roles) for custom programs
-   * WITHOUT mutating user input state. Invalidated when `customGearRevision` or `currentSolveSignature` advances.
+   * Stores one-way optimized gear (along with solved main control & slot capabilities) for custom
+   * programs WITHOUT mutating user input state.
    */
   private customOptimizedGear = $state<{
     revision: number;
     solveSignature: string;
     loadout: SlotGearChoice[];
     mainControlOperatorId: OperatorId | null;
-    resolvedRoles: SlotRoleReport[];
+    slotCapabilities: SlotCapabilityReport[];
   } | null>(null);
 
   private inputRevision = $state(0);
@@ -475,7 +486,7 @@ class CombatStore {
     const state = this.slice.current;
     return solveContextSignature(
       state,
-      buildCombatSolveRequest(state, this.combatRoster, {
+      buildCombatSolveQuery(state, this.combatRoster, {
         weapons: this.combatWeapons,
         plannedGoals: this.plannedGoalsOverlay,
       }),
@@ -483,10 +494,11 @@ class CombatStore {
   });
 
   private computeNonTargetSignature(state: CombatPlannerState): string {
-    const req = buildCombatSolveRequest(state, this.combatRoster, {
+    const query = buildCombatSolveQuery(state, this.combatRoster, {
       weapons: this.combatWeapons,
       plannedGoals: this.plannedGoalsOverlay,
     });
+    const team0 = query.teams[0];
     return JSON.stringify([
       state.progressionSource,
       state.rosterStage,
@@ -495,11 +507,18 @@ class CombatStore {
       state.timedSeconds,
       state.hotBurstSeconds,
       {
-        ...req,
-        target: {
-          targetCount: req.target.targetCount,
-          conditions: req.target.conditions,
-        },
+        ...query,
+        teams: team0
+          ? [
+              {
+                ...team0,
+                target: {
+                  targetCount: team0.target.targetCount,
+                  conditions: team0.target.conditions,
+                },
+              },
+            ]
+          : [],
       },
     ]);
   }
@@ -618,11 +637,11 @@ class CombatStore {
   }
 
   get isProbingSlot0(): boolean {
-    return this.slot0Probe.isProbing;
+    return this.isProbingSlot0State;
   }
 
-  get slot0ProbeProgress(): Slot0ProbeProgress | null {
-    return this.slot0Probe.probeProgress;
+  get slot0ProbeProgress(): { done: number; total: number } | null {
+    return this.isProbingSlot0State ? { done: 0, total: 1 } : null;
   }
 
   get isComputingTables(): boolean {
@@ -691,8 +710,12 @@ class CombatStore {
     },
   );
 
+  readonly activeAutoTiers = $derived.by((): readonly TierSolutionReport[] => {
+    return extractPrimaryRecommendation(this.displaySolveResponse)?.tiers ?? [];
+  });
+
   readonly activeAutoSolution = $derived.by((): TierSolutionReport | null => {
-    const tiers = this.displaySolveResponse?.tiers ?? [];
+    const tiers = this.activeAutoTiers;
     if (tiers.length === 0) return null;
     const raw =
       tiers.find((t) => t.tier === this.slice.current.activeTier) ??
@@ -909,11 +932,11 @@ class CombatStore {
     Math.max(0, ...this.activePanels.map((p) => p?.slot0CdReduceSec ?? 0)),
   );
 
-  readonly resolvedRoles = $derived.by((): readonly SlotRoleReport[] => {
+  readonly slotCapabilities = $derived.by((): readonly SlotCapabilityReport[] => {
     return (
-      this.activeSolution?.resolvedRoles ??
-      this.activeCustomOptimizedGear?.resolvedRoles ??
-      this.panelsResponse?.resolvedRoles ??
+      this.activeSolution?.slotCapabilities ??
+      this.activeCustomOptimizedGear?.slotCapabilities ??
+      this.panelsResponse?.slotCapabilities ??
       []
     );
   });
@@ -961,10 +984,10 @@ class CombatStore {
           this.activePanels.find((p) => p?.operatorId === resolved.operatorId) ??
           this.panelsResponse?.panels.find((p) => p?.operatorId === resolved.operatorId) ??
           null;
-        const roleReport =
-          this.resolvedRoles.find(
+        const capabilityReport =
+          this.slotCapabilities.find(
             (r) => r.slot === slotIndex && r.operatorId === resolved.operatorId,
-          ) ?? this.resolvedRoles.find((r) => r.slot === slotIndex);
+          ) ?? this.slotCapabilities.find((r) => r.slot === slotIndex);
         const chargeReport = this.activeSolution?.chargeBySlot.find(
           (c) => c.slot === slotIndex && c.operatorId === resolved.operatorId,
         );
@@ -972,7 +995,7 @@ class CombatStore {
           slotIndex,
           resolved,
           panel,
-          roleReport,
+          capabilityReport,
           chargeReport,
           consumables: this.activeConsumablesBySlot[slotIndex],
           isMainControl: this.mainControlOperatorId === resolved.operatorId,
@@ -1016,25 +1039,29 @@ class CombatStore {
   });
 
   readonly tierAvailability = $derived(
-    getTierAvailability(this.displaySolveResponse?.tiers ?? []),
+    getTierAvailability(this.activeAutoTiers),
   );
 
   readonly tiersIdentical = $derived.by(() => {
-    const tiers = this.displaySolveResponse?.tiers ?? [];
+    const tiers = this.activeAutoTiers;
     if (tiers.length < 2) return false;
     return tiers.every((t) => areTierSolutionsIdentical(tiers[0], t));
   });
 
   readonly slot0Recommendation = $derived.by((): Slot0Recommendation | null => {
-    void this.catalogReady;
-    return this.slot0Probe.getRecommendation({
-      isCustom: this.isCustom,
-      wasmGeneration: this.wasmGeneration,
-      currentSolveSignature: this.currentSolveSignature,
-      activeTier: this.slice.current.activeTier,
-      scenario: this.slice.current.scenario,
-      currentSlot0OperatorId: this.slice.current.squad[0].operatorId,
-    });
+    if (this.isCustom) return null;
+    const cached = this.slot0Cached;
+    if (!cached) return null;
+    if (
+      cached.wasmGeneration !== this.wasmGeneration ||
+      cached.sourceSignature !== this.currentSolveSignature
+    ) {
+      return null;
+    }
+    if (cached.recommendation.currentSlot0OperatorId !== this.slice.current.squad[0].operatorId) {
+      return null;
+    }
+    return cached.recommendation;
   });
 
   readonly synergyReport = $derived.by((): SquadSynergyReport | null => {
@@ -1063,7 +1090,7 @@ class CombatStore {
     this.customReplayProgramKey = null;
     this.customGearRevision += 1;
     this.customOptimizedGear = null;
-    this.slot0Probe.cancel();
+    this.cancelSlot0Optimization();
     this.tables.invalidate();
     this.inputRevision += 1;
   }
@@ -1072,7 +1099,7 @@ class CombatStore {
     this.inputRevision += 1;
     this.replayDispatchSeq += 1;
     this.isReplaying = false;
-    this.slot0Probe.cancel();
+    this.cancelSlot0Optimization();
     this.tables.invalidate();
     if (this.isCustom) {
       this.solveDispatchSeq += 1;
@@ -1163,25 +1190,75 @@ class CombatStore {
     }
   }
 
-  private triggerSlot0Probe(): void {
+  private cancelSlot0Optimization(): void {
+    this.slot0OptSeq += 1;
+    if (this.slot0SessionHandle) {
+      this.slot0SessionHandle.cancel();
+      this.slot0SessionHandle = null;
+    }
+    this.isProbingSlot0State = false;
+  }
+
+  /**
+   * Uses the unified `SolveQuery` (`formation: "optimize_slot0"`) when the active squad contains
+   * a slot-0-sensitive operator (e.g. slot-0 CD reduction), replacing legacy JS slot-0 probing.
+   */
+  private triggerSlot0Optimization(): void {
+    this.cancelSlot0Optimization();
+    if (!browser || this.isCustom || this.slot0CdReduceSec <= 0) return;
+    const sol = this.activeAutoSolution;
+    if (!sol) return;
+    const providerPanel = this.activePanels.find((p) => (p?.slot0CdReduceSec ?? 0) > 0);
+    const providerOpId = resolveOperatorId(providerPanel?.operatorId);
+    if (!providerOpId) return;
+
     const gen = this.wasmGeneration;
-    const dispatchSeq = this.solveDispatchSeq;
-    const fresh = this.freshSolveResponse;
-    if (!fresh?.ok) return;
-    void this.slot0Probe.maybeProbe(
-      {
-        wasmGeneration: gen,
-        isCustom: this.isCustom,
-        state: this.slice.current,
-        roster: this.combatRoster,
-        weapons: this.combatWeapons,
-        plannedGoals: this.plannedGoalsOverlay,
-        resolvedSquad: this.resolvedSquad,
-        activeAutoSolution: this.activeAutoSolution,
-        solveResponse: fresh,
-      },
-      () => this.isCustom || gen !== this.wasmGeneration || dispatchSeq !== this.solveDispatchSeq,
-    );
+    const sourceSig = this.currentSolveSignature;
+    const optSeq = ++this.slot0OptSeq;
+    const cur = snapshotClone(this.slice.current);
+    const query = buildFixedSquadQuery(cur, this.combatRoster, {
+      weapons: this.combatWeapons,
+      plannedGoals: this.plannedGoalsOverlay,
+      formation: "optimize_slot0",
+      fidelity: "balanced",
+      tierSet: { kind: "single", tier: cur.activeTier },
+      includeReportDetails: false,
+    });
+    const isStale = () =>
+      optSeq !== this.slot0OptSeq ||
+      this.isCustom ||
+      gen !== this.wasmGeneration ||
+      sourceSig !== this.currentSolveSignature;
+
+    this.isProbingSlot0State = true;
+    const handle = startSolveSession(query, { priority: "probe", isStale });
+    this.slot0SessionHandle = handle;
+    void handle.promise
+      .then((resp) => {
+        if (isStale()) return;
+        const rec = extractPrimaryRecommendation(resp);
+        if (!rec) return;
+        const advice = buildSlot0RecommendationFromSolve({
+          currentSquad: cur.squad.map((s) => s.operatorId),
+          currentSolution: sol,
+          optimizedRec: rec,
+          scenario: cur.scenario,
+          providerOperatorId: providerOpId,
+        });
+        if (advice) {
+          this.slot0Cached = {
+            wasmGeneration: gen,
+            sourceSignature: sourceSig,
+            recommendation: advice,
+          };
+        }
+      })
+      .finally(() => {
+        if (optSeq === this.slot0OptSeq) {
+          this.isProbingSlot0State = false;
+          this.slot0SessionHandle = null;
+        }
+      });
   }
 
   private async tryFastEnemySwitchReplay(): Promise<"handled" | "previewed" | "skipped"> {
@@ -1193,8 +1270,9 @@ class CombatStore {
     if (prev.squadKey !== squadOrderKey(cur.squad)) return "skipped";
     const curNonTargetSig = this.computeNonTargetSignature(cur);
     if (prev.nonTargetSignature !== curNonTargetSig) return "skipped";
-    const tiers = prev.response.tiers;
-    if (tiers.length === 0) return "skipped";
+    const prevPrimary = extractPrimaryRecommendation(prev.response);
+    const tiers = prevPrimary?.tiers ?? [];
+    if (!prevPrimary || tiers.length === 0) return "skipped";
 
     const gen = this.wasmGeneration;
     const seq = ++this.solveDispatchSeq;
@@ -1238,7 +1316,6 @@ class CombatStore {
             squad: tierSquad,
             mainControlOperatorId: mainCtrl,
             program: tierSol.program,
-            resolvedRoles: tierSol.resolvedRoles,
           });
           req.tier = tierSol.tier;
           const res = await replayCombatAsync(snapshotClone(req));
@@ -1248,9 +1325,14 @@ class CombatStore {
       if (isStale() || replayedTiers.some((t) => t === null)) {
         return "skipped";
       }
-      const nextResponse: CombatSolveResponse = {
-        ...prev.response,
+      const nextPrimary: SquadRecommendation = {
+        ...prevPrimary,
         tiers: replayedTiers as TierSolutionReport[],
+      };
+      const nextResponse: SolveResponse = {
+        ...prev.response,
+        rawTop: [nextPrimary],
+        diversifiedTop: [nextPrimary],
       };
       const needsSolve = needsFullSolveForTargetChange(prevTarget, cur.target, cur.gearScope);
       this.lastSolve = {
@@ -1274,7 +1356,7 @@ class CombatStore {
     void this.refreshPanels();
     if (this.isCustom) {
       this.solveDispatchSeq += 1;
-      this.slot0Probe.cancel();
+      this.cancelSlot0Optimization();
       this.isSolving = false;
       await this.runCustomReplay();
       return;
@@ -1283,40 +1365,13 @@ class CombatStore {
       this.solveDispatchSeq += 1;
       this.isSolving = false;
       this.solveError = null;
-      this.triggerSlot0Probe();
-      return;
-    }
-    const cur = this.slice.current;
-    const curReq = buildCombatSolveRequest(cur, this.combatRoster, {
-      weapons: this.combatWeapons,
-      plannedGoals: this.plannedGoalsOverlay,
-    });
-    const curSig = solveContextSignature(cur, curReq);
-    const cachedExact = this.slot0Probe.getExactCachedResponse(
-      this.wasmGeneration,
-      cur,
-      curReq,
-      curSig,
-    );
-    if (cachedExact?.ok) {
-      this.solveDispatchSeq += 1;
-      this.lastSolve = {
-        wasmGeneration: this.wasmGeneration,
-        signature: curSig,
-        squadKey: squadOrderKey(cur.squad),
-        nonTargetSignature: this.computeNonTargetSignature(cur),
-        target: snapshotClone(cur.target),
-        response: cachedExact,
-      };
-      this.isSolving = false;
-      this.solveError = null;
-      this.triggerSlot0Probe();
+      this.triggerSlot0Optimization();
       return;
     }
     const fastStatus = await this.tryFastEnemySwitchReplay();
     if (fastStatus === "handled") {
       this.isSolving = false;
-      this.triggerSlot0Probe();
+      this.triggerSlot0Optimization();
       return;
     }
     await this.runAutoSolve();
@@ -1325,35 +1380,28 @@ class CombatStore {
   applySlot0Recommendation(): TxId | null {
     const rec = this.slot0Recommendation;
     if (!rec) return null;
-    const targetEval = this.slot0Probe.findEvaluation(
-      this.wasmGeneration,
-      rec.recommendedSlotIndex,
-      rec.recommendedOperatorId,
-    );
-    if (!targetEval) return null;
     const recName = OPERATOR_META[rec.recommendedOperatorId].name;
-    const txId = this.swapSlots(0, rec.recommendedSlotIndex, `将${recName}换至01号位`);
-    if (targetEval.response.ok) {
-      const cur = this.slice.current;
-      const expectedSig = solveContextSignature(
-        cur,
-        buildCombatSolveRequest(cur, this.combatRoster, {
-          weapons: this.combatWeapons,
-          plannedGoals: this.plannedGoalsOverlay,
-        }),
-      );
-      if (targetEval.signature === expectedSig) {
-        this.lastSolve = {
-          wasmGeneration: this.wasmGeneration,
-          signature: targetEval.signature,
-          squadKey: squadOrderKey(cur.squad),
-          nonTargetSignature: this.computeNonTargetSignature(cur),
-          target: snapshotClone(cur.target),
-          response: targetEval.response,
-        };
-      }
-    }
-    return txId;
+    this.slot0Cached = null;
+    return this.swapSlots(0, rec.recommendedIndex, `将${recName}换至01号位`);
+  }
+
+  applyDiscoveredSquad(
+    rec: SquadRecommendation,
+    label = "应用自由组队推荐方案",
+  ): TxId | null {
+    const nextSquad = buildSquadUserInputsFromRecommendation(rec, this.combatRoster);
+    if (!nextSquad) return null;
+    return this.mutate(
+      (prev) => ({
+        ...prev,
+        presetId: "custom",
+        pinnedMainControl: null,
+        pinnedComboPriority: null,
+        customProgram: null,
+        squad: nextSquad,
+      }),
+      { label },
+    );
   }
 
   async runAutoSolve(): Promise<void> {
@@ -1361,20 +1409,26 @@ class CombatStore {
     const seq = ++this.solveDispatchSeq;
     const gen = this.wasmGeneration;
     const cur = snapshotClone(this.slice.current);
-    const req = buildCombatSolveRequest(cur, this.combatRoster, {
+    const query = buildCombatSolveQuery(cur, this.combatRoster, {
       weapons: this.combatWeapons,
       plannedGoals: this.plannedGoalsOverlay,
     });
-    const signature = solveContextSignature(cur, req);
+    const signature = solveContextSignature(cur, query);
     const nonTargetSignature = this.computeNonTargetSignature(cur);
     const sqKey = squadOrderKey(cur.squad);
     const isStale = () =>
       seq !== this.solveDispatchSeq || this.isCustom || gen !== this.wasmGeneration;
-    this.slot0Probe.cancel();
+    this.cancelSlot0Optimization();
     this.isSolving = true;
+    this.solveProgress = null;
     this.solveError = null;
     try {
-      const response = await solveCombatAsync(req, { isStale });
+      const response = await solveQueryAsync(query, {
+        isStale,
+        onProgress: (p) => {
+          if (!isStale()) this.solveProgress = p;
+        },
+      });
       if (!response || isStale()) return;
       this.lastSolve = {
         wasmGeneration: gen,
@@ -1387,7 +1441,7 @@ class CombatStore {
       if (!response.ok) {
         this.solveError = formatCombatError(response.error, "战斗排轴求解失败");
       }
-      const tiers = response.tiers;
+      const tiers = extractPrimaryRecommendation(response)?.tiers ?? [];
       if (
         this.freshSolveResponse &&
         tiers.length > 0 &&
@@ -1397,7 +1451,7 @@ class CombatStore {
         this.slice.setSilent((state) => ({ ...state, activeTier: fallback }));
       }
       if (response.ok) {
-        this.triggerSlot0Probe();
+        this.triggerSlot0Optimization();
       }
     } catch (err) {
       if (isStale()) return;
@@ -1406,6 +1460,7 @@ class CombatStore {
     } finally {
       if (seq === this.solveDispatchSeq) {
         this.isSolving = false;
+        this.solveProgress = null;
       }
     }
   }
@@ -1426,7 +1481,6 @@ class CombatStore {
       mainControlOperatorId: this.mainControlOperatorId,
       program,
       autoSolution: this.activeAutoSolution,
-      resolvedRoles: this.activeCustomOptimizedGear?.resolvedRoles,
     });
     this.isReplaying = true;
     try {
@@ -1463,7 +1517,7 @@ class CombatStore {
     const solveSigAtStart = this.currentSolveSignature;
     const gen = this.wasmGeneration;
     const cur = snapshotClone(this.slice.current);
-    const req = buildCombatSolveRequest(cur, this.combatRoster, {
+    const query = buildCombatSolveQuery(cur, this.combatRoster, {
       pinCurrentProgram: true,
       weapons: this.combatWeapons,
       plannedGoals: this.plannedGoalsOverlay,
@@ -1477,9 +1531,9 @@ class CombatStore {
 
     this.isOptimizingCustomGear = true;
     try {
-      const response = await solveCombatAsync(req, { isStale });
+      const response = await solveQueryAsync(query, { isStale });
       if (!response || isStale()) return;
-      const pinned = response.pinnedSolution;
+      const pinned = extractPrimaryRecommendation(response)?.pinnedSolution ?? null;
       if (!response.ok || !pinned) {
         toast.error(formatCombatError(response.error, "当前轴自动配装失败"));
         return;
@@ -1489,7 +1543,7 @@ class CombatStore {
         solveSignature: solveSigAtStart,
         loadout: pinned.squadLoadout,
         mainControlOperatorId: resolveOperatorId(pinned.mainControlOperatorId) ?? null,
-        resolvedRoles: pinned.resolvedRoles,
+        slotCapabilities: pinned.slotCapabilities,
       };
       this.tables.invalidate();
       toast.success("已按当前自定义轴完成自动配装（未覆盖锁定槽位）");
@@ -2087,13 +2141,11 @@ class CombatStore {
     const nextOpName = OPERATOR_META[operatorId].name;
     return this.mutate(
       (prev) => {
-        const roleIntent = prev.squad[slotIndex].roleIntent;
         const replacement = createSlotUserInput(operatorId, {
           rosterEntry:
             prev.progressionSource === "roster" || prev.progressionSource === "custom"
               ? this.combatRoster[operatorId]
               : undefined,
-          roleIntent,
         });
         return {
           ...prev,
@@ -2203,14 +2255,6 @@ class CombatStore {
     );
   }
 
-  setSlotRoleIntent(slotIndex: number, roleIntent: RoleIntent): TxId | null {
-    if (slotIndex < 0 || slotIndex >= 4) return null;
-    const opName = OPERATOR_META[this.slice.current.squad[slotIndex].operatorId].name;
-    return this.updateSlot(slotIndex, { roleIntent }, false, {
-      label: `调整${opName}定位（${ROLE_INTENT_LABELS[roleIntent]}）`,
-    });
-  }
-
   syncSlotFromRoster(slotIndex: number): TxId | null {
     if (slotIndex < 0 || slotIndex >= 4) return null;
     const slot = this.slice.current.squad[slotIndex];
@@ -2302,16 +2346,6 @@ class CombatStore {
 
   clearPinnedMainControl(): TxId | null {
     return this.setPinnedMainControl(null);
-  }
-
-  clearRoleIntents(): TxId | null {
-    return this.mutate(
-      (prev) => ({
-        ...prev,
-        squad: mapTuple4(prev.squad, (slot) => ({ ...slot, roleIntent: "auto" })),
-      }),
-      { label: "解除定位锁定" },
-    );
   }
 
   clearWeaponOverrides(): TxId | null {
@@ -2476,7 +2510,8 @@ class CombatStore {
     this.customReplayProgramKey = null;
     this.customGearRevision += 1;
     this.customOptimizedGear = null;
-    this.slot0Probe.resetForWasmReload();
+    this.slot0Cached = null;
+    this.cancelSlot0Optimization();
     this.tables.invalidate();
     if (this.catalogReady) {
       toast.info("WASM 已热更新，正在重算", { id: "wasm-hmr", duration: 1800 });
@@ -2485,7 +2520,7 @@ class CombatStore {
   }
 
   dispose(): void {
-    this.slot0Probe.cancel();
+    this.cancelSlot0Optimization();
     this.tables.invalidate();
   }
 }

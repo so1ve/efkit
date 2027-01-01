@@ -38,11 +38,11 @@ describe("deriveCombatPlaybook", () => {
     const sol = makeSyntheticSolution(squad);
     sol.mainControlSlot = 1;
     sol.mainControlOperatorId = OPERATOR_ID.last_rite;
-    sol.resolvedRoles = [
-      { slot: 0, operatorId: OPERATOR_ID.si, intent: "auto", resolved: "sub_core", comboTrigger: "cryst_inflict_or_spell_burst" },
-      { slot: 1, operatorId: OPERATOR_ID.last_rite, intent: "auto", resolved: "primary_core", comboTrigger: "target_cryst_three_stacks" },
-      { slot: 2, operatorId: OPERATOR_ID.tangtang, intent: "auto", resolved: "sub_core", comboTrigger: "cryst_inflict_or_spell_burst" },
-      { slot: 3, operatorId: OPERATOR_ID.arcane, intent: "auto", resolved: "pure_support", badge: "arcane_will", comboTrigger: "final_strike" },
+    sol.slotCapabilities = [
+      { slot: 0, operatorId: OPERATOR_ID.si, comboTriggerKey: "cryst_inflict_or_spell_burst", isReactiveCombo: false, isFinalStrikeCombo: false },
+      { slot: 1, operatorId: OPERATOR_ID.last_rite, comboTriggerKey: "target_cryst_three_stacks", isReactiveCombo: false, isFinalStrikeCombo: false },
+      { slot: 2, operatorId: OPERATOR_ID.tangtang, comboTriggerKey: "cryst_inflict_or_spell_burst", isReactiveCombo: false, isFinalStrikeCombo: false },
+      { slot: 3, operatorId: OPERATOR_ID.arcane, buildRegionBadge: "arcane_will", comboTriggerKey: "final_strike", isReactiveCombo: false, isFinalStrikeCombo: true },
     ];
     sol.chargeRepeatCount = 2;
     sol.hasTailVariation = false;
@@ -96,7 +96,7 @@ describe("deriveCombatPlaybook", () => {
         spCost: 0,
         section: "charge_loop",
         loopRound: 1,
-        linkage: { kind: "combo_from_trigger", trigger: "final_strike", sourceSlot: 1, sourceProgramIndex: 1, triggerEventSeq: 4 },
+        linkage: { kind: "combo_from_trigger", triggerKey: "final_strike", sourceSlot: 1, sourceProgramIndex: 1, triggerEventSeq: 4 },
       }),
       makeCueReport({
         programIndex: 3,
@@ -106,7 +106,7 @@ describe("deriveCombatPlaybook", () => {
         spCost: 0,
         section: "charge_loop",
         loopRound: 1,
-        linkage: { kind: "combo_from_trigger", trigger: "cryst_inflict_or_spell_burst", sourceSlot: 2, sourceProgramIndex: 1, triggerEventSeq: 4 },
+        linkage: { kind: "combo_from_trigger", triggerKey: "cryst_inflict_or_spell_burst", sourceSlot: 2, sourceProgramIndex: 1, triggerEventSeq: 4 },
       }),
       makeCueReport({ programIndex: 4, slot: 2, operatorId: OPERATOR_ID.tangtang, action: "battle", spCost: 100, section: "charge_loop", loopRound: 1 }),
       // Round 2
@@ -120,7 +120,7 @@ describe("deriveCombatPlaybook", () => {
         spCost: 0,
         section: "charge_loop",
         loopRound: 2,
-        linkage: { kind: "combo_from_trigger", trigger: "final_strike", sourceSlot: 1, sourceProgramIndex: 6, triggerEventSeq: 9 },
+        linkage: { kind: "combo_from_trigger", triggerKey: "final_strike", sourceSlot: 1, sourceProgramIndex: 6, triggerEventSeq: 9 },
       }),
       makeCueReport({
         programIndex: 8,
@@ -130,7 +130,7 @@ describe("deriveCombatPlaybook", () => {
         spCost: 0,
         section: "charge_loop",
         loopRound: 2,
-        linkage: { kind: "combo_from_trigger", trigger: "cryst_inflict_or_spell_burst", sourceSlot: 2, sourceProgramIndex: 6, triggerEventSeq: 9 },
+        linkage: { kind: "combo_from_trigger", triggerKey: "cryst_inflict_or_spell_burst", sourceSlot: 2, sourceProgramIndex: 6, triggerEventSeq: 9 },
       }),
       makeCueReport({ programIndex: 9, slot: 2, operatorId: OPERATOR_ID.tangtang, action: "battle", spCost: 100, section: "charge_loop", loopRound: 2 }),
       // Burst
@@ -251,7 +251,7 @@ describe("deriveCombatPlaybook", () => {
     const operatorId = OPERATOR_ID.rossi;
     const combo = makeCueReport({
       programIndex: 1, slot: 0, operatorId, action: "combo", pressElapsedMs: 2000, pressCombatMs: 2000,
-      linkage: { kind: "combo_from_trigger", trigger: "target_armor_break", triggerEventSeq: 1 },
+      linkage: { kind: "combo_from_trigger", triggerKey: "target_armor_break", triggerEventSeq: 1 },
     });
     sol.cues = [makeCueReport({ programIndex: 0, slot: 1, operatorId: squad[1]!.operatorId, action: "battle" }), combo];
     const orderPrefix = `${squad.map((s) => OPERATOR_META[s.operatorId].name).join(" > ")}（默认即可）`;
@@ -260,7 +260,7 @@ describe("deriveCombatPlaybook", () => {
     sol.multiLane.comboPromptSpans = [
       {
         slot: 0,
-        trigger: "target_armor_break",
+        triggerKey: "target_armor_break",
         controllerSlot: 0,
         openedElapsedMs: 500,
         openedCombatMs: 500,
@@ -288,11 +288,11 @@ describe("deriveCombatPlaybook", () => {
     sol.mainControlSlot = 0;
     sol.mainControlOperatorId = OPERATOR_ID.zhuang_fangyi;
     sol.burstDamage = 1_000_000;
-    sol.resolvedRoles = [
-      { slot: 0, operatorId: OPERATOR_ID.zhuang_fangyi, intent: "auto", resolved: "primary_core", comboTrigger: "conduct_applied_or_consumed" },
-      { slot: 1, operatorId: OPERATOR_ID.perlica, intent: "auto", resolved: "sub_core", comboTrigger: "final_strike" },
-      { slot: 2, operatorId: OPERATOR_ID.arcane, intent: "auto", resolved: "pure_support", badge: "arcane_will", comboTrigger: "arts_inflict_applied" },
-      { slot: 3, operatorId: OPERATOR_ID.liino, intent: "auto", resolved: "pure_support", comboTrigger: "arts_anomaly_applied" },
+    sol.slotCapabilities = [
+      { slot: 0, operatorId: OPERATOR_ID.zhuang_fangyi, comboTriggerKey: "conduct_applied_or_consumed", isReactiveCombo: false, isFinalStrikeCombo: false },
+      { slot: 1, operatorId: OPERATOR_ID.perlica, comboTriggerKey: "final_strike", isReactiveCombo: false, isFinalStrikeCombo: true },
+      { slot: 2, operatorId: OPERATOR_ID.arcane, buildRegionBadge: "arcane_will", comboTriggerKey: "arts_inflict_applied", isReactiveCombo: false, isFinalStrikeCombo: false },
+      { slot: 3, operatorId: OPERATOR_ID.liino, comboTriggerKey: "arts_anomaly_applied", isReactiveCombo: false, isFinalStrikeCombo: false },
     ];
     sol.cues = [
       // Pre-stance base charging Battle on slot 0 inside burst_payoff must not clutter the burst summary
@@ -352,11 +352,11 @@ describe("deriveCombatPlaybook", () => {
     const sol = makeSyntheticSolution(squad);
     sol.mainControlSlot = 0;
     sol.mainControlOperatorId = OPERATOR_ID.laevatain;
-    sol.resolvedRoles = [
-      { slot: 0, operatorId: OPERATOR_ID.laevatain, intent: "auto", resolved: "primary_core", comboTrigger: "target_burning_or_corrupt" },
-      { slot: 1, operatorId: OPERATOR_ID.liino, intent: "auto", resolved: "pure_support", comboTrigger: "arts_anomaly_applied" },
-      { slot: 2, operatorId: OPERATOR_ID.si, intent: "auto", resolved: "sub_core", comboTrigger: "cryst_inflict_or_spell_burst" },
-      { slot: 3, operatorId: OPERATOR_ID.camille, intent: "auto", resolved: "sub_core", comboTrigger: "arts_inflict_applied" },
+    sol.slotCapabilities = [
+      { slot: 0, operatorId: OPERATOR_ID.laevatain, comboTriggerKey: "target_burning_or_corrupt", isReactiveCombo: false, isFinalStrikeCombo: false },
+      { slot: 1, operatorId: OPERATOR_ID.liino, comboTriggerKey: "arts_anomaly_applied", isReactiveCombo: false, isFinalStrikeCombo: false },
+      { slot: 2, operatorId: OPERATOR_ID.si, comboTriggerKey: "cryst_inflict_or_spell_burst", isReactiveCombo: false, isFinalStrikeCombo: false },
+      { slot: 3, operatorId: OPERATOR_ID.camille, comboTriggerKey: "arts_inflict_applied", isReactiveCombo: false, isFinalStrikeCombo: false },
     ];
     sol.cues = [
       // Si opens ink pool at #0, Liino toggles 25-SP permanent stance once at #1 inside charge_loop
@@ -429,7 +429,7 @@ describe("deriveCombatPlaybook", () => {
     expect(timedSp).not.toContain("主耗技回能");
 
     // 1-operator solo squad omits redundant SP allocation and empty combo rule
-    sol.resolvedRoles = [sol.resolvedRoles[0]!];
+    sol.slotCapabilities = [sol.slotCapabilities[0]!];
     sol.cues = [
       makeCueReport({ programIndex: 0, slot: 0, operatorId: OPERATOR_ID.laevatain, action: "battle", spCost: 100, section: "burst_payoff" }),
     ];
@@ -542,7 +542,7 @@ describe("buildCueDisplayRows & buildCausalBeats", () => {
         operatorId: OPERATOR_ID.arcane,
         action: "combo",
         spCost: 0,
-        linkage: { kind: "combo_from_trigger", trigger: "final_strike", sourceSlot: 1, sourceProgramIndex: 1, triggerEventSeq: 2 },
+        linkage: { kind: "combo_from_trigger", triggerKey: "final_strike", sourceSlot: 1, sourceProgramIndex: 1, triggerEventSeq: 2 },
       }),
       makeCueReport({
         programIndex: 3,
@@ -550,7 +550,7 @@ describe("buildCueDisplayRows & buildCausalBeats", () => {
         operatorId: OPERATOR_ID.tangtang,
         action: "combo",
         spCost: 0,
-        linkage: { kind: "combo_from_trigger", trigger: "cryst_inflict_or_spell_burst", sourceSlot: 1, sourceProgramIndex: 1, triggerEventSeq: 2 },
+        linkage: { kind: "combo_from_trigger", triggerKey: "cryst_inflict_or_spell_burst", sourceSlot: 1, sourceProgramIndex: 1, triggerEventSeq: 2 },
       }),
       makeCueReport({
         programIndex: 4,
@@ -559,7 +559,7 @@ describe("buildCueDisplayRows & buildCausalBeats", () => {
         action: "combo",
         spCost: 0,
         waitBefore: {
-          reason: { kind: "combo_trigger", trigger: "cryst_inflict_or_spell_burst" },
+          reason: { kind: "combo_trigger", triggerKey: "cryst_inflict_or_spell_burst" },
           waitCombatMs: 1_900,
           waitElapsedMs: 1_900,
           controllerSlot: 1,
@@ -599,7 +599,7 @@ describe("buildCueDisplayRows & buildCausalBeats", () => {
         operatorId: OPERATOR_ID.last_rite,
         action: "combo",
         spCost: 0,
-        linkage: { kind: "combo_from_trigger", trigger: "target_cryst_three_stacks", sourceSlot: 0, sourceProgramIndex: 4, triggerEventSeq: 3 },
+        linkage: { kind: "combo_from_trigger", triggerKey: "target_cryst_three_stacks", sourceSlot: 0, sourceProgramIndex: 4, triggerEventSeq: 3 },
       }),
       // Two simultaneous basic-attack-triggered combos (sourceProgramIndex undefined, shared triggerEventSeq)
       makeCueReport({
@@ -609,7 +609,7 @@ describe("buildCueDisplayRows & buildCausalBeats", () => {
         action: "combo",
         spCost: 0,
         waitBefore: {
-          reason: { kind: "combo_trigger", trigger: "final_strike" },
+          reason: { kind: "combo_trigger", triggerKey: "final_strike" },
           waitCombatMs: 1_200,
           waitElapsedMs: 1_200,
           controllerSlot: 1,
@@ -619,7 +619,7 @@ describe("buildCueDisplayRows & buildCausalBeats", () => {
           aerialAttacks: 0,
           hadFinisher: false,
         },
-        linkage: { kind: "combo_from_trigger", trigger: "final_strike", sourceSlot: 1, triggerEventSeq: 8 },
+        linkage: { kind: "combo_from_trigger", triggerKey: "final_strike", sourceSlot: 1, triggerEventSeq: 8 },
       }),
       makeCueReport({
         programIndex: 8,
@@ -627,7 +627,7 @@ describe("buildCueDisplayRows & buildCausalBeats", () => {
         operatorId: OPERATOR_ID.tangtang,
         action: "combo",
         spCost: 0,
-        linkage: { kind: "combo_from_trigger", trigger: "cryst_inflict_or_spell_burst", sourceSlot: 1, triggerEventSeq: 8 },
+        linkage: { kind: "combo_from_trigger", triggerKey: "cryst_inflict_or_spell_burst", sourceSlot: 1, triggerEventSeq: 8 },
       }),
       // Tangtang Battle opening water field (#9) -> immediate Last Rite Plunge (#10)
       makeCueReport({ programIndex: 9, slot: 2, operatorId: OPERATOR_ID.tangtang, action: "battle", spCost: 100 }),
@@ -746,11 +746,11 @@ describe("buildCueDisplayRows & buildCausalBeats", () => {
     const sol = makeSyntheticSolution(squad);
     sol.mainControlSlot = 1;
     sol.mainControlOperatorId = OPERATOR_ID.tangtang;
-    sol.resolvedRoles = [
-      { slot: 0, operatorId: OPERATOR_ID.si, intent: "auto", resolved: "pure_support", comboTrigger: "cryst_or_fire_inflict_consumed" },
-      { slot: 1, operatorId: OPERATOR_ID.tangtang, intent: "auto", resolved: "sub_core", comboTrigger: "cryst_inflict_or_spell_burst" },
-      { slot: 2, operatorId: OPERATOR_ID.arcane, intent: "auto", resolved: "primary_core", badge: "arcane_wisd", comboTrigger: "natural_or_two_arts_inflict" },
-      { slot: 3, operatorId: OPERATOR_ID.liino, intent: "auto", resolved: "pure_support", comboTrigger: "arts_anomaly_or_consume_while_singing" },
+    sol.slotCapabilities = [
+      { slot: 0, operatorId: OPERATOR_ID.si, comboTriggerKey: "cryst_or_fire_inflict_consumed", isReactiveCombo: false, isFinalStrikeCombo: false },
+      { slot: 1, operatorId: OPERATOR_ID.tangtang, comboTriggerKey: "cryst_inflict_or_spell_burst", isReactiveCombo: false, isFinalStrikeCombo: false },
+      { slot: 2, operatorId: OPERATOR_ID.arcane, buildRegionBadge: "arcane_wisd", comboTriggerKey: "natural_or_two_arts_inflict", isReactiveCombo: false, isFinalStrikeCombo: false },
+      { slot: 3, operatorId: OPERATOR_ID.liino, comboTriggerKey: "arts_anomaly_or_consume_while_singing", isReactiveCombo: false, isFinalStrikeCombo: false },
     ];
     sol.cues = [
       makeCueReport({ programIndex: 0, slot: 0, operatorId: OPERATOR_ID.si, action: "battle", formId: "battle", spCost: 100, section: "charge_loop", loopRound: 1 }),
@@ -825,7 +825,7 @@ describe("buildCueDisplayRows & buildCausalBeats", () => {
         kind: "combo_from_trigger",
         sourceSlot: 2,
         sourceProgramIndex: 5,
-        trigger: "arts_anomaly_or_consume_while_singing",
+        triggerKey: "arts_anomaly_or_consume_while_singing",
         triggerEventSeq: 42,
       },
     });
@@ -840,7 +840,7 @@ describe("buildCueDisplayRows & buildCausalBeats", () => {
         kind: "combo_from_trigger",
         sourceSlot: 2,
         sourceProgramIndex: 5,
-        trigger: "cryst_or_fire_inflict_consumed",
+        triggerKey: "cryst_or_fire_inflict_consumed",
         triggerEventSeq: 42,
       },
       waitBefore: {

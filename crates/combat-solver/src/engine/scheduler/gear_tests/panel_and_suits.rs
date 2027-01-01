@@ -5,11 +5,16 @@ fn catalog_passives_cover_all_high_rarity_weapons_and_t4_suits() {
     let mut count = 0;
     for w in CATALOG.raw.weapons.values().filter(|w| w.rarity >= 5) {
         count += 1;
-        let skill = &w.skills[2];
-        for rank in &skill.ranks {
-            let passive = CompiledWeaponPassive::compile(&skill.id, rank);
+        for r in 1..=9u8 {
+            let ir = compile_weapon_ir(w, &[1, 1, r]);
+            let has_dynamic = !ir.listeners.is_empty()
+                || !ir
+                    .modifiers
+                    .iter()
+                    .all(|m| matches!(m.phase, crate::rules::ModifierPhase::Panel))
+                || !ir.cast_stack_takes.is_empty();
             assert_eq!(
-                matches!(passive, CompiledWeaponPassive::None),
+                !has_dynamic,
                 matches!(w.id.as_str(), "wpn_funnel_0007" | "wpn_sword_0007"),
                 "{}",
                 w.id
@@ -19,10 +24,10 @@ fn catalog_passives_cover_all_high_rarity_weapons_and_t4_suits() {
     assert!(count > 0);
     assert!(!CATALOG.active_suit_ids.is_empty());
     for id in &CATALOG.active_suit_ids {
-        assert!(
-            CompiledSuitPassive::compile(id, &CATALOG.raw.suits[id].bb).is_active(),
-            "{id}"
-        );
+        let ir = compile_suit_ir(id, &CATALOG.raw.suits[id].bb);
+        let has_any =
+            !ir.listeners.is_empty() || !ir.modifiers.is_empty() || !ir.cast_stack_takes.is_empty();
+        assert!(has_any, "{id}");
     }
 }
 
@@ -162,19 +167,16 @@ fn mi_security_keeps_fractional_layers_and_uses_full_stack_probability() {
         emit(&mut s, 0, Battle, Fx::DealHit(h));
     }
     near(atk(&s, 0), 0.05 * 1.5);
-    near(s.world.make_world_view(0, &t).runtime_crit_rate, 0.0);
+    near(s.world.runtime_crit_rate(0, &t), 0.0);
     for _ in 0..2 {
         let mut h = hit(Physical, Battle);
         h.extra_crit_rate = 1.0;
         emit(&mut s, 0, Battle, Fx::DealHit(h));
     }
-    near(
-        s.world.make_world_view(0, &t).runtime_crit_rate,
-        0.05 * 0.2 * 0.3,
-    );
+    near(s.world.runtime_crit_rate(0, &t), 0.05 * 0.2 * 0.3);
     at(&mut s, 5000);
     near(atk(&s, 0), 0.0);
-    near(s.world.make_world_view(0, &t).runtime_crit_rate, 0.0);
+    near(s.world.runtime_crit_rate(0, &t), 0.0);
 }
 
 #[test]
@@ -245,8 +247,7 @@ fn eternal_xiranite_excludes_owner_and_refreshes_on_delayed_status() {
 
 #[test]
 fn frontiers_does_not_trigger_on_refunds_or_stack_with_another_owner() {
-    let mut t = suit("suit_atb01");
-    t[1].panel.suit_passive = t[0].panel.suit_passive;
+    let t = suit_on_slots("suit_atb01", &[0, 1]);
     let mut s = sim(&t);
     emit(&mut s, 0, Battle, Fx::RefundCastSp { sp_milli: 50000 });
     near(bonus(&s, 2, Attack, Fire), 0.0);
@@ -326,11 +327,7 @@ fn hot_work_and_pulser_labs_match_only_the_two_named_anomalies() {
 
 #[test]
 fn grizzled_edge_uses_preconsumption_vulnerability_and_break_count() {
-    let mut t = team("wpn_claym_0006");
-    t[0].panel.suit_passive = CompiledSuitPassive::compile(
-        "suit_crush_fracture",
-        &CATALOG.raw.suits["suit_crush_fracture"].bb,
-    );
+    let t = team_with_suit("wpn_claym_0006", "suit_crush_fracture");
     for enhanced in [false, true] {
         let mut s = sim(&t);
         emit(&mut s, 0, Battle, Fx::AddBreakStacksDirectly { count: 2 });
@@ -457,14 +454,13 @@ fn consume_hp_and_real_overheal_drive_hp_ratios_and_lynx_without_assume_overheal
         0,
         Battle,
         Fx::ConsumeHp {
-            target: crate::operators::HpConsumeTarget::Slot(2),
-            amount: crate::operators::HpConsumeAmount::FractionOfMax(0.40),
+            target: HpConsumeTarget::Slot(2),
+            amount: HpConsumeAmount::FractionOfMax(0.40),
             floor_ratio: 0.10,
             bypass_shield: true,
         },
     );
     near(s.world.hp_ratio(2, &t), 0.60);
-    near(s.world.make_move_world_view(0, &t).hp_ratios[2], 0.60);
 
     // Partial heal: no overflow -> base Lynx DR (15%).
     emit(

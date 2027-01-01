@@ -1,34 +1,38 @@
 <script lang="ts">
-  import { ArrowLeftRight, Loader2, UserCheck } from "@lucide/svelte";
+  import { ArrowLeftRight, Loader2, Square, UserCheck } from "@lucide/svelte";
   import OperatorAvatar from "#lib/components/game/OperatorAvatar.svelte";
   import ProgressBar from "#lib/components/ui/ProgressBar.svelte";
   import ResponsiveModal from "#lib/components/ui/ResponsiveModal.svelte";
   import SegmentedControl from "#lib/components/ui/SegmentedControl.svelte";
-  import {
-    buildProbeSolveRequest,
-    generateSlotSubstituteCandidates,
-    type SlotSubstituteCandidate,
-  } from "#lib/domains/combat/box-builder";
+  import type { SearchProgress, SquadRecommendation } from "#lib/domains/combat/api.gen";
   import { getCombatOperator } from "#lib/domains/combat/catalog";
-  import { solveCombatAsync } from "#lib/domains/combat/combat-worker-client";
-  import { createSlotUserInput } from "#lib/domains/combat/loadout";
   import {
-    pickTierSolution,
-    runCombatProbeBatch,
-    type CombatProbeJob,
-    type CombatProbeOutcome,
-  } from "#lib/domains/combat/probe-batch";
-  import type { RosterStage, SlotUserInput } from "#lib/domains/combat/types";
-  import { OPERATOR_META, type OperatorId } from "#lib/domains/operators/operators.gen";
-  import { ELEM_LABELS, ROSTER_STAGE_LABELS } from "#lib/i18n/combat-core";
+    startSolveSession,
+    type SolveSessionHandle,
+  } from "#lib/domains/combat/combat-worker-client";
+  import { buildSlotSubstituteQuery } from "#lib/domains/combat/query";
+  import { resolveMetricForScenario } from "#lib/domains/combat/results";
+  import type { RosterStage } from "#lib/domains/combat/types";
+  import {
+    OPERATOR_META,
+    resolveOperatorId,
+    type OperatorId,
+  } from "#lib/domains/operators/operators.gen";
+  import {
+    ELEM_LABELS,
+    ROSTER_STAGE_LABELS,
+    SEARCH_STAGE_LABELS,
+  } from "#lib/i18n/combat-core";
   import { combatStore } from "#lib/stores/combat.svelte";
   import { toastWithUndo } from "#lib/stores/history.svelte";
   import { rosterStore } from "#lib/stores/roster.svelte";
   import { syncHubStore } from "#lib/stores/sync-hub.svelte";
   import { formatWan, rarityColorVar } from "#lib/utils/format";
-  import { mapTuple4 } from "#lib/utils/math";
 
-  interface EvaluatedSubstitute extends CombatProbeOutcome<SlotSubstituteCandidate> {
+  interface SubstituteRow {
+    readonly operatorId: OperatorId;
+    readonly metric: number;
+    readonly feasible: boolean;
     readonly deltaPct: number | null;
   }
 
@@ -47,149 +51,129 @@
   } = $props();
 
   let previewStage = $state<RosterStage>("actual");
+  let ownedOnly = $state(rosterStore.hasPersonalData);
   let running = $state(false);
-  let completed = $state(0);
-  let total = $state(0);
-  let baselineDps = $state<number | null>(null);
-  let results = $state<EvaluatedSubstitute[]>([]);
+  let progress = $state<SearchProgress | null>(null);
+  let rows = $state<SubstituteRow[]>([]);
+  let activeHandle: SolveSessionHandle | null = null;
   let runSeq = 0;
 
   const activeIdx = $derived(slotIndex ?? 0);
   const currentSlot = $derived(combatStore.resolvedSquad[activeIdx]);
   const targetName = $derived(OPERATOR_META[currentSlot.operatorId].name);
-  const squadIds = $derived(combatStore.resolvedSquad.map((s) => s.operatorId));
-
-  const candidates = $derived(
-    slotIndex !== null
-      ? generateSlotSubstituteCandidates(squadIds, activeIdx, rosterStore.roster, 6)
-      : [],
+  const isTimedScenario = $derived(
+    combatStore.state.scenario === "timed" || combatStore.state.scenario === "hot_burst",
+  );
+  const baselineMetric = $derived(
+    combatStore.activeSolution?.feasible
+      ? resolveMetricForScenario(combatStore.state.scenario, combatStore.activeSolution)
+      : null,
+  );
+  const otherSquadOps = $derived(
+    new Set(
+      combatStore.state.squad
+        .filter((_, i) => i !== activeIdx)
+        .map((s) => s.operatorId),
+    ),
   );
 
-  const sortedResults = $derived.by(() =>
-    [...results].sort((a, b) => {
-      if (a.feasible !== b.feasible) return a.feasible ? -1 : 1;
-      return b.elapsedDps - a.elapsedDps;
-    }),
-  );
+  function cancelProbe() {
+    runSeq += 1;
+    if (activeHandle) {
+      activeHandle.cancel();
+      activeHandle = null;
+    }
+    running = false;
+  }
+
+  function extractRows(recs: readonly SquadRecommendation[]): SubstituteRow[] {
+    const out: SubstituteRow[] = [];
+    const seen = new Set<OperatorId>();
+    for (const rec of recs) {
+      const subId = rec.operatorIds
+        .map((id) => resolveOperatorId(id))
+        .find((id): id is OperatorId => id !== null && !otherSquadOps.has(id));
+      if (!subId || seen.has(subId)) continue;
+      seen.add(subId);
+      const feasible = rec.status === "solved" && rec.primaryMetric > 0;
+      const deltaPct =
+        feasible && baselineMetric && baselineMetric > 0
+          ? ((rec.primaryMetric - baselineMetric) / baselineMetric) * 100
+          : null;
+      out.push({
+        operatorId: subId,
+        metric: rec.primaryMetric,
+        feasible,
+        deltaPct,
+      });
+    }
+    return out;
+  }
 
   $effect(() => {
     const idx = slotIndex;
     const stage = previewStage;
-    const cands = candidates;
+    const owned = ownedOnly;
     if (idx === null) {
-      runSeq += 1;
-      running = false;
+      cancelProbe();
       return;
     }
-    void evaluateCandidates(idx, stage, cands);
+    void runSubstituteSearch(idx, stage, owned);
     return () => {
-      runSeq += 1;
+      cancelProbe();
     };
   });
 
-  async function evaluateCandidates(
-    idx: number,
-    stage: RosterStage,
-    cands: readonly SlotSubstituteCandidate[],
-  ) {
+  async function runSubstituteSearch(idx: number, stage: RosterStage, owned: boolean) {
+    cancelProbe();
     const seq = ++runSeq;
-    const isStale = () => seq !== runSeq || slotIndex !== idx;
-    results = [];
-    completed = 0;
-    total = cands.length;
-    baselineDps = null;
-
-    if (cands.length === 0) {
-      running = false;
-      return;
-    }
     running = true;
+    progress = null;
+    rows = [];
 
-    // Resolve apples-to-apples baseline DPS under the selected previewStage (with matching
-    // unpinned combo priority so baseline and substitute candidates are compared fairly).
-    if (
-      combatStore.state.progressionSource === "roster" &&
-      combatStore.state.rosterStage === stage &&
-      combatStore.state.pinnedComboPriority === null &&
-      combatStore.activeSolution &&
-      !combatStore.isCustom
-    ) {
-      baselineDps = combatStore.activeSolution.elapsedDps;
-    } else {
-      const baseReq = buildProbeSolveRequest({
-        baseState: combatStore.state,
-        squad: combatStore.state.squad,
-        rosterStage: stage,
-        weaponPoolMode: combatStore.state.weaponPoolMode,
-        weaponCopyStrict: combatStore.state.weaponCopyStrict,
-        combatRoster: combatStore.combatRoster,
-        combatWeapons: combatStore.combatWeapons,
-        plannedGoals: combatStore.plannedGoalsOverlay,
-        preserveLocks: true,
-      });
-      const baseResp = await solveCombatAsync(baseReq, { priority: "probe", isStale });
-      if (isStale()) return;
-      const baseSol = baseResp ? pickTierSolution(baseResp.tiers, combatStore.state.activeTier) : null;
-      baselineDps = baseSol && !baseSol.infeasibleReason ? baseSol.elapsedDps : null;
-    }
-
-    const baseSquad = combatStore.state.squad;
-    const jobs: CombatProbeJob<SlotSubstituteCandidate>[] = cands.map((cand) => {
-      const nextSquad = mapTuple4(baseSquad, (slot, sIdx): SlotUserInput => {
-        if (sIdx !== idx) return slot;
-        return createSlotUserInput(cand.operatorId, {
-          rosterEntry: combatStore.combatRoster[cand.operatorId],
-          roleIntent: slot.roleIntent,
-        });
-      });
-      return {
-        meta: cand,
-        squad: nextSquad,
-        gearScope: combatStore.state.gearScope,
-        request: buildProbeSolveRequest({
-          baseState: {
-            ...combatStore.state,
-            pinnedMainControl:
-              combatStore.state.pinnedMainControl === baseSquad[idx].operatorId
-                ? null
-                : combatStore.state.pinnedMainControl,
-          },
-          squad: nextSquad,
-          rosterStage: stage,
-          weaponPoolMode: combatStore.state.weaponPoolMode,
-          weaponCopyStrict: combatStore.state.weaponCopyStrict,
-          combatRoster: combatStore.combatRoster,
-          combatWeapons: combatStore.combatWeapons,
-          plannedGoals: combatStore.plannedGoalsOverlay,
-          preserveLocks: true,
-        }),
-      };
+    const stateForQuery = {
+      ...combatStore.state,
+      rosterStage: stage,
+    };
+    const query = buildSlotSubstituteQuery({
+      state: stateForQuery,
+      slotIndex: idx,
+      roster: combatStore.combatRoster,
+      weapons: combatStore.combatWeapons,
+      plannedGoals: combatStore.plannedGoalsOverlay,
+      ownedOnly: owned && rosterStore.hasPersonalData,
+      topK: 8,
+      fidelity: "fast",
     });
 
-    await runCombatProbeBatch({
-      jobs,
-      progression: combatStore.progressionProfile,
-      preferredTier: combatStore.state.activeTier,
-      isStale,
-      onAfterJob: (done) => {
-        completed = done;
-      },
-      onResult: (outcome) => {
-        const deltaPct =
-          outcome.feasible && baselineDps && baselineDps > 0
-            ? ((outcome.elapsedDps - baselineDps) / baselineDps) * 100
-            : null;
-        results = [...results, { ...outcome, deltaPct }];
+    const handle = startSolveSession(query, {
+      priority: "probe",
+      isStale: () => seq !== runSeq || slotIndex !== idx,
+      onProgress: (p) => {
+        if (seq !== runSeq) return;
+        progress = p;
+        if (p.partialTop.length > 0) {
+          rows = extractRows(p.partialTop);
+        }
       },
     });
+    activeHandle = handle;
 
-    if (!isStale()) {
-      running = false;
+    try {
+      const res = await handle.promise;
+      if (seq !== runSeq || !res) return;
+      rows = extractRows(res.rawTop);
+    } finally {
+      if (seq === runSeq) {
+        running = false;
+        activeHandle = null;
+      }
     }
   }
 
   function applySubstitute(candId: OperatorId) {
     if (slotIndex === null) return;
+    cancelProbe();
     const txId = combatStore.replaceSlotOperator(slotIndex, candId);
     toastWithUndo(
       `已将 0${slotIndex + 1} 号位替换为「${OPERATOR_META[candId].name}」`,
@@ -198,12 +182,16 @@
     );
     onClose();
   }
+
+  function formatMetric(value: number): string {
+    return isTimedScenario ? `${formatWan(value)}` : `${formatWan(value)}/s`;
+  }
 </script>
 
 {#if slotIndex !== null}
   <ResponsiveModal
     open={true}
-    title="为 0{activeIdx + 1} 号位「{targetName}」找已有平替"
+    title="为 0{activeIdx + 1} 号位「{targetName}」查找平替"
     maxWidth="36rem"
     {onClose}
   >
@@ -212,7 +200,16 @@
 
       <div class="ssp-bar tabular-nums">
         <div class="ssp-bar-left">
-          <span class="ssp-bar-lbl">练度对比</span>
+          <SegmentedControl
+            value={ownedOnly ? "owned" : "all"}
+            options={[
+              { value: "owned", label: "已有干员" },
+              { value: "all", label: "全干员" },
+            ]}
+            size="xs"
+            ariaLabel="平替范围"
+            onchange={(v) => (ownedOnly = v === "owned")}
+          />
           <SegmentedControl
             value={previewStage}
             options={STAGE_OPTIONS}
@@ -221,45 +218,58 @@
             onchange={(next) => (previewStage = next)}
           />
         </div>
-        {#if baselineDps !== null && baselineDps > 0}
-          <span class="ssp-base">
-            原阵容实机 <strong>{formatWan(baselineDps)}/s</strong>
-          </span>
-        {/if}
+        <div class="ssp-bar-right">
+          {#if baselineMetric !== null && baselineMetric > 0}
+            <span class="ssp-base">
+              当前 <strong>{formatMetric(baselineMetric)}</strong>
+            </span>
+          {/if}
+          {#if running}
+            <button type="button" class="ef-btn ef-btn--xs ef-btn--danger" onclick={cancelProbe}>
+              <Square size={9} />
+              <span>停止</span>
+            </button>
+          {/if}
+        </div>
       </div>
 
-      {#if candidates.length === 0}
+      {#if running}
+        <div class="ssp-status tabular-nums">
+          <span class="ef-spin"><Loader2 size={13} /></span>
+          <span>
+            {progress
+              ? `${SEARCH_STAGE_LABELS[progress.stage]} (${progress.completedUnits}/${progress.totalUnits})`
+              : "正在评估候选平替..."}
+          </span>
+        </div>
+      {/if}
+
+      {#if !running && rows.length === 0}
         <div class="ef-empty ssp-empty">
-          <strong>暂无可替换的已持有干员</strong>
-          <span>请先同步森空岛或在干员名册中标记你拥有的干员。</span>
-          <button
-            type="button"
-            class="ef-btn ef-btn--sm ef-btn--primary"
-            onclick={() => {
-              onClose();
-              syncHubStore.openHub("skland");
-            }}
-          >
-            <UserCheck size={13} />
-            <span>同步我的 BOX</span>
-          </button>
+          <strong>暂无可替换的候选干员</strong>
+          {#if ownedOnly && !rosterStore.hasPersonalData}
+            <button
+              type="button"
+              class="ef-btn ef-btn--sm ef-btn--primary"
+              onclick={() => {
+                onClose();
+                syncHubStore.openHub("skland");
+              }}
+            >
+              <UserCheck size={13} />
+              <span>同步我的名册</span>
+            </button>
+          {/if}
         </div>
       {:else}
-        {#if running}
-          <div class="ssp-status tabular-nums">
-            <span class="ef-spin"><Loader2 size={13} /></span>
-            <span>正在按真实引擎实算平替效果 ({completed} / {total})...</span>
-          </div>
-        {/if}
-
         <div class="ssp-list tabular-nums">
-          {#each sortedResults as entry, idx (entry.meta.operatorId)}
-            {const op = $derived(getCombatOperator(entry.meta.operatorId))}
-            {const opName = $derived(OPERATOR_META[entry.meta.operatorId].name)}
-            {const rosterEntry = $derived(rosterStore.roster[entry.meta.operatorId])}
+          {#each rows as entry, idx (entry.operatorId)}
+            {const op = $derived(getCombatOperator(entry.operatorId))}
+            {const opName = $derived(OPERATOR_META[entry.operatorId].name)}
+            {const rosterEntry = $derived(rosterStore.roster[entry.operatorId])}
             <div class={["ssp-row", idx === 0 && entry.feasible && "is-best"]}>
               <div class="ssp-op">
-                <OperatorAvatar name={entry.meta.operatorId} size="sm" />
+                <OperatorAvatar name={entry.operatorId} size="sm" />
                 <div class="ssp-op-meta">
                   <div class="ssp-op-top">
                     <strong>{opName}</strong>
@@ -273,23 +283,13 @@
                       <span class="ssp-lv">Lv.{rosterEntry.level}</span>
                     {/if}
                   </div>
-                  <div class="ssp-tags">
-                    {#each entry.meta.reasons as r (r)}
-                      <span class="ef-badge">{r}</span>
-                    {/each}
-                    {#if entry.synergy}
-                      <span class={["ef-badge", `ef-badge--${entry.synergy.verdictTone}`]}>
-                        契合 {entry.synergy.compatibilityScore}%
-                      </span>
-                    {/if}
-                  </div>
                 </div>
               </div>
 
               <div class="ssp-metrics">
                 {#if entry.feasible}
                   <div class="ssp-dps">
-                    <strong class="font-display-num">{formatWan(entry.elapsedDps)}/s</strong>
+                    <strong class="font-display-num">{formatMetric(entry.metric)}</strong>
                     {#if entry.deltaPct !== null}
                       <span
                         class={[
@@ -307,7 +307,7 @@
                 <button
                   type="button"
                   class={["ef-btn ef-btn--xs", idx === 0 && entry.feasible && "ef-btn--primary"]}
-                  onclick={() => applySubstitute(entry.meta.operatorId)}
+                  onclick={() => applySubstitute(entry.operatorId)}
                 >
                   <ArrowLeftRight size={11} />
                   <span>替换</span>
@@ -340,12 +340,13 @@
     background: var(--surface-subtle);
     font-size: 0.72rem;
   }
-  .ssp-bar-left {
+  .ssp-bar-left,
+  .ssp-bar-right {
     display: inline-flex;
+    flex-wrap: wrap;
     align-items: center;
     gap: 0.4rem;
   }
-  .ssp-bar-lbl { font-weight: 600; color: var(--ink-secondary); }
   .ssp-base { color: var(--ink-muted); }
   .ssp-base strong { color: var(--ink); font-weight: 700; }
   .ssp-status {
@@ -398,7 +399,6 @@
   }
   .ssp-rarity { font-size: 0.6875rem; font-weight: 600; }
   .ssp-lv { font-size: 0.6875rem; color: var(--ink-muted); }
-  .ssp-tags { display: flex; flex-wrap: wrap; gap: 0.25rem; }
   .ssp-metrics {
     display: inline-flex;
     align-items: center;

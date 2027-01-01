@@ -8,6 +8,8 @@ publish = false
 [dependencies]
 endfield_dijiang_solver = { workspace = true, features = ["ts-export"] }
 endfield_combat_solver = { workspace = true, features = ["ts-export"] }
+serde_json = { workspace = true }
+syn = { version = "2", features = ["full", "visit"] }
 ts-rs = { workspace = true }
 
 [lints]

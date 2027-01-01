@@ -274,27 +274,41 @@ if (dataOnly) {
   process.exit(0);
 }
 
-// 3. Check operators/*.rs match canonical operator slugs
-const opsDir = path.join(ROOT, "crates/combat-solver/src/operators");
+// 3. Check kits/operators/*.rs match canonical operator slugs
+const opsDir = path.join(ROOT, "crates/combat-solver/src/kits/operators");
 const expectedRsFiles = new Set([
   "mod.rs",
-  "types.rs",
-  "effects.rs",
-  "builder.rs",
   "helpers.rs",
-  "registry_gen.rs",
   ...[...slugById.values()].map((s) => `${s}.rs`),
 ]);
 
 for (const entry of fs.readdirSync(opsDir)) {
   if (!entry.endsWith(".rs")) continue;
   if (!expectedRsFiles.has(entry)) {
-    fail(`Unexpected Rust operator file crates/combat-solver/src/operators/${entry}`);
+    fail(`Unexpected Rust operator kit file crates/combat-solver/src/kits/operators/${entry}`);
   }
 }
 for (const expected of expectedRsFiles) {
   if (!fs.existsSync(path.join(opsDir, expected))) {
-    fail(`Missing expected Rust operator file crates/combat-solver/src/operators/${expected}`);
+    fail(`Missing expected Rust operator kit file crates/combat-solver/src/kits/operators/${expected}`);
+  }
+}
+if (!fs.existsSync(path.join(ROOT, "crates/combat-solver/src/kits/registry_gen.rs"))) {
+  fail("Missing generated crates/combat-solver/src/kits/registry_gen.rs");
+}
+for (const legacyPath of [
+  "crates/combat-solver/src/operators",
+  "crates/combat-solver/src/equipment",
+  "crates/combat-solver/src/plan",
+  "crates/combat-solver/src/build/roles.rs",
+  "src/lib/domains/combat/box-builder.ts",
+  "src/lib/domains/combat/probe-batch.ts",
+  "src/lib/domains/combat/slot0-advice.ts",
+  "src/lib/stores/combat-slot0-probe.svelte.ts",
+  "src/lib/domains/combat/forms.ts",
+]) {
+  if (fs.existsSync(path.join(ROOT, legacyPath))) {
+    fail(`Legacy file/directory must be deleted: ${legacyPath}`);
   }
 }
 
@@ -450,9 +464,11 @@ function parseTsObjectKeys(tsSource, fileLabel, constName) {
 const actionKeysPath = "src/lib/i18n/combat-action-keys.ts";
 const buffKeysPath = "src/lib/i18n/combat-buff-keys.ts";
 const hitKeysPath = "src/lib/i18n/combat-hit-keys.ts";
+const coreKeysPath = "src/lib/i18n/combat-core.ts";
 const actionKeysSource = fs.readFileSync(path.join(ROOT, actionKeysPath), "utf8");
 const buffKeysSource = fs.readFileSync(path.join(ROOT, buffKeysPath), "utf8");
 const hitKeysSource = fs.readFileSync(path.join(ROOT, hitKeysPath), "utf8");
+const coreKeysSource = fs.readFileSync(path.join(ROOT, coreKeysPath), "utf8");
 
 const i18nActionKeys = parseTsObjectKeys(actionKeysSource, actionKeysPath, "ACTION_KEY_SPECS");
 const i18nVariantKeys = parseTsObjectKeys(actionKeysSource, actionKeysPath, "VARIANT_KEY_LABELS");
@@ -472,6 +488,7 @@ const i18nBadgeKeys = parseTsObjectKeys(buffKeysSource, buffKeysPath, "BADGE_KEY
 const i18nFollowUpWindowKeys = parseTsObjectKeys(buffKeysSource, buffKeysPath, "FOLLOWUP_WINDOW_LABELS");
 const i18nFieldKeys = parseTsObjectKeys(buffKeysSource, buffKeysPath, "FIELD_KEY_LABELS");
 const i18nHitKeys = parseTsObjectKeys(hitKeysSource, hitKeysPath, "HIT_KEY_SPECS");
+const i18nComboTriggerKeys = parseTsObjectKeys(coreKeysSource, coreKeysPath, "COMBO_TRIGGER_LABELS");
 
 // Every ALREADY_IN_STANCE_LABELS & NEEDS_PRIOR_STATE_LABELS key can flow into formatBadgeLabel via StanceLockout fallbacks.
 for (const k of i18nAlreadyInStanceKeys) {
@@ -677,10 +694,15 @@ function checkCombatI18nKeys(rel, rawProd, report) {
       report(m.index, `missing FIELD_KEY_LABELS translation in ${buffKeysPath} for "${m[1]}"`);
     }
   }
+  // 5. Combo trigger keys declared in IR must have COMBO_TRIGGER_LABELS entries
+  for (const m of cleaned.matchAll(/\btrigger_key\s*:\s*"([a-z0-9_]+)"/g)) {
+    if (!i18nComboTriggerKeys.has(m[1])) {
+      report(m.index, `missing COMBO_TRIGGER_LABELS translation in ${coreKeysPath} for "${m[1]}"`);
+    }
+  }
 }
 
-// 8. Core architecture isolation. Operator identities come from the same
-// catalog as codegen. Lowercase associated functions remain usable on gear.
+// 8. Core architecture isolation across ALL 8 core layers (complemented by AST syn gate in xtask).
 const slugs = [...slugById.values()];
 const operatorKey = new RegExp("^(" + slugs.join("|") + ")(?:_|$)");
 const kitNames = slugs.map((slug) =>
@@ -693,33 +715,18 @@ const operatorName = new RegExp(
   "\\b(?:(?:" + slugs.join("|") + ")(?:_\\w+|(?=\\s*::))|(?:" + kitNames.join("|") + ")(?:[A-Z]\\w*|\\b))",
   "g",
 );
-const kitTypes = ["OperatorId", "LocalStateEnum", "LocalCueEnum", "CompiledKitEnum"];
-const gearTypes = [
-  "Weapon",
-  "CompiledWeaponPassive",
-  "CompiledSuitPassive",
-  "WeaponLocalState",
-  "SuitLocalState",
-];
+const kitTypes = ["OperatorId"];
 
 function checkCombatLayers(file, code, literals, report) {
-  const engine = file.startsWith("engine/");
-  const shared = /^operators\/(?:types|effects|helpers|builder)\.rs$/.test(file);
-  const search = /^(?:plan|build)\//.test(file);
-  if (!engine && !shared && !search) return;
+  const inCore = /^(?:rules|compile|engine|analysis|build|search|discovery|runtime)\//.test(file);
+  if (!inCore) return;
 
   for (const { index, literal } of literals) {
     if (operatorKey.test(literal) || identityIds.has(literal)) {
       report(index, "operator-specific literal " + JSON.stringify(literal));
     }
   }
-  if (!search) {
-    for (const match of code.matchAll(operatorName)) {
-      report(match.index, "operator-specific identifier " + match[0]);
-    }
-  }
-  const names = engine ? [...kitTypes, ...gearTypes] : kitTypes;
-  const types = new Map(names.map((name) => [name, name]));
+  const types = new Map(kitTypes.map((name) => [name, name]));
   for (const [, name, alias] of code.matchAll(/\b(\w+)\s+as\s+(\w+)/g)) {
     if (types.has(name)) types.set(alias, types.get(name));
   }
@@ -727,15 +734,16 @@ function checkCombatLayers(file, code, literals, report) {
     const [, name, variant] = match;
     const type = types.get(name);
     if (!type) continue;
-    if (type === "LocalStateEnum" && variant === "Empty") continue;
-    if (type === "OperatorId" ? variant === "from_id_or_alias" : /^[a-z_]/.test(variant)) continue;
+    if (type === "OperatorId" && ["from_id_or_alias", "as_char_id", "as_slug", "ALL", "COUNT"].includes(variant)) {
+      continue;
+    }
     report(match.index, "forbidden combat reference " + name + "::" + variant);
   }
 }
 
 // 10b & 10c. Keep hot-path SimMove compact and FormId static (< 16).
 function checkActionContracts(file, code, report) {
-  if (file === "operators/builder.rs") {
+  if (file === "engine/types.rs") {
     const decl = /\bpub\s+struct\s+SimMove\s*\{/.exec(code);
     if (!decl) return report(0, "#10b missing SimMove declaration");
     let depth = 0;
@@ -758,7 +766,7 @@ function checkActionContracts(file, code, report) {
     }
     if (count > 16) report(decl.index, "#10b SimMove has " + count + " fields (maximum 16)");
   }
-  if (/^operators\/[^/]+\.rs$/.test(file)) {
+  if (/^kits\/operators\/[^/]+\.rs$/.test(file)) {
     const impls = [...code.matchAll(/\bimpl\s+FormId\s*\{[\s\S]*?^}/gm)];
     for (const match of code.matchAll(/\b(FormId|Self)\s*\(\s*([^)]*)\)/g)) {
       if (match[1] === "Self" && !impls.some((m) => m.index < match.index && match.index < m.index + m[0].length)) {
@@ -779,7 +787,7 @@ const rustProdDirs = [
   path.join(ROOT, "crates/dijiang-solver/src"),
   path.join(ROOT, "crates/combat-solver/src"),
 ];
-const combatRoot = path.dirname(opsDir);
+const combatRoot = path.join(ROOT, "crates/combat-solver/src");
 
 for (const dir of rustProdDirs) {
   for (const file of walkFiles(dir, [".rs"])) {
@@ -810,34 +818,23 @@ for (const dir of rustProdDirs) {
   }
 }
 
-// Check #10d: Every `formId` in `src/lib/domains/combat/forms.ts` must match Rust `DERIVED_FORMS`
-// for the same operator slug (prevents TS/Rust derived-form drift across versions).
-const formsTsPath = "src/lib/domains/combat/forms.ts";
-const formsTsSource = fs.readFileSync(path.join(ROOT, formsTsPath), "utf8");
-const rustDerivedBySlug = new Map();
-for (const op of identity.operators) {
-  const slug = op.slug;
-  const rsPath = path.join(opsDir, `${slug}.rs`);
-  if (!fs.existsSync(rsPath)) continue;
-  const rsSrc = fs.readFileSync(rsPath, "utf8");
-  const m = /const\s+DERIVED_FORMS\s*:\s*&'static\s*\[\s*\(FormId,\s*&'static\s*str\)\s*\]\s*=\s*&\[([\s\S]*?)\];/.exec(rsSrc);
-  const forms = new Set();
-  if (m) {
-    for (const pair of m[1].matchAll(/\(\s*[A-Za-z0-9_:]+\s*,\s*"([^"]+)"\s*\)/g)) {
-      forms.add(pair[1]);
+// Check #10d: Every `formId` in generated `src/lib/domains/combat/forms.gen.ts` must exist in Rust kits/operators/<slug>.rs
+const formsTsPath = "src/lib/domains/combat/forms.gen.ts";
+if (fs.existsSync(path.join(ROOT, formsTsPath))) {
+  const formsTsSource = fs.readFileSync(path.join(ROOT, formsTsPath), "utf8");
+  for (const block of formsTsSource.matchAll(/\{\s*operatorId:\s*OPERATOR_ID\.([a-z0-9_]+),([\s\S]*?)\},/g)) {
+    const slug = block[1];
+    const formMatch = /\bformId:\s*"([^"]+)"/.exec(block[2]);
+    if (!formMatch) continue;
+    const formId = formMatch[1];
+    const rsPath = path.join(opsDir, `${slug}.rs`);
+    const rsSrc = fs.existsSync(rsPath) ? fs.readFileSync(rsPath, "utf8") : "";
+    if (!rsSrc.includes(`"${formId}"`)) {
+      fail(`${formsTsPath}: formId "${formId}" for operator "${slug}" is not declared in crates/combat-solver/src/kits/operators/${slug}.rs`);
     }
   }
-  rustDerivedBySlug.set(slug, forms);
-}
-for (const block of formsTsSource.matchAll(/\{\s*operatorId:\s*OPERATOR_ID\.([a-z0-9_]+),([\s\S]*?)\},/g)) {
-  const slug = block[1];
-  const formMatch = /\bformId:\s*"([^"]+)"/.exec(block[2]);
-  if (!formMatch) continue;
-  const formId = formMatch[1];
-  const rustForms = rustDerivedBySlug.get(slug);
-  if (!rustForms || !rustForms.has(formId)) {
-    fail(`${formsTsPath}: formId "${formId}" for operator "${slug}" is not declared in crates/combat-solver/src/operators/${slug}.rs DERIVED_FORMS`);
-  }
+} else {
+  fail(`Missing generated ${formsTsPath}; run: just codegen`);
 }
 
 if (errors.length > 0) {

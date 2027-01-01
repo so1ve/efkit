@@ -1,9 +1,8 @@
 use serde::{Deserialize, Serialize};
 
 use super::{
-    CombatError, DerivedPolicyEntry, DerivedPolicyMeta, ElemResMap, GearScope, OperatorPanelReport,
-    ProgramComparisonReport, ResolvedRole, RoleIntent, ScenarioMode, SlotRoleReport, TierKey,
-    TierSolutionReport,
+    CombatError, DerivedPolicyMeta, ElemResMap, OperatorPanelReport, ProgramComparisonReport,
+    ScenarioMode, SlotCapabilityReport, TierKey, TierSolutionReport,
 };
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
@@ -99,8 +98,6 @@ pub struct SlotLoadoutInput {
     pub weapon_pool: Option<Vec<WeaponCandidateInput>>,
     pub equip_ids: [String; 4],
     pub equip_forge: u8,
-    #[serde(default)]
-    pub role_intent: RoleIntent,
     #[serde(default)]
     pub weapon_locked: bool,
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -214,7 +211,7 @@ pub struct ComputePanelsResponse {
     pub error: Option<CombatError>,
     pub panels: Vec<Option<OperatorPanelReport>>,
     pub derived_policies: Vec<DerivedPolicyMeta>,
-    pub resolved_roles: Vec<SlotRoleReport>,
+    pub slot_capabilities: Vec<SlotCapabilityReport>,
     #[serde(default)]
     pub palette_by_slot: Vec<OperatorPaletteReport>,
 }
@@ -313,76 +310,10 @@ impl ProgramInstruction {
 #[derive(Clone, Debug, Serialize, Deserialize)]
 #[cfg_attr(feature = "ts-export", derive(ts_rs::TS))]
 #[serde(rename_all = "camelCase")]
-pub struct CombatSolveRequest {
-    pub squad: Vec<SlotLoadoutInput>,
-    pub target: TargetInput,
-    pub scenario: ScenarioMode,
-    #[serde(default)]
-    pub timed_seconds: f64,
-    pub gear_scope: GearScope,
-    #[serde(default)]
-    pub pinned_main_control: Option<String>,
-    /// Optional pinned global in-game Combo Skill priority order (operator IDs, highest first).
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    #[cfg_attr(feature = "ts-export", ts(optional))]
-    pub pinned_combo_priority: Option<Vec<String>>,
-    /// Optional per-weapon copy limits across the squad. When `Some`, unlocked slots may not
-    /// collectively exceed the configured copy count for any weapon ID.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    #[cfg_attr(feature = "ts-export", ts(optional))]
-    pub weapon_copy_limits: Option<std::collections::BTreeMap<String, u8>>,
-    #[serde(default)]
-    pub derived_policies: Vec<DerivedPolicyEntry>,
-    /// If present, optimizes unlocked gear specifically for this pinned manual program.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    #[cfg_attr(feature = "ts-export", ts(optional))]
-    pub pinned_program: Option<Vec<ProgramInstruction>>,
-    #[serde(default)]
-    pub auto_consumables: bool,
-}
-
-#[derive(Clone, Debug, Serialize, Deserialize)]
-#[cfg_attr(feature = "ts-export", derive(ts_rs::TS))]
-#[serde(rename_all = "camelCase")]
-pub struct CombatSolveResponse {
-    pub ok: bool,
-    #[serde(skip_serializing_if = "Option::is_none")]
-    #[cfg_attr(feature = "ts-export", ts(optional))]
-    pub error: Option<CombatError>,
-    pub tiers: Vec<TierSolutionReport>,
-    #[serde(skip_serializing_if = "Option::is_none")]
-    #[cfg_attr(feature = "ts-export", ts(optional))]
-    pub pinned_solution: Option<TierSolutionReport>,
-    pub derived_policies: Vec<DerivedPolicyMeta>,
-    pub sims_evaluated: u32,
-    pub search_complete: bool,
-}
-
-impl CombatSolveResponse {
-    pub fn err(error: CombatError) -> Self {
-        Self {
-            ok: false,
-            error: Some(error),
-            tiers: Vec::new(),
-            pinned_solution: None,
-            derived_policies: Vec::new(),
-            sims_evaluated: 0,
-            search_complete: false,
-        }
-    }
-}
-
-#[derive(Clone, Debug, Serialize, Deserialize)]
-#[cfg_attr(feature = "ts-export", derive(ts_rs::TS))]
-#[serde(rename_all = "camelCase")]
 pub struct CombatReplayRequest {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     #[cfg_attr(feature = "ts-export", ts(optional))]
     pub tier: Option<TierKey>,
-    // One role per occupied slot, in the order of the solution's resolved roles.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    #[cfg_attr(feature = "ts-export", ts(optional))]
-    pub resolved_roles: Option<Vec<ResolvedRole>>,
     pub squad: Vec<SlotLoadoutInput>,
     pub target: TargetInput,
     pub scenario: ScenarioMode,

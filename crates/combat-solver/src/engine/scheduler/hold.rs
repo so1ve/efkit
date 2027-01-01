@@ -1,7 +1,7 @@
 use crate::api::{Elem, EnemyBadgeEntry, HoldKind, InstructionActionKind, MoveBlockReason};
 use crate::engine::observers::{SimEvent, SimSink, StepEnd, StepStart};
 use crate::engine::world::{SquadSlotStatic, WorldState};
-use crate::operators::{BuffConsumeOn, BuffStat, WaitTarget};
+use crate::rules::{BuffConsumeOn, BuffStat, WaitTarget};
 
 use super::stepper::SimStepper;
 
@@ -82,6 +82,7 @@ pub(super) fn snapshot_covered_buffs(world: &WorldState, slot_u8: u8, elem: Elem
                 | BuffStat::CritRate
                 | BuffStat::CritDmg
                 | BuffStat::IgnoreRes
+                | BuffStat::ResShred
                 | BuffStat::FinalStrike { .. }
                 | BuffStat::BurstTaken
                 | BuffStat::Vuln => {

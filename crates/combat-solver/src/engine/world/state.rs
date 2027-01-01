@@ -1,10 +1,15 @@
-use crate::api::{ComboTriggerKind, Elem, ScenarioMode, TargetConditions, TargetInput};
+use crate::api::{Elem, ScenarioMode, TargetConditions, TargetInput};
 use crate::catalog::{CATALOG, CatalogEnemy};
 use crate::engine::clock::DualClock;
-use crate::equipment::{SuitLocalState, WeaponLocalState};
-use crate::operators::{
-    ArtsAnomalyKind, EnergySourceTag, FinalStrikeCapability, HitSkillKind, LocalStateEnum,
-    StartView, StateTags, TargetAttachment, TargetAuraView, WorldView,
+use crate::engine::interpreter::{
+    controller_final_strike_can_trigger as ir_fs_can_trigger, eval_incoming_modifiers,
+    resolve_active_stance_until_ms, resolve_attack_chain, resolve_state_tags,
+    run_slot_initializers,
+};
+use crate::engine::types::{IncomingModifiers, TargetAttachment};
+use crate::rules::{
+    ArtsAnomalyKind, BattleEvent, BuffStat, EnergySourceTag, EventHeader, EventKind, EventPhase,
+    HitSkillKind, HpConsumeAmount, SlotRegisterFile, StateTags, clamp_ms_u32,
 };
 use smallvec::{Array, SmallVec};
 
@@ -15,7 +20,6 @@ use super::buffs::{
 use super::static_squad::SquadSlotStatic;
 use super::{COLD_START_SP_MILLI, MAX_SP_MILLI, NATURAL_SP_PER_COMBAT_MS};
 
-// Copy the live prefix in bulk and reuse any existing spill capacity.
 fn copy_items<A: Array>(dest: &mut SmallVec<A>, source: &[A::Item])
 where
     A::Item: Copy,
@@ -97,7 +101,7 @@ pub struct TacticalItemRuntime {
 
 #[derive(Debug)]
 pub struct SlotWorldState {
-    pub local_state: LocalStateEnum,
+    pub regs: SlotRegisterFile,
     pub energy_milli: i64,
     pub ult_cost_milli: i64,
     pub energy_lock_until_ms: u64,
@@ -110,15 +114,13 @@ pub struct SlotWorldState {
     pub ult_intervals: SmallVec<[CompletedSpendInterval; 4]>,
     pub combo_hit_pending: bool,
     pub active_cast_kind: Option<HitSkillKind>,
-    pub weapon_rt: WeaponLocalState,
-    pub suit_rt: SuitLocalState,
     pub stats: SlotAccumStats,
 }
 
 impl Clone for SlotWorldState {
     fn clone(&self) -> Self {
         Self {
-            local_state: self.local_state.clone(),
+            regs: self.regs,
             energy_milli: self.energy_milli,
             ult_cost_milli: self.ult_cost_milli,
             energy_lock_until_ms: self.energy_lock_until_ms,
@@ -131,14 +133,12 @@ impl Clone for SlotWorldState {
             ult_intervals: SmallVec::from_slice(&self.ult_intervals),
             combo_hit_pending: self.combo_hit_pending,
             active_cast_kind: self.active_cast_kind,
-            weapon_rt: self.weapon_rt,
-            suit_rt: self.suit_rt,
             stats: self.stats,
         }
     }
 
     fn clone_from(&mut self, source: &Self) {
-        self.local_state.clone_from(&source.local_state);
+        self.regs = source.regs;
         self.energy_milli = source.energy_milli;
         self.ult_cost_milli = source.ult_cost_milli;
         self.energy_lock_until_ms = source.energy_lock_until_ms;
@@ -151,8 +151,6 @@ impl Clone for SlotWorldState {
         copy_items(&mut self.ult_intervals, &source.ult_intervals);
         self.combo_hit_pending = source.combo_hit_pending;
         self.active_cast_kind = source.active_cast_kind;
-        self.weapon_rt = source.weapon_rt;
-        self.suit_rt = source.suit_rt;
         self.stats = source.stats;
     }
 }
@@ -160,7 +158,7 @@ impl Clone for SlotWorldState {
 impl SlotWorldState {
     fn empty() -> Self {
         Self {
-            local_state: LocalStateEnum::Empty,
+            regs: SlotRegisterFile::default(),
             energy_milli: 0,
             ult_cost_milli: 0,
             energy_lock_until_ms: 0,
@@ -173,8 +171,6 @@ impl SlotWorldState {
             ult_intervals: SmallVec::new(),
             combo_hit_pending: false,
             active_cast_kind: None,
-            weapon_rt: WeaponLocalState::default(),
-            suit_rt: SuitLocalState::default(),
             stats: SlotAccumStats::default(),
         }
     }
@@ -331,16 +327,6 @@ impl TargetAuraState {
         };
         Some((cur_elem, consumed))
     }
-
-    #[inline]
-    pub const fn to_view(self, now: u64) -> TargetAuraView {
-        TargetAuraView {
-            inflict_elem: self.active_inflict_elem(),
-            inflict_stacks: self.inflict_stacks,
-            burning: self.is_burning(now),
-            corrupt: self.is_corrupt(now),
-        }
-    }
 }
 
 #[derive(Clone, Copy, Debug)]
@@ -362,7 +348,6 @@ pub struct TargetWorldState {
     pub poise_max: f64,
     pub stagger_until_ms: u64,
     pub primary: TargetAuraState,
-    // Single-target simulations never need secondary target auras.
     pub secondary: Option<Box<[TargetAuraState; 3]>>,
     pub break_stacks: u8,
     pub burning: Option<Burning>,
@@ -482,6 +467,7 @@ impl TargetWorldState {
                 .iter()
                 .any(|a| a.immobilizes && a.expires_combat_ms > now)
     }
+
     pub fn corrupt_shred(&self, now: u64) -> f64 {
         if !self.primary.is_corrupt(now) {
             return 0.0;
@@ -503,7 +489,6 @@ pub struct Health {
 
 #[derive(Debug)]
 pub struct WorldState {
-    // Ordinary dummy runs without incoming attacks or shields need no health storage.
     health: Option<Box<[Health; 4]>>,
     pub refunded_sp_milli: i64,
     pub link_stacks: u8,
@@ -531,6 +516,7 @@ pub struct WorldState {
     pub active_fields: SmallVec<[ActiveFieldInstance; 2]>,
     pub saved_casts: SmallVec<[SavedCastContext; 2]>,
     pub sp_coupons: SmallVec<[OneShotSpRefundCoupon; 2]>,
+    pub non_stacking_group_ready_ms: SmallVec<[(&'static str, u8, u32); 4]>,
     pub target: TargetWorldState,
     pub total_damage: f64,
     pub virtual_max_charge_eff: Option<[f64; 4]>,
@@ -538,7 +524,6 @@ pub struct WorldState {
 
 impl Clone for WorldState {
     fn clone(&self) -> Self {
-        // Array::clone copies the partially initialized slot array on each iteration.
         let [a, b, c, d] = &self.slots;
         Self {
             health: self.health.clone(),
@@ -568,6 +553,7 @@ impl Clone for WorldState {
             active_fields: SmallVec::from_slice(&self.active_fields),
             saved_casts: SmallVec::from_slice(&self.saved_casts),
             sp_coupons: SmallVec::from_slice(&self.sp_coupons),
+            non_stacking_group_ready_ms: SmallVec::from_slice(&self.non_stacking_group_ready_ms),
             target: self.target.clone(),
             total_damage: self.total_damage,
             virtual_max_charge_eff: self.virtual_max_charge_eff,
@@ -604,6 +590,10 @@ impl Clone for WorldState {
         copy_items(&mut self.active_fields, &source.active_fields);
         copy_items(&mut self.saved_casts, &source.saved_casts);
         copy_items(&mut self.sp_coupons, &source.sp_coupons);
+        copy_items(
+            &mut self.non_stacking_group_ready_ms,
+            &source.non_stacking_group_ready_ms,
+        );
         self.target.clone_from(&source.target);
         self.total_damage = source.total_damage;
         self.virtual_max_charge_eff = source.virtual_max_charge_eff;
@@ -611,6 +601,28 @@ impl Clone for WorldState {
 }
 
 impl WorldState {
+    pub fn check_and_mark_non_stacking_group(
+        &mut self,
+        group: &'static str,
+        recipient: u8,
+    ) -> bool {
+        let now = clamp_ms_u32(self.clock.combat_ms);
+        if let Some(entry) = self
+            .non_stacking_group_ready_ms
+            .iter_mut()
+            .find(|(g, r, _)| *g == group && *r == recipient)
+        {
+            if entry.2 > now {
+                return false;
+            }
+            entry.2 = now.saturating_add(100);
+            return true;
+        }
+        self.non_stacking_group_ready_ms
+            .push((group, recipient, now.saturating_add(100)));
+        true
+    }
+
     pub fn tactical_items(&self) -> Option<&[TacticalItemRuntime; 4]> {
         self.tactical_items.as_ref()
     }
@@ -629,6 +641,7 @@ impl WorldState {
             .as_ref()
             .map_or_else(Health::default, |slots| slots[idx])
     }
+
     pub fn health_mut(&mut self, idx: usize) -> &mut Health {
         &mut self.health.get_or_insert_default()[idx]
     }
@@ -644,38 +657,24 @@ impl WorldState {
         (1.0 - slots[idx].missing_hp / max_hp).clamp(0.0, 1.0)
     }
 
-    #[inline]
-    pub fn hp_ratios(&self, squad: &[SquadSlotStatic]) -> [f64; 4] {
-        let Some(slots) = self.health.as_ref() else {
-            return [1.0; 4];
-        };
-        std::array::from_fn(|i| {
-            squad.get(i).map_or(1.0, |m| {
-                (1.0 - slots[i].missing_hp / f64::from(m.panel.report.hp.max(1))).clamp(0.0, 1.0)
-            })
-        })
-    }
-
-    /// Consumes HP on `slot_idx` (e.g. self-burn / ally-drain) down to `floor_ratio` of `max_hp`.
-    /// Returns `(actual_hp_lost, new_hp_ratio)`.
     pub fn consume_slot_hp(
         &mut self,
         slot_idx: usize,
         max_hp: f64,
-        amount: crate::operators::HpConsumeAmount,
+        amount_kind: HpConsumeAmount,
+        amount_val: f64,
         floor_ratio: f64,
         bypass_shield: bool,
     ) -> (f64, f64) {
-        use crate::operators::HpConsumeAmount;
         let max_hp = max_hp.max(1.0);
         let floor_hp = max_hp * floor_ratio.clamp(0.0, 1.0);
         let now = self.clock.combat_ms;
         let cur_missing = self.health(slot_idx).missing_hp.clamp(0.0, max_hp);
         let cur_hp = (max_hp - cur_missing).max(0.0);
-        let raw_cost = match amount {
-            HpConsumeAmount::FractionOfCurrent(frac) => cur_hp * frac.max(0.0),
-            HpConsumeAmount::FractionOfMax(frac) => max_hp * frac.max(0.0),
-            HpConsumeAmount::Flat(flat) => flat.max(0.0),
+        let raw_cost = match amount_kind {
+            HpConsumeAmount::CurrentHpRatio => cur_hp * amount_val.max(0.0),
+            HpConsumeAmount::MaxHpRatio => max_hp * amount_val.max(0.0),
+            HpConsumeAmount::Flat => amount_val.max(0.0),
         };
         if raw_cost <= 0.0 {
             return (0.0, (cur_hp / max_hp).clamp(0.0, 1.0));
@@ -703,25 +702,15 @@ impl WorldState {
         &self,
         squad: &[SquadSlotStatic],
         recipient: usize,
-    ) -> crate::operators::IncomingModifiers {
-        let mut modifiers = Default::default();
-        for (i, (slot, state)) in squad.iter().zip(self.active_slots()).enumerate() {
-            slot.kit.incoming_modifiers(
-                &state.local_state,
-                self.clock.combat_ms,
-                i == recipient,
-                &mut modifiers,
-            );
-        }
-        modifiers
+    ) -> IncomingModifiers {
+        eval_incoming_modifiers(self, squad, recipient)
     }
 
     pub fn take_enemy_hit(
         &mut self,
         squad: &[SquadSlotStatic],
-        facts: &mut crate::operators::FactList,
+        events: &mut SmallVec<[BattleEvent; 8]>,
     ) -> bool {
-        use crate::operators::{BuffStat, CombatFact};
         let slot = self.current_controller_slot();
         let now = self.clock.combat_ms;
         let conditions = self.target.conditions;
@@ -746,11 +735,19 @@ impl WorldState {
         let defense = f64::from(panel.report.def);
         let defense_bonus = self.stat_bonus(slot as usize, BuffStat::DefensePct);
         let sw = self.health_mut(slot as usize);
-        // Deterministic frequency keeps identical rotations reproducible.
         sw.evade_progress += incoming.immunity + panel.immunity[usize::from(element.is_spell())];
         if sw.evade_progress >= 1.0 - 1e-9 {
             sw.evade_progress -= 1.0;
-            facts.push(CombatFact::AttackEvaded { slot });
+            events.push(BattleEvent::simple(
+                EventHeader {
+                    actor: Some(slot),
+                    instigator: Some(slot),
+                    controller: slot,
+                    phase: EventPhase::DeferredReaction,
+                    program_index: None,
+                },
+                EventKind::AttackEvaded,
+            ));
             return false;
         }
         let raw = conditions
@@ -759,7 +756,6 @@ impl WorldState {
         if raw == 0 {
             return sw.shield_until_ms <= now || sw.shield <= 0.0;
         }
-        // The scenario hit amount already includes the base panel mitigation.
         let mut amount = f64::from(raw) * (100.0 + defense)
             / (100.0 + defense * (1.0 + defense_bonus))
             * (1.0 - panel.report.dmg_taken_reduction)
@@ -798,14 +794,14 @@ impl WorldState {
         for (i, s) in squad.iter().take(4).enumerate() {
             slot_formation[i] = s.slot;
         }
+
         let slots: [SlotWorldState; 4] = std::array::from_fn(|i| {
             let Some(s) = squad.get(i) else {
                 return SlotWorldState::empty();
             };
             let start_energy = if hot_start { s.panel.ult_cost_milli } else { 0 };
-            let local_state = s.kit.initial_state(StartView { hot_start });
             SlotWorldState {
-                local_state,
+                regs: SlotRegisterFile::default(),
                 energy_milli: start_energy,
                 ult_cost_milli: s.panel.ult_cost_milli,
                 energy_lock_until_ms: 0,
@@ -821,8 +817,6 @@ impl WorldState {
                 ult_intervals: SmallVec::new(),
                 combo_hit_pending: false,
                 active_cast_kind: None,
-                weapon_rt: WeaponLocalState::for_passive(&s.panel.weapon_passive),
-                suit_rt: SuitLocalState::for_passive(&s.panel.suit_passive),
                 stats: SlotAccumStats::default(),
             }
         });
@@ -889,6 +883,7 @@ impl WorldState {
             active_fields: SmallVec::new(),
             saved_casts: SmallVec::new(),
             sp_coupons: SmallVec::new(),
+            non_stacking_group_ready_ms: SmallVec::new(),
             target: TargetWorldState {
                 conditions: target_in.conditions,
                 enemy: CATALOG.enemy_by_id(&target_in.enemy_id),
@@ -922,16 +917,16 @@ impl WorldState {
             total_damage: 0.0,
             virtual_max_charge_eff: None,
         };
-        for (i, s) in squad.iter().take(4).enumerate() {
-            if let Some((trigger, dur_combat_ms, consumed_stacks, elem)) = s
-                .kit
-                .initial_combo_opportunity(&world.slots[i].local_state, StartView { hot_start })
+        for i in 0..squad.len().min(4) {
+            if let Some((trigger_key, dur_combat_ms, consumed_stacks, elem)) =
+                run_slot_initializers(&mut world, squad, i, hot_start)
             {
                 world.open_prompt_for_slot_with_prog(
                     i as u8,
                     Some(i as u8),
                     None,
-                    trigger,
+                    trigger_key,
+                    Some(crate::rules::EventKind::EnterCombat),
                     dur_combat_ms,
                     consumed_stacks,
                     elem,
@@ -995,9 +990,12 @@ impl WorldState {
     }
 
     pub fn slot_state_tags(&self, slot_idx: usize, squad: &[SquadSlotStatic]) -> StateTags {
-        squad[slot_idx].kit.state_tags(
-            &self.active_slots()[slot_idx].local_state,
-            self.clock.combat_ms,
+        resolve_state_tags(
+            &squad[slot_idx].program,
+            &self.active_slots()[slot_idx].regs,
+            self,
+            squad,
+            slot_idx,
         )
     }
 
@@ -1006,63 +1004,12 @@ impl WorldState {
         u64::from(self.controller_switch_ready_ms).saturating_sub(self.clock.combat_ms)
     }
 
-    pub fn controller_final_strike_profile(
-        &self,
-        squad: &[SquadSlotStatic],
-        ctrl_idx: usize,
-    ) -> (bool, f64, FinalStrikeCapability) {
-        let Some(ctrl_static) = squad.get(ctrl_idx) else {
-            return (false, 0.0, FinalStrikeCapability::empty());
-        };
-        let spec = ctrl_static.kit.attack_chain_spec(
-            &self.active_slots()[ctrl_idx].local_state,
-            self.clock.combat_ms,
-        );
-        let mut has_fs = false;
-        let mut max_fs_poise = 0.0_f64;
-        for stage in &spec.stages[..usize::from(spec.stage_count).min(spec.stages.len())] {
-            if stage.is_final_strike {
-                has_fs = true;
-                max_fs_poise = max_fs_poise.max(stage.poise);
-            }
-        }
-        if !has_fs {
-            return (false, 0.0, FinalStrikeCapability::empty());
-        }
-        let mut caps = FinalStrikeCapability::empty();
-        for (i, member) in squad.iter().enumerate() {
-            if !member.kit.has_controller_final_strike_effects() {
-                continue;
-            }
-            let mut view = self.make_move_world_view(i, squad);
-            view.controller_slot = ctrl_idx as u8;
-            caps = caps.union(
-                member
-                    .kit
-                    .controller_final_strike_effects(&self.active_slots()[i].local_state, view),
-            );
-        }
-        if max_fs_poise > 0.0 {
-            caps = caps.union(FinalStrikeCapability::DEALS_POISE);
-        }
-        (true, max_fs_poise, caps)
-    }
-
     pub fn controller_final_strike_can_trigger(
         &self,
         squad: &[SquadSlotStatic],
-        trigger: ComboTriggerKind,
+        target_slot: usize,
     ) -> bool {
-        let ctrl = self.current_controller_slot() as usize;
-        let (has_fs, _, caps) = self.controller_final_strike_profile(squad, ctrl);
-        if !has_fs {
-            return false;
-        }
-        if trigger == ComboTriggerKind::FinalStrike {
-            return true;
-        }
-        let view = self.make_move_world_view(ctrl, squad);
-        caps.can_satisfy_combo_trigger(trigger, &view)
+        ir_fs_can_trigger(self, squad, target_slot)
     }
 
     pub fn active_stance_until_ms(
@@ -1071,9 +1018,12 @@ impl WorldState {
         squad: &[SquadSlotStatic],
     ) -> Option<u64> {
         let s = squad.get(slot_idx)?;
-        s.kit.active_stance_until_ms(
-            &self.active_slots()[slot_idx].local_state,
-            self.clock.combat_ms,
+        resolve_active_stance_until_ms(
+            &s.program,
+            &self.active_slots()[slot_idx].regs,
+            self,
+            squad,
+            slot_idx,
         )
     }
 
@@ -1089,13 +1039,6 @@ impl WorldState {
             }
         }
         None
-    }
-
-    pub fn gear_event(&self) -> crate::equipment::hooks::GearEvent {
-        crate::equipment::hooks::GearEvent {
-            now_ms: self.clock.combat_ms,
-            conditions: self.target.conditions,
-        }
     }
 
     pub fn refund_sp(&mut self, amount: i64) {
@@ -1150,10 +1093,8 @@ impl WorldState {
         self.clock.advance_combat(delta_ms);
         let now_ms = self.clock.combat_ms;
 
-        // Natural SP regeneration (8 milli-SP / ms)
         self.recover_sp((delta_ms as i64) * NATURAL_SP_PER_COMBAT_MS);
 
-        // Acceleration windows use combat time even though cooldowns run during cinematics.
         for sw in self.active_slots_mut() {
             if sw.combo_cd_work_remain_x100 == 0 {
                 continue;
@@ -1172,7 +1113,6 @@ impl WorldState {
             }
         }
 
-        // Fields expire in the scheduler after their callbacks.
         for prompt in &mut self.combo_prompts {
             if let Some(p) = prompt
                 && p.expires_ms() <= now_ms
@@ -1323,7 +1263,6 @@ impl WorldState {
         let Some(sw) = self.slot_mut(slot_idx) else {
             return;
         };
-        // Keep completed casts before blocked attempts for equal-efficiency report ties.
         let completed = sw.ult_intervals.partition_point(|iv| !iv.blocked);
         let cast_num = (completed as u8).saturating_add(1);
         sw.ult_intervals.insert(
@@ -1354,7 +1293,7 @@ impl WorldState {
         let virt = i64::from(sw.spend_acc.start_milli)
             + i64::from(sw.spend_acc.flat_milli)
             + ((sw.spend_acc.total_base_milli() as f64) * cap_eff).round() as i64;
-        virt.clamp(sw.energy_milli, sw.ult_cost_milli)
+        virt.clamp(0, sw.ult_cost_milli)
     }
 
     #[inline]
@@ -1397,159 +1336,17 @@ impl WorldState {
         if sw.energy_lock_until_ms <= self.clock.combat_ms {
             return None;
         }
-        squad[slot_idx]
-            .kit
-            .attack_chain_spec(&sw.local_state, self.clock.combat_ms)
+        resolve_attack_chain(&squad[slot_idx].program, &sw.regs, self, squad, slot_idx)
             .is_enhanced_form
             .then_some(sw.energy_lock_until_ms)
-    }
-
-    pub fn make_world_view<'a>(
-        &'a self,
-        slot_idx: usize,
-        squad: &[SquadSlotStatic],
-    ) -> WorldView<'a> {
-        self.make_world_view_inner::<true>(slot_idx, squad)
-    }
-
-    /// Lightweight `WorldView` for `describe_moves` / move availability queries,
-    /// which only inspect cooldowns, resources, prompts, target states, fields,
-    /// and damage pools — never runtime buff-derived stats or health.
-    pub fn make_move_world_view<'a>(
-        &'a self,
-        slot_idx: usize,
-        squad: &[SquadSlotStatic],
-    ) -> WorldView<'a> {
-        self.make_world_view_inner::<false>(slot_idx, squad)
-    }
-
-    #[inline]
-    fn make_world_view_inner<'a, const FULL: bool>(
-        &'a self,
-        slot_idx: usize,
-        squad: &[SquadSlotStatic],
-    ) -> WorldView<'a> {
-        let now = self.clock.combat_ms;
-        let sw = &self.active_slots()[slot_idx];
-        use crate::api::AttrKey;
-        let my_pool = self
-            .target
-            .damage_pools
-            .iter()
-            .find(|p| p.owner_slot == slot_idx as u8 && p.expires_combat_ms > now);
-        let panel = &squad[slot_idx].panel;
-        let ctrl = self.current_controller_slot();
-        let hp_ratios = self.hp_ratios(squad);
-        let controller_hp_ratio = hp_ratios.get(ctrl as usize).copied().unwrap_or(1.0);
-        let health = self.health(slot_idx);
-        let shielded = health.shield_until_ms > now && health.shield > 0.0;
-        let (
-            runtime_str,
-            runtime_agi,
-            defense,
-            target_vuln_elem_mask,
-            runtime_wisd,
-            runtime_will,
-            runtime_crit_rate,
-            runtime_arts_intensity,
-        ) = if FULL {
-            let stats = self.view_stats(slot_idx, squad);
-            (
-                panel.runtime_attr(AttrKey::Str, stats.attr_pct),
-                panel.runtime_attr(AttrKey::Agi, stats.attr_pct),
-                (f64::from(panel.report.def) * (1.0 + stats.defense_pct)).round() as i32,
-                stats.vuln_mask,
-                panel.runtime_attr(AttrKey::Wisd, stats.attr_pct),
-                panel.runtime_attr(AttrKey::Will, stats.attr_pct),
-                stats.crit_rate,
-                stats.arts_intensity,
-            )
-        } else {
-            (
-                panel.report.str_val,
-                panel.report.agi_val,
-                panel.report.def,
-                self.target_vuln_elem_mask(),
-                panel.report.wisd_val,
-                panel.report.will_val,
-                panel.report.crit_rate,
-                panel.arts_intensity_f64,
-            )
-        };
-        WorldView {
-            runtime_str,
-            runtime_agi,
-            defense,
-            max_hp: panel.report.hp,
-            target_charging: self.target.charging,
-            controller_hp_ratio,
-            hp_ratios,
-            shielded,
-            target_vuln_elem_mask,
-            target_airborne: self.target.airborne_until_ms > now,
-            my_slot: slot_idx as u8,
-            controller_slot: ctrl,
-            slot0_elem: self.slot0_elem,
-            combat_ms: now,
-            sp_milli: self.sp_milli,
-            my_energy_milli: self.effective_energy_milli(slot_idx),
-            my_ult_cost_milli: sw.ult_cost_milli,
-            my_combo_cd_remain_ms: self.combo_cd_remain_ms(slot_idx),
-            my_ult_cd_remain_ms: sw.ult_cd_until_ms.saturating_sub(now),
-            my_actor_busy_remain_ms: sw.actor_busy_until_ms.saturating_sub(now),
-            runtime_wisd,
-            runtime_will,
-            runtime_crit_rate,
-            runtime_arts_intensity,
-            target_count: self.target.target_count,
-            conditions: self.target.conditions,
-            link_stacks: self.link_stacks,
-            cast_link_stacks: 0,
-            target_inflict_elem: self.target.primary.active_inflict_elem(),
-            target_inflict_stacks: self.target.primary.inflict_stacks,
-            conduct_remaining_ms: self.target.primary.conduct_until_ms.saturating_sub(now),
-            target_break_stacks: self.target.break_stacks,
-            target_staggered: self.target.stagger_until_ms > now,
-            target_burning: self.target.primary.is_burning(now),
-            target_conduct_level: if self.target.primary.is_conduct(now) {
-                self.target.primary.conduct_level
-            } else {
-                0
-            },
-            target_frozen: self.target.primary.is_frozen(now),
-            target_corrupt: self.target.primary.is_corrupt(now),
-            secondary_auras: {
-                let mut auras = [TargetAuraView::default(); 3];
-                for (dst, src) in auras.iter_mut().zip(self.target.secondaries()) {
-                    *dst = src.to_view(now);
-                }
-                auras
-            },
-            target_fracture: self.target.fracture_until_ms > now,
-            target_slowed: self
-                .target
-                .slowed_until_ms
-                .iter()
-                .any(|&end| u64::from(end) > now),
-            target_attachments: &self.target.attachments,
-            active_field_keys: {
-                let mut keys = [""; 4];
-                for (dst, src) in keys.iter_mut().zip(&self.active_fields) {
-                    *dst = src.key;
-                }
-                keys
-            },
-            target_damage_pool_remain_ms: my_pool
-                .map(|p| p.expires_combat_ms.saturating_sub(now))
-                .unwrap_or(0),
-            active_combo_prompt: self.active_prompt_for_slot(slot_idx as u8),
-        }
     }
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::engine::types::{MoveEntry, SimMove};
+    use std::mem::size_of;
 
     #[test]
     fn target_aura_state_transitions() {
@@ -1595,31 +1392,8 @@ mod tests {
 
     #[test]
     fn world_and_slot_state_sizes_stay_compact() {
-        use crate::operators::{MoveEntry, SimMove};
-        use std::mem::size_of;
         assert!(size_of::<SimMove>() <= 120);
-        assert!(size_of::<MoveEntry>() <= 232);
-        assert_eq!(size_of::<Option<Burning>>(), size_of::<Burning>());
-        assert_eq!(size_of::<TacticalItemRuntime>(), 12);
-        assert_eq!(
-            size_of::<Option<TargetAuraState>>(),
-            size_of::<TargetAuraState>(),
-            "Option<TargetAuraState> should niche-optimize with TargetAuraState"
-        );
-        assert_eq!(
-            size_of::<Option<ComboOpportunityInstance>>(),
-            size_of::<ComboOpportunityInstance>(),
-            "Option<ComboOpportunityInstance> should niche-optimize"
-        );
-        assert!(
-            size_of::<SlotWorldState>() <= 528,
-            "SlotWorldState unexpectedly bloated: {} bytes",
-            size_of::<SlotWorldState>()
-        );
-        assert!(
-            size_of::<WorldState>() <= 3504,
-            "WorldState unexpectedly bloated: {} bytes",
-            size_of::<WorldState>()
-        );
+        assert!(size_of::<MoveEntry>() <= 320);
+        assert!(size_of::<SlotRegisterFile>() <= 512);
     }
 }

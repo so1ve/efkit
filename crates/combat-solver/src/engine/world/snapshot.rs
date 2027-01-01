@@ -1,4 +1,5 @@
 use crate::api::{SecondaryTargetSummary, SlotHealthShieldSnap};
+use crate::engine::interpreter::resolve_hud_badges;
 use crate::engine::observers::{SimEvent, SimSink, StepSnapshot};
 
 use super::state::WorldState;
@@ -20,7 +21,10 @@ impl WorldState {
         {
             sink.emit(SimEvent::ComboPromptOpened {
                 slot: member.slot,
-                trigger: p.trigger,
+                trigger_key: p.trigger_key,
+                source_slot: p.source_slot().map(|s| self.formation_slot(s)),
+                source_program_index: p.source_program_index(),
+                causal_fact_key: p.causal_event_kind.map(crate::rules::EventKind::key),
                 controller_slot: self.formation_slot(self.current_controller_slot()),
                 clock: self.clock,
                 ready_combat_ms: self.clock.combat_ms + self.combo_cd_remain_ms(slot_idx),
@@ -62,12 +66,7 @@ impl WorldState {
         let mut badges = Vec::new();
         for (i, s) in squad.iter().enumerate() {
             let sw = &self.active_slots()[i];
-            let before = badges.len();
-            let view = self.make_world_view(i, squad);
-            s.kit.hud_badges(&sw.local_state, view, &mut badges);
-            for badge in &mut badges[before..] {
-                badge.slot = s.slot;
-            }
+            resolve_hud_badges(&s.program, &sw.regs, self, squad, i, &mut badges);
         }
 
         let secondary = self.target.secondaries();

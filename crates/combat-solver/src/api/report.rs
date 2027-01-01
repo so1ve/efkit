@@ -1,9 +1,8 @@
 use serde::{Deserialize, Serialize};
 
 use super::{
-    AttrKey, ComboTriggerKind, Elem, ElemResMap, HoldKind, InstructionActionKind, MoveBlockReason,
-    MultiLaneReport, ProgramInstruction, ResolvedRole, RoleBadgeKey, RoleIntent, SectionKind,
-    SkillSlotKey, StanceId, TargetStateReq, TierKey,
+    AttrKey, Elem, ElemResMap, HoldKind, InstructionActionKind, MoveBlockReason, MultiLaneReport,
+    ProgramInstruction, SectionKind, SkillSlotKey, StanceId, TargetStateReq, TierKey,
 };
 
 #[derive(Clone, Debug, Serialize, Deserialize)]
@@ -69,7 +68,7 @@ pub struct OperatorPanelReport {
     pub active_suit_id: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     #[cfg_attr(feature = "ts-export", ts(optional))]
-    pub stance_badge: Option<RoleBadgeKey>,
+    pub stance_badge: Option<String>,
     #[serde(default)]
     pub stance_id: StanceId,
     pub weapon_skill_id: String,
@@ -79,18 +78,19 @@ pub struct OperatorPanelReport {
     pub gear_stat_contributions: Vec<GearStatContributionReport>,
 }
 
+/// Pure IR-derived slot capability metadata (replaces legacy `SlotRoleReport` / `ResolvedRole`).
 #[derive(Clone, Debug, Serialize, Deserialize)]
 #[cfg_attr(feature = "ts-export", derive(ts_rs::TS))]
 #[serde(rename_all = "camelCase")]
-pub struct SlotRoleReport {
+pub struct SlotCapabilityReport {
     pub slot: u8,
     pub operator_id: String,
-    pub intent: RoleIntent,
-    pub resolved: ResolvedRole,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     #[cfg_attr(feature = "ts-export", ts(optional))]
-    pub badge: Option<RoleBadgeKey>,
-    pub combo_trigger: ComboTriggerKind,
+    pub build_region_badge: Option<String>,
+    pub combo_trigger_key: String,
+    pub is_reactive_combo: bool,
+    pub is_final_strike_combo: bool,
 }
 
 #[derive(Clone, Debug, Serialize, Deserialize)]
@@ -290,7 +290,7 @@ pub enum CueWaitKind {
     ActorAnimationLock,
     SpRegen,
     ComboTrigger {
-        trigger: ComboTriggerKind,
+        trigger_key: String,
         #[serde(default, skip_serializing_if = "Option::is_none")]
         #[cfg_attr(feature = "ts-export", ts(optional))]
         source_slot: Option<u8>,
@@ -351,13 +351,16 @@ pub struct CueWaitReport {
 )]
 pub enum CueLinkageKind {
     ComboFromTrigger {
-        trigger: ComboTriggerKind,
+        trigger_key: String,
         #[serde(default, skip_serializing_if = "Option::is_none")]
         #[cfg_attr(feature = "ts-export", ts(optional))]
         source_slot: Option<u8>,
         #[serde(default, skip_serializing_if = "Option::is_none")]
         #[cfg_attr(feature = "ts-export", ts(optional, type = "number"))]
         source_program_index: Option<usize>,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        #[cfg_attr(feature = "ts-export", ts(optional))]
+        causal_fact_key: Option<String>,
         trigger_event_seq: u32,
     },
     DerivedFollowUp {
@@ -931,7 +934,7 @@ pub struct TierSolutionReport {
     /// Whether simultaneous/overlapping Combo triggers constrained `combo_priority_slots`.
     #[serde(default)]
     pub combo_priority_constrained: bool,
-    pub resolved_roles: Vec<SlotRoleReport>,
+    pub slot_capabilities: Vec<SlotCapabilityReport>,
     pub squad_loadout: Vec<SlotGearChoice>,
     pub panels: Vec<OperatorPanelReport>,
     pub charge_by_slot: Vec<SlotChargeReport>,

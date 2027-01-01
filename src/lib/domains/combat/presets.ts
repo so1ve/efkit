@@ -226,7 +226,6 @@ function instantiatePresets(
           const opId = OPERATOR_ID[spec.slug];
           return createSlotUserInput(opId, {
             rosterEntry: roster?.[opId],
-            roleIntent: "auto",
             weaponOverride: spec.overrideWeaponId ?? null,
           });
         };

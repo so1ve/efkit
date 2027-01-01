@@ -1,15 +1,16 @@
 use crate::api::Elem;
 use crate::engine::damage::{DamageKind, deal_hit_damage};
 use crate::engine::observers::{SimSink, StatusChangeKind};
-use crate::engine::world::{Burning, InflictOutcome, SquadSlotStatic, WorldState};
-use crate::operators::{
-    ArtsAnomalyKind, BuffStat, CombatFact, HitOrder, HitSkillKind, TargetScope,
+use crate::engine::types::HitOrder;
+use crate::engine::world::{Burning, InflictOutcome, SquadSlotStatic, TargetAuraState, WorldState};
+use crate::rules::{
+    ArtsAnomalyKind, BattleEvent, BuffStat, EventKind, EventPhase, HitSkillKind, TargetScope,
 };
 
 use super::procs::{
-    trigger_arts_anomaly_gear, trigger_arts_burst_gear, trigger_arts_consumed_gear, weapon_event,
+    EventList, SyncEventDispatcher, dispatch_arts_anomaly_sync, dispatch_arts_burst_sync,
+    dispatch_arts_consumed_sync, make_header,
 };
-use crate::equipment::hooks::WeaponEvent;
 
 #[inline]
 pub fn arts_anomaly_enhance(em: f64) -> f64 {
@@ -56,17 +57,30 @@ pub struct ConsumeAnomaliesArgs {
     pub corrupt: bool,
 }
 
-fn spell_burst<S: SimSink>(
+fn spell_burst<S: SimSink, D: SyncEventDispatcher>(
     world: &mut WorldState,
     slot: usize,
     squad: &[SquadSlotStatic],
     burst: (Elem, u8, f64),
-    facts: &mut crate::operators::FactList,
+    dispatcher: &mut D,
+    events: &mut EventList,
     sink: &mut S,
 ) -> f64 {
     let (elem, stacks, rate) = burst;
-    trigger_arts_burst_gear(world, slot, squad, elem, stacks, sink);
-    facts.push(CombatFact::SpellBurstTriggered { elem });
+    dispatch_arts_burst_sync(world, slot, elem, stacks, dispatcher, events, sink);
+    let mut bev = BattleEvent::simple(
+        make_header(
+            world,
+            Some(slot as u8),
+            EventPhase::DeferredReaction,
+            sink.source().program_index,
+        ),
+        EventKind::SpellBurstTriggered,
+    );
+    bev.elem = Some(elem);
+    bev.count = stacks;
+    events.push(bev);
+
     let hit = HitOrder::new(
         elem,
         1.6 * rate
@@ -85,33 +99,51 @@ fn spell_burst<S: SimSink>(
         "reaction_spell_burst",
         0.0,
     );
-    deal_hit_damage(world, slot, squad, &hit, DamageKind::Arts, facts, sink)
+    deal_hit_damage(
+        world,
+        slot,
+        squad,
+        &hit,
+        DamageKind::Arts,
+        dispatcher,
+        events,
+        sink,
+    )
 }
 
-fn anomaly_facts(
-    facts: &mut crate::operators::FactList,
+fn push_anomaly_deferred(
+    world: &WorldState,
+    events: &mut EventList,
     source_slot: u8,
     kind: ArtsAnomalyKind,
     levels: u8,
     primary: bool,
+    program_index: Option<usize>,
 ) {
+    let hdr = make_header(
+        world,
+        Some(source_slot),
+        EventPhase::DeferredReaction,
+        program_index,
+    );
     if kind == ArtsAnomalyKind::Frozen {
-        facts.push(CombatFact::TargetControlApplied);
+        events.push(BattleEvent::simple(hdr, EventKind::TargetControlApplied));
     }
-    facts.push(CombatFact::ArtsAnomalyApplied {
-        primary,
-        source_slot,
-        kind,
-        levels,
-    });
+    let mut ev = BattleEvent::simple(hdr, EventKind::ArtsAnomalyApplied);
+    ev.arts_kind = Some(kind);
+    ev.count = levels;
+    ev.flag_a = primary;
+    events.push(ev);
 }
 
-fn apply_status<S: SimSink>(
+#[allow(clippy::too_many_arguments)]
+fn apply_status<S: SimSink, D: SyncEventDispatcher>(
     world: &mut WorldState,
     slot: usize,
     squad: &[SquadSlotStatic],
     args: ArtsAnomalyArgs,
-    facts: &mut crate::operators::FactList,
+    dispatcher: &mut D,
+    events: &mut EventList,
     sink: &mut S,
 ) {
     let now = world.clock.combat_ms;
@@ -164,28 +196,58 @@ fn apply_status<S: SimSink>(
         ArtsAnomalyKind::NaturalBurst => unreachable!(),
     }
     world.active_slots_mut()[slot].stats.anomaly_procs += 1;
-    trigger_arts_anomaly_gear(world, slot, squad, kind, args.from_battle, sink);
-    anomaly_facts(facts, source_slot, kind, level, true);
+    dispatch_arts_anomaly_sync(
+        world,
+        slot,
+        kind,
+        args.from_battle,
+        true,
+        level,
+        dispatcher,
+        events,
+        sink,
+    );
+    push_anomaly_deferred(
+        world,
+        events,
+        source_slot,
+        kind,
+        level,
+        true,
+        sink.source().program_index,
+    );
 }
 
-pub fn trigger_forced_arts_anomaly<S: SimSink>(
+#[allow(clippy::too_many_arguments)]
+pub fn trigger_forced_arts_anomaly<S: SimSink, D: SyncEventDispatcher>(
     world: &mut WorldState,
     slot: usize,
     squad: &[SquadSlotStatic],
     args: ArtsAnomalyArgs,
-    facts: &mut crate::operators::FactList,
+    dispatcher: &mut D,
+    events: &mut EventList,
     sink: &mut S,
 ) {
     if args.scope == TargetScope::SecondaryOnly {
         if !world.target.secondaries().is_empty() {
             if args.kind == ArtsAnomalyKind::NaturalBurst {
-                trigger_arts_burst_gear(world, slot, squad, Elem::Natural, 0, sink);
+                dispatch_arts_burst_sync(world, slot, Elem::Natural, 0, dispatcher, events, sink);
             } else {
                 let now = world.clock.combat_ms;
                 for secondary in world.target.secondaries_mut() {
                     secondary.apply_anomaly(args.kind, now, args.level, args.duration);
                 }
-                trigger_arts_anomaly_gear(world, slot, squad, args.kind, args.from_battle, sink);
+                dispatch_arts_anomaly_sync(
+                    world,
+                    slot,
+                    args.kind,
+                    args.from_battle,
+                    false,
+                    args.level,
+                    dispatcher,
+                    events,
+                    sink,
+                );
             }
         }
     } else if args.kind == ArtsAnomalyKind::NaturalBurst {
@@ -194,20 +256,23 @@ pub fn trigger_forced_arts_anomaly<S: SimSink>(
             slot,
             squad,
             (Elem::Natural, 0, args.enh_rate),
-            facts,
+            dispatcher,
+            events,
             sink,
         );
     } else {
-        apply_status(world, slot, squad, args, facts, sink);
+        apply_status(world, slot, squad, args, dispatcher, events, sink);
     }
 }
 
-pub fn apply_arts_infliction<S: SimSink>(
+#[allow(clippy::too_many_arguments)]
+pub fn apply_arts_infliction<S: SimSink, D: SyncEventDispatcher>(
     world: &mut WorldState,
     slot: usize,
     squad: &[SquadSlotStatic],
     args: ApplyInflictionArgs,
-    facts: &mut crate::operators::FactList,
+    dispatcher: &mut D,
+    events: &mut EventList,
     sink: &mut S,
 ) -> f64 {
     let ApplyInflictionArgs {
@@ -218,6 +283,7 @@ pub fn apply_arts_infliction<S: SimSink>(
         enh_rate,
     } = args;
     let now = world.clock.combat_ms;
+    let program_index = sink.source().program_index;
     let hits_primary = !matches!(scope, TargetScope::SecondaryOnly | TargetScope::UpTo(0));
     let primary = hits_primary.then(|| world.target.primary.apply_inflict(elem, now));
     let sec_limit = match scope {
@@ -244,72 +310,142 @@ pub fn apply_arts_infliction<S: SimSink>(
             distinct_sec_len += 1;
         }
     }
-    // Reacting targets lose their infliction, while untouched targets can retain one.
+
+    // ImmediateReaction infliction event for gear passives (count = targets holding `elem`).
     let mut count = u8::from(world.target.primary.active_inflict_elem() == Some(elem));
     for sec in world.target.secondaries() {
         if sec.active_inflict_elem() == Some(elem) {
             count += 1;
         }
     }
-    weapon_event(
-        world,
-        slot,
-        squad,
-        WeaponEvent::Infliction(elem, count, from_battle),
-        sink,
+    let mut inf_sync = BattleEvent::simple(
+        make_header(
+            world,
+            Some(slot as u8),
+            EventPhase::ImmediateReaction,
+            program_index,
+        ),
+        EventKind::ArtsInflictionApplied,
     );
-    // Identical outcomes are one team trigger. Divergent secondary auras still
-    // notify the squad, without adding secondary damage to the primary DPS.
+    inf_sync.elem = Some(elem);
+    inf_sync.count = count;
+    inf_sync.flag_a = hits_primary;
+    inf_sync.flag_b = from_battle;
+    dispatcher.dispatch_sync(world, EventPhase::ImmediateReaction, inf_sync, events, sink);
+
     for secondary in distinct_sec_outcomes[..distinct_sec_len]
         .iter()
         .flatten()
         .copied()
     {
-        infliction_facts(facts, elem, secondary, false);
+        push_infliction_deferred(
+            world,
+            events,
+            slot as u8,
+            elem,
+            secondary,
+            false,
+            program_index,
+        );
         match secondary {
             InflictOutcome::CrossElement {
+                prev_elem,
                 anomaly_kind,
                 consumed_stacks,
-                ..
             } => {
-                weapon_event(
+                let mut cev = BattleEvent::simple(
+                    make_header(
+                        world,
+                        Some(slot as u8),
+                        EventPhase::ImmediateReaction,
+                        program_index,
+                    ),
+                    EventKind::ArtsInflictionConsumed,
+                );
+                cev.elem = Some(prev_elem);
+                cev.secondary_count = consumed_stacks;
+                dispatcher.dispatch_sync(world, EventPhase::ImmediateReaction, cev, events, sink);
+                dispatch_arts_anomaly_sync(
                     world,
                     slot,
-                    squad,
-                    WeaponEvent::ConsumeInfliction(consumed_stacks),
+                    anomaly_kind,
+                    from_battle,
+                    false,
+                    consumed_stacks,
+                    dispatcher,
+                    events,
                     sink,
                 );
-                trigger_arts_anomaly_gear(world, slot, squad, anomaly_kind, from_battle, sink);
-                anomaly_facts(facts, slot as u8, anomaly_kind, consumed_stacks, false);
+                push_anomaly_deferred(
+                    world,
+                    events,
+                    slot as u8,
+                    anomaly_kind,
+                    consumed_stacks,
+                    false,
+                    program_index,
+                );
             }
             InflictOutcome::Stacked { new_stacks } => {
-                facts.push(CombatFact::SpellBurstTriggered { elem });
-                trigger_arts_burst_gear(world, slot, squad, elem, new_stacks, sink);
+                let mut bev = BattleEvent::simple(
+                    make_header(
+                        world,
+                        Some(slot as u8),
+                        EventPhase::DeferredReaction,
+                        program_index,
+                    ),
+                    EventKind::SpellBurstTriggered,
+                );
+                bev.elem = Some(elem);
+                bev.count = new_stacks;
+                events.push(bev);
+                dispatch_arts_burst_sync(world, slot, elem, new_stacks, dispatcher, events, sink);
             }
             InflictOutcome::AppliedFirst => {}
         }
     }
+
     let Some(primary) = primary else {
         return 0.0;
     };
-    infliction_facts(facts, elem, primary, true);
+    push_infliction_deferred(
+        world,
+        events,
+        slot as u8,
+        elem,
+        primary,
+        true,
+        program_index,
+    );
     match primary {
         InflictOutcome::AppliedFirst => 0.0,
-        InflictOutcome::Stacked { new_stacks } => {
-            spell_burst(world, slot, squad, (elem, new_stacks, 1.0), facts, sink)
-        }
+        InflictOutcome::Stacked { new_stacks } => spell_burst(
+            world,
+            slot,
+            squad,
+            (elem, new_stacks, 1.0),
+            dispatcher,
+            events,
+            sink,
+        ),
         InflictOutcome::CrossElement {
+            prev_elem,
             consumed_stacks,
             anomaly_kind,
-            ..
         } => {
-            weapon_event(
-                world,
-                slot,
-                squad,
-                WeaponEvent::ConsumeInfliction(consumed_stacks),
-                sink,
+            let mut cev = BattleEvent::simple(
+                make_header(
+                    world,
+                    Some(slot as u8),
+                    EventPhase::ImmediateReaction,
+                    program_index,
+                ),
+                EventKind::ArtsInflictionConsumed,
             );
+            cev.elem = Some(prev_elem);
+            cev.secondary_count = consumed_stacks;
+            dispatcher.dispatch_sync(world, EventPhase::ImmediateReaction, cev, events, sink);
+
             apply_status(
                 world,
                 slot,
@@ -322,7 +458,8 @@ pub fn apply_arts_infliction<S: SimSink>(
                     from_battle,
                     scope: TargetScope::PrimaryOnly,
                 },
-                facts,
+                dispatcher,
+                events,
                 sink,
             );
             let key = match anomaly_kind {
@@ -339,46 +476,65 @@ pub fn apply_arts_infliction<S: SimSink>(
                 key,
                 0.0,
             );
-            deal_hit_damage(world, slot, squad, &hit, DamageKind::Arts, facts, sink)
+            deal_hit_damage(
+                world,
+                slot,
+                squad,
+                &hit,
+                DamageKind::Arts,
+                dispatcher,
+                events,
+                sink,
+            )
         }
     }
 }
 
-fn infliction_facts(
-    facts: &mut crate::operators::FactList,
+fn push_infliction_deferred(
+    world: &WorldState,
+    events: &mut EventList,
+    slot: u8,
     elem: Elem,
     outcome: InflictOutcome,
     primary: bool,
+    program_index: Option<usize>,
 ) {
+    let hdr = make_header(
+        world,
+        Some(slot),
+        EventPhase::DeferredReaction,
+        program_index,
+    );
     let new_stacks = match outcome {
         InflictOutcome::AppliedFirst => 1,
         InflictOutcome::Stacked { new_stacks } => new_stacks,
         InflictOutcome::CrossElement { .. } => 0,
     };
-    facts.push(CombatFact::ArtsInflictionApplied {
-        elem,
-        new_stacks,
-        primary,
-    });
+    let mut ev = BattleEvent::simple(hdr, EventKind::ArtsInflictionApplied);
+    ev.elem = Some(elem);
+    ev.count = new_stacks;
+    ev.flag_a = primary;
+    events.push(ev);
     if let InflictOutcome::CrossElement {
         prev_elem,
         consumed_stacks,
         ..
     } = outcome
     {
-        facts.push(CombatFact::ArtsInflictionConsumed {
-            elem: prev_elem,
-            consumed_stacks,
-        });
+        let mut cev = BattleEvent::simple(hdr, EventKind::ArtsInflictionConsumed);
+        cev.elem = Some(prev_elem);
+        cev.secondary_count = consumed_stacks;
+        events.push(cev);
     }
 }
 
-pub fn consume_arts_infliction<S: SimSink>(
+#[allow(clippy::too_many_arguments)]
+pub fn consume_arts_infliction<S: SimSink, D: SyncEventDispatcher>(
     world: &mut WorldState,
     slot_idx: usize,
-    squad: &[SquadSlotStatic],
     args: ConsumeInflictionArgs,
-    pending_facts: &mut crate::operators::FactList,
+    dispatcher: &mut D,
+    pending_events: &mut EventList,
     sink: &mut S,
 ) {
     let ConsumeInflictionArgs {
@@ -423,30 +579,55 @@ pub fn consume_arts_infliction<S: SimSink>(
     if highest == 0 {
         return;
     }
-    weapon_event(
+    let elem = primary_elem_consumed.or(secondary_elem_consumed);
+    let program_index = sink.source().program_index;
+    let mut sync_ev = BattleEvent::simple(
+        make_header(
+            world,
+            Some(slot_idx as u8),
+            EventPhase::ImmediateReaction,
+            program_index,
+        ),
+        EventKind::ArtsInflictionConsumed,
+    );
+    sync_ev.elem = elem;
+    sync_ev.secondary_count = highest;
+    dispatcher.dispatch_sync(
         world,
-        slot_idx,
-        squad,
-        WeaponEvent::ConsumeInfliction(highest),
+        EventPhase::ImmediateReaction,
+        sync_ev,
+        pending_events,
         sink,
     );
-    if emit_consume_fact && let Some(elem) = primary_elem_consumed.or(secondary_elem_consumed) {
-        pending_facts.push(CombatFact::ArtsInflictionConsumed {
-            elem,
-            consumed_stacks: highest,
-        });
+
+    if emit_consume_fact && elem.is_some() {
+        let mut def_ev = BattleEvent::simple(
+            make_header(
+                world,
+                Some(slot_idx as u8),
+                EventPhase::DeferredReaction,
+                program_index,
+            ),
+            EventKind::ArtsInflictionConsumed,
+        );
+        def_ev.elem = elem;
+        def_ev.secondary_count = highest;
+        pending_events.push(def_ev);
     }
 }
 
-pub fn consume_arts_anomalies<S: SimSink>(
+#[allow(clippy::too_many_arguments)]
+pub fn consume_arts_anomalies<S: SimSink, D: SyncEventDispatcher>(
     world: &mut WorldState,
     slot_idx: usize,
     squad: &[SquadSlotStatic],
     args: ConsumeAnomaliesArgs,
-    pending_facts: &mut crate::operators::FactList,
+    dispatcher: &mut D,
+    pending_events: &mut EventList,
     sink: &mut S,
 ) {
     let now = world.clock.combat_ms;
+    let program_index = sink.source().program_index;
     for (enabled, kind) in [
         (args.burning, ArtsAnomalyKind::Burning),
         (args.conduct, ArtsAnomalyKind::Conduct),
@@ -456,7 +637,7 @@ pub fn consume_arts_anomalies<S: SimSink>(
         if !enabled {
             continue;
         }
-        let consume_one = |aura: &mut crate::engine::world::TargetAuraState| -> Option<u8> {
+        let consume_one = |aura: &mut TargetAuraState| -> Option<u8> {
             match kind {
                 ArtsAnomalyKind::Burning if aura.is_burning(now) => {
                     aura.burning_until_ms = 0;
@@ -495,8 +676,27 @@ pub fn consume_arts_anomalies<S: SimSink>(
                 }
                 _ => {}
             }
-            trigger_arts_consumed_gear(world, slot_idx, squad, (kind, level), sink);
-            pending_facts.push(CombatFact::ArtsAnomalyConsumed { kind });
+            dispatch_arts_consumed_sync(
+                world,
+                slot_idx,
+                kind,
+                level,
+                dispatcher,
+                pending_events,
+                sink,
+            );
+            let mut ev = BattleEvent::simple(
+                make_header(
+                    world,
+                    Some(slot_idx as u8),
+                    EventPhase::DeferredReaction,
+                    program_index,
+                ),
+                EventKind::ArtsAnomalyConsumed,
+            );
+            ev.arts_kind = Some(kind);
+            ev.count = level;
+            pending_events.push(ev);
         }
 
         let sec_limit = match args.scope {
@@ -517,208 +717,28 @@ pub fn consume_arts_anomalies<S: SimSink>(
                 }
             }
             if max_sec_level > 0 {
-                trigger_arts_consumed_gear(world, slot_idx, squad, (kind, max_sec_level), sink);
-                pending_facts.push(CombatFact::ArtsAnomalyConsumed { kind });
+                dispatch_arts_consumed_sync(
+                    world,
+                    slot_idx,
+                    kind,
+                    max_sec_level,
+                    dispatcher,
+                    pending_events,
+                    sink,
+                );
+                let mut ev = BattleEvent::simple(
+                    make_header(
+                        world,
+                        Some(slot_idx as u8),
+                        EventPhase::DeferredReaction,
+                        program_index,
+                    ),
+                    EventKind::ArtsAnomalyConsumed,
+                );
+                ev.arts_kind = Some(kind);
+                ev.count = max_sec_level;
+                pending_events.push(ev);
             }
         }
-    }
-}
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-    use crate::api::{
-        ElemResMap, ResolvedRole, RoleIntent, ScenarioMode, SlotLoadoutInput, TargetInput,
-    };
-    use crate::build::domain::PreCompiledSquadTemplate;
-    use crate::build::panel::compute_squad_panels;
-    use crate::catalog::CATALOG;
-    use crate::equipment::suits::CompiledSuitPassive;
-
-    #[test]
-    fn test_xiranflow_stacks_only_on_conduct_or_corrupt_consume() {
-        let cat = &*CATALOG;
-        let op = cat
-            .resolve_operator(crate::operators::OperatorId::ZhuangFangyi.as_char_id())
-            .unwrap();
-        let inputs = vec![SlotLoadoutInput {
-            operator_id: op.id.clone(),
-            level: 90,
-            elite: 4,
-            potential: 0,
-            skill_levels: [12, 12, 12, 12],
-            weapon_id: op.default_weapon_id.clone(),
-            weapon_level: 90,
-            weapon_ranks: [1, 1, 1],
-            weapon_pool: None,
-            equip_ids: [String::new(), String::new(), String::new(), String::new()],
-            equip_forge: 0,
-            role_intent: RoleIntent::Auto,
-            weapon_locked: false,
-            equip_locked: [false; 4],
-            locked_suit_id: None,
-            tactical_item_id: None,
-            tactical_item_locked: false,
-            prebattle_potion_id: None,
-            prebattle_potion_locked: false,
-            extra_atk_pct: 0.0,
-            extra_elem_dmg: 0.0,
-            extra_crit_rate: 0.0,
-            extra_crit_dmg: 0.0,
-            extra_ult_charge: 0.0,
-            extra_arts_intensity: 0.0,
-        }];
-        let panels = compute_squad_panels(&inputs);
-        let tmpl = PreCompiledSquadTemplate::build(&inputs, &panels);
-        let mut squad = tmpl.instantiate_with_roles(
-            &panels,
-            &[
-                ResolvedRole::PrimaryCore,
-                ResolvedRole::SubCore,
-                ResolvedRole::PureSupport,
-                ResolvedRole::PureSupport,
-            ],
-        );
-        squad[0].panel.suit_passive =
-            CompiledSuitPassive::compile("suit_expend_spell01", &rustc_hash::FxHashMap::default());
-        let target = TargetInput {
-            enemy_id: "dummy_test".to_string(),
-            level: 90,
-            def: 100.0,
-            poise: 300.0,
-            res: ElemResMap::default(),
-            target_count: 1,
-            conditions: Default::default(),
-        };
-        let mut w = WorldState::new(&squad, &target, ScenarioMode::Sustained, 0);
-        let mut facts = crate::operators::FactList::new();
-        let xiranflow_stacks = |world: &mut WorldState| -> u8 {
-            let now_ms = world.clock.combat_ms;
-            let sw = &mut world.active_slots_mut()[0];
-            let mods = crate::equipment::hooks::gear_post_buff_hit_dmg_mods(
-                &crate::equipment::GearHitCtx {
-                    event: crate::equipment::hooks::GearEvent {
-                        now_ms,
-                        ..Default::default()
-                    },
-                    attacker_hp_ratio: 1.0,
-                    hit_elem: Elem::Pulse,
-                    hit_kind: HitSkillKind::Battle,
-                    is_reaction: false,
-                    target_break_stacks: 0,
-                    cold: false,
-                    weapon_stacks: 0,
-                    weapon_passive: &crate::equipment::weapons::CompiledWeaponPassive::default(),
-                    suit_passive: &squad[0].panel.suit_passive,
-                },
-                &mut sw.weapon_rt,
-                &sw.suit_rt,
-            );
-            let CompiledSuitPassive::Xiranflow {
-                spell_dmg_per_stack,
-            } = squad[0].panel.suit_passive
-            else {
-                unreachable!()
-            };
-            (mods.dmg_bonus / spell_dmg_per_stack).round() as u8
-        };
-
-        // 1. Ordinary arts infliction consume must NOT grant Xiranflow stacks.
-        w.target.primary.inflict_elem = Some(Elem::Pulse);
-        w.target.primary.inflict_stacks = 2;
-        consume_arts_infliction(
-            &mut w,
-            0,
-            &squad,
-            ConsumeInflictionArgs {
-                filter: None,
-                max_stacks: 0,
-                emit_consume_fact: true,
-                scope: TargetScope::PrimaryOnly,
-            },
-            &mut facts,
-            &mut crate::engine::observers::NoopSink,
-        );
-        assert_eq!(xiranflow_stacks(&mut w), 0);
-
-        // 2. Frozen consume must NOT grant Xiranflow stacks.
-        w.target.primary.frozen_until_ms = 10_000;
-        consume_arts_anomalies(
-            &mut w,
-            0,
-            &squad,
-            ConsumeAnomaliesArgs {
-                frozen: true,
-                ..Default::default()
-            },
-            &mut facts,
-            &mut crate::engine::observers::NoopSink,
-        );
-        assert_eq!(xiranflow_stacks(&mut w), 0);
-
-        // 3. Cross-element apply consuming 2 infliction stacks creates level-2 Corrupt.
-        w.target.primary.inflict_elem = Some(Elem::Pulse);
-        w.target.primary.inflict_stacks = 2;
-        apply_arts_infliction(
-            &mut w,
-            0,
-            &squad,
-            ApplyInflictionArgs {
-                elem: Elem::Natural,
-                enh_rate: 1.0,
-                duration: None,
-                from_battle: false,
-                scope: TargetScope::PrimaryOnly,
-            },
-            &mut facts,
-            &mut crate::engine::observers::NoopSink,
-        );
-        assert_eq!(w.target.primary.corrupt_level, 2);
-        assert_eq!(xiranflow_stacks(&mut w), 0);
-
-        // Consuming level-2 Corrupt grants 2 Xiranflow stacks and resets corrupt_level.
-        consume_arts_anomalies(
-            &mut w,
-            0,
-            &squad,
-            ConsumeAnomaliesArgs {
-                corrupt: true,
-                ..Default::default()
-            },
-            &mut facts,
-            &mut crate::engine::observers::NoopSink,
-        );
-        assert_eq!(w.target.primary.corrupt_level, 0);
-        assert_eq!(xiranflow_stacks(&mut w), 2);
-
-        // 4. Consuming level-3 Conduct adds up to cap (3 stacks).
-        trigger_forced_arts_anomaly(
-            &mut w,
-            0,
-            &squad,
-            ArtsAnomalyArgs {
-                kind: ArtsAnomalyKind::Conduct,
-                duration: None,
-                enh_rate: 1.0,
-                level: 3,
-                from_battle: false,
-                scope: TargetScope::PrimaryOnly,
-            },
-            &mut facts,
-            &mut crate::engine::observers::NoopSink,
-        );
-        assert_eq!(w.target.primary.conduct_level, 3);
-        consume_arts_anomalies(
-            &mut w,
-            0,
-            &squad,
-            ConsumeAnomaliesArgs {
-                conduct: true,
-                ..Default::default()
-            },
-            &mut facts,
-            &mut crate::engine::observers::NoopSink,
-        );
-        assert_eq!(xiranflow_stacks(&mut w), 3);
     }
 }

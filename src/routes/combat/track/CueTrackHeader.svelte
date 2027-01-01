@@ -35,7 +35,7 @@
   let policyOpen = $state(false);
 
   const solution = $derived(combatStore.activeSolution);
-  const tiers = $derived(combatStore.displaySolveResponse?.tiers ?? []);
+  const tiers = $derived(combatStore.activeAutoTiers);
   const synergy = $derived(combatStore.synergyReport);
   const isFixedWindow = $derived(
     combatStore.state.scenario === "hot_burst" || combatStore.state.scenario === "timed",

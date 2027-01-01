@@ -42,23 +42,12 @@
   );
 
   const providerName = $derived(
-    rec
-      ? OPERATOR_META[rec.providerOperatorId].name
-      : probe
-        ? OPERATOR_META[probe.providerOperatorId].name
-        : "",
+    rec ? OPERATOR_META[rec.providerOperatorId].name : "",
   );
   const recName = $derived(rec ? OPERATOR_META[rec.recommendedOperatorId].name : "");
-  const probingOpName = $derived(
-    probe?.currentOperatorId ? OPERATOR_META[probe.currentOperatorId].name : "",
-  );
+  const slot0CdReduceSec = $derived(combatStore.slot0CdReduceSec);
   const pctLabel = $derived(
     rec && rec.currentDps > 0 ? `+${(rec.dpsGainPct * 100).toFixed(1)}%` : null,
-  );
-  const probePct = $derived(
-    probe && probe.total > 0
-      ? Math.max(12, Math.min(100, Math.round((probe.completed / probe.total) * 100)))
-      : 12,
   );
 
   const unownedOpNames = $derived(
@@ -138,9 +127,11 @@
             </span>
 
             <div class="s0b-chips">
-              <span class="ef-badge">
-                {providerName} -{Number(rec.cdReduceSec.toFixed(1))}s 冷却
-              </span>
+              {#if slot0CdReduceSec > 0}
+                <span class="ef-badge">
+                  {providerName} -{Number(slot0CdReduceSec.toFixed(1))}s 冷却
+                </span>
+              {/if}
               {#each rec.reasonTags as tag (tag)}
                 <span class="ef-badge ef-badge--accent">{tag}</span>
               {/each}
@@ -162,29 +153,14 @@
         <div class="s0b-main">
           <span class="s0b-probe-lead">
             <span class="ef-spin s0b-spin" aria-hidden="true"><Loader2 size={13} /></span>
-            <strong>后台正在求解更优 01 号位站位</strong>
+            <strong>后台正在优化 01 号位站位</strong>
           </span>
 
-          <span class="ef-badge">
-            {providerName} -{Number(probe.cdReduceSec.toFixed(1))}s 冷却
-          </span>
-
-          {#if probe.currentOperatorId}
-            <span class="s0b-probe-cur">
-              正在对比
-              <span class="s0b-op">
-                <OperatorAvatar name={probe.currentOperatorId} size="xs" />
-                <strong>{probingOpName}</strong>
-              </span>
+          {#if slot0CdReduceSec > 0}
+            <span class="ef-badge">
+              01 号位 -{Number(slot0CdReduceSec.toFixed(1))}s 冷却
             </span>
           {/if}
-        </div>
-
-        <div class="s0b-probe-prog" aria-label="站位评估进度">
-          <span class="s0b-probe-count font-display-num">{probe.completed} / {probe.total}</span>
-          <div class="ef-meter ef-meter--sm s0b-meter" aria-hidden="true">
-            <div class="ef-meter-fill ef-meter-fill--accent" style:width={`${probePct}%`}></div>
-          </div>
         </div>
       </div>
     {/if}
@@ -381,8 +357,7 @@
   }
   .s0b-lead,
   .s0b-op,
-  .s0b-probe-lead,
-  .s0b-probe-cur {
+  .s0b-probe-lead {
     display: inline-flex;
     align-items: center;
     gap: 0.3rem;
@@ -414,25 +389,6 @@
     display: inline-flex;
     color: var(--accent-text);
   }
-  .s0b-probe-cur {
-    font-size: 0.72rem;
-    color: var(--ink-secondary);
-  }
-  .s0b-probe-prog {
-    display: inline-flex;
-    align-items: center;
-    gap: 0.5rem;
-    flex-shrink: 0;
-  }
-  .s0b-probe-count {
-    font-size: 0.72rem;
-    font-weight: 700;
-    color: var(--ink-secondary);
-  }
-  .s0b-meter {
-    width: 4.5rem;
-    background: color-mix(in srgb, var(--border-strong) 45%, var(--surface-subtle));
-  }
   .s0b-quick-strip {
     display: flex;
     flex-wrap: wrap;
@@ -447,7 +403,5 @@
   }
   @media (max-width: 639px) {
     .s0b-btn { width: 100%; }
-    .s0b-probe-prog { width: 100%; justify-content: space-between; }
-    .s0b-meter { flex: 1; }
   }
 </style>

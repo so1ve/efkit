@@ -1,5 +1,5 @@
 import type { InstructionActionKind } from "#lib/domains/combat/api.gen";
-import { isSpecialAccentForm } from "#lib/domains/combat/forms";
+import { isSpecialAccentForm } from "#lib/domains/combat/forms.gen";
 
 export interface OrbGhostColors {
   bg: string;

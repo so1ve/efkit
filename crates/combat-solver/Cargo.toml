@@ -24,7 +24,6 @@ wasm-bindgen-rayon = { workspace = true }
 
 [features]
 ts-export = ["dep:ts-rs", "endfield_operators/ts-export"]
-bench-support = []
 
 [dev-dependencies]
 divan = "0.1.21"
@@ -34,7 +33,6 @@ proptest = "1.12.0"
 [[bench]]
 name = "solver_bench"
 harness = false
-required-features = ["bench-support"]
 
 [lints]
 workspace = true

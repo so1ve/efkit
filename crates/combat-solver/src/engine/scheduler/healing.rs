@@ -1,10 +1,10 @@
 use super::stepper::SchedulerCtx;
 use crate::api::DefenseSupportKind;
+use crate::engine::interpreter::eval_heal_output_bonus;
 use crate::engine::observers::SimSink;
-use crate::engine::reactions::{HealProcEvent, on_heal_proc_gear_hooks};
+use crate::engine::reactions::{EventList, SyncEventDispatcher, make_header};
 use crate::engine::world::WorldState;
-use crate::equipment::hooks::{SupportEffect, SupportEvent};
-use crate::operators::{BuffStat, CombatFact, HitSkillKind};
+use crate::rules::{BattleEvent, BuffStat, EventKind, EventPhase, HitSkillKind};
 
 pub(super) struct Heal {
     pub healer: usize,
@@ -15,10 +15,10 @@ pub(super) struct Heal {
 
 impl SchedulerCtx<'_> {
     pub(super) fn heal<S: SimSink>(
-        &self,
+        &mut self,
         world: &mut WorldState,
         heal: Heal,
-        facts: &mut crate::operators::FactList,
+        events: &mut EventList,
         sink: &mut S,
     ) {
         let Heal {
@@ -35,7 +35,7 @@ impl SchedulerCtx<'_> {
         let panel = &self.squad[healer].panel;
         let output = panel.report.heal_output_bonus
             + world.stat_bonus(healer, BuffStat::HealOutput)
-            + panel.weapon_passive.heal_output_bonus(source);
+            + eval_heal_output_bonus(world, self.squad, healer, source);
         let received = world
             .incoming_modifiers(self.squad, recipient)
             .healing_received
@@ -61,86 +61,31 @@ impl SchedulerCtx<'_> {
                 was_full,
             },
         );
-        facts.push(CombatFact::Healed {
-            source_slot: healer as u8,
-            slot: recipient as u8,
-            was_full,
-            overhealed,
-            overflow_hp,
-        });
-        on_heal_proc_gear_hooks(
-            world,
-            healer,
-            self.squad,
-            HealProcEvent {
-                source,
-                recipient: recipient as u8,
-                overhealed,
-                overflow_hp,
-            },
-            sink,
+        let program_index = sink.source().program_index;
+        let mut ev = BattleEvent::simple(
+            make_header(
+                world,
+                Some(healer as u8),
+                EventPhase::ImmediateReaction,
+                program_index,
+            ),
+            EventKind::Healed,
         );
-    }
+        ev.recipient_slot = Some(recipient as u8);
+        ev.skill_kind = source;
+        ev.flag_a = was_full;
+        ev.flag_b = overhealed;
+        ev.scalar_a = overflow_hp;
+        self.dispatch_sync(world, EventPhase::ImmediateReaction, ev, events, sink);
 
-    pub(super) fn apply_weapon_support<S: SimSink>(
-        &self,
-        world: &mut WorldState,
-        healer: usize,
-        event: SupportEvent,
-        facts: &mut crate::operators::FactList,
-        sink: &mut S,
-    ) {
-        let recipient = world.current_controller_slot() as usize;
-        let panel = &self.squad[healer].panel;
-        let now = world.clock.combat_ms;
-        let effect = panel.weapon_passive.on_support_event(
-            event,
-            now,
-            panel.report.hp,
-            &mut world.active_slots_mut()[healer].weapon_rt,
-        );
-        match effect {
-            Some(SupportEffect::Shield {
-                amount,
-                duration_ms,
-            }) => {
-                let health = world.health_mut(recipient);
-                health.shield = amount;
-                health.shield_until_ms = now + duration_ms;
-                health.shield_atk = 0.0;
-                sink.defense(
-                    world.clock,
-                    self.squad[healer].slot,
-                    DefenseSupportKind::ShieldApplied {
-                        target_slot: self.squad[recipient].slot,
-                        amount,
-                        dur_ms: duration_ms,
-                    },
-                );
-            }
-            Some(SupportEffect::Heal { base, will_scale }) => {
-                let amount =
-                    base + will_scale * f64::from(world.runtime_wisd_will(healer, self.squad).1);
-                self.heal(
-                    world,
-                    Heal {
-                        healer,
-                        recipient,
-                        amount,
-                        source: None,
-                    },
-                    facts,
-                    sink,
-                );
-            }
-            None => {}
-        }
+        ev.header.phase = EventPhase::DeferredReaction;
+        events.push(ev);
     }
 
     pub(super) fn after_enemy_damage<S: SimSink>(
-        &self,
+        &mut self,
         world: &mut WorldState,
-        facts: &mut crate::operators::FactList,
+        events: &mut EventList,
         sink: &mut S,
     ) {
         let recipient = world.current_controller_slot();
@@ -150,8 +95,16 @@ impl SchedulerCtx<'_> {
         {
             return;
         }
-        for healer in 0..self.squad.len() {
-            self.apply_weapon_support(world, healer, SupportEvent::ShelteredDamage, facts, sink);
-        }
+        let mut ev = BattleEvent::simple(
+            make_header(
+                world,
+                Some(recipient),
+                EventPhase::ImmediateReaction,
+                sink.source().program_index,
+            ),
+            EventKind::ShelteredDamageTaken,
+        );
+        ev.recipient_slot = Some(recipient);
+        self.dispatch_sync(world, EventPhase::ImmediateReaction, ev, events, sink);
     }
 }

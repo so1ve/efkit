@@ -1,6 +1,5 @@
 import type {
   BuffCoverageSpan,
-  ComboTriggerKind,
   CueInstructionReport,
   CueSectionReport,
   PlayerOperationKind,
@@ -8,32 +7,6 @@ import type {
 
 const CAUSAL_WAIT_MIN_COMBAT_MS = 450;
 const SP_REGEN_WAIT_MIN_COMBAT_MS = 1800;
-
-const REACTIVE_COMBO_TRIGGERS: ReadonlySet<ComboTriggerKind> = new Set([
-  "reactive_enemy_charge",
-  "reactive_ally_hit",
-  "reactive_enemy_attack",
-  "reactive_ally_low_hp",
-]);
-
-const FINAL_STRIKE_COMBO_TRIGGERS: ReadonlySet<ComboTriggerKind> = new Set([
-  "final_strike",
-  "final_strike_clean_target",
-  "final_strike_frozen_target",
-  "final_strike_pulse_inflict",
-  "final_strike_pulse_inflict_or_conduct",
-  "final_strike_phys_vuln_or_fracture",
-  "final_strike_deplete_crystal",
-  "final_strike_thunder_body",
-]);
-
-export function isReactiveComboTrigger(trigger: ComboTriggerKind): boolean {
-  return REACTIVE_COMBO_TRIGGERS.has(trigger);
-}
-
-export function isFinalStrikeComboTrigger(trigger: ComboTriggerKind): boolean {
-  return FINAL_STRIKE_COMBO_TRIGGERS.has(trigger);
-}
 
 export function isIsomorphicChargeLoop(section: CueSectionReport): boolean {
   return (

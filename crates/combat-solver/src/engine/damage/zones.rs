@@ -1,13 +1,9 @@
 use crate::api::{BuffTarget, Elem, ElemFilter, ModifierSourceEntry};
+use crate::engine::interpreter::{eval_post_buff_modifiers, eval_pre_buff_modifiers};
 use crate::engine::observers::{SimSink, StatusChangeKind};
-use crate::engine::world::{BuffEntry, SquadSlotStatic, WorldState};
-use crate::equipment::hooks::{
-    clear_expired_weapon_state, gear_post_buff_hit_dmg_mods, gear_pre_buff_hit_stats,
-};
-use crate::equipment::{GearHitCtx, GearPreBuffCtx, TeamWeaponView};
-use crate::operators::{
-    BuffConsumeOn, BuffRequest, BuffStackMode, BuffStat, HitOrder, HitSkillKind, SkillMask,
-};
+use crate::engine::types::{BuffRequest, HitOrder};
+use crate::engine::world::{BuffEntry, SlotStaticStats, SquadSlotStatic, WorldState};
+use crate::rules::{BuffConsumeOn, BuffStackMode, BuffStat, HitSkillKind, SkillMask};
 
 #[inline]
 fn mod_src(key: &'static str, value: f64) -> ModifierSourceEntry {
@@ -66,14 +62,18 @@ pub fn upsert_buff<S: SimSink>(
     } else {
         None
     };
+    let norm_target = |t: BuffTarget| match t {
+        BuffTarget::SelfOnly => BuffTarget::Slot(owner_slot),
+        other => other,
+    };
+    let req_norm_target = norm_target(req.target);
     let eff_value: f64;
     if let Some(existing) = world.buffs.iter_mut().find(|b| {
         independent.is_none()
             && b.key == req.key
             && b.owner_slot == owner_slot
-            && (!matches!(req.target, BuffTarget::Slot(_)) || b.target == req.target)
-            && (req.stack_mode != BuffStackMode::SharedAura
-                || (b.target == req.target && b.elem_filter == req.elem_filter))
+            && norm_target(b.target) == req_norm_target
+            && (req.stack_mode != BuffStackMode::SharedAura || b.elem_filter == req.elem_filter)
     }) {
         let alive = existing.expires_combat_ms > now;
         match req.stack_mode {
@@ -188,7 +188,7 @@ pub(super) struct HitZoneTotals {
 }
 
 pub(super) fn accumulate_hit_zones(
-    world: &mut WorldState,
+    world: &WorldState,
     slot_idx: usize,
     squad: &[SquadSlotStatic],
     hit: &HitOrder,
@@ -202,26 +202,26 @@ pub(super) fn accumulate_hit_zones(
     let is_staggered = world.target.stagger_until_ms > now;
     let mut trace = HitZoneTrace::default();
 
-    clear_expired_weapon_state(&mut world.active_slots_mut()[slot_idx].weapon_rt, now);
+    let mut runtime_atk_pct = panel.report.permanent_atk_pct;
+    let h = world.health(slot_idx);
+    if h.shield_until_ms > now && h.shield > 0.0 {
+        runtime_atk_pct += h.shield_atk;
+    }
+    let pre = eval_pre_buff_modifiers(world, squad, slot_idx, hit, is_reaction);
+    runtime_atk_pct += pre.atk_pct;
+    let mut extra_crit_rate = hit.extra_crit_rate + pre.crit_rate;
+    let mut extra_crit_dmg = hit.extra_crit_dmg;
 
-    let event = world.gear_event();
-    let (runtime_atk_pct, extra_crit_rate, mut extra_crit_dmg, pre_gear_damage) =
-        collect_pre_buff_stats(world, slot_idx, squad, hit, event);
     let mut dmg_bonus =
         accumulate_panel_dmg_bonus(panel, hit, is_reaction, is_staggered, details, &mut trace);
-    if squad[slot_idx].kit.has_hit_modifiers() {
-        let view = world.make_move_world_view(slot_idx, squad);
-        let mods = squad[slot_idx].kit.hit_modifiers(
-            &world.active_slots()[slot_idx].local_state,
-            view,
-            hit,
-        );
-        extra_crit_dmg += mods.extra_crit_dmg;
-        if mods.extra_dmg_bonus != 0.0 {
-            dmg_bonus += mods.extra_dmg_bonus;
-            if details && let Some(key) = mods.dmg_trace_key {
-                trace.dmg_sources.push(mod_src(key, mods.extra_dmg_bonus));
-            }
+
+    let post = eval_post_buff_modifiers(world, squad, slot_idx, hit, is_reaction);
+    extra_crit_rate += post.crit_rate;
+    extra_crit_dmg += post.crit_dmg;
+    dmg_bonus += post.dmg_bonus + pre.dmg_bonus;
+    if details {
+        for &(key, add) in post.trace_dmg.iter().chain(pre.trace_dmg.iter()) {
+            trace.dmg_sources.push(mod_src(key, add));
         }
     }
 
@@ -264,38 +264,6 @@ pub(super) fn accumulate_hit_zones(
         &mut trace,
     );
 
-    let cold = world.target.primary.active_inflict_elem() == Some(Elem::Cryst)
-        || world.target.primary.is_frozen(now);
-    let target_break_stacks = world.target.break_stacks;
-    let attacker_hp_ratio = world.hp_ratio(slot_idx, squad);
-    let sw = &mut world.active_slots_mut()[slot_idx];
-    let hit_gear = gear_post_buff_hit_dmg_mods(
-        &GearHitCtx {
-            event,
-            attacker_hp_ratio,
-            hit_elem,
-            hit_kind: hit.kind,
-            is_reaction,
-            target_break_stacks,
-            cold,
-            weapon_stacks: hit.weapon_stacks,
-            weapon_passive: &panel.weapon_passive,
-            suit_passive: &panel.suit_passive,
-        },
-        &mut sw.weapon_rt,
-        &sw.suit_rt,
-    );
-    totals.dmg_bonus += hit_gear.dmg_bonus + pre_gear_damage.dmg_bonus;
-    if details {
-        for &(key, add) in hit_gear
-            .trace_entries()
-            .iter()
-            .chain(pre_gear_damage.trace_entries())
-        {
-            trace.dmg_sources.push(mod_src(key, add));
-        }
-    }
-
     if let Some((amp_elem, rate)) = hit.elem_vuln_amp
         && rate > 1.0
     {
@@ -328,63 +296,8 @@ pub(super) fn accumulate_hit_zones(
     (totals, trace)
 }
 
-fn collect_pre_buff_stats(
-    world: &WorldState,
-    slot_idx: usize,
-    squad: &[SquadSlotStatic],
-    hit: &HitOrder,
-    event: crate::equipment::hooks::GearEvent,
-) -> (f64, f64, f64, crate::equipment::hooks::GearHitDmgMods) {
-    let now = world.clock.combat_ms;
-    let panel = &squad[slot_idx].panel;
-    let r = &panel.report;
-
-    let mut runtime_atk_pct = r.permanent_atk_pct;
-    let sw = world.health(slot_idx);
-    if sw.shield_until_ms > now && sw.shield > 0.0 {
-        runtime_atk_pct += sw.shield_atk;
-    }
-    let mut extra_crit_rate = hit.extra_crit_rate;
-    let extra_crit_dmg = hit.extra_crit_dmg;
-
-    let mut team_slots = [None; 4];
-    let team_len = squad.len().min(4);
-    for (i, (member, sw)) in squad
-        .iter()
-        .zip(world.active_slots().iter())
-        .take(team_len)
-        .enumerate()
-    {
-        team_slots[i] = Some((&member.panel.weapon_passive, &sw.weapon_rt));
-    }
-    let team_view = TeamWeaponView {
-        len: team_len,
-        slots: team_slots,
-    };
-    let attacker_hp_ratio = 1.0 - sw.missing_hp / f64::from(r.hp.max(1));
-    let pre_gear = gear_pre_buff_hit_stats(&GearPreBuffCtx {
-        event,
-        attacker_slot: slot_idx,
-        attacker_hp_ratio,
-        hit_elem: hit.elem,
-        weapon_passive: &panel.weapon_passive,
-        weapon_state: &world.active_slots()[slot_idx].weapon_rt,
-        suit_passive: &panel.suit_passive,
-        suit_state: &world.active_slots()[slot_idx].suit_rt,
-        team_weapons: &team_view,
-    });
-    runtime_atk_pct += pre_gear.atk_pct;
-    extra_crit_rate += pre_gear.crit_rate;
-    (
-        runtime_atk_pct,
-        extra_crit_rate,
-        extra_crit_dmg,
-        pre_gear.damage,
-    )
-}
-
 fn accumulate_panel_dmg_bonus(
-    panel: &crate::engine::world::SlotStaticStats,
+    panel: &SlotStaticStats,
     hit: &HitOrder,
     is_reaction: bool,
     is_staggered: bool,
@@ -531,7 +444,7 @@ fn accumulate_buff_zones(
             BuffStat::ConductOmni => {
                 has_conduct_omni = true;
             }
-            BuffStat::IgnoreRes if elem_ok => {
+            BuffStat::IgnoreRes | BuffStat::ResShred if elem_ok => {
                 totals.shred += b.value;
                 if details {
                     trace.res_sources.push(mod_src(b.key, -b.value));
@@ -549,6 +462,7 @@ fn accumulate_buff_zones(
             BuffStat::Amp
             | BuffStat::Vuln
             | BuffStat::IgnoreRes
+            | BuffStat::ResShred
             | BuffStat::FinalStrike { .. }
             | BuffStat::BurstTaken
             | BuffStat::DefensePct

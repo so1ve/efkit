@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import type { CueSectionReport } from "#lib/domains/combat/api.gen";
-import { buildCombatReplayRequest, buildCombatSolveRequest } from "#lib/domains/combat/state";
+import { buildCombatReplayRequest, buildCombatSolveQuery } from "#lib/domains/combat/state";
 import { replayCombatSync, stateForPreset } from "./test-helpers";
 import { buildCueDisplayRows, buildTrackRows } from "../../../../routes/combat/track/track-rows";
 
@@ -113,7 +113,8 @@ describe("buildTrackRows", () => {
     const state = stateForPreset("cryst_si_last_rite");
     state.scenario = "timed";
     state.timedSeconds = seconds;
-    const squad = buildCombatSolveRequest(state).squad;
+    const members = buildCombatSolveQuery(state).teams[0]!.members;
+    const squad = members.kind === "fixed" ? members.slots : [];
     const solution = replayCombatSync(buildCombatReplayRequest(state, {
       squad,
       program: Array.from({ length: 5 }, (_, i) => ({
@@ -132,7 +133,8 @@ describe("buildTrackRows", () => {
   it("keeps both Ultimate stages in the same timed output row", () => {
     const state = stateForPreset("cryst_si_last_rite");
     state.scenario = "timed";
-    const squad = buildCombatSolveRequest(state).squad;
+    const members = buildCombatSolveQuery(state).teams[0]!.members;
+    const squad = members.kind === "fixed" ? members.slots : [];
     const result = replayCombatSync(buildCombatReplayRequest(state, {
       squad,
       program: (["battle", "ultimate", "ultimate"] as const).map((action, i) => ({
@@ -171,7 +173,8 @@ describe("buildTrackRows", () => {
   it.each(["battle", "combo"] as const)("includes initial attacks before a delayed or blocked %s", (action) => {
     const state = stateForPreset("cryst_si_last_rite");
     state.scenario = "hot_burst";
-    const squad = buildCombatSolveRequest(state).squad;
+    const members = buildCombatSolveQuery(state).teams[0]!.members;
+    const squad = members.kind === "fixed" ? members.slots : [];
     const solution = replayCombatSync(buildCombatReplayRequest(state, {
       squad,
       program: [{

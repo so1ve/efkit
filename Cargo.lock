@@ -917,6 +917,8 @@ version = "0.1.0"
 dependencies = [
  "endfield_combat_solver",
  "endfield_dijiang_solver",
+ "serde_json",
+ "syn 2.0.119",
  "ts-rs",
 ]
 

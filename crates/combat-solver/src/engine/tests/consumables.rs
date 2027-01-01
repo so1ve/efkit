@@ -1,6 +1,6 @@
 use super::*;
-use crate::build::domain::consumables::{
-    best_cdr_potion, enumerate_prebattle_potion_candidates, enumerate_tactical_item_candidates,
+use crate::build::consumables::{
+    enumerate_prebattle_potion_candidates, enumerate_tactical_item_candidates,
     max_potion_charge_bonus,
 };
 use crate::build::panel::compute_single_slot_panel;
@@ -268,7 +268,6 @@ fn sustained_replay_reports_when_the_limiting_ult_depends_on_tactical_charges() 
     loadout.weapon_id.clear();
     let mut request = CombatReplayRequest {
         tier: None,
-        resolved_roles: None,
         squad: vec![loadout],
         target: target(),
         scenario: Sustained,
@@ -326,28 +325,28 @@ fn consumable_frontiers_keep_charge_tradeoffs_and_filter_potions_by_element() {
     assert_eq!(elemental[0], None);
     assert!(physical.contains(&Some("item_inn_drink_8")));
     assert!(!elemental.contains(&Some("item_inn_drink_8")));
-    assert!(elemental.contains(&best_cdr_potion()));
+    assert!(elemental.contains(&Some("item_ethillu_1_wgslime_1_wgthorns_1_1")));
     near(max_potion_charge_bonus(), 0.489067);
 }
 
-fn solve_request(operators: &[&str], scenario: ScenarioMode) -> CombatSolveRequest {
-    let mut squad: Vec<_> = operators.iter().map(|op| input(op)).collect();
-    squad[0].role_intent = RoleIntent::PrimaryCore;
-    for slot in &mut squad[1..] {
-        slot.role_intent = RoleIntent::SubCore;
+fn solve_request(operators: &[&str], scenario: ScenarioMode) -> SolveQuery {
+    let squad: Vec<_> = operators.iter().map(|op| input(op)).collect();
+    let mut query = SolveQuery::fixed_squad(squad, target(), scenario, GearScope::LockedOnly);
+    query.teams[0].timed_seconds = if scenario == HotBurst { 12.0 } else { 25.0 };
+    query
+}
+
+fn squad_slots_mut(query: &mut SolveQuery) -> &mut Vec<SlotLoadoutInput> {
+    match &mut query.teams[0].members {
+        MemberDomain::Fixed { slots } => slots,
+        _ => unreachable!("expected fixed squad"),
     }
-    CombatSolveRequest {
-        squad,
-        target: target(),
-        scenario,
-        timed_seconds: if scenario == HotBurst { 12.0 } else { 25.0 },
-        gear_scope: GearScope::LockedOnly,
-        auto_consumables: false,
-        pinned_main_control: None,
-        pinned_combo_priority: None,
-        weapon_copy_limits: None,
-        derived_policies: Vec::new(),
-        pinned_program: None,
+}
+
+fn squad_slots(query: &SolveQuery) -> &[SlotLoadoutInput] {
+    match &query.teams[0].members {
+        MemberDomain::Fixed { slots } => slots,
+        _ => unreachable!("expected fixed squad"),
     }
 }
 
@@ -355,20 +354,27 @@ fn solve_request(operators: &[&str], scenario: ScenarioMode) -> CombatSolveReque
 fn auto_consumables_default_matches_explicit_disabled_solve() {
     let request = solve_request(&["perlica", "akekuri"], HotBurst);
     let mut json = serde_json::to_value(&request).unwrap();
-    json.as_object_mut().unwrap().remove("autoConsumables");
-    for slot in json["squad"].as_array_mut().unwrap() {
+    json["teams"][0]
+        .as_object_mut()
+        .unwrap()
+        .remove("autoConsumables");
+    for slot in json["teams"][0]["members"]["slots"].as_array_mut().unwrap() {
         let slot = slot.as_object_mut().unwrap();
         slot.remove("tacticalItemLocked");
         slot.remove("prebattlePotionLocked");
     }
-    let default_request = serde_json::from_value(json).unwrap();
-    let baseline = crate::solve(&request);
+    let default_request: SolveQuery = serde_json::from_value(json).unwrap();
+    let baseline = crate::solve_query(&request);
     assert!(baseline.ok);
     assert_eq!(
         serde_json::to_value(&baseline).unwrap(),
-        serde_json::to_value(crate::solve(&default_request)).unwrap()
+        serde_json::to_value(crate::solve_query(&default_request)).unwrap()
     );
-    for slot in baseline.tiers.iter().flat_map(|tier| &tier.squad_loadout) {
+    for slot in baseline.raw_top[0]
+        .tiers
+        .iter()
+        .flat_map(|tier| &tier.squad_loadout)
+    {
         assert!(slot.tactical_item_id.is_none());
         assert!(slot.prebattle_potion_id.is_none());
     }
@@ -388,30 +394,35 @@ fn auto_consumables_improve_real_squads_without_replacing_locked_gear() {
         (HotBurst, ["last_rite", "xaihi", "perlica", "fluorite"]),
     ] {
         let mut request = solve_request(&operators, scenario);
-        request.squad[1].tactical_item_locked = true;
-        request.squad[1].prebattle_potion_locked = true;
-        request.squad[2].tactical_item_locked = true;
-        request.squad[2].tactical_item_id = Some(STEW.into());
-        request.squad[2].prebattle_potion_locked = true;
-        request.squad[2].prebattle_potion_id = Some(PEAR_TEA.into());
-        let baseline = crate::solve(&request);
+        {
+            let slots = squad_slots_mut(&mut request);
+            slots[1].tactical_item_locked = true;
+            slots[1].prebattle_potion_locked = true;
+            slots[2].tactical_item_locked = true;
+            slots[2].tactical_item_id = Some(STEW.into());
+            slots[2].prebattle_potion_locked = true;
+            slots[2].prebattle_potion_id = Some(PEAR_TEA.into());
+        }
+        let baseline = crate::solve_query(&request);
         assert!(baseline.ok, "{scenario:?}: {:?}", baseline.error);
-        request.auto_consumables = true;
+        request.teams[0].auto_consumables = true;
         if scenario != Sustained {
             // An unlocked stale item must be discarded even if a kit cannot
             // use the automatic tactical candidate list.
-            request.squad[0].tactical_item_id = Some(STEW.into());
+            squad_slots_mut(&mut request)[0].tactical_item_id = Some(STEW.into());
         }
         let start = std::time::Instant::now();
-        let assisted = crate::solve(&request);
+        let assisted = crate::solve_query(&request);
         eprintln!(
             "{scenario:?} auto consumables: {:?}, {} simulations",
             start.elapsed(),
             assisted.sims_evaluated
         );
         assert!(assisted.ok, "{scenario:?}: {:?}", assisted.error);
-        assert_eq!(assisted.tiers.len(), baseline.tiers.len());
-        for (tier, base) in assisted.tiers.iter().zip(&baseline.tiers) {
+        let base_tiers = &baseline.raw_top[0].tiers;
+        let assisted_tiers = &assisted.raw_top[0].tiers;
+        assert_eq!(assisted_tiers.len(), base_tiers.len());
+        for (tier, base) in assisted_tiers.iter().zip(base_tiers) {
             eprintln!(
                 "{:?}: {:.1} -> {:.1}, primary potion {:?}",
                 tier.tier,
@@ -438,21 +449,16 @@ fn auto_consumables_improve_real_squads_without_replacing_locked_gear() {
             if scenario != Sustained {
                 assert_eq!(primary.tactical_item_id, None);
             }
-            for (choice, slot) in tier.squad_loadout.iter().zip(&request.squad) {
+            for (choice, slot) in tier.squad_loadout.iter().zip(squad_slots(&request)) {
                 assert_eq!(choice.weapon_id, slot.weapon_id);
                 assert_eq!(choice.equip_ids, slot.equip_ids);
             }
         }
         assert!(
-            assisted
-                .tiers
-                .iter()
-                .zip(&baseline.tiers)
-                .any(|(tier, base)| {
-                    tier.squad_loadout[0].prebattle_potion_id.is_some()
-                        && scenario.report_primary_metric(tier)
-                            > scenario.report_primary_metric(base)
-                }),
+            assisted_tiers.iter().zip(base_tiers).any(|(tier, base)| {
+                tier.squad_loadout[0].prebattle_potion_id.is_some()
+                    && scenario.report_primary_metric(tier) > scenario.report_primary_metric(base)
+            }),
             "{scenario:?} should select a beneficial potion"
         );
     }
@@ -464,17 +470,20 @@ fn auto_consumables_compete_with_unlocked_equipment() {
         &["endministrator", "pogranichnik", "chen_qianyu", "da_pan"],
         Sustained,
     );
-    request.gear_scope = GearScope::KeepWeapons;
+    request.teams[0].gear_scope = GearScope::KeepWeapons;
     let body_piece = &CATALOG.raw.t4_equips[CATALOG.equips_by_part[0][0]].id;
-    request.squad[0].equip_ids[0].clone_from(body_piece);
-    request.squad[0].equip_locked[0] = true;
-    request.squad[0].prebattle_potion_id = Some(PEAR_TEA.into());
+    {
+        let slots = squad_slots_mut(&mut request);
+        slots[0].equip_ids[0].clone_from(body_piece);
+        slots[0].equip_locked[0] = true;
+        slots[0].prebattle_potion_id = Some(PEAR_TEA.into());
+    }
     let mut unconsumed = request.clone();
-    unconsumed.squad[0].prebattle_potion_id = None;
-    let baseline = crate::solve(&unconsumed);
-    request.auto_consumables = true;
+    squad_slots_mut(&mut unconsumed)[0].prebattle_potion_id = None;
+    let baseline = crate::solve_query(&unconsumed);
+    request.teams[0].auto_consumables = true;
     let start = std::time::Instant::now();
-    let assisted = crate::solve(&request);
+    let assisted = crate::solve_query(&request);
     eprintln!(
         "KeepWeapons with four operators: {:?}, {} simulations",
         start.elapsed(),
@@ -486,13 +495,15 @@ fn auto_consumables_compete_with_unlocked_equipment() {
         baseline.error,
         assisted.error
     );
-    for (tier, base) in assisted.tiers.iter().zip(&baseline.tiers) {
+    let base_tiers = &baseline.raw_top[0].tiers;
+    let assisted_tiers = &assisted.raw_top[0].tiers;
+    for (tier, base) in assisted_tiers.iter().zip(base_tiers) {
         assert!(!base.feasible || tier.feasible);
         assert!(Sustained.report_primary_metric(tier) >= Sustained.report_primary_metric(base));
         assert_eq!(&tier.squad_loadout[0].equip_ids[0], body_piece);
         assert!(tier.squad_loadout.iter().all(|slot| !slot.changed_weapon));
     }
-    assert!(assisted.tiers.iter().any(|tier| {
+    assert!(assisted_tiers.iter().any(|tier| {
         tier.squad_loadout
             .iter()
             .any(|slot| slot.changed_equips && slot.prebattle_potion_id.is_some())
@@ -502,32 +513,47 @@ fn auto_consumables_compete_with_unlocked_equipment() {
 #[test]
 fn pinned_program_can_use_tactical_items_or_charge_potions_with_locked_gear() {
     let mut request = solve_request(&["perlica"], Sustained);
-    request.squad[0].weapon_id.clear();
-    request.pinned_program = Some(vec![
+    squad_slots_mut(&mut request)[0].weapon_id.clear();
+    let pinned_prog = vec![
         wait(7_000),
         press(0, Battle),
         press(0, Battle),
         press(0, Battle),
         press(0, Ultimate),
-    ]);
+    ];
+    request.teams[0].program = ProgramDomainInput::Fixed {
+        program: pinned_prog.clone(),
+    };
 
-    let baseline = crate::solve(&request).pinned_solution.unwrap();
+    let baseline = crate::solve_query(&request).raw_top[0]
+        .pinned_solution
+        .clone()
+        .unwrap();
     assert!(!baseline.feasible);
-    request.auto_consumables = true;
-    let assisted = crate::solve(&request).pinned_solution.unwrap();
+    request.teams[0].auto_consumables = true;
+    let assisted = crate::solve_query(&request).raw_top[0]
+        .pinned_solution
+        .clone()
+        .unwrap();
     assert!(assisted.feasible, "{:?}", assisted.infeasible_reason);
-    assert_eq!(&assisted.program, request.pinned_program.as_ref().unwrap());
+    assert_eq!(&assisted.program, &pinned_prog);
     assert_eq!(
         assisted.squad_loadout[0].tactical_item_id.as_deref(),
         Some(HERBAL_DRINK)
     );
     assert!(assisted.charge_by_slot[0].tactical_item_energy > 0.0);
 
-    request.squad[0].tactical_item_locked = true;
-    request.squad[0].extra_ult_charge = 270.0;
-    let assisted = crate::solve(&request).pinned_solution.unwrap();
+    {
+        let slots = squad_slots_mut(&mut request);
+        slots[0].tactical_item_locked = true;
+        slots[0].extra_ult_charge = 270.0;
+    }
+    let assisted = crate::solve_query(&request).raw_top[0]
+        .pinned_solution
+        .clone()
+        .unwrap();
     assert!(assisted.feasible, "{:?}", assisted.infeasible_reason);
-    assert_eq!(&assisted.program, request.pinned_program.as_ref().unwrap());
+    assert_eq!(&assisted.program, &pinned_prog);
     assert_eq!(assisted.squad_loadout[0].tactical_item_id, None);
     assert_eq!(
         assisted.squad_loadout[0].prebattle_potion_id.as_deref(),
@@ -538,18 +564,27 @@ fn pinned_program_can_use_tactical_items_or_charge_potions_with_locked_gear() {
 #[test]
 fn pinned_combo_cooldown_can_be_bridged_by_a_potion() {
     let mut request = solve_request(&["perlica"], HotBurst);
-    request.timed_seconds = 21.0;
+    request.teams[0].timed_seconds = 21.0;
     let combo = ProgramInstruction {
         cue: CueConditionKind::AfterFinalStrike,
         ..press(0, Combo)
     };
-    request.pinned_program = Some(vec![combo.clone(), wait(10_000), combo]);
-    let baseline = crate::solve(&request).pinned_solution.unwrap();
+    let pinned_prog = vec![combo.clone(), wait(10_000), combo];
+    request.teams[0].program = ProgramDomainInput::Fixed {
+        program: pinned_prog.clone(),
+    };
+    let baseline = crate::solve_query(&request).raw_top[0]
+        .pinned_solution
+        .clone()
+        .unwrap();
     assert!(!baseline.feasible);
-    request.auto_consumables = true;
-    let assisted = crate::solve(&request).pinned_solution.unwrap();
+    request.teams[0].auto_consumables = true;
+    let assisted = crate::solve_query(&request).raw_top[0]
+        .pinned_solution
+        .clone()
+        .unwrap();
     assert!(assisted.feasible, "{:?}", assisted.infeasible_reason);
-    assert_eq!(&assisted.program, request.pinned_program.as_ref().unwrap());
+    assert_eq!(&assisted.program, &pinned_prog);
     assert_eq!(assisted.by_operator[0].combo_casts, 2);
     assert_eq!(assisted.squad_loadout[0].tactical_item_id, None);
     assert!(assisted.panels[0].combo_cd_reduction > 0.0);

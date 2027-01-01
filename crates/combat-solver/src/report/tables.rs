@@ -1,23 +1,22 @@
 use crate::api::{
     ChargeGearTierRowReport, ChargeStatusCode, CombatError, CombatErrorCode, CombatTablesRequest,
-    CombatTablesResponse, PotentialLadderRowReport, ResolvedRole, SlotLoadoutInput, StanceId,
-    SuitTableRowReport, TierKey, WeaponPotentialTierReport, WeaponTableRowReport,
-};
-use crate::build::domain::{
-    EquipTupleQuery, count_charge_pieces, enumerate_equip_tuples_for_suit,
-    score_panel_with_sensitivity, weapon_has_wisd_will_threshold,
+    CombatTablesResponse, PotentialLadderRowReport, SlotLoadoutInput, StanceId, SuitTableRowReport,
+    TierKey, WeaponPotentialTierReport, WeaponTableRowReport,
 };
 use crate::build::panel::{
-    collect_team_panel_auras, compute_single_slot_panel, compute_squad_panels,
+    SlotPreGearBase, TeamPanelAuraEntry, collect_team_panel_auras, compute_squad_panels,
 };
-use crate::build::roles::resolve_squad_roles;
-use crate::catalog::{CATALOG, CatalogOperator, CatalogWeapon};
+use crate::build::pareto::{
+    SlotEquipUniverse, build_slot_monotonicity_profile, count_charge_pieces,
+};
+use crate::build::regions::weapon_has_wisd_will_partition;
+use crate::build::sensitivity::{SuitIrExpectedBonuses, score_fast_panel_with_sensitivity};
+use crate::catalog::{CATALOG, CatalogOperator, CatalogWeapon, SuitStaticBonus};
 use crate::engine::damage::SlotDamageSensitivity;
 use crate::engine::observers::SensitivitySink;
 use crate::engine::scheduler::{execute_program, execute_program_observed};
 use crate::engine::world::{compile_squad_static, find_slot_by_operator_key};
-use crate::equipment::suits::ult_charge_suit_id;
-use crate::operators::{OperatorId, TeamPanelAura};
+use crate::kits::{compile_suit_ir, compile_weapon_ir};
 use crate::report::energy::program_charge_reports;
 
 #[derive(Clone, Copy)]
@@ -62,42 +61,38 @@ struct TablesCtx<'a> {
     focus_static_pos: usize,
     focus_in: &'a SlotLoadoutInput,
     cat_op: &'static CatalogOperator,
-    op_idx: OperatorId,
     horizon_ms: Option<u64>,
     ctrl_slot: u8,
-    focus_role: ResolvedRole,
     focus_stance: StanceId,
     cur_suit_id: Option<String>,
-    forge_idx: usize,
-    has_wpn_threshold: bool,
     req_charge_eff: f64,
     has_threshold_tactical: bool,
-    team_auras: Vec<(usize, TeamPanelAura)>,
+    team_auras: Vec<TeamPanelAuraEntry>,
+    equip_universe: SlotEquipUniverse,
     focus_sens: SlotDamageSensitivity,
     focus_anom: u32,
+    focus_damage_share: f64,
     base_total_dmg: f64,
     base_personal: f64,
     base_team_metric: f64,
 }
 
 impl<'a> TablesCtx<'a> {
-    fn equip_query<'q>(&'q self, target_suit_id: Option<&'q str>) -> EquipTupleQuery<'q> {
-        EquipTupleQuery {
-            op: self.cat_op,
-            op_idx: self.op_idx,
-            forge_idx: self.forge_idx,
-            equip_locked: [false; 4],
-            incumbent_equips: &self.focus_in.equip_ids,
-            target_suit_id,
-            has_weapon_stance_threshold: self.has_wpn_threshold,
-        }
+    fn suit_static_and_expected(suit_id: Option<&str>) -> (SuitStaticBonus, SuitIrExpectedBonuses) {
+        suit_id
+            .and_then(|sid| CATALOG.raw.suits.get(sid))
+            .map(|suit| {
+                (
+                    suit.static_bonus,
+                    SuitIrExpectedBonuses::from_suit_ir(&compile_suit_ir(&suit.id, &suit.bb)),
+                )
+            })
+            .unwrap_or_default()
     }
 
     fn eval_variant(&self, mod_squad_in: &[SlotLoadoutInput]) -> VariantMetrics {
         let panels = compute_squad_panels(mod_squad_in);
-        let (roles, _, _) = resolve_squad_roles(mod_squad_in, &panels);
-        let plain_roles: Vec<ResolvedRole> = roles.into_iter().map(|(r, _)| r).collect();
-        let sq = compile_squad_static(mod_squad_in, &panels, &plain_roles);
+        let sq = compile_squad_static(mod_squad_in, &panels);
         let Some(fs) = sq.get(self.focus_static_pos) else {
             return VariantMetrics {
                 panel_atk: 0.0,
@@ -155,47 +150,77 @@ impl<'a> TablesCtx<'a> {
     }
 
     fn build_charge_rows(&self) -> Vec<ChargeGearTierRowReport> {
-        let mut charge_pool: Vec<[String; 4]> = vec![self.focus_in.equip_ids.clone()];
-        charge_pool.extend(enumerate_equip_tuples_for_suit(
-            &self.equip_query(self.cur_suit_id.as_deref()),
-        ));
-        // Also include the ult-charge support suit and scatter (`None`) so high charge piece tiers are always populated.
-        let charge_suit = ult_charge_suit_id();
-        if self.cur_suit_id.as_deref() != Some(charge_suit) {
-            charge_pool.extend(enumerate_equip_tuples_for_suit(
-                &self.equip_query(Some(charge_suit)),
-            ));
-        }
-        charge_pool.extend(enumerate_equip_tuples_for_suit(&self.equip_query(None)));
-
+        let Some(base) = SlotPreGearBase::from_slot(
+            self.cat_op,
+            self.focus_in,
+            &self.focus_in.weapon_id,
+            &self.team_auras,
+        ) else {
+            return Vec::new();
+        };
+        let has_multi_region = !base.op_ir.build_regions.is_empty();
+        let cur_cp = (count_charge_pieces(&self.focus_in.equip_ids) as usize).min(4);
         let mut best_by_cp: [Option<([String; 4], f64)>; 5] = [None, None, None, None, None];
-        let mut scratch_slot = self.focus_in.clone();
-        for eqs in charge_pool {
-            let cp = (count_charge_pieces(&eqs) as usize).min(4);
-            scratch_slot.equip_ids = eqs.clone();
-            if let Some(p) = compute_single_slot_panel(&scratch_slot, &self.team_auras) {
-                let same_suit_bonus = if p.report.active_suit_id == self.cur_suit_id {
-                    1.02
-                } else {
-                    1.0
-                };
-                let proxy = score_panel_with_sensitivity(
+        best_by_cp[cur_cp] = Some((self.focus_in.equip_ids.clone(), f64::INFINITY));
+
+        let mut suit_targets: Vec<Option<&str>> = vec![self.cur_suit_id.as_deref()];
+        for suit in CATALOG
+            .raw
+            .suits
+            .values()
+            .filter(|s| s.static_bonus.ult_charge_eff > 0.0)
+        {
+            if self.cur_suit_id.as_deref() != Some(suit.id.as_str()) {
+                suit_targets.push(Some(suit.id.as_str()));
+            }
+        }
+        if self.cur_suit_id.is_some() {
+            suit_targets.push(None);
+        }
+
+        for target_sid in suit_targets {
+            let Some(group) = self
+                .equip_universe
+                .groups
+                .iter()
+                .find(|g| g.suit_id == target_sid)
+            else {
+                continue;
+            };
+            let (suit_static, suit_expected) = Self::suit_static_and_expected(target_sid);
+            let same_suit_bonus = if target_sid == self.cur_suit_id.as_deref() {
+                1.02
+            } else {
+                1.0
+            };
+            let mut local_best: [Option<([&'static str; 4], f64)>; 5] = [None; 5];
+            group.for_each_tuple(|ids, cp_u8, vec| {
+                let cp = (cp_u8 as usize).min(4);
+                if cp == cur_cp {
+                    return;
+                }
+                let p = base.eval_fast_equip_vec(has_multi_region, &suit_static, vec);
+                let proxy = score_fast_panel_with_sensitivity(
+                    self.cat_op.element,
                     &p,
+                    &suit_expected,
                     &self.focus_sens,
                     self.focus_anom,
-                    self.focus_role,
+                    self.focus_damage_share,
                     self.base_total_dmg,
                 ) * same_suit_bonus
-                    + p.report.ult_charge_eff * 25.0;
-                let is_cur = eqs == self.focus_in.equip_ids;
-                let replace = match &best_by_cp[cp] {
-                    None => true,
-                    Some((prev_eq, prev_sc)) => {
-                        is_cur || (*prev_eq != self.focus_in.equip_ids && proxy > *prev_sc)
-                    }
-                };
-                if replace {
-                    best_by_cp[cp] = Some((eqs, proxy));
+                    + p.ult_charge_eff * 25.0;
+                if local_best[cp].is_none_or(|(_, prev)| proxy > prev) {
+                    local_best[cp] = Some((ids, proxy));
+                }
+            });
+            for cp in 0..5 {
+                if let Some((ids, proxy)) = local_best[cp]
+                    && best_by_cp[cp]
+                        .as_ref()
+                        .is_none_or(|(_, prev)| proxy > *prev)
+                {
+                    best_by_cp[cp] = Some((ids.map(str::to_string), proxy));
                 }
             }
         }
@@ -292,6 +317,15 @@ impl<'a> TablesCtx<'a> {
     }
 
     fn build_suit_rows(&self) -> Vec<SuitTableRowReport> {
+        let Some(base) = SlotPreGearBase::from_slot(
+            self.cat_op,
+            self.focus_in,
+            &self.focus_in.weapon_id,
+            &self.team_auras,
+        ) else {
+            return Vec::new();
+        };
+        let has_multi_region = !base.op_ir.build_regions.is_empty();
         let mut suit_rows_ranked = Vec::new();
         let mut mod_squad = self.req.squad.clone();
         let mut suit_targets: Vec<Option<&str>> = CATALOG
@@ -301,83 +335,91 @@ impl<'a> TablesCtx<'a> {
             .collect();
         suit_targets.push(None);
 
+        let cmp_cand = |a: &(bool, f64, f64, [&'static str; 4]),
+                        b: &(bool, f64, f64, [&'static str; 4])| {
+            b.0.cmp(&a.0)
+                .then_with(|| {
+                    if !a.0 && !b.0 {
+                        b.1.total_cmp(&a.1)
+                    } else {
+                        std::cmp::Ordering::Equal
+                    }
+                })
+                .then_with(|| b.2.total_cmp(&a.2))
+        };
+
         for target_sid in suit_targets {
-            let tuples = enumerate_equip_tuples_for_suit(&self.equip_query(target_sid));
-            let mut ranked_eqs: Vec<(bool, bool, f64, f64, [String; 4])> = Vec::new();
-            for eqs in tuples {
-                let mut scratch_slot = self.focus_in.clone();
-                scratch_slot.equip_ids = eqs.clone();
-                let Some(p) = compute_single_slot_panel(&scratch_slot, &self.team_auras) else {
-                    continue;
-                };
-                let activates_target = match target_sid {
-                    Some(sid) => p.report.active_suit_id.as_deref() == Some(sid),
-                    None => p.report.active_suit_id.is_none(),
-                };
-                if !activates_target {
-                    continue;
+            let Some(group) = self
+                .equip_universe
+                .groups
+                .iter()
+                .find(|g| g.suit_id == target_sid)
+            else {
+                continue;
+            };
+            let (suit_static, suit_expected) = Self::suit_static_and_expected(target_sid);
+            // Keep top 3 per `(wisd_val >= will_val)` partition in O(1) memory, plus lowest-charge option for threshold tacticals.
+            type SuitPartCand = (bool, f64, f64, [&'static str; 4]);
+            let mut top_parts: [Vec<SuitPartCand>; 2] =
+                [Vec::with_capacity(4), Vec::with_capacity(4)];
+            let mut low_charge_cand: Option<(i32, f64, [&'static str; 4])> = None;
+
+            group.for_each_tuple(|ids, _cp, vec| {
+                let p = base.eval_fast_equip_vec(has_multi_region, &suit_static, vec);
+                if self.focus_stance != StanceId::Default && p.stance_id != self.focus_stance {
+                    return;
                 }
-                if self.focus_stance != StanceId::Default && p.report.stance_id != self.focus_stance
-                {
-                    continue;
-                }
-                let meets = p.report.ult_charge_eff + 1e-4 >= self.req_charge_eff;
-                let wisd_gte_will = p.report.wisd_val >= p.report.will_val;
-                let sens_score = score_panel_with_sensitivity(
+                let meets = p.ult_charge_eff + 1e-4 >= self.req_charge_eff;
+                let part_idx = usize::from(p.final_attrs[2] < p.final_attrs[3]);
+                let sens_score = score_fast_panel_with_sensitivity(
+                    self.cat_op.element,
                     &p,
+                    &suit_expected,
                     &self.focus_sens,
                     self.focus_anom,
-                    self.focus_role,
+                    self.focus_damage_share,
                     self.base_total_dmg,
                 );
-                ranked_eqs.push((
-                    meets,
-                    wisd_gte_will,
-                    p.report.ult_charge_eff,
-                    sens_score,
-                    eqs,
-                ));
-            }
-            if ranked_eqs.is_empty() {
-                continue;
-            }
-            ranked_eqs.sort_by(|a, b| {
-                b.0.cmp(&a.0)
-                    .then_with(|| {
-                        if !a.0 && !b.0 {
-                            b.2.total_cmp(&a.2)
-                        } else {
-                            std::cmp::Ordering::Equal
-                        }
-                    })
-                    .then_with(|| b.3.total_cmp(&a.3))
-            });
-
-            let mut eval_cands: Vec<[String; 4]> = Vec::new();
-            for want_wisd_gte_will in [true, false] {
-                let mut count_in_part = 0usize;
-                for (_, wisd_gte_will, _, _, eqs) in &ranked_eqs {
-                    if *wisd_gte_will == want_wisd_gte_will && !eval_cands.contains(eqs) {
-                        eval_cands.push(eqs.clone());
-                        count_in_part += 1;
-                        if count_in_part >= 3 {
-                            break;
+                let cand = (meets, p.ult_charge_eff, sens_score, ids);
+                let top = &mut top_parts[part_idx];
+                if (top.len() < 3 || cmp_cand(&cand, top.last().unwrap()).is_lt())
+                    && !top.iter().any(|c| c.3 == ids)
+                {
+                    let pos = top.partition_point(|c| cmp_cand(c, &cand).is_le());
+                    if pos < 3 {
+                        top.insert(pos, cand);
+                        if top.len() > 3 {
+                            top.pop();
                         }
                     }
                 }
+                if self.has_threshold_tactical {
+                    let eff_key = (p.ult_charge_eff * 100.0).round() as i32;
+                    if low_charge_cand.is_none_or(|(pe, ps, _)| {
+                        eff_key < pe || (eff_key == pe && sens_score > ps)
+                    }) {
+                        low_charge_cand = Some((eff_key, sens_score, ids));
+                    }
+                }
+            });
+
+            let mut eval_cands: Vec<[String; 4]> = Vec::new();
+            for top in &top_parts {
+                for (_, _, _, ids) in top {
+                    let eq = ids.map(str::to_string);
+                    if !eval_cands.contains(&eq) {
+                        eval_cands.push(eq);
+                    }
+                }
             }
-            if self.has_threshold_tactical
-                && let Some(low_eq) = ranked_eqs
-                    .iter()
-                    .min_by(|a, b| {
-                        ((a.2 * 100.0).round() as i32)
-                            .cmp(&((b.2 * 100.0).round() as i32))
-                            .then_with(|| b.3.total_cmp(&a.3))
-                    })
-                    .map(|(_, _, _, _, eqs)| eqs)
-                && !eval_cands.contains(low_eq)
-            {
-                eval_cands.push(low_eq.clone());
+            if let Some((_, _, ids)) = low_charge_cand {
+                let eq = ids.map(str::to_string);
+                if !eval_cands.contains(&eq) {
+                    eval_cands.push(eq);
+                }
+            }
+            if eval_cands.is_empty() {
+                continue;
             }
 
             let mut best_sim_row: Option<([String; 4], VariantMetrics)> = None;
@@ -476,13 +518,10 @@ pub fn compute_theorycraft_tables(req: &CombatTablesRequest) -> CombatTablesResp
     let Some(cat_op) = catalog.resolve_operator(focus_in.operator_key()) else {
         return CombatTablesResponse::err(CombatError::unknown_operator(focus_in.operator_key()));
     };
-    let op_idx = OperatorId::from_id_or_alias(&cat_op.id).unwrap();
     let horizon_ms = req.scenario.horizon_ms(req.timed_seconds);
 
     let base_panels = compute_squad_panels(&req.squad);
-    let (base_roles, _, _) = resolve_squad_roles(&req.squad, &base_panels);
-    let plain_base_roles: Vec<ResolvedRole> = base_roles.into_iter().map(|(r, _)| r).collect();
-    let base_squad = compile_squad_static(&req.squad, &base_panels, &plain_base_roles);
+    let base_squad = compile_squad_static(&req.squad, &base_panels);
     if base_squad.is_empty() {
         return CombatTablesResponse::err(CombatError::simple(CombatErrorCode::EmptySquad));
     }
@@ -522,32 +561,59 @@ pub fn compute_theorycraft_tables(req: &CombatTablesRequest) -> CombatTablesResp
             .is_some_and(|item| item.is_threshold_triggered())
     });
 
+    let has_wpn_threshold = catalog
+        .raw
+        .weapons
+        .get(&focus_in.weapon_id)
+        .is_some_and(|w| {
+            weapon_has_wisd_will_partition(&compile_weapon_ir(w, &focus_in.weapon_ranks))
+        });
+    let mono_profile = build_slot_monotonicity_profile(
+        cat_op,
+        &base_squad[focus_static_pos].program.summary,
+        has_wpn_threshold,
+        has_threshold_tactical,
+    );
+    let mut unlocked_focus = focus_in.clone();
+    unlocked_focus.equip_locked = [false; 4];
+    unlocked_focus.locked_suit_id = None;
+    let mut all_suits: Vec<Option<&'static str>> = catalog
+        .active_suit_ids
+        .iter()
+        .map(|s| Some(s.as_str()))
+        .collect();
+    all_suits.push(None);
+    let equip_universe =
+        SlotEquipUniverse::build(cat_op, &unlocked_focus, &mono_profile, &all_suits);
+
+    let focus_stats = &base_sim.world.active_slots()[focus_static_pos].stats;
+    let focus_personal_raw =
+        focus_stats.direct_damage + focus_stats.reaction_damage + focus_stats.true_damage;
+    let base_total_dmg = base_sim.world.total_damage.max(1.0);
+    let focus_damage_share = (focus_personal_raw / base_total_dmg).clamp(0.0, 1.0);
+
     let mut ctx = TablesCtx {
         req,
         focus_idx,
         focus_static_pos,
         focus_in,
         cat_op,
-        op_idx,
         horizon_ms,
         ctrl_slot,
-        focus_role: base_squad[focus_static_pos].role,
         focus_stance: base_squad[focus_static_pos].panel.report.stance_id,
         cur_suit_id: base_squad[focus_static_pos]
             .panel
             .report
             .active_suit_id
             .clone(),
-        forge_idx: focus_in.equip_forge.min(3) as usize,
-        has_wpn_threshold: weapon_has_wisd_will_threshold(&focus_in.weapon_id),
         req_charge_eff,
         has_threshold_tactical,
         team_auras: collect_team_panel_auras(&req.squad),
+        equip_universe,
         focus_sens: base_sens[focus_static_pos],
-        focus_anom: base_sim.world.active_slots()[focus_static_pos]
-            .stats
-            .anomaly_procs,
-        base_total_dmg: base_sim.world.total_damage.max(1.0),
+        focus_anom: focus_stats.anomaly_procs,
+        focus_damage_share,
+        base_total_dmg,
         base_personal: 0.0,
         base_team_metric: 0.0,
     };

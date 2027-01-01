@@ -1,7 +1,7 @@
 import { describe, expect, it } from "vitest";
 import type { ProgramInstruction } from "#lib/domains/combat/api.gen";
 import {
-  buildCombatSolveRequest,
+  buildCombatSolveQuery,
   solveContextSignature,
 } from "#lib/domains/combat/state";
 import {
@@ -230,7 +230,7 @@ describe("rotation exchange", () => {
   it("preserves pinnedMainControl === null and solveContextSignature on export -> import round-trip", () => {
     const prev = stateForPreset("cryst_si_last_rite");
     expect(prev.pinnedMainControl).toBeNull();
-    const prevSig = solveContextSignature(prev, buildCombatSolveRequest(prev));
+    const prevSig = solveContextSignature(prev, buildCombatSolveQuery(prev));
     const solvedMain = prev.squad[0].operatorId;
     const squadIds = prev.squad.map((s) => s.operatorId);
 
@@ -251,7 +251,7 @@ describe("rotation exchange", () => {
     expect(nextPinned).toBeNull();
 
     const importedState = { ...prev, pinnedMainControl: nextPinned, customProgram: parsed.program };
-    expect(solveContextSignature(importedState, buildCombatSolveRequest(importedState))).toBe(prevSig);
+    expect(solveContextSignature(importedState, buildCombatSolveQuery(importedState))).toBe(prevSig);
 
     // Explicit header change to a different main controller still pins the new controller
     const otherMain = prev.squad[2].operatorId;

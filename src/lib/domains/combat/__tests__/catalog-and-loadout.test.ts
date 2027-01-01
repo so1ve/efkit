@@ -16,7 +16,7 @@ import {
 } from "#lib/domains/combat/presets";
 import {
   buildCombatReplayRequest,
-  buildCombatSolveRequest,
+  buildCombatSolveQuery,
   createDefaultCombatState,
   resetCombatOverridesToAuto,
   resolveTargetForEnemy,
@@ -141,7 +141,7 @@ describe("combat catalog, presets, nullable override loadout, and structured ico
     expect(sanitizeCombatState({ ...initial, hotBurstSeconds: 999 }).hotBurstSeconds).toBe(300);
 
     const hotState = { ...initial, scenario: "hot_burst" as const, hotBurstSeconds: 15, timedSeconds: 45 };
-    expect(buildCombatSolveRequest(hotState).timedSeconds).toBe(15);
+    expect(buildCombatSolveQuery(hotState).teams[0]?.timedSeconds).toBe(15);
     expect(
       buildCombatReplayRequest(hotState, {
         squad: resolveSquadLoadout(hotState.squad, null),
@@ -150,7 +150,7 @@ describe("combat catalog, presets, nullable override loadout, and structured ico
     ).toBe(15);
 
     const timedState = { ...hotState, scenario: "timed" as const };
-    expect(buildCombatSolveRequest(timedState).timedSeconds).toBe(45);
+    expect(buildCombatSolveQuery(timedState).teams[0]?.timedSeconds).toBe(45);
   });
 
   it("enforces one-way Nullable Overrides without mutating user input", () => {

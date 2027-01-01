@@ -1,12 +1,12 @@
 mod effects;
-#[cfg(test)]
-mod gear_tests;
 mod healing;
 mod hold;
 mod instruction;
 mod stepper;
 
-pub(crate) use self::instruction::StepRequest;
+#[cfg(test)]
+mod gear_tests;
+
 pub use self::stepper::{SimStepper, execute_program, execute_program_observed};
 
 use crate::engine::world::WorldState;

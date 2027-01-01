@@ -2,8 +2,9 @@ use super::DamageKind;
 use super::zones::HitZoneTrace;
 use crate::api::DamageBreakdownReport;
 use crate::engine::observers::{HitEventKind, SimEvent, SimSink};
+use crate::engine::types::HitOrder;
 use crate::engine::world::SquadSlotStatic;
-use crate::operators::HitOrder;
+
 pub(super) struct HitTraceContext<'a> {
     pub(super) hit: &'a HitOrder,
     pub(super) slot_static: &'a SquadSlotStatic,

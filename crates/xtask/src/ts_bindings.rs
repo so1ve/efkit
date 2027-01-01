@@ -4,8 +4,8 @@ use std::fs;
 use std::path::Path;
 
 use endfield_combat_solver::api::{
-    CombatReplayRequest, CombatReplayResponse, CombatSolveRequest, CombatSolveResponse,
-    CombatTablesRequest, CombatTablesResponse, ComputePanelsRequest, ComputePanelsResponse,
+    CombatReplayRequest, CombatReplayResponse, CombatTablesRequest, CombatTablesResponse,
+    ComputePanelsRequest, ComputePanelsResponse, SearchProgress, SolveQuery, SolveResponse,
 };
 use endfield_dijiang_solver::types::{EvaluateInput, SolveInput, SolveOutput};
 use ts_rs::{Config, TS, TypeVisitor};
@@ -137,8 +137,9 @@ pub fn run(root: &Path, check_only: bool) -> Result<(), String> {
     let mut combat = TypeCollector::new(&cfg);
     combat.collect::<ComputePanelsRequest>();
     combat.collect::<ComputePanelsResponse>();
-    combat.collect::<CombatSolveRequest>();
-    combat.collect::<CombatSolveResponse>();
+    combat.collect::<SolveQuery>();
+    combat.collect::<SolveResponse>();
+    combat.collect::<SearchProgress>();
     combat.collect::<CombatReplayRequest>();
     combat.collect::<CombatReplayResponse>();
     combat.collect::<CombatTablesRequest>();

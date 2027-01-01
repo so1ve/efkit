@@ -16,7 +16,7 @@ import {
   formatFieldKey,
 } from "./combat-buff-keys";
 import {
-  COMBO_TRIGGER_LABELS,
+  formatComboTriggerLabel,
   DUMMY_TRIGGER_LABELS,
   formatSpBars,
   resolveOperatorName,
@@ -42,7 +42,7 @@ export function formatMoveBlockReason(reason: MoveBlockReason): string {
     case "stance_switch_cooldown":
       return `姿态切换冷却中（剩余 ${(reason.remain_ms / 1000).toFixed(1)}s）`;
     case "missing_combo_prompt":
-      return `需满足连携触发条件：${COMBO_TRIGGER_LABELS[reason.trigger]}`;
+      return `需满足连携触发条件：${formatComboTriggerLabel(reason.trigger_key)}`;
     case "needs_final_strikes":
       return `${SKILL_SLOT_FULL_LABELS[reason.skill]}尚需主控重击 ${reason.remaining} 次`;
     case "needs_target_state": {

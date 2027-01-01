@@ -18,11 +18,6 @@
       case "combo_priority":
         combatStore.clearPinnedComboPriority();
         return;
-      case "role":
-        if (item.slotIndex !== undefined) {
-          combatStore.setSlotRoleIntent(item.slotIndex, "auto");
-        }
-        return;
       case "weapon":
         if (item.slotIndex !== undefined) {
           combatStore.setSlotWeaponOverride(item.slotIndex, null);

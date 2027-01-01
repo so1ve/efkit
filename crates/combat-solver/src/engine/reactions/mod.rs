@@ -8,8 +8,9 @@ pub use self::arts::{
     trigger_forced_arts_anomaly,
 };
 pub use self::physical::{PhysAnomalyArgs, apply_phys_anomaly, deal_physical_reaction};
+#[cfg(test)]
+pub use self::procs::NoopDispatcher;
 pub use self::procs::{
-    HealProcEvent, apply_break_stacks, on_buff_applied_gear_hooks, on_heal_proc_gear_hooks,
-    on_skill_cast_start, on_skill_sp_recovered_gear_hooks, on_slot_hp_lost_gear_hooks,
-    on_weaken_applied_gear_hooks, weapon_event,
+    EventList, SyncEventDispatcher, apply_break_stacks, dispatch_buff_applied,
+    dispatch_skill_cast_start, make_header,
 };

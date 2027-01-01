@@ -101,10 +101,7 @@ fn yvonne_bomb_needs_an_aura_and_uses_the_catalog_heavy() {
         step.world.target.primary.apply_inflict(Elem::Cryst, 0);
         cast(&mut step, press(0, Battle));
         step.advance_by_combat_ms(400);
-        let chain = team[0].kit.attack_chain_spec(
-            &step.world.active_slots()[0].local_state,
-            step.world.clock.combat_ms,
-        );
+        let chain = attack_chain(&team, &step.world, 0);
         assert_eq!(chain.stages[0].is_final_strike, elite > 0);
         if elite > 0 {
             near(chain.stages[0].mult, 1.26);
@@ -117,8 +114,7 @@ fn yvonne_device_freezes_only_at_detonation_and_p1_adds_two_ticks() {
     for (p, ticks) in [(0, 4), (1, 6)] {
         let team = compile(&[potential("yvonne", p)]);
         let mut step = SimStepper::new(&team, &target(), HotBurst, None, 0);
-        step.world
-            .open_prompt_for_slot(0, None, team[0].kit.combo_trigger(), 4000, 1, None);
+        open_prompt(&mut step.world, 0, &team, 4000, 1);
         let (sim, trace) = observed_cast(step, press(0, Combo));
         let times = hits(&trace, "yvonne_combo_tick");
         assert_eq!(times.len(), ticks);
@@ -136,10 +132,12 @@ fn last_rite_uses_layers_at_slash_for_energy() {
         for _ in 0..layers.max(3) {
             step.world.target.primary.apply_inflict(Elem::Cryst, 0);
         }
-        step.world.open_prompt_for_slot(
+        step.world.open_prompt_for_slot_with_prog(
             0,
             None,
-            team[0].kit.combo_trigger(),
+            None,
+            resolve_combo_trigger_key(&team[0].program),
+            None,
             4000,
             layers.max(3) as u8,
             Some(Elem::Cryst),
@@ -248,8 +246,7 @@ fn lifeng_knockdown_bonus_has_a_cooldown_and_link_changes_the_last_hit() {
     let team = squad(&["lifeng"]);
     for (delay, linked) in [(20499, true), (20500, false)] {
         let mut step = SimStepper::new(&team, &target(), HotBurst, None, 0);
-        step.world
-            .open_prompt_for_slot(0, None, team[0].kit.combo_trigger(), 4000, 1, None);
+        open_prompt(&mut step.world, 0, &team, 4000, 1);
         cast(&mut step, press(0, Combo));
         step.advance_by_combat_ms(delay);
         assert_eq!(step.world.link_stacks, u8::from(linked));
@@ -341,8 +338,7 @@ fn mifu_shield_and_attack_share_the_forty_five_second_cooldown() {
     step.world.target.break_stacks = 3;
     for (at, ready) in [(0, true), (24000, false), (45000, true)] {
         step.advance_by_combat_ms(at - step.world.clock.combat_ms);
-        step.world
-            .open_prompt_for_slot(0, None, team[0].kit.combo_trigger(), 4000, 3, None);
+        open_prompt(&mut step.world, 0, &team, 4000, 3);
         cast(&mut step, press(0, Combo));
         step.advance_by_combat_ms(260);
         assert_eq!(buff(&step.world, "mifu_p3_atk").is_some(), ready);
@@ -389,11 +385,16 @@ fn mimino_needs_control_and_detonates_after_focus_fire() {
     let team = squad(&["mimino", "tangtang", "snowshine"]);
     let mut step = SimStepper::new(&team, &target(), HotBurst, None, 0);
     cast(&mut step, press(0, Battle));
-    step.world
-        .open_prompt_for_slot(1, None, team[1].kit.combo_trigger(), 4000, 1, None);
+    open_prompt(&mut step.world, 1, &team, 4000, 1);
     cast(&mut step, press(1, Combo));
     step.advance_by_combat_ms(500);
-    assert!(step.world.make_world_view(0, &team).target_slowed);
+    assert!(
+        step.world
+            .target
+            .slowed_until_ms
+            .iter()
+            .any(|&t| u64::from(t) > step.world.clock.combat_ms)
+    );
     assert!(step.world.active_prompt_for_slot(0).is_none());
     cast(&mut step, press(2, Ultimate));
     step.advance_by_combat_ms(1400);
@@ -422,8 +423,7 @@ fn perlica_conduct_grants_p3_and_bounces_only_with_break_and_talent() {
         step.advance_by_combat_ms(900);
         near(buff(&step.world, "perlica_p3_atk").unwrap(), 0.2);
         step.world.target.break_stacks = 1;
-        step.world
-            .open_prompt_for_slot(0, None, team[0].kit.combo_trigger(), 4000, 1, None);
+        open_prompt(&mut step.world, 0, &team, 4000, 1);
         cast(&mut step, press(0, Combo));
         step.advance_by_combat_ms(300);
         assert_eq!(
@@ -568,10 +568,12 @@ fn rossi_claw_starts_after_the_wolf_and_only_precise_followups_add_break() {
         let mut step = SimStepper::new(&team, &target(), HotBurst, None, 0);
         step.world.target.break_stacks = 1;
         step.world.target.primary.apply_inflict(Elem::Fire, 0);
-        step.world.open_prompt_for_slot(
+        step.world.open_prompt_for_slot_with_prog(
             0,
             None,
-            team[0].kit.combo_trigger(),
+            None,
+            resolve_combo_trigger_key(&team[0].program),
+            None,
             4000,
             1,
             Some(Elem::Fire),
@@ -814,8 +816,7 @@ fn snowshine_low_hp_healing_is_checked_per_recipient() {
     for (i, &amount) in missing.iter().enumerate() {
         step.world.health_mut(i).missing_hp = amount;
     }
-    step.world
-        .open_prompt_for_slot(0, None, team[0].kit.combo_trigger(), 4000, 1, None);
+    open_prompt(&mut step.world, 0, &team, 4000, 1);
     cast(&mut step, press(0, Combo));
     step.advance_by_combat_ms(240);
     let healed = |i: usize| {
@@ -848,16 +849,34 @@ fn pogranichnik_morale_goes_to_the_operator_who_triggered_the_oath() {
 
 #[test]
 fn liino_heal_scales_with_agility_and_tags_ultimate_separately_from_battle_and_combo() {
-    use crate::equipment::weapons::CompiledWeaponPassive;
+    use crate::kits::compile_weapon_ir;
 
-    let run_ult_heal = |extra_agi: f64, extra_will: f64| -> (f64, bool) {
+    let run_ult_heal = |extra_agi: f64, extra_will: f64, with_proselytize: bool| -> f64 {
         let mut team = squad(&["liino"]);
         team[0].panel.raw_attrs[AttrKey::Agi.idx()] += extra_agi;
         team[0].panel.raw_attrs[AttrKey::Will.idx()] += extra_will;
-        team[0].panel.weapon_passive = CompiledWeaponPassive::Proselytize {
-            base: 100.0,
-            scale: 0.5,
-        };
+        if with_proselytize {
+            let cat_op = CATALOG.resolve_operator("liino").unwrap();
+            let op_ir = build_operator_ir(
+                OperatorId::Liino,
+                &DefinitionContext {
+                    op: cat_op,
+                    elite: 4,
+                    potential: 0,
+                    skill_levels: [12; 4],
+                    wisd: team[0].panel.stance_attrs.0,
+                    will: team[0].panel.stance_attrs.1,
+                },
+            );
+            let wpn_ir = compile_weapon_ir(&CATALOG.raw.weapons["wpn_funnel_0012"], &[1, 1, 1]);
+            team[0].program = CompiledSlotProgram::compile(
+                &[&op_ir, &wpn_ir],
+                None,
+                cat_op.main_attr,
+                cat_op.sub_attr,
+            )
+            .unwrap();
+        }
         let mut t = target();
         t.conditions.enemy_attacks = true;
         let mut step = SimStepper::new(&team, &t, HotBurst, None, 0);
@@ -865,26 +884,19 @@ fn liino_heal_scales_with_agility_and_tags_ultimate_separately_from_battle_and_c
         step.world.health_mut(0).missing_hp = init_missing;
         cast(&mut step, press(0, Ultimate));
         step.advance_by_combat_ms(2_000);
-        let healed = init_missing - step.world.health(0).missing_hp;
-        let proselytize_cd = matches!(
-            step.world.active_slots()[0].weapon_rt,
-            crate::equipment::WeaponLocalState::Cooldown { ready_ms } if ready_ms > 0
-        );
-        (healed, proselytize_cd)
+        init_missing - step.world.health(0).missing_hp
     };
 
-    let (base_heal, base_cd) = run_ult_heal(0.0, 0.0);
-    let (will_heal, _) = run_ult_heal(0.0, 500.0);
-    let (agi_heal, agi_cd) = run_ult_heal(500.0, 0.0);
+    let base_heal = run_ult_heal(0.0, 0.0, false);
+    let base_with_pros = run_ult_heal(0.0, 0.0, true);
+    let will_heal = run_ult_heal(0.0, 500.0, true);
+    let agi_heal = run_ult_heal(500.0, 0.0, true);
     assert!(base_heal > 0.0, "Liino Ultimate should heal");
+    near(base_with_pros, base_heal);
     near(will_heal, base_heal);
     assert!(
         agi_heal > base_heal + 100.0,
         "Liino heal must scale with AGI (base={base_heal}, +500 AGI={agi_heal})"
-    );
-    assert!(
-        !base_cd && !agi_cd,
-        "Liino Ultimate heal must be tagged Ultimate (must NOT trigger Battle-only Proselytize)"
     );
 }
 

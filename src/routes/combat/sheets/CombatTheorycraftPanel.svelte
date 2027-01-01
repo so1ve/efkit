@@ -24,11 +24,9 @@
   const solution = $derived(combatStore.activeSolution);
   const squad = $derived(combatStore.resolvedSquad);
   const focusSlot = $derived(squad[activeSlotIdx] ?? squad[0]);
-  const focusRole = $derived(
-    solution?.resolvedRoles[activeSlotIdx]?.resolved ?? "sub_core",
-  );
   const isCarryRole = $derived(
-    focusRole === "primary_core" || focusRole === "sub_core",
+    (solution?.byOperator.find((o) => o.slot === activeSlotIdx)?.sharePct ?? 0) >= 20 ||
+      activeSlotIdx === solution?.mainControlSlot,
   );
 
   let metricBasis = $derived<MetricBasis>(

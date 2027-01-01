@@ -1,8 +1,9 @@
 use crate::api::*;
 use crate::engine::clock::DualClock;
 use crate::engine::observers::*;
+use crate::engine::types::{BuffRequest, MovePresentation};
 use crate::engine::world::SquadSlotStatic;
-use crate::operators::{BuffConsumeOn, BuffStackMode, BuffStat, MovePresentation, SkillMask};
+use crate::rules::{BuffConsumeOn, BuffStackMode, BuffStat, SkillMask};
 
 #[derive(Clone, Copy, Debug, Default)]
 pub struct WaitChainCounts {
@@ -181,7 +182,7 @@ impl ProjectedTrace {
         &mut self,
         owner_fslot: u8,
         clock: DualClock,
-        req: &crate::operators::BuffRequest,
+        req: &BuffRequest,
         operator: bool,
         independent: Option<u8>,
         eff_value: f64,
@@ -208,7 +209,7 @@ impl ProjectedTrace {
         let (cat, is_damage_window) = match req.stat {
             BuffStat::Vuln | BuffStat::ConductOmni => (BuffCategory::Vuln, true),
             BuffStat::Amp => (BuffCategory::Amp, true),
-            BuffStat::IgnoreRes => (BuffCategory::Shred, true),
+            BuffStat::IgnoreRes | BuffStat::ResShred => (BuffCategory::Shred, true),
             BuffStat::AtkPct
             | BuffStat::CritRate
             | BuffStat::CritDmg
@@ -680,10 +681,14 @@ impl ProjectedTrace {
         }
     }
 
+    #[allow(clippy::too_many_arguments)]
     fn combo_prompt_opened(
         &mut self,
         slot: u8,
-        trigger: ComboTriggerKind,
+        trigger_key: &'static str,
+        source_slot: Option<u8>,
+        source_program_index: Option<usize>,
+        causal_fact_key: Option<&'static str>,
         controller_slot: u8,
         clock: DualClock,
         ready_combat_ms: u64,
@@ -693,17 +698,29 @@ impl ProjectedTrace {
         if let Some(active_idx) = self.active_prompt_span.get(idx).copied().flatten()
             && let Some(last) = self.combo_prompt_spans.get_mut(active_idx)
             && last.expires_combat_ms > clock.combat_ms
-            && last.trigger == trigger
+            && last.trigger_key == trigger_key
             && expires_combat_ms <= last.expires_combat_ms.saturating_add(180)
         {
             last.expires_combat_ms = last.expires_combat_ms.max(expires_combat_ms);
             last.ready_combat_ms = last.ready_combat_ms.min(ready_combat_ms);
+            if source_slot.is_some() {
+                last.source_slot = source_slot;
+            }
+            if source_program_index.is_some() {
+                last.source_program_index = source_program_index;
+            }
+            if let Some(k) = causal_fact_key {
+                last.causal_fact_key = Some(k.to_string());
+            }
             return;
         }
         let next_idx = self.combo_prompt_spans.len();
         self.combo_prompt_spans.push(ComboPromptSpan {
             slot,
-            trigger,
+            trigger_key: trigger_key.to_string(),
+            source_slot,
+            source_program_index,
+            causal_fact_key: causal_fact_key.map(str::to_string),
             controller_slot,
             opened_elapsed_ms: clock.elapsed_ms,
             opened_combat_ms: clock.combat_ms,
@@ -902,14 +919,20 @@ pub fn project_events(
             }
             SimEvent::ComboPromptOpened {
                 slot,
-                trigger,
+                trigger_key,
+                source_slot,
+                source_program_index,
+                causal_fact_key,
                 controller_slot,
                 clock,
                 ready_combat_ms,
                 expires_combat_ms,
             } => trace.combo_prompt_opened(
                 slot,
-                trigger,
+                trigger_key,
+                source_slot,
+                source_program_index,
+                causal_fact_key,
                 controller_slot,
                 clock,
                 ready_combat_ms,

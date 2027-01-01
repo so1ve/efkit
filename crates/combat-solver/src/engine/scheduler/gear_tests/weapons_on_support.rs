@@ -88,12 +88,11 @@ fn raid_comet_nature_burst_is_personal_and_skill_sp_grants_team_spell_damage() {
 
 #[test]
 fn weaker_shared_aura_cannot_extend_a_stronger_owner() {
-    let mut t = team_with(&[
-        ("ardelia", "wpn_funnel_0008"),
-        ("perlica", "wpn_funnel_0008"),
+    let t = team_with_ranks(&[
+        ("ardelia", "wpn_funnel_0008", [1, 1, 9]),
+        ("perlica", "wpn_funnel_0008", [1, 1, 1]),
     ]);
     let skill = &CATALOG.raw.weapons["wpn_funnel_0008"].skills[2];
-    t[0].panel.weapon_passive = CompiledWeaponPassive::compile(&skill.id, &skill.ranks[8]);
     let mut s = sim(&t);
     emit(&mut s, 0, Battle, anomaly(NaturalBurst));
     at(&mut s, 5000);
@@ -107,12 +106,12 @@ fn weaker_shared_aura_cannot_extend_a_stronger_owner() {
 
 #[test]
 fn never_rest_and_sweet_deal_limit_sp_pulses_and_keep_independent_expiries() {
-    for (id, cap) in [("wpn_sword_0016", 5), ("wpn_lance_0017", 3)] {
+    for (id, cap) in [("wpn_sword_0016", 5u32), ("wpn_lance_0017", 3u32)] {
         let t = team(id);
         let mut s = sim(&t);
         emit(&mut s, 0, Combo, Fx::RefundCastSp { sp_milli: 1000 });
         for (ms, n) in [
-            (0, 0),
+            (0u64, 0u32),
             (99, 1),
             (100, 1),
             (200, 2),
@@ -380,10 +379,7 @@ fn heavy_burden_requires_successful_knockdown_or_weaken_and_reduces_damage_for_o
         near(s.world.stat_bonus(0, BuffStat::DefensePct), 0.18);
         at(&mut s, 14999);
         s.world.target.conditions.enemy_hit_damage = Some(109);
-        assert!(
-            s.world
-                .take_enemy_hit(&t, &mut crate::operators::FactList::new())
-        );
+        assert!(s.world.take_enemy_hit(&t, &mut EventList::new()));
         near(s.world.health(0).missing_hp, 100.0);
         at(&mut s, 15000);
         near(s.world.stat_bonus(0, BuffStat::DefensePct), 0.0);

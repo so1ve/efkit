@@ -1,26 +1,21 @@
 import {
-  OPERATOR_ID,
   resolveOperatorId,
   type OperatorId,
 } from "#lib/domains/operators/operators.gen";
 import {
-  COMBO_TRIGGER_LABELS,
-  RESOLVED_ROLE_LABELS,
-  ROLE_BADGE_LABELS,
+  CAUSAL_FACT_LABELS,
+  formatBuildRegionBadge,
+  formatComboTriggerLabel,
 } from "#lib/i18n/combat-core";
 import { formatCueActionLabel } from "#lib/i18n/combat-action-keys";
 import { formatBuffKey } from "#lib/i18n/combat-buff-keys";
 import { formatBuffCoverageValue } from "#lib/i18n/combat-reports";
-import {
-  isFinalStrikeComboTrigger,
-  isReactiveComboTrigger,
-} from "../report-metrics";
 import type {
   BuffCoverageSpan,
   ComboPromptSpan,
   CueInstructionReport,
   OperatorPanelReport,
-  SlotRoleReport,
+  SlotCapabilityReport,
   TierSolutionReport,
 } from "../api.gen";
 import {
@@ -42,13 +37,8 @@ function resolveSlotOperatorId(
   squad: readonly ResolvedSlotLoadout[],
   slot: number,
   rawId?: string | null,
-): OperatorId {
-  return (
-    resolveOperatorId(rawId) ??
-    squad[slot]?.operatorId ??
-    squad[0]?.operatorId ??
-    OPERATOR_ID.endministrator
-  );
+): OperatorId | null {
+  return resolveOperatorId(rawId) ?? squad[slot]?.operatorId ?? null;
 }
 
 function mergeIntervalsMs(intervals: Array<[number, number]>): number {
@@ -104,12 +94,17 @@ function isTeamSynergyBuffSpan(
   return sp.scope === "team" || sp.scope === "enemy";
 }
 
+/**
+ * Resolves combo trigger source directly from engine-emitted causal provenance
+ * (`linkage.sourceProgramIndex`, `linkage.sourceSlot`, `linkage.causalFactKey`,
+ * and `opening.sourceSlot` / `opening.causalFactKey`) without post-hoc guesswork.
+ */
 function resolveTriggerSource(
   comboCue: CueInstructionReport,
   opening: ComboPromptSpan | undefined,
   squad: readonly ResolvedSlotLoadout[],
   solution: TierSolutionReport,
-  roleBySlot: ReadonlyMap<number, SlotRoleReport>,
+  capBySlot: ReadonlyMap<number, SlotCapabilityReport>,
   panelBySlot: ReadonlyMap<number, OperatorPanelReport>,
 ): {
   fromSlot: number;
@@ -117,136 +112,79 @@ function resolveTriggerSource(
   sourceAction: string;
   reason: string;
   hasRuntimePromptReason: boolean;
-} {
-  const hasRuntimePromptReason = Boolean(opening);
+} | null {
   const comboOpId = resolveSlotOperatorId(
     squad,
     comboCue.slot,
     comboCue.operatorId,
   );
+  if (!comboOpId) return null;
+
   const comboLinkage =
     comboCue.linkage?.kind === "combo_from_trigger" ? comboCue.linkage : undefined;
-  const trigger =
-    comboLinkage?.trigger ??
-    opening?.trigger ??
-    roleBySlot.get(comboCue.slot)?.comboTrigger;
+  const cap = capBySlot.get(comboCue.slot);
+  const triggerKey =
+    comboLinkage?.triggerKey ??
+    opening?.triggerKey ??
+    cap?.comboTriggerKey;
   const catOp = getCombatOperator(comboOpId);
-  const stanceBadge = panelBySlot.get(comboCue.slot)?.stanceBadge;
-  const activeStanceLabel = stanceBadge ? ROLE_BADGE_LABELS[stanceBadge] : null;
-  const reason = trigger
-    ? COMBO_TRIGGER_LABELS[trigger]
+  const activeStanceLabel = formatBuildRegionBadge(
+    panelBySlot.get(comboCue.slot)?.stanceBadge ?? cap?.buildRegionBadge,
+  );
+  const reason = triggerKey
+    ? formatComboTriggerLabel(triggerKey)
     : resolveInterpolatedTriggerHint(catOp, undefined, activeStanceLabel);
-  const openMs = opening?.openedElapsedMs ?? comboCue.pressElapsedMs;
-  const sourceSlot = comboLinkage?.sourceSlot ?? comboCue.comboSourceSlot;
-  if (comboLinkage?.sourceProgramIndex != null) {
-    const srcCue = solution.cues.find(
-      (c) => c.programIndex === comboLinkage.sourceProgramIndex,
-    );
+
+  const srcProgIdx =
+    comboLinkage?.sourceProgramIndex ?? opening?.sourceProgramIndex;
+  const causalFactKey =
+    comboLinkage?.causalFactKey ?? opening?.causalFactKey;
+  const sourceSlot =
+    comboLinkage?.sourceSlot ?? opening?.sourceSlot ?? comboCue.comboSourceSlot;
+
+  // 1. Exact triggering button press recorded by the simulator.
+  if (srcProgIdx != null) {
+    const srcCue = solution.cues.find((c) => c.programIndex === srcProgIdx);
     if (srcCue) {
-      return {
-        fromSlot: srcCue.slot,
-        fromOperatorId: resolveSlotOperatorId(squad, srcCue.slot, srcCue.operatorId),
-        sourceAction: shortActionLabel(srcCue),
-        reason,
-        hasRuntimePromptReason: true,
-      };
+      const fromOp = resolveSlotOperatorId(squad, srcCue.slot, srcCue.operatorId);
+      if (fromOp) {
+        return {
+          fromSlot: srcCue.slot,
+          fromOperatorId: fromOp,
+          sourceAction: shortActionLabel(srcCue),
+          reason,
+          hasRuntimePromptReason: true,
+        };
+      }
     }
   }
-  if (trigger && isFinalStrikeComboTrigger(trigger)) {
+
+  // 2. Exact triggering causal event & actor recorded by the simulator (e.g. Final Strike / reaction).
+  const factLabel = causalFactKey ? CAUSAL_FACT_LABELS[causalFactKey] : undefined;
+  if (causalFactKey === "final_strike_impact" || cap?.isFinalStrikeCombo) {
     const ctrlSlot = sourceSlot ?? opening?.controllerSlot ?? solution.mainControlSlot;
-    return {
-      fromSlot: ctrlSlot,
-      fromOperatorId: resolveSlotOperatorId(squad, ctrlSlot),
-      sourceAction: "重击",
-      reason,
-      hasRuntimePromptReason,
-    };
-  }
-
-  if (trigger === "ally_combo_hit") {
-    const priorCombo = [...solution.cues]
-      .reverse()
-      .find(
-        (c) =>
-          c.programIndex < comboCue.programIndex &&
-          c.action === "combo" &&
-          c.slot !== comboCue.slot &&
-          (sourceSlot == null || c.slot === sourceSlot) &&
-          !c.blockedReason,
-      );
-    if (priorCombo) {
+    const ctrlOp = resolveSlotOperatorId(squad, ctrlSlot);
+    if (ctrlOp) {
       return {
-        fromSlot: priorCombo.slot,
-        fromOperatorId: resolveSlotOperatorId(
-          squad,
-          priorCombo.slot,
-          priorCombo.operatorId,
-        ),
-        sourceAction: "连携",
+        fromSlot: ctrlSlot,
+        fromOperatorId: ctrlOp,
+        sourceAction: factLabel ?? "重击",
         reason,
-        hasRuntimePromptReason,
+        hasRuntimePromptReason: Boolean(opening || comboLinkage),
       };
     }
   }
 
-  const hitsNear = solution.multiLane.hits.filter(
-    (h) => (sourceSlot == null || h.slot === sourceSlot) && h.elapsedMs <= openMs + 40 && openMs - h.elapsedMs <= 550,
-  );
-  if (hitsNear.length > 0) {
-    const nonSelfHits = hitsNear.filter((h) => h.slot !== comboCue.slot);
-    const chosen =
-      nonSelfHits.length > 0
-        ? nonSelfHits[nonSelfHits.length - 1]
-        : hitsNear[hitsNear.length - 1];
-    const matchedCue =
-      chosen.programIndex != null
-        ? solution.cues.find((c) => c.programIndex === chosen.programIndex)
-        : undefined;
-    return {
-      fromSlot: chosen.slot,
-      fromOperatorId: resolveSlotOperatorId(squad, chosen.slot, chosen.operatorId),
-      sourceAction: matchedCue
-        ? shortActionLabel(matchedCue)
-        : chosen.isFinalStrike
-          ? "重击"
-          : "技能命中",
-      reason,
-      hasRuntimePromptReason,
-    };
-  }
-
-  const priorCues = solution.cues.filter(
-    (c) =>
-      c.programIndex < comboCue.programIndex &&
-      !c.blockedReason &&
-      (sourceSlot == null || c.slot === sourceSlot) &&
-      comboCue.pressElapsedMs - c.pressElapsedMs <= 4500,
-  );
-  if (priorCues.length > 0) {
-    const nonSelf = priorCues.filter((c) => c.slot !== comboCue.slot);
-    const chosen =
-      nonSelf.length > 0
-        ? nonSelf[nonSelf.length - 1]
-        : priorCues[priorCues.length - 1];
-    return {
-      fromSlot: chosen.slot,
-      fromOperatorId: resolveSlotOperatorId(
-        squad,
-        chosen.slot,
-        chosen.operatorId,
-      ),
-      sourceAction: shortActionLabel(chosen),
-      reason,
-      hasRuntimePromptReason,
-    };
-  }
-
+  const resolvedFromSlot = sourceSlot ?? comboCue.slot;
+  const fromOp = resolveSlotOperatorId(squad, resolvedFromSlot) ?? comboOpId;
   return {
-    fromSlot: sourceSlot ?? comboCue.slot,
-    fromOperatorId: sourceSlot == null ? comboOpId : resolveSlotOperatorId(squad, sourceSlot),
-    sourceAction: sourceSlot == null || sourceSlot === comboCue.slot ? "自触发" : "触发连携",
+    fromSlot: resolvedFromSlot,
+    fromOperatorId: fromOp,
+    sourceAction:
+      factLabel ??
+      (resolvedFromSlot === comboCue.slot ? "自触发" : "触发连携"),
     reason,
-    hasRuntimePromptReason,
+    hasRuntimePromptReason: Boolean(opening || comboLinkage),
   };
 }
 
@@ -254,7 +192,7 @@ function buildTriggerEdges(
   squad: readonly ResolvedSlotLoadout[],
   solution: TierSolutionReport,
   openings: readonly ComboPromptSpan[],
-  roleBySlot: ReadonlyMap<number, SlotRoleReport>,
+  capBySlot: ReadonlyMap<number, SlotCapabilityReport>,
   panelBySlot: ReadonlyMap<number, OperatorPanelReport>,
 ): SynergyTriggerEdge[] {
   const edgeMap = new Map<
@@ -281,10 +219,12 @@ function buildTriggerEdges(
       matchedOpening,
       squad,
       solution,
-      roleBySlot,
+      capBySlot,
       panelBySlot,
     );
     const toOperatorId = resolveSlotOperatorId(squad, cue.slot, cue.operatorId);
+    if (!src || !toOperatorId) continue;
+
     const key = `${src.fromSlot}->${cue.slot}::${src.sourceAction}`;
     const existing = edgeMap.get(key);
     if (existing) {
@@ -406,16 +346,16 @@ export function extractSquadSynergyFacts(
     }
   });
 
-  const roleBySlot = new Map<number, SlotRoleReport>();
-  for (const r of solution.resolvedRoles) {
-    roleBySlot.set(r.slot, r);
+  const capBySlot = new Map<number, SlotCapabilityReport>();
+  for (const c of solution.slotCapabilities) {
+    capBySlot.set(c.slot, c);
   }
 
   const edges = buildTriggerEdges(
     squad,
     solution,
     openings,
-    roleBySlot,
+    capBySlot,
     panelBySlot,
   );
 
@@ -443,17 +383,15 @@ export function extractSquadSynergyFacts(
     const catOp = getCombatOperator(s.operatorId);
     const contrib = contribBySlot.get(slot);
     const panel = panelBySlot.get(slot);
-    const roleReport = roleBySlot.get(slot);
-    const stanceLabel = panel?.stanceBadge
-      ? ROLE_BADGE_LABELS[panel.stanceBadge]
-      : null;
-    const comboTrigger = roleReport?.comboTrigger;
-    const hint = comboTrigger
-      ? COMBO_TRIGGER_LABELS[comboTrigger]
+    const cap = capBySlot.get(slot);
+    const stanceLabel = formatBuildRegionBadge(
+      panel?.stanceBadge ?? cap?.buildRegionBadge,
+    );
+    const comboTriggerKey = cap?.comboTriggerKey;
+    const hint = comboTriggerKey
+      ? formatComboTriggerLabel(comboTriggerKey)
       : resolveInterpolatedTriggerHint(catOp, undefined, stanceLabel);
-    const reactiveOnly = comboTrigger
-      ? isReactiveComboTrigger(comboTrigger)
-      : false;
+    const reactiveOnly = Boolean(cap?.isReactiveCombo);
     const isMain = slot === solution.mainControlSlot;
 
     const battleCasts = contrib?.battleCasts ?? 0;
@@ -532,11 +470,16 @@ export function extractSquadSynergyFacts(
       ),
     ];
 
+    const dmgShare = contrib?.sharePct ?? 0;
+    const roleLabel =
+      stanceLabel ??
+      (isMain ? "驻场主控" : dmgShare >= 35 ? "核心输出" : dmgShare >= 18 ? "副核" : "协战");
+
     operatorLoops.push({
       slot,
       operatorId: s.operatorId,
       element: catOp?.element ?? "Physical",
-      roleLabel: roleReport ? RESOLVED_ROLE_LABELS[roleReport.resolved] : "成员",
+      roleLabel,
       activeStance: stanceLabel,
       slot0CdReduceSec: panel?.slot0CdReduceSec ?? 0,
       battleCasts,
@@ -610,13 +553,19 @@ export function extractSquadSynergyFacts(
 
   const deficitChargeRows: SynergyDeficitChargeItem[] = solution.chargeBySlot
     .filter((c) => c.status === "deficit" || c.status === "unreachable")
-    .map((c) => ({
-      slot: c.slot,
-      operatorId: resolveSlotOperatorId(squad, c.slot, c.operatorId),
-      actualEff: c.actualEff,
-      requiredEff: c.requiredEff,
-      marginPctPoints: c.marginPctPoints,
-    }));
+    .flatMap((c) => {
+      const opId = resolveSlotOperatorId(squad, c.slot, c.operatorId);
+      if (!opId) return [];
+      return [
+        {
+          slot: c.slot,
+          operatorId: opId,
+          actualEff: c.actualEff,
+          requiredEff: c.requiredEff,
+          marginPctPoints: c.marginPctPoints,
+        },
+      ];
+    });
   const chargeTights = solution.chargeBySlot.filter(
     (c) => c.status === "tight",
   ).length;

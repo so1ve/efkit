@@ -4,14 +4,13 @@ use crate::api::{
     CueRoundReport, CueSectionReport, CueWaitKind, CueWaitReport, CycleSummaryKind,
     DefenseSupportKind, ElemResMap, HitTickReport, InfeasibleReason, InstructionActionKind,
     MultiLaneReport, OperatorContributionReport, OperatorPanelReport, PlayerOperationKind,
-    ProgramInstruction, ResistanceGrade, ResistanceTierEvalReport, ResolvedRole, ScenarioMode,
-    SectionKind, SlotChargeReport, SlotGearChoice, SlotLoadoutInput, SlotRoleReport,
-    StanceWindowKind, TacticalItemTriggerReport, TailExecutionReport, TargetInput, TierKey,
-    TierSolutionReport,
+    ProgramInstruction, ResistanceGrade, ResistanceTierEvalReport, ScenarioMode, SectionKind,
+    SlotCapabilityReport, SlotChargeReport, SlotGearChoice, SlotLoadoutInput, StanceWindowKind,
+    TacticalItemTriggerReport, TailExecutionReport, TargetInput, TierKey, TierSolutionReport,
 };
-use crate::build::domain::UltimateChargeProfile;
 use crate::build::panel::populate_panel_gear_contributions;
 use crate::catalog::CATALOG;
+use crate::compile::MergedSlotIr;
 use crate::engine::clock::DualClock;
 use crate::engine::observers::EventLogSink;
 use crate::engine::scheduler::{SimulationResult, execute_program, execute_program_observed};
@@ -19,6 +18,7 @@ use crate::engine::world::SquadSlotStatic;
 use crate::report::audit::{audit_coverage_and_slack, audit_tactical_item_charges};
 use crate::report::energy::program_charge_reports;
 use crate::report::mastery::{MasteryPriorityCtx, compute_squad_mastery_priorities};
+use crate::rules::{BlockId, BlockRange, EffectOp, EntitySelector, FormId, ScalarExpr};
 
 fn build_cue_sections(
     program: &[ProgramInstruction],
@@ -487,12 +487,112 @@ fn build_cue_reports(
     cues
 }
 
+#[derive(Clone, Copy, Default)]
+struct IrUltChargeProfile {
+    spawned_pickups: u8,
+    has_sp_battery: bool,
+    has_combo_cd_accelerator: bool,
+    seeds_reaction_or_infliction: bool,
+}
+
+fn inspect_ult_range(
+    ir: &MergedSlotIr,
+    range: BlockRange,
+    has_pickup_action: bool,
+    visited: &mut [bool],
+    out: &mut IrUltChargeProfile,
+) {
+    let const_i32 = |id| match *ir.exprs.get(id) {
+        ScalarExpr::Const(v) => Some(v.round() as i32),
+        _ => None,
+    };
+    for op in ir.effects.range_ops(range) {
+        match *op {
+            EffectOp::If {
+                then_range,
+                else_range,
+                ..
+            } => {
+                inspect_ult_range(ir, then_range, has_pickup_action, visited, out);
+                inspect_ult_range(ir, else_range, has_pickup_action, visited, out);
+            }
+            EffectOp::Repeat { body, .. }
+            | EffectOp::FinishNamedTimer { range: body, .. }
+            | EffectOp::WithPreservedCast { range: body, .. } => {
+                inspect_ult_range(ir, body, has_pickup_action, visited, out);
+            }
+            EffectOp::ScheduleBlock { block, .. } => {
+                inspect_ult_block(ir, block, has_pickup_action, visited, out);
+            }
+            EffectOp::RecoverSkillSp { .. }
+            | EffectOp::RefundCastSp { .. }
+            | EffectOp::ArmOneShotAllySpRefund { .. } => {
+                out.has_sp_battery = true;
+            }
+            EffectOp::ReduceComboCd { target, .. } if !matches!(target, EntitySelector::Owner) => {
+                out.has_combo_cd_accelerator = true;
+            }
+            EffectOp::ApplyArtsInfliction { .. }
+            | EffectOp::TriggerForcedArtsAnomaly { .. }
+            | EffectOp::ApplyPhysAnomaly { .. }
+            | EffectOp::PhysicalControl { .. } => {
+                out.seeds_reaction_or_infliction = true;
+            }
+            EffectOp::AddInt { delta, max, .. } if has_pickup_action => {
+                let inc = const_i32(delta).unwrap_or(max).clamp(0, max);
+                if inc > 0 {
+                    out.spawned_pickups = out
+                        .spawned_pickups
+                        .saturating_add(inc.min(u8::MAX as i32) as u8);
+                }
+            }
+            EffectOp::SetInt { value, .. } if has_pickup_action => {
+                if let Some(v) = const_i32(value)
+                    && v > 0
+                {
+                    out.spawned_pickups = out.spawned_pickups.max(v.min(u8::MAX as i32) as u8);
+                }
+            }
+            _ => {}
+        }
+    }
+}
+
+fn inspect_ult_block(
+    ir: &MergedSlotIr,
+    block: BlockId,
+    has_pickup_action: bool,
+    visited: &mut [bool],
+    out: &mut IrUltChargeProfile,
+) {
+    let idx = usize::from(block.0);
+    if idx >= visited.len() || visited[idx] {
+        return;
+    }
+    visited[idx] = true;
+    inspect_ult_range(ir, ir.effects.blocks[idx], has_pickup_action, visited, out);
+}
+
+fn ult_charge_profile_from_ir(slot: &SquadSlotStatic) -> IrUltChargeProfile {
+    let ir = &slot.program.ir;
+    let has_pickup = ir.actions.iter().any(|a| a.form == FormId::PICKUP);
+    let mut visited = vec![false; ir.effects.blocks.len()];
+    let mut out = IrUltChargeProfile::default();
+    for action in &ir.actions {
+        if action.form == FormId::ULTIMATE {
+            for sched in &action.timeline {
+                inspect_ult_block(ir, sched.block, has_pickup, &mut visited, &mut out);
+            }
+        }
+    }
+    out
+}
+
 fn enrich_charge_ult_reports(
     squad: &[SquadSlotStatic],
     step_buckets: &[StepDamageBucket],
     cues: &mut [CueInstructionReport],
 ) {
-    let slot0_elem = SquadSlotStatic::slot0_elem(squad);
     for idx in 0..cues.len() {
         if cues[idx].blocked_reason.is_some()
             || !cues[idx].is_base_ult()
@@ -504,11 +604,10 @@ fn enrich_charge_ult_reports(
             continue;
         }
         let ult_slot = cues[idx].slot;
-        let was_controlled = cues[idx].controller_slot_after == ult_slot;
         let prof = squad
             .iter()
             .find(|s| s.slot == ult_slot)
-            .map(|s| UltimateChargeProfile::probe_slot(s, slot0_elem, was_controlled));
+            .map(ult_charge_profile_from_ir);
         let max_ult_pickups = prof.map_or(0, |p| p.spawned_pickups);
         let mut ult_pickups_counted = 0u8;
         let bucket = &step_buckets[idx];
@@ -549,9 +648,9 @@ fn enrich_charge_ult_reports(
         } else if bucket.seeded_reaction {
             Some(ChargeUltRole::ReactionSeeder)
         } else if let Some(p) = prof {
-            if p.convertible_sp_gain_milli > 0 {
+            if p.has_sp_battery {
                 Some(ChargeUltRole::SpBattery)
-            } else if p.ally_combo_cd_reset_ms > 0 {
+            } else if p.has_combo_cd_accelerator {
                 Some(ChargeUltRole::ComboCdAccelerator)
             } else if p.seeds_reaction_or_infliction {
                 Some(ChargeUltRole::ReactionSeeder)
@@ -679,22 +778,12 @@ fn build_resistance_curve(
 }
 
 fn resolve_feasibility(
-    squad: &[SquadSlotStatic],
     sim: &SimulationResult,
     cues: &[CueInstructionReport],
     charge_by_slot: &[SlotChargeReport],
-    scenario: ScenarioMode,
-    require_primary_ult_closure: bool,
 ) -> (bool, Option<InfeasibleReason>) {
     let any_deficit = charge_by_slot.iter().any(|c| c.status.is_shortfall());
-    let has_any_primary = squad.iter().any(|s| s.role == ResolvedRole::PrimaryCore);
-    let primary_missing_ult = require_primary_ult_closure
-        && scenario == ScenarioMode::Sustained
-        && has_any_primary
-        && !squad.iter().enumerate().any(|(i, s)| {
-            s.role == ResolvedRole::PrimaryCore && sim.world.active_slots()[i].stats.ult_casts > 0
-        });
-    let feasible = !sim.any_blocked && !any_deficit && !primary_missing_ult;
+    let feasible = !sim.any_blocked && !any_deficit;
     let infeasible_reason = if sim.any_blocked {
         cues.iter().find_map(|c| {
             c.blocked_reason
@@ -721,8 +810,6 @@ fn resolve_feasibility(
                     }
                 }
             })
-    } else if primary_missing_ult {
-        Some(InfeasibleReason::PrimaryMissingUlt)
     } else {
         None
     };
@@ -906,7 +993,7 @@ pub struct TierReportInput<'a> {
     pub squad: &'a [SquadSlotStatic],
     pub incumbent_inputs: &'a [SlotLoadoutInput],
     pub chosen_inputs: &'a [SlotLoadoutInput],
-    pub role_reports: &'a [SlotRoleReport],
+    pub slot_capabilities: &'a [SlotCapabilityReport],
     pub target: &'a TargetInput,
     pub scenario: ScenarioMode,
     pub horizon_combat_ms: Option<u64>,
@@ -922,7 +1009,7 @@ pub fn build_tier_solution_report(input: TierReportInput<'_>) -> TierSolutionRep
         squad,
         incumbent_inputs,
         chosen_inputs,
-        role_reports,
+        slot_capabilities,
         target,
         scenario,
         horizon_combat_ms,
@@ -1038,14 +1125,7 @@ pub fn build_tier_solution_report(input: TierReportInput<'_>) -> TierSolutionRep
     } else {
         Vec::new()
     };
-    let (feasible, infeasible_reason) = resolve_feasibility(
-        squad,
-        &sim,
-        &cues,
-        &charge_by_slot,
-        scenario,
-        require_primary_ult_closure,
-    );
+    let (feasible, infeasible_reason) = resolve_feasibility(&sim, &cues, &charge_by_slot);
 
     let cycle_kind = match scenario {
         ScenarioMode::HotBurst => CycleSummaryKind::HotBurst,
@@ -1079,7 +1159,7 @@ pub fn build_tier_solution_report(input: TierReportInput<'_>) -> TierSolutionRep
         main_control_operator_id: ctrl_id,
         combo_priority_slots,
         combo_priority_constrained,
-        resolved_roles: role_reports.to_vec(),
+        slot_capabilities: slot_capabilities.to_vec(),
         squad_loadout,
         panels,
         charge_by_slot,

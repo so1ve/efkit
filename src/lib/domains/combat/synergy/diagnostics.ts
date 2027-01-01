@@ -2,7 +2,7 @@ import { OPERATOR_META } from "#lib/domains/operators/operators.gen";
 import { formatAuditIssue } from "#lib/i18n/combat-audit";
 import { ELEM_LABELS, formatSpBars } from "#lib/i18n/combat-core";
 import { formatWan } from "#lib/utils/format";
-import type { Slot0Recommendation } from "../slot0-advice";
+import type { Slot0Recommendation } from "../results";
 import type {
   SquadSynergyFacts,
   SynergyDiagnosticItem,

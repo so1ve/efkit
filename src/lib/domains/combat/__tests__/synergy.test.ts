@@ -73,7 +73,8 @@ describe("reported synergy windows and sources", () => {
         slot: 1, operatorId: squad[1].operatorId, programIndex: 0, action: "combo", comboSourceSlot: 0,
       })],
     });
-    solution.resolvedRoles[1].comboTrigger = "final_strike";
+    solution.slotCapabilities[1].comboTriggerKey = "final_strike";
+    solution.slotCapabilities[1].isFinalStrikeCombo = true;
     expect(extractSquadSynergyFacts(squad, solution).edges).toMatchObject([{
       fromSlot: 0, fromOperatorId: squad[0].operatorId, toSlot: 1, isSelfTrigger: false, sourceAction: "重击",
     }]);
@@ -338,7 +339,10 @@ describe("declarative squad synergy scoring model", () => {
         comboPromptSpans: [
           {
             slot: 1,
-            trigger: "cryst_inflict_or_spell_burst",
+            triggerKey: "cryst_inflict_or_spell_burst",
+            sourceSlot: 0,
+            sourceProgramIndex: 0,
+            causalFactKey: "arts_inflict_applied",
             controllerSlot: 0,
             openedElapsedMs: 1900,
             openedCombatMs: 1900,
@@ -347,7 +351,10 @@ describe("declarative squad synergy scoring model", () => {
           },
           {
             slot: 2,
-            trigger: "target_frozen",
+            triggerKey: "target_frozen",
+            sourceSlot: 1,
+            sourceProgramIndex: 1,
+            causalFactKey: "reaction_triggered",
             controllerSlot: 0,
             openedElapsedMs: 3400,
             openedCombatMs: 3400,
@@ -374,16 +381,16 @@ describe("declarative squad synergy scoring model", () => {
     expect(report.diagnostics.length).toBeGreaterThan(0);
   });
 
-  it("classifies reactive combo triggers structurally from SlotRoleReport.comboTrigger", () => {
+  it("classifies reactive combo triggers structurally from SlotCapabilityReport", () => {
     const st = stateForPreset("cryst_si_last_rite");
     const squad = resolveSquadLoadout(st.squad, null);
     const solution = makeSyntheticSolution(squad, {
-      resolvedRoles: squad.map((s, slot) => ({
+      slotCapabilities: squad.map((s, slot) => ({
         slot,
         operatorId: s.operatorId,
-        intent: "auto",
-        resolved: slot === 0 ? "primary_core" : "pure_support",
-        comboTrigger: slot === 2 ? "reactive_ally_hit" : "final_strike",
+        comboTriggerKey: slot === 2 ? "reactive_ally_hit" : "final_strike",
+        isReactiveCombo: slot === 2,
+        isFinalStrikeCombo: slot !== 2,
       })),
       byOperator: squad.map((s, slot) => ({
         slot,
@@ -410,7 +417,7 @@ describe("declarative squad synergy scoring model", () => {
     solution.multiLane.comboPromptSpans = [
       {
         slot: 2,
-        trigger: "reactive_ally_hit",
+        triggerKey: "reactive_ally_hit",
         controllerSlot: 0,
         openedElapsedMs: 3000,
         openedCombatMs: 3000,

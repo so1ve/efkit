@@ -7,7 +7,6 @@ import type {
   AttrKey,
   CombatError,
   CombatErrorCode,
-  ComboTriggerKind,
   CueConditionKind,
   DerivedMovePolicyMode,
   DerivedPolicyMeta,
@@ -17,11 +16,9 @@ import type {
   HoldKind,
   InstructionActionKind,
   MasteryTier,
-  ResolvedRole,
   ResistanceGrade,
-  RoleBadgeKey,
-  RoleIntent,
   ScenarioMode,
+  SearchStageKind,
   SectionKind,
   SkillSlotKey,
   StanceId,
@@ -261,23 +258,49 @@ export const SCENARIO_LABELS: Record<ScenarioMode, string> = {
   timed: "限时挑战",
 };
 
-export const ROLE_INTENT_LABELS: Record<RoleIntent, string> = {
-  auto: "自动识别",
-  primary_core: "主C",
-  sub_core: "副C",
-  pure_support: "辅助",
-};
-
-export const RESOLVED_ROLE_LABELS: Record<ResolvedRole, string> = {
-  primary_core: "主C",
-  sub_core: "副C",
-  pure_support: "辅助",
-};
-
-export const ROLE_BADGE_LABELS: Record<RoleBadgeKey, string> = {
-  jet_sub_core: "J.E.T.副C",
+export const BUILD_REGION_BADGE_LABELS: Record<string, string> = {
   arcane_wisd: "阵诀 智",
   arcane_will: "阵诀 意",
+};
+
+export function formatBuildRegionBadge(key: string | null | undefined): string | null {
+  if (!key) return null;
+  return BUILD_REGION_BADGE_LABELS[key] ?? formatUnknownKeyFallback(key);
+}
+
+export const SEARCH_STAGE_LABELS: Record<SearchStageKind, string> = {
+  initializing: "编译规则与名册索引",
+  f0_screening: "因果闭包与经济快筛",
+  f1_racing: "实机物理初筛赛马",
+  f2_refining: "高保真联合排轴精化",
+  multi_team_packing: "多队共享库存全局求解",
+  completed: "求解完成",
+  cancelled: "已取消",
+};
+
+export const CAUSAL_FACT_LABELS: Record<string, string> = {
+  enter_combat: "进战触发",
+  final_strike_impact: "重击",
+  ally_combo_executed: "连携",
+  arts_infliction_applied: "法术附着",
+  arts_infliction_consumed: "消耗附着",
+  arts_anomaly_applied: "法术异常",
+  arts_anomaly_consumed: "消耗异常",
+  spell_burst_triggered: "法术爆发",
+  phys_anomaly_applied: "物理异常",
+  break_stacks_applied: "破防",
+  break_stacks_consumed: "消耗破防",
+  shattered: "碎冰",
+  target_staggered: "失衡",
+  stagger_node_reached: "失衡节点",
+  target_control_applied: "控制",
+  target_launched: "击飞",
+  enemy_charging: "敌方蓄力",
+  controller_attacked: "主控受击",
+  sheltered_damage_taken: "庇护承伤",
+  slot_hp_lost: "生命损耗",
+  healed: "治疗",
+  plunge_impact: "下落攻击",
 };
 
 export const STANCE_LABELS: Record<StanceId, string> = {
@@ -322,7 +345,7 @@ export function formatCombatError(
   return err.detail ? `${base}: ${err.detail}` : base;
 }
 
-export const COMBO_TRIGGER_LABELS: Record<ComboTriggerKind, string> = {
+export const COMBO_TRIGGER_LABELS: Record<string, string> = {
   final_strike: "主控干员造成重击后",
   final_strike_clean_target: "主控重击命中无破防且无法术附着的目标后",
   final_strike_frozen_target: "主控重击命中冻结状态目标后",
@@ -363,7 +386,7 @@ export const COMBO_TRIGGER_LABELS: Record<ComboTriggerKind, string> = {
   reactive_ally_low_hp: "主控干员受击后生命值低于60%时",
 };
 
-export const COMBO_TRIGGER_SHORT_LABELS: Record<ComboTriggerKind, string> = {
+export const COMBO_TRIGGER_SHORT_LABELS: Record<string, string> = {
   final_strike: "等重击",
   final_strike_clean_target: "等重击无附着未破防目标",
   final_strike_frozen_target: "等重击冻结目标",
@@ -403,6 +426,14 @@ export const COMBO_TRIGGER_SHORT_LABELS: Record<ComboTriggerKind, string> = {
   reactive_enemy_attack: "等主控受击",
   reactive_ally_low_hp: "等主控受击降至60%以下",
 };
+
+export function formatComboTriggerLabel(triggerKey: string): string {
+  return COMBO_TRIGGER_LABELS[triggerKey] ?? formatUnknownKeyFallback(triggerKey);
+}
+
+export function formatComboTriggerShortLabel(triggerKey: string): string {
+  return COMBO_TRIGGER_SHORT_LABELS[triggerKey] ?? formatUnknownKeyFallback(triggerKey);
+}
 
 export const DUMMY_TRIGGER_LABELS: Record<DummyTriggerKind, string> = {
   enemy_charge: "敌人开始蓄力或主控低血受击",

@@ -1,20 +1,191 @@
-use rustc_hash::FxHashMap;
-
+use crate::analysis::monotonicity::{EQUIP_AXIS_COUNT, StatAxis};
 use crate::api::{AttrKey, Elem, ElemResMap, OperatorPanelReport, SlotLoadoutInput, StanceId};
-use crate::build::domain::{EQUIP_VEC_DIMS, PieceAxis};
 use crate::catalog::{
     CATALOG, CatalogOperator, CatalogSuit, CatalogWeapon, EquipStatKind, SuitStaticBonus,
 };
-use crate::equipment::suits::CompiledSuitPassive;
-use crate::equipment::weapons::{
-    CompiledWeaponPassive, WeaponDmgTarget, weapon_passive_static_policy,
-};
-use crate::operators::{
-    AuraSourceView, OperatorId, PanelAccum, SelfPanelView, TeamPanelAura,
-    apply_self_panel_passives, query_active_stance, query_team_panel_aura,
-};
+use crate::engine::world::SlotStaticStats;
+use crate::kits::{CompiledTacticalItem, OperatorId, build_operator_ir, compile_weapon_ir};
+use crate::rules::*;
 
-use super::CompiledSlotPanel;
+pub type CompiledSlotPanel = SlotStaticStats;
+
+#[derive(Clone, Copy, Debug)]
+pub struct TeamPanelAuraEntry {
+    pub source_slot: usize,
+    pub professions_mask: u16,
+    pub stat: ModifierStat,
+    pub value: f64,
+}
+
+#[derive(Clone, Copy, Debug, Default)]
+pub struct StaticPanelPassives {
+    pub immunity: [f64; 2],
+    pub damage_taken_pct: [f64; 5],
+    pub defense: f64,
+    pub permanent_atk_pct: f64,
+    pub broken_dmg_bonus: f64,
+    pub crit_rate: f64,
+    pub arts_intensity: f64,
+}
+
+#[derive(Clone, Copy, Debug)]
+pub struct MatchedBuildRegion {
+    pub stance_id: StanceId,
+    pub badge_key: Option<&'static str>,
+}
+
+/// Pure static evaluator for panel-time expressions (`ModifierPhase::Panel`, `TeamPanelAura`,
+/// and `BuildRegionSpec` predicates) without constructing a `WorldState`.
+pub fn eval_static_expr(
+    exprs: &ExprArena,
+    preds: &PredArena,
+    panel_attrs: [i32; 4],
+    id: ExprId,
+) -> f64 {
+    match *exprs.get(id) {
+        ScalarExpr::Const(v) => v,
+        ScalarExpr::World(WorldValue::PanelAttr(ak) | WorldValue::RuntimeAttr(ak)) => {
+            f64::from(panel_attrs[ak.idx()])
+        }
+        ScalarExpr::Add(a, b) => {
+            eval_static_expr(exprs, preds, panel_attrs, a)
+                + eval_static_expr(exprs, preds, panel_attrs, b)
+        }
+        ScalarExpr::Sub(a, b) => {
+            eval_static_expr(exprs, preds, panel_attrs, a)
+                - eval_static_expr(exprs, preds, panel_attrs, b)
+        }
+        ScalarExpr::Mul(a, b) => {
+            eval_static_expr(exprs, preds, panel_attrs, a)
+                * eval_static_expr(exprs, preds, panel_attrs, b)
+        }
+        ScalarExpr::Div(a, b) => {
+            let d = eval_static_expr(exprs, preds, panel_attrs, b);
+            if d == 0.0 {
+                0.0
+            } else {
+                eval_static_expr(exprs, preds, panel_attrs, a) / d
+            }
+        }
+        ScalarExpr::Min(a, b) => eval_static_expr(exprs, preds, panel_attrs, a)
+            .min(eval_static_expr(exprs, preds, panel_attrs, b)),
+        ScalarExpr::Max(a, b) => eval_static_expr(exprs, preds, panel_attrs, a)
+            .max(eval_static_expr(exprs, preds, panel_attrs, b)),
+        ScalarExpr::Floor(a) => eval_static_expr(exprs, preds, panel_attrs, a).floor(),
+        ScalarExpr::Round(a) => eval_static_expr(exprs, preds, panel_attrs, a).round(),
+        ScalarExpr::Abs(a) => eval_static_expr(exprs, preds, panel_attrs, a).abs(),
+        ScalarExpr::PowInt(a, n) => eval_static_expr(exprs, preds, panel_attrs, a).powi(n),
+        ScalarExpr::Clamp { value, min, max } => eval_static_expr(exprs, preds, panel_attrs, value)
+            .clamp(
+                eval_static_expr(exprs, preds, panel_attrs, min),
+                eval_static_expr(exprs, preds, panel_attrs, max),
+            ),
+        ScalarExpr::Select { cond, yes, no } => {
+            if eval_static_pred(exprs, preds, panel_attrs, cond) {
+                eval_static_expr(exprs, preds, panel_attrs, yes)
+            } else {
+                eval_static_expr(exprs, preds, panel_attrs, no)
+            }
+        }
+        ScalarExpr::LookupTable {
+            index,
+            table_start,
+            table_len,
+        } => {
+            if table_len == 0 {
+                return 0.0;
+            }
+            let idx = (eval_static_expr(exprs, preds, panel_attrs, index).max(0.0) as usize)
+                .min(usize::from(table_len - 1));
+            exprs.tables[usize::from(table_start) + idx]
+        }
+        _ => 0.0,
+    }
+}
+
+pub fn eval_static_pred(
+    exprs: &ExprArena,
+    preds: &PredArena,
+    panel_attrs: [i32; 4],
+    id: PredId,
+) -> bool {
+    match preds.get(id) {
+        Predicate::True => true,
+        Predicate::False => false,
+        Predicate::All { start, len } => preds
+            .list(start, len)
+            .iter()
+            .all(|&p| eval_static_pred(exprs, preds, panel_attrs, p)),
+        Predicate::Any { start, len } => preds
+            .list(start, len)
+            .iter()
+            .any(|&p| eval_static_pred(exprs, preds, panel_attrs, p)),
+        Predicate::Not(inner) => !eval_static_pred(exprs, preds, panel_attrs, inner),
+        Predicate::Compare { lhs, op, rhs } => {
+            let l = eval_static_expr(exprs, preds, panel_attrs, lhs);
+            let r = eval_static_expr(exprs, preds, panel_attrs, rhs);
+            match op {
+                CmpOp::Eq => (l - r).abs() <= 1e-9,
+                CmpOp::Ne => (l - r).abs() > 1e-9,
+                CmpOp::Lt => l < r,
+                CmpOp::Le => l <= r,
+                CmpOp::Gt => l > r,
+                CmpOp::Ge => l >= r,
+            }
+        }
+        _ => false,
+    }
+}
+
+pub fn eval_operator_panel_passives(op_ir: &KitIr, final_attrs: [i32; 4]) -> StaticPanelPassives {
+    let mut out = StaticPanelPassives::default();
+    for m in &op_ir.modifiers {
+        if m.phase != ModifierPhase::Panel {
+            continue;
+        }
+        if !eval_static_pred(&op_ir.exprs, &op_ir.preds, final_attrs, m.predicate) {
+            continue;
+        }
+        let v = eval_static_expr(&op_ir.exprs, &op_ir.preds, final_attrs, m.value);
+        match (m.stat, m.op) {
+            (ModifierStat::ImmunitySlot(idx), ModifierOp::Set) => {
+                if usize::from(idx) < 2 {
+                    out.immunity[usize::from(idx)] = v;
+                }
+            }
+            (ModifierStat::ImmunitySlot(idx), ModifierOp::Add) => {
+                if usize::from(idx) < 2 {
+                    out.immunity[usize::from(idx)] += v;
+                }
+            }
+            (ModifierStat::DmgTakenElem(elem), ModifierOp::Set) => {
+                out.damage_taken_pct[elem.idx()] = v;
+            }
+            (ModifierStat::DmgTakenElem(elem), ModifierOp::Add) => {
+                out.damage_taken_pct[elem.idx()] += v;
+            }
+            (ModifierStat::Defense, ModifierOp::Add) => out.defense += v,
+            (ModifierStat::AtkPct, ModifierOp::Add) => out.permanent_atk_pct += v,
+            (ModifierStat::BrokenDmgBonus, ModifierOp::Add) => out.broken_dmg_bonus += v,
+            (ModifierStat::CritRate, ModifierOp::Add) => out.crit_rate += v,
+            (ModifierStat::ArtsIntensity, ModifierOp::Add) => out.arts_intensity += v,
+            _ => {}
+        }
+    }
+    out
+}
+
+pub fn match_build_region(op_ir: &KitIr, stance_attrs: [i32; 4]) -> Option<MatchedBuildRegion> {
+    for region in &op_ir.build_regions {
+        if eval_static_pred(&op_ir.exprs, &op_ir.preds, stance_attrs, region.predicate) {
+            return Some(MatchedBuildRegion {
+                stance_id: region.stance_id,
+                badge_key: region.badge_key,
+            });
+        }
+    }
+    None
+}
 
 pub(super) trait StatSink {
     fn add_raw_attr(&mut self, attr: AttrKey, val: f64);
@@ -138,145 +309,63 @@ pub(super) fn apply_suit_static_bonus(bonus: &SuitStaticBonus, sink: &mut impl S
     }
 }
 
+pub(super) fn apply_kit_panel_modifiers(
+    kit: &KitIr,
+    op: &CatalogOperator,
+    sink: &mut impl StatSink,
+) {
+    for m in &kit.modifiers {
+        if m.phase != ModifierPhase::Panel {
+            continue;
+        }
+        let ScalarExpr::Const(v) = *kit.exprs.get(m.value) else {
+            continue;
+        };
+        match (m.stat, m.op) {
+            (ModifierStat::RawAttr(ak), ModifierOp::Add) => sink.add_raw_attr(ak, v),
+            (ModifierStat::PctAttr(ak), ModifierOp::Add) => sink.add_pct_attr(ak, v),
+            (ModifierStat::MainFlat, ModifierOp::Add) => sink.add_raw_attr(op.main_attr, v),
+            (ModifierStat::MainPct, ModifierOp::Add) => sink.add_pct_attr(op.main_attr, v),
+            (ModifierStat::SubFlat, ModifierOp::Add) => sink.add_raw_attr(op.sub_attr, v),
+            (ModifierStat::SubPct, ModifierOp::Add) => sink.add_pct_attr(op.sub_attr, v),
+            (ModifierStat::AtkPct, ModifierOp::Add) => sink.add_perm_atk_pct(v),
+            (ModifierStat::FlatAtk, ModifierOp::Add) => sink.add_flat_atk(v),
+            (ModifierStat::HpFlat, ModifierOp::Add) => sink.add_hp_flat(v),
+            (ModifierStat::HpPct, ModifierOp::Add) => sink.add_hp_pct(v),
+            (ModifierStat::CritRate, ModifierOp::Add) => sink.add_crit_rate(v),
+            (ModifierStat::UltChargeEff, ModifierOp::Add) => sink.add_ult_charge_eff(v),
+            (ModifierStat::ArtsIntensity, ModifierOp::Add) => sink.add_arts_intensity(v),
+            (ModifierStat::ComboCdReduction, ModifierOp::Add) => sink.add_combo_cd_reduction(v),
+            (ModifierStat::PoiseBonus, ModifierOp::Add) => sink.add_poise_bonus(v),
+            (ModifierStat::HealOutput, ModifierOp::Add) => sink.add_heal_output(v),
+            (ModifierStat::DmgTakenScalar, ModifierOp::Mul) if v > 0.0 && v < 1.0 => {
+                sink.mul_dmg_taken_scalar(v);
+            }
+            (ModifierStat::NormalAtkDmg, ModifierOp::Add) => sink.add_normal_atk_dmg(v),
+            (ModifierStat::BattleSkillDmg, ModifierOp::Add) => sink.add_battle_skill_dmg(v),
+            (ModifierStat::ComboSkillDmg, ModifierOp::Add) => sink.add_combo_skill_dmg(v),
+            (ModifierStat::UltSkillDmg, ModifierOp::Add) => sink.add_ult_skill_dmg(v),
+            (ModifierStat::AllSkillDmg, ModifierOp::Add) => sink.add_all_skill_dmg(v),
+            (ModifierStat::AllDmg, ModifierOp::Add) => sink.add_all_dmg(v),
+            (ModifierStat::SpellDmg, ModifierOp::Add) => sink.add_spell_dmg(v),
+            (ModifierStat::ElemDmg(elem), ModifierOp::Add) => sink.add_elem_dmg(elem, v),
+            (ModifierStat::BrokenDmgBonus, ModifierOp::Add) => sink.add_broken_dmg(v),
+            _ => {}
+        }
+    }
+}
+
 pub(super) fn apply_weapon_permanent_stats(
     op: &CatalogOperator,
     wpn: &CatalogWeapon,
     weapon_ranks: &[u8; 3],
     sink: &mut impl StatSink,
 ) {
-    let sk_len = wpn.skills.len();
-    for (idx, sk) in wpn.skills.iter().enumerate() {
-        if sk.ranks.is_empty() {
-            continue;
-        }
-        let rank_in = weapon_ranks.get(idx).copied().unwrap_or(4).max(1) as usize;
-        let rank_idx = (rank_in - 1).min(sk.ranks.len() - 1);
-        let bb: &FxHashMap<String, f64> = &sk.ranks[rank_idx];
-        let policy = if idx + 1 == sk_len {
-            Some(weapon_passive_static_policy(&sk.id))
-        } else {
-            None
-        };
-        let get_perm = |key: &str| -> Option<f64> {
-            if let Some(pol) = policy
-                && !pol.permanent_keys.contains(&key)
-            {
-                return None;
-            }
-            bb.get(key).copied().filter(|&v| v != 0.0)
-        };
-
-        if let Some(v) = get_perm("str") {
-            sink.add_raw_attr(AttrKey::Str, v);
-        }
-        if let Some(v) = get_perm("agi") {
-            sink.add_raw_attr(AttrKey::Agi, v);
-        }
-        if let Some(v) = get_perm("wisd") {
-            sink.add_raw_attr(AttrKey::Wisd, v);
-        }
-        if let Some(v) = get_perm("will") {
-            sink.add_raw_attr(AttrKey::Will, v);
-        }
-        if let Some(v) = get_perm("mainattr") {
-            sink.add_raw_attr(op.main_attr, v);
-        }
-        if let Some(v) = get_perm("primary_attr_up").or_else(|| get_perm("all_attr_up")) {
-            sink.add_pct_attr(op.main_attr, v);
-        }
-        if let Some(v) = get_perm("second_attr_up") {
-            sink.add_pct_attr(op.sub_attr, v);
-        }
-        for k in ["atk", "atk_up", "atk_up1"] {
-            if let Some(v) = get_perm(k) {
-                if v < 2.0 {
-                    sink.add_perm_atk_pct(v);
-                } else {
-                    sink.add_flat_atk(v);
-                }
-            }
-        }
-        for k in ["crirate", "crit_up"] {
-            if let Some(v) = get_perm(k) {
-                sink.add_crit_rate(v);
-            }
-        }
-        for k in ["usgs", "usp"] {
-            if let Some(v) = get_perm(k) {
-                sink.add_ult_charge_eff(v);
-            }
-        }
-        if let Some(v) = get_perm("hp").or_else(|| get_perm("hp_up")) {
-            sink.add_hp_pct(v);
-        }
-        for k in ["heal", "heal_up"] {
-            if let Some(v) = get_perm(k) {
-                sink.add_heal_output(v);
-            }
-        }
-        if let Some(v) = get_perm("ultimate_gain_up") {
-            sink.add_ult_charge_eff(v);
-        }
-        for k in ["physpell", "phy_spell_up"] {
-            if let Some(v) = get_perm(k) {
-                sink.add_arts_intensity(v);
-            }
-        }
-        if let Some(v) = get_perm("poise_up") {
-            sink.add_poise_bonus(v);
-        }
-        for k in ["phydam", "phy_dmg_up", "phy_damage_up"] {
-            if let Some(v) = get_perm(k) {
-                sink.add_elem_dmg(Elem::Physical, v);
-            }
-        }
-        for k in ["firedam", "fire_dmg_up"] {
-            if let Some(v) = get_perm(k) {
-                sink.add_elem_dmg(Elem::Fire, v);
-            }
-        }
-        for k in ["electrondam", "pulse_dmg_up"] {
-            if let Some(v) = get_perm(k) {
-                sink.add_elem_dmg(Elem::Pulse, v);
-            }
-        }
-        for k in ["crystdam", "cryst_dmg_up"] {
-            if let Some(v) = get_perm(k) {
-                sink.add_elem_dmg(Elem::Cryst, v);
-            }
-        }
-        for k in ["naturaldam", "nature_dmg_up"] {
-            if let Some(v) = get_perm(k) {
-                sink.add_elem_dmg(Elem::Natural, v);
-            }
-        }
-        for k in ["spelldam", "spell_dmg_up"] {
-            if let Some(v) = get_perm(k) {
-                sink.add_spell_dmg(v);
-            }
-        }
-        if let Some(v) = get_perm("normal_atk_up") {
-            sink.add_normal_atk_dmg(v);
-        }
-        if let Some(v) = get_perm("combo_dmg_up") {
-            sink.add_combo_skill_dmg(v);
-        }
-        if let Some(v) = get_perm("dmg_up") {
-            let target = policy
-                .map(|p| p.dmg_target)
-                .unwrap_or(WeaponDmgTarget::AllSkill);
-            match target {
-                WeaponDmgTarget::BattleSkill => sink.add_battle_skill_dmg(v),
-                WeaponDmgTarget::ComboSkill => sink.add_combo_skill_dmg(v),
-                WeaponDmgTarget::UltSkill => sink.add_ult_skill_dmg(v),
-                WeaponDmgTarget::BrokenEnemy => sink.add_broken_dmg(v),
-                WeaponDmgTarget::AllSkill => sink.add_all_skill_dmg(v),
-            }
-        }
-    }
+    let wpn_ir = compile_weapon_ir(wpn, weapon_ranks);
+    apply_kit_panel_modifiers(&wpn_ir, op, sink);
 }
 
-pub(crate) fn resolve_active_suit(equip_ids: &[String; 4]) -> Option<&'static CatalogSuit> {
+pub fn resolve_active_suit(equip_ids: &[String; 4]) -> Option<&'static CatalogSuit> {
     let catalog = &*CATALOG;
     let mut suit_counts: [(&str, u8); 4] = [("", 0); 4];
     let mut suit_unique = 0usize;
@@ -310,77 +399,70 @@ pub(crate) fn resolve_active_suit(equip_ids: &[String; 4]) -> Option<&'static Ca
     None
 }
 
-/// Stage 1: Stack-only pre-gear operator base (operator base curves, attr nodes, potentials,
-/// weapon base ATK & permanent skills, team panel auras, and extra stats).
-///
-/// Contains NO equipment pieces, NO suit bonus, and NO self-panel passives so both full panel
-/// calculation and fast 20D tuple evaluation share a single exact foundation.
-#[derive(Clone, Copy, Debug)]
-pub(crate) struct SlotPreGearBase {
-    pub(crate) op_idx: OperatorId,
-    pub(crate) element: Elem,
-    pub(crate) main_attr: AttrKey,
-    pub(crate) sub_attr: AttrKey,
-    pub(crate) elite: u8,
-    pub(crate) potential: u8,
-    pub(crate) atk_rate_of_main: f64,
-    pub(crate) atk_rate_of_sub: f64,
-    pub(crate) base_op_atk: f64,
-    pub(crate) base_weapon_atk: f64,
-    pub(crate) base_op_hp: f64,
-    pub(crate) hp_flat: f64,
-    pub(crate) hp_pct: f64,
-    pub(crate) base_attrs: [i32; 4],
-    pub(crate) raw_attrs: [f64; 4],
-    pub(crate) pct_attrs: [f64; 4],
+#[derive(Clone, Debug)]
+pub struct SlotPreGearBase {
+    pub op_idx: OperatorId,
+    pub op_ir: KitIr,
+    pub main_attr: AttrKey,
+    pub sub_attr: AttrKey,
+    pub atk_rate_of_main: f64,
+    pub atk_rate_of_sub: f64,
+    pub base_op_atk: f64,
+    pub base_weapon_atk: f64,
+    pub base_op_hp: f64,
+    pub hp_flat: f64,
+    pub hp_pct: f64,
+    pub base_attrs: [i32; 4],
+    pub raw_attrs: [f64; 4],
+    pub pct_attrs: [f64; 4],
     potion_all_attrs: f64,
-    pub(crate) ult_cost_mult: f64,
-    pub(crate) potential_combo_cd_delta: f64,
-    pub(crate) permanent_atk_pct: f64,
-    pub(crate) flat_atk: f64,
-    pub(crate) extra_def: f64,
-    pub(crate) heal_output_bonus: f64,
-    pub(crate) dmg_taken_scalar: f64,
-    pub(crate) crit_rate: f64,
-    pub(crate) crit_dmg: f64,
-    pub(crate) ult_charge_eff: f64,
-    pub(crate) arts_intensity: f64,
-    pub(crate) combo_cd_reduction: f64,
+    pub ult_cost_mult: f64,
+    pub potential_combo_cd_delta: f64,
+    pub permanent_atk_pct: f64,
+    pub flat_atk: f64,
+    pub extra_def: f64,
+    pub heal_output_bonus: f64,
+    pub dmg_taken_scalar: f64,
+    pub crit_rate: f64,
+    pub crit_dmg: f64,
+    pub ult_charge_eff: f64,
+    pub arts_intensity: f64,
+    pub combo_cd_reduction: f64,
     combo_cd_mult: f64,
     def_pct: f64,
-    pub(crate) poise_bonus: f64,
-    pub(crate) broken_dmg_bonus: f64,
-    pub(crate) normal_attack_dmg_bonus: f64,
-    pub(crate) battle_skill_dmg_bonus: f64,
-    pub(crate) combo_skill_dmg_bonus: f64,
-    pub(crate) ult_skill_dmg_bonus: f64,
-    pub(crate) all_skill_dmg_bonus: f64,
-    pub(crate) all_dmg_bonus: f64,
-    pub(crate) spell_dmg_bonus: f64,
-    pub(crate) elem_dmg: [f64; 5],
+    pub poise_bonus: f64,
+    pub broken_dmg_bonus: f64,
+    pub normal_attack_dmg_bonus: f64,
+    pub battle_skill_dmg_bonus: f64,
+    pub combo_skill_dmg_bonus: f64,
+    pub ult_skill_dmg_bonus: f64,
+    pub all_skill_dmg_bonus: f64,
+    pub all_dmg_bonus: f64,
+    pub spell_dmg_bonus: f64,
+    pub elem_dmg: [f64; 5],
 }
 
 #[derive(Clone, Copy, Debug)]
-pub(crate) struct FastTuplePanel {
-    pub(crate) final_attrs: [i32; 4],
-    pub(crate) ability_atk_scalar: f64,
-    pub(crate) perm_atk_pct: f64,
-    pub(crate) flat_atk: f64,
-    pub(crate) panel_atk: f64,
-    pub(crate) crit_rate: f64,
-    pub(crate) crit_dmg: f64,
-    pub(crate) ult_charge_eff: f64,
-    pub(crate) arts_intensity: i32,
-    pub(crate) normal_dmg: f64,
-    pub(crate) battle_dmg: f64,
-    pub(crate) combo_dmg: f64,
-    pub(crate) ult_dmg: f64,
-    pub(crate) all_skill_dmg: f64,
-    pub(crate) all_dmg: f64,
-    pub(crate) spell_dmg: f64,
-    pub(crate) broken_dmg: f64,
-    pub(crate) elem_dmg: [f64; 5],
-    pub(crate) stance_id: StanceId,
+pub struct FastTuplePanel {
+    pub final_attrs: [i32; 4],
+    pub ability_atk_scalar: f64,
+    pub perm_atk_pct: f64,
+    pub flat_atk: f64,
+    pub panel_atk: f64,
+    pub crit_rate: f64,
+    pub crit_dmg: f64,
+    pub ult_charge_eff: f64,
+    pub arts_intensity: i32,
+    pub normal_dmg: f64,
+    pub battle_dmg: f64,
+    pub combo_dmg: f64,
+    pub ult_dmg: f64,
+    pub all_skill_dmg: f64,
+    pub all_dmg: f64,
+    pub spell_dmg: f64,
+    pub broken_dmg: f64,
+    pub elem_dmg: [f64; 5],
+    pub stance_id: StanceId,
 }
 
 impl StatSink for SlotPreGearBase {
@@ -475,11 +557,11 @@ impl StatSink for SlotPreGearBase {
 }
 
 impl SlotPreGearBase {
-    pub(crate) fn from_slot(
-        op: &CatalogOperator,
+    pub fn from_slot(
+        op: &'static CatalogOperator,
         loadout: &SlotLoadoutInput,
         weapon_id: &str,
-        team_auras: &[(usize, TeamPanelAura)],
+        team_auras: &[TeamPanelAuraEntry],
     ) -> Option<Self> {
         let catalog = &*CATALOG;
         let op_idx = OperatorId::from_id_or_alias(&op.id)?;
@@ -505,17 +587,26 @@ impl SlotPreGearBase {
         ];
 
         let pot_lv = loadout.potential.min(5);
+        let op_ir = build_operator_ir(
+            op_idx,
+            &DefinitionContext {
+                op,
+                elite: loadout.elite,
+                potential: pot_lv,
+                skill_levels: loadout.skill_levels,
+                wisd: base_attrs[2],
+                will: base_attrs[3],
+            },
+        );
         let bc = &catalog.raw.battle_const;
         let mut elem_dmg = [0.0_f64; 5];
         elem_dmg[op.element.idx()] += loadout.extra_elem_dmg / 100.0;
 
         let mut base = Self {
             op_idx,
-            element: op.element,
+            op_ir,
             main_attr: op.main_attr,
             sub_attr: op.sub_attr,
-            elite: loadout.elite,
-            potential: pot_lv,
             atk_rate_of_main: bc.atk_rate_of_main,
             atk_rate_of_sub: bc.atk_rate_of_sub,
             base_op_atk,
@@ -576,20 +667,23 @@ impl SlotPreGearBase {
             base.def_pct += potion.def_pct;
         }
 
-        // Cross-operator passive field auras (strictly via OperatorKit::team_panel_aura)
-        let mut applied_src_mask = 0u16;
-        for (src_slot, aura) in team_auras {
-            // Each distinct provider slot applies its matching field aura once.
-            let bit = 1u16 << (*src_slot & 15);
-            if (aura.professions_mask & (1u16 << op.profession)) != 0
-                && (applied_src_mask & bit) == 0
-            {
-                base.ult_charge_eff += aura.ult_charge_eff_add;
-                applied_src_mask |= bit;
+        // Apply ALL matching team panel auras across distinct providers (proper multi-aura stacking).
+        let prof_bit = 1u16 << op.profession;
+        for aura in team_auras {
+            if (aura.professions_mask & prof_bit) != 0 {
+                match aura.stat {
+                    ModifierStat::UltChargeEff => base.ult_charge_eff += aura.value,
+                    ModifierStat::AtkPct => base.permanent_atk_pct += aura.value,
+                    ModifierStat::CritRate => base.crit_rate += aura.value,
+                    ModifierStat::ArtsIntensity => base.arts_intensity += aura.value,
+                    ModifierStat::AllDmg => base.all_dmg_bonus += aura.value,
+                    ModifierStat::SpellDmg => base.spell_dmg_bonus += aura.value,
+                    ModifierStat::ElemDmg(e) => base.elem_dmg[e.idx()] += aura.value,
+                    _ => {}
+                }
             }
         }
 
-        // Potentials P1..P5
         if pot_lv > 0 {
             for p in &op.potentials {
                 if p.level > pot_lv {
@@ -633,7 +727,6 @@ impl SlotPreGearBase {
             }
         }
 
-        // Weapon base ATK + permanent skills
         let w_lv_idx = (loadout.weapon_level.clamp(1, 90) - 1) as usize;
         if let Some(wpn) = catalog.raw.weapons.get(weapon_id) {
             base.base_weapon_atk = wpn.base_atk.get(w_lv_idx).copied().unwrap_or(400.0);
@@ -656,7 +749,7 @@ struct CoreStatDelta {
 
 struct FinalizedCoreStats {
     final_attrs: [i32; 4],
-    passives: PanelAccum,
+    passives: StaticPanelPassives,
     main_stat_val: i32,
     sub_stat_val: i32,
     ability_atk_scalar: f64,
@@ -670,18 +763,17 @@ struct FinalizedCoreStats {
     arts_intensity_f64: f64,
     broken_dmg_bonus: f64,
     stance_attrs: (i32, i32),
-    active_stance: Option<crate::operators::StanceSpec>,
+    active_region: Option<MatchedBuildRegion>,
 }
 
 impl SlotPreGearBase {
     #[inline]
     fn finalize_core_stats(
         &self,
-        op: &CatalogOperator,
         raw: [f64; 4],
         pct: [f64; 4],
         delta: CoreStatDelta,
-        check_stance: bool,
+        check_region: bool,
     ) -> FinalizedCoreStats {
         let final_attrs = [
             (raw[0] * (1.0 + pct[0])).floor() as i32,
@@ -689,18 +781,7 @@ impl SlotPreGearBase {
             (raw[2] * (1.0 + pct[2])).floor() as i32,
             (raw[3] * (1.0 + pct[3])).floor() as i32,
         ];
-        let mut passives = PanelAccum::default();
-        apply_self_panel_passives(
-            self.op_idx,
-            SelfPanelView {
-                catalog_op: op,
-                elite: self.elite,
-                potential: self.potential,
-                wisd_val: final_attrs[2],
-                will_val: final_attrs[3],
-            },
-            &mut passives,
-        );
+        let passives = eval_operator_panel_passives(&self.op_ir, final_attrs);
 
         let main_stat_val = final_attrs[self.main_attr.idx()];
         let sub_stat_val = final_attrs[self.sub_attr.idx()];
@@ -725,9 +806,12 @@ impl SlotPreGearBase {
             ((raw[2] - self.potion_all_attrs).max(0.0) * (1.0 + pct[2])).floor() as i32;
         let stance_will =
             ((raw[3] - self.potion_all_attrs).max(0.0) * (1.0 + pct[3])).floor() as i32;
-        let active_stance = check_stance
-            .then(|| query_active_stance(self.op_idx, stance_wisd, stance_will))
-            .flatten();
+        let stance_full_attrs = [final_attrs[0], final_attrs[1], stance_wisd, stance_will];
+        let active_region = if check_region && !self.op_ir.build_regions.is_empty() {
+            match_build_region(&self.op_ir, stance_full_attrs)
+        } else {
+            None
+        };
 
         FinalizedCoreStats {
             final_attrs,
@@ -745,59 +829,54 @@ impl SlotPreGearBase {
             arts_intensity_f64,
             broken_dmg_bonus,
             stance_attrs: (stance_wisd, stance_will),
-            active_stance,
+            active_region,
         }
     }
 
-    /// Stage 3 (fast path): zero-allocation evaluation of a summed 20D equipment vector +
-    /// precompiled `SuitStaticBonus`, running `apply_self_panel_passives` at true final attrs.
     #[inline]
-    pub(crate) fn eval_fast_equip_vec(
+    pub fn eval_fast_equip_vec(
         &self,
-        op: &CatalogOperator,
-        has_multi_stance: bool,
+        has_multi_region: bool,
         suit: &SuitStaticBonus,
-        v: &[f64; EQUIP_VEC_DIMS],
+        v: &[f64; EQUIP_AXIS_COUNT],
     ) -> FastTuplePanel {
         let raw = [
-            (self.raw_attrs[0] + suit.raw_attrs[0] + v[PieceAxis::STR]).max(0.0),
-            (self.raw_attrs[1] + suit.raw_attrs[1] + v[PieceAxis::AGI]).max(0.0),
-            (self.raw_attrs[2] + suit.raw_attrs[2] + v[PieceAxis::WISD]).max(0.0),
-            (self.raw_attrs[3] + suit.raw_attrs[3] + v[PieceAxis::WILL]).max(0.0),
+            (self.raw_attrs[0] + suit.raw_attrs[0] + v[StatAxis::STR]).max(0.0),
+            (self.raw_attrs[1] + suit.raw_attrs[1] + v[StatAxis::AGI]).max(0.0),
+            (self.raw_attrs[2] + suit.raw_attrs[2] + v[StatAxis::WISD]).max(0.0),
+            (self.raw_attrs[3] + suit.raw_attrs[3] + v[StatAxis::WILL]).max(0.0),
         ];
         let mut pct = self.pct_attrs;
-        pct[self.main_attr.idx()] += v[PieceAxis::MAIN_PCT];
-        pct[self.sub_attr.idx()] += v[PieceAxis::SUB_PCT];
+        pct[self.main_attr.idx()] += v[StatAxis::MAIN_PCT];
+        pct[self.sub_attr.idx()] += v[StatAxis::SUB_PCT];
 
         let core = self.finalize_core_stats(
-            op,
             raw,
             pct,
             CoreStatDelta {
-                perm_atk_pct: suit.permanent_atk_pct + v[PieceAxis::ATK_PCT],
-                flat_atk: v[PieceAxis::FLAT_ATK],
-                crit_rate: suit.crit_rate + v[PieceAxis::CRIT_RATE],
-                ult_charge_eff: suit.ult_charge_eff + v[PieceAxis::ULT_CHARGE],
-                arts_intensity: suit.arts_intensity + v[PieceAxis::ARTS_INTENSITY],
-                broken_dmg_bonus: v[PieceAxis::BROKEN_DMG],
+                perm_atk_pct: suit.permanent_atk_pct + v[StatAxis::ATK_PCT],
+                flat_atk: v[StatAxis::FLAT_ATK],
+                crit_rate: suit.crit_rate + v[StatAxis::CRIT_RATE],
+                ult_charge_eff: suit.ult_charge_eff + v[StatAxis::ULT_CHARGE],
+                arts_intensity: suit.arts_intensity + v[StatAxis::ARTS_INTENSITY],
+                broken_dmg_bonus: v[StatAxis::BROKEN_DMG],
             },
-            has_multi_stance,
+            has_multi_region,
         );
 
-        // `v[BATTLE_DMG..=ULT_DMG]` already folds equip `AllSkillDamageIncrease`
-        let normal_dmg = self.normal_attack_dmg_bonus + v[PieceAxis::NORMAL_DMG];
-        let battle_dmg = self.battle_skill_dmg_bonus + v[PieceAxis::BATTLE_DMG];
-        let combo_dmg = self.combo_skill_dmg_bonus + v[PieceAxis::COMBO_DMG];
-        let ult_dmg = self.ult_skill_dmg_bonus + v[PieceAxis::ULT_DMG];
+        let normal_dmg = self.normal_attack_dmg_bonus + v[StatAxis::NORMAL_DMG];
+        let battle_dmg = self.battle_skill_dmg_bonus + v[StatAxis::BATTLE_DMG];
+        let combo_dmg = self.combo_skill_dmg_bonus + v[StatAxis::COMBO_DMG];
+        let ult_dmg = self.ult_skill_dmg_bonus + v[StatAxis::ULT_DMG];
         let all_skill_dmg = self.all_skill_dmg_bonus + suit.all_skill_dmg_bonus;
         let all_dmg = self.all_dmg_bonus + suit.all_dmg_bonus;
-        let spell_dmg = self.spell_dmg_bonus + suit.spell_dmg_bonus + v[PieceAxis::SPELL_DMG];
+        let spell_dmg = self.spell_dmg_bonus + suit.spell_dmg_bonus + v[StatAxis::SPELL_DMG];
         let mut elem_dmg = self.elem_dmg;
-        elem_dmg[Elem::Physical.idx()] += v[PieceAxis::PHYS_DMG];
-        elem_dmg[Elem::Fire.idx()] += v[PieceAxis::FIRE_NAT_DMG];
-        elem_dmg[Elem::Natural.idx()] += v[PieceAxis::FIRE_NAT_DMG];
-        elem_dmg[Elem::Pulse.idx()] += v[PieceAxis::CRYST_PULSE_DMG];
-        elem_dmg[Elem::Cryst.idx()] += v[PieceAxis::CRYST_PULSE_DMG];
+        elem_dmg[Elem::Physical.idx()] += v[StatAxis::PHYS_DMG];
+        elem_dmg[Elem::Fire.idx()] += v[StatAxis::FIRE_NAT_DMG];
+        elem_dmg[Elem::Natural.idx()] += v[StatAxis::FIRE_NAT_DMG];
+        elem_dmg[Elem::Pulse.idx()] += v[StatAxis::CRYST_PULSE_DMG];
+        elem_dmg[Elem::Cryst.idx()] += v[StatAxis::CRYST_PULSE_DMG];
 
         FastTuplePanel {
             final_attrs: core.final_attrs,
@@ -818,12 +897,14 @@ impl SlotPreGearBase {
             spell_dmg,
             broken_dmg: core.broken_dmg_bonus,
             elem_dmg,
-            stance_id: core.active_stance.map_or(StanceId::Default, |s| s.id),
+            stance_id: core
+                .active_region
+                .map_or(StanceId::Default, |r| r.stance_id),
         }
     }
 }
 
-pub fn collect_team_panel_auras(squad: &[SlotLoadoutInput]) -> Vec<(usize, TeamPanelAura)> {
+pub fn collect_team_panel_auras(squad: &[SlotLoadoutInput]) -> Vec<TeamPanelAuraEntry> {
     let catalog = &*CATALOG;
     let mut auras = Vec::new();
     for (slot_idx, slot) in squad.iter().enumerate() {
@@ -836,15 +917,29 @@ pub fn collect_team_panel_auras(squad: &[SlotLoadoutInput]) -> Vec<(usize, TeamP
         let Some(op_idx) = OperatorId::from_id_or_alias(&op.id) else {
             continue;
         };
-        if let Some(aura) = query_team_panel_aura(
+        let ir = build_operator_ir(
             op_idx,
-            AuraSourceView {
-                catalog_op: op,
+            &DefinitionContext {
+                op,
                 elite: slot.elite,
                 potential: slot.potential.min(5),
+                skill_levels: slot.skill_levels,
+                wisd: 0,
+                will: 0,
             },
-        ) {
-            auras.push((slot_idx, aura));
+        );
+        for m in &ir.modifiers {
+            if let ModifierPhase::TeamPanelAura { professions_mask } = m.phase {
+                let v = eval_static_expr(&ir.exprs, &ir.preds, [0; 4], m.value);
+                if v != 0.0 {
+                    auras.push(TeamPanelAuraEntry {
+                        source_slot: slot_idx,
+                        professions_mask,
+                        stat: m.stat,
+                        value: v,
+                    });
+                }
+            }
         }
     }
     auras
@@ -865,15 +960,13 @@ pub fn compute_squad_panels(squad: &[SlotLoadoutInput]) -> Vec<Option<CompiledSl
 
 pub fn compute_single_slot_panel(
     loadout: &SlotLoadoutInput,
-    team_auras: &[(usize, TeamPanelAura)],
+    team_auras: &[TeamPanelAuraEntry],
 ) -> Option<CompiledSlotPanel> {
     let catalog = &*CATALOG;
-    let op: &CatalogOperator = catalog.resolve_operator(loadout.operator_key())?;
+    let op: &'static CatalogOperator = catalog.resolve_operator(loadout.operator_key())?;
 
-    // Stage 1: Operator base + potentials + weapon permanent stats + team auras + extra stats
     let mut st = SlotPreGearBase::from_slot(op, loadout, &loadout.weapon_id, team_auras)?;
 
-    // Stage 2: 4 T4 Equipment Pieces (+0..+3 forging) + Active 3-Piece Suit via shared StatSink
     let forge_idx = loadout.equip_forge.min(3) as usize;
     let mut equip_def = 0_i32;
     for eid in &loadout.equip_ids {
@@ -887,44 +980,23 @@ pub fn compute_single_slot_panel(
     }
 
     let active_suit = resolve_active_suit(&loadout.equip_ids);
-    let suit_passive = match active_suit {
-        Some(suit) => {
-            apply_suit_static_bonus(&suit.static_bonus, &mut st);
-            CompiledSuitPassive::compile(&suit.id, &suit.bb)
-        }
-        None => CompiledSuitPassive::default(),
-    };
+    if let Some(suit) = active_suit {
+        apply_suit_static_bonus(&suit.static_bonus, &mut st);
+    }
 
-    // Stage 3: Final attributes + self-panel passives at true final attrs + derived stats
-    let core = st.finalize_core_stats(
-        op,
-        st.raw_attrs,
-        st.pct_attrs,
-        CoreStatDelta::default(),
-        true,
-    );
+    let core = st.finalize_core_stats(st.raw_attrs, st.pct_attrs, CoreStatDelta::default(), true);
     let final_attrs = core.final_attrs;
     let passives = core.passives;
 
-    let (weapon_skill_id, weapon_passive) = catalog
+    let weapon_skill_id = catalog
         .raw
         .weapons
         .get(&loadout.weapon_id)
-        .and_then(|wpn| {
-            let idx = wpn.skills.len().checked_sub(1)?;
-            let sk = &wpn.skills[idx];
-            if sk.ranks.is_empty() {
-                return None;
-            }
-            let rank_in = loadout.weapon_ranks.get(idx).copied().unwrap_or(4).max(1) as usize;
-            let rank_idx = (rank_in - 1).min(sk.ranks.len() - 1);
-            let bb = &sk.ranks[rank_idx];
-            Some((sk.id.clone(), CompiledWeaponPassive::compile(&sk.id, bb)))
-        })
+        .and_then(|wpn| wpn.skills.last())
+        .map(|sk| sk.id.clone())
         .unwrap_or_default();
 
     let bc = &catalog.raw.battle_const;
-    // Accumulate hp_pct additively (order-independent); see docs/v2-todo.md for Formula A vs B verification.
     let total_hp = st.base_op_hp * (1.0 + st.hp_pct)
         + st.hp_flat
         + (final_attrs[0] as f64) * bc.efficiency_of_str;
@@ -945,8 +1017,13 @@ pub fn compute_single_slot_panel(
     let spell_res = ((final_attrs[2] as f64) * bc.efficiency_of_wisd).clamp(0.0, max_res_frac);
     let heal_taken_bonus = (final_attrs[3] as f64) * bc.recover_efficiency_of_will;
     let dmg_taken_reduction = (1.0 - st.dmg_taken_scalar).max(0.0);
-    let stance_badge = core.active_stance.map(|s| s.badge);
-    let stance_id = core.active_stance.map_or(StanceId::Default, |s| s.id);
+    let stance_badge = core
+        .active_region
+        .and_then(|r| r.badge_key)
+        .map(str::to_string);
+    let stance_id = core
+        .active_region
+        .map_or(StanceId::Default, |r| r.stance_id);
 
     let base_ult_cost = if op.skills.ultimate.ult_cost > 0.0 {
         op.skills.ultimate.ult_cost.max(60.0)
@@ -1010,7 +1087,7 @@ pub fn compute_single_slot_panel(
     };
 
     Some(CompiledSlotPanel {
-        tactical_item: crate::equipment::tactical_item::CompiledTacticalItem::from_loadout(loadout),
+        tactical_item: CompiledTacticalItem::from_loadout(loadout),
         immunity: passives.immunity,
         damage_taken_pct: passives.damage_taken_pct,
         op_idx: st.op_idx,
@@ -1020,7 +1097,5 @@ pub fn compute_single_slot_panel(
         stance_attrs: core.stance_attrs,
         arts_intensity_f64: core.arts_intensity_f64,
         ult_cost_milli,
-        weapon_passive,
-        suit_passive,
     })
 }

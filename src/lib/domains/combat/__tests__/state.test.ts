@@ -1,14 +1,14 @@
 import { describe, expect, it } from "vitest";
 import {
-  generateBoxSquadCandidates,
-  generateSlotSubstituteCandidates,
-} from "#lib/domains/combat/box-builder";
+  buildOpenDiscoveryQuery,
+  buildSlotSubstituteQuery,
+} from "#lib/domains/combat/query";
 import { resolveSquadLoadout, toSolverSlotInput } from "#lib/domains/combat/loadout";
 import {
   applyProgressionSourceToSquad,
   applySavedSquadSnapshot,
   buildCombatReplayRequest,
-  buildCombatSolveRequest,
+  buildCombatSolveQuery,
   areTierSolutionsIdentical,
   countActiveSceneConditions,
   countSquadRosterDiffs,
@@ -55,7 +55,7 @@ describe("custom rotation state", () => {
     const state = stateForPreset("hybrid_si_rossi_arcane_gilberta");
     state.progressionSource = "custom";
     state.derivedPolicies = { a: "prefer", b: "forbid" };
-    const key = (value: CombatPlannerState) => solveContextSignature(value, buildCombatSolveRequest(value));
+    const key = (value: CombatPlannerState) => solveContextSignature(value, buildCombatSolveQuery(value));
     const initial = key(state);
     expect(key({ ...state, customProgram: [], derivedPolicies: { b: "forbid", a: "prefer" } })).toBe(initial);
     const changes: Array<(s: CombatPlannerState) => void> = [
@@ -81,24 +81,21 @@ describe("custom rotation state", () => {
     }
   });
 
-  it("replays the selected tier and solved primary and omits missing or infeasible benchmarks", () => {
+  it("replays the selected tier and omits missing or infeasible benchmarks", () => {
     const state = stateForPreset("hybrid_si_rossi_arcane_gilberta");
     state.activeTier = "limit";
     const squad = resolveSquadLoadout(state.squad);
     const autoSolution = makeSyntheticSolution(squad, { tier: "limit" });
-    autoSolution.resolvedRoles[0].resolved = "sub_core";
-    autoSolution.resolvedRoles[1].resolved = "primary_core";
     const program = insertProgramInstruction([], squad, {
       action: "battle", operatorId: squad[0].operatorId, afterProgramIndex: null, scenario: state.scenario,
     }).program;
     autoSolution.program = program;
     const request = buildCombatReplayRequest(state, { squad, program, autoSolution });
     expect(request.tier).toBe("limit");
-    expect(request.resolvedRoles).toEqual(["sub_core", "primary_core", "pure_support", "pure_support"]);
     expect(request.benchmarkProgram).toEqual(program);
     const response = replayCombatSync(request);
     expect(response.report?.tier).toBe("limit");
-    expect(response.report?.resolvedRoles.map((r) => r.resolved)).toEqual(request.resolvedRoles);
+    expect(response.report?.slotCapabilities).toHaveLength(4);
     expect(response.comparison?.elapsedDpsDeltaPct).toBe(0);
     const blockedBenchmark = replayCombatSync({
       ...request, benchmarkProgram: [{ ...program[0], action: "plunge" }],
@@ -109,24 +106,25 @@ describe("custom rotation state", () => {
     expect(buildCombatReplayRequest(state, { squad, program, autoSolution }).benchmarkProgram).toBeUndefined();
     const stale = buildCombatReplayRequest(state, { squad, program });
     expect(stale.benchmarkProgram).toBeUndefined();
-    expect(stale.resolvedRoles).toBeUndefined();
   });
 });
 
 describe("automatic consumable state", () => {
   it("round-trips per-slot auto flags", () => {
     const state = stateForPreset("cryst_si_last_rite");
-    expect(buildCombatSolveRequest(state).autoConsumables).toBe(false);
+    expect(buildCombatSolveQuery(state).teams[0]!.autoConsumables).toBe(false);
     state.squad[0].tacticalItemAuto = true;
     state.squad[0].prebattlePotionId = "item_inn_drink_5";
     state.squad[1].prebattlePotionAuto = true;
     const restored = sanitizeCombatState(JSON.parse(JSON.stringify(state)));
     expect(restored).toEqual(state);
-    const req = buildCombatSolveRequest(restored);
-    expect(req.autoConsumables).toBe(true);
-    expect(req.squad[0]).toMatchObject({ tacticalItemLocked: false, prebattlePotionId: "item_inn_drink_5", prebattlePotionLocked: true });
-    expect(req.squad[1]).toMatchObject({ tacticalItemLocked: true, prebattlePotionLocked: false });
-    expect(req.squad[2]).toMatchObject({ tacticalItemLocked: true, prebattlePotionLocked: true });
+    const query = buildCombatSolveQuery(restored);
+    const team0 = query.teams[0]!;
+    const slots = team0.members.kind === "fixed" ? team0.members.slots : [];
+    expect(team0.autoConsumables).toBe(true);
+    expect(slots[0]).toMatchObject({ tacticalItemLocked: false, prebattlePotionId: "item_inn_drink_5", prebattlePotionLocked: true });
+    expect(slots[1]).toMatchObject({ tacticalItemLocked: true, prebattlePotionLocked: false });
+    expect(slots[2]).toMatchObject({ tacticalItemLocked: true, prebattlePotionLocked: true });
   });
 
   it.each([
@@ -208,12 +206,13 @@ describe("extra stat clamping and roster weapon adoption", () => {
       },
     };
 
-    const req = buildCombatSolveRequest(state, roster);
-    expect(req.squad[0].weaponId).toBe("wpn_claym_0008");
-    expect(req.squad[0].weaponLevel).toBe(63);
-    expect(req.squad[0].weaponLocked).toBe(false);
+    const query = buildCombatSolveQuery(state, roster);
+    const slots = query.teams[0]!.members.kind === "fixed" ? query.teams[0]!.members.slots : [];
+    expect(slots[0].weaponId).toBe("wpn_claym_0008");
+    expect(slots[0].weaponLevel).toBe(63);
+    expect(slots[0].weaponLocked).toBe(false);
     // Incompatible roster weapon falls back to neutral weapon
-    expect(req.squad[1].weaponId).not.toBe("wpn_funnel_0001");
+    expect(slots[1].weaponId).not.toBe("wpn_funnel_0001");
 
     const resolved = resolveSquadLoadout(
       applyProgressionSourceToSquad(state.squad, "roster", roster),
@@ -225,9 +224,11 @@ describe("extra stat clamping and roster weapon adoption", () => {
 
     // Manual override always takes precedence over roster weapon
     state.squad[0].weaponOverride = "wpn_claym_0004";
-    const reqWithOverride = buildCombatSolveRequest(state, roster);
-    expect(reqWithOverride.squad[0].weaponId).toBe("wpn_claym_0004");
-    expect(reqWithOverride.squad[0].weaponLocked).toBe(true);
+    const queryWithOverride = buildCombatSolveQuery(state, roster);
+    const overrideSlots =
+      queryWithOverride.teams[0]!.members.kind === "fixed" ? queryWithOverride.teams[0]!.members.slots : [];
+    expect(overrideSlots[0].weaponId).toBe("wpn_claym_0004");
+    expect(overrideSlots[0].weaponLocked).toBe(true);
 
     // Materializing roster -> custom preserves the valid roster weapon
     state.squad[0].weaponOverride = null;
@@ -339,24 +340,27 @@ describe("extra stat clamping and roster weapon adoption", () => {
     };
 
     // No override -> uses roster-equipped weapon's armory stats
-    const baseReq = buildCombatSolveRequest(state, roster, { weapons });
-    expect(baseReq.squad[0].weaponId).toBe("wpn_claym_0008");
-    expect(baseReq.squad[0].weaponLevel).toBe(90);
-    expect(baseReq.squad[0].weaponRanks).toEqual([9, 9, 4]);
+    const baseQuery = buildCombatSolveQuery(state, roster, { weapons });
+    const baseSlots = baseQuery.teams[0]!.members.kind === "fixed" ? baseQuery.teams[0]!.members.slots : [];
+    expect(baseSlots[0].weaponId).toBe("wpn_claym_0008");
+    expect(baseSlots[0].weaponLevel).toBe(90);
+    expect(baseSlots[0].weaponRanks).toEqual([9, 9, 4]);
 
     // Switching weaponOverride to another owned armory weapon dynamically pulls its level & potential
     state.squad[0].weaponOverride = "wpn_claym_0004";
-    const swappedReq = buildCombatSolveRequest(state, roster, { weapons });
-    expect(swappedReq.squad[0].weaponId).toBe("wpn_claym_0004");
-    expect(swappedReq.squad[0].weaponLevel).toBe(75);
-    expect(swappedReq.squad[0].weaponRanks).toEqual([9, 9, 7]);
+    const swappedQuery = buildCombatSolveQuery(state, roster, { weapons });
+    const swappedSlots = swappedQuery.teams[0]!.members.kind === "fixed" ? swappedQuery.teams[0]!.members.slots : [];
+    expect(swappedSlots[0].weaponId).toBe("wpn_claym_0004");
+    expect(swappedSlots[0].weaponLevel).toBe(75);
+    expect(swappedSlots[0].weaponRanks).toEqual([9, 9, 7]);
 
     // Switching weaponOverride to an unowned weapon falls back cleanly to Lv.90 0-potential baseline
     state.squad[0].weaponOverride = "wpn_claym_0003";
-    const unownedReq = buildCombatSolveRequest(state, roster, { weapons });
-    expect(unownedReq.squad[0].weaponId).toBe("wpn_claym_0003");
-    expect(unownedReq.squad[0].weaponLevel).toBe(90);
-    expect(unownedReq.squad[0].weaponRanks).toEqual([9, 9, 4]);
+    const unownedQuery = buildCombatSolveQuery(state, roster, { weapons });
+    const unownedSlots = unownedQuery.teams[0]!.members.kind === "fixed" ? unownedQuery.teams[0]!.members.slots : [];
+    expect(unownedSlots[0].weaponId).toBe("wpn_claym_0003");
+    expect(unownedSlots[0].weaponLevel).toBe(90);
+    expect(unownedSlots[0].weaponRanks).toEqual([9, 9, 4]);
 
     // Default combat state respects defaultToRoster flag
     expect(createDefaultCombatState(roster).progressionSource).toBe("benchmark_01");
@@ -423,38 +427,42 @@ describe("extra stat clamping and roster weapon adoption", () => {
 
     // Actual stage uses real roster level & owned pool with copy limits
     state.rosterStage = "actual";
-    const actualReq = buildCombatSolveRequest(state, roster, { weapons, plannedGoals });
-    expect(actualReq.squad[0].level).toBe(50);
-    expect(actualReq.squad[0].weaponPool?.map((w) => w.weaponId)).toEqual(
+    const actualQuery = buildCombatSolveQuery(state, roster, { weapons, plannedGoals });
+    const actualSlots = actualQuery.teams[0]!.members.kind === "fixed" ? actualQuery.teams[0]!.members.slots : [];
+    expect(actualSlots[0].level).toBe(50);
+    expect(actualSlots[0].weaponPool?.map((w) => w.weaponId)).toEqual(
       expect.arrayContaining(["wpn_claym_0008", "wpn_claym_0004"]),
     );
-    expect(actualReq.squad[0].weaponPool?.some((w) => w.weaponId === "wpn_claym_0003")).toBe(false);
-    expect(actualReq.weaponCopyLimits).toEqual({
+    expect(actualSlots[0].weaponPool?.some((w) => w.weaponId === "wpn_claym_0003")).toBe(false);
+    expect(actualQuery.inventory.mode).toBe("owned_with_copy_limits");
+    expect(actualQuery.inventory.weaponCopies).toEqual({
       wpn_claym_0008: 1,
       wpn_claym_0004: 2,
     });
 
     // Planned stage overlays planner target levels/skills
     state.rosterStage = "planned";
-    const plannedReq = buildCombatSolveRequest(state, roster, { weapons, plannedGoals });
-    expect(plannedReq.squad[0].elite).toBe(4);
-    expect(plannedReq.squad[0].level).toBe(90);
-    expect(plannedReq.squad[0].skillLevels).toEqual([9, 12, 10, 12]);
+    const plannedQuery = buildCombatSolveQuery(state, roster, { weapons, plannedGoals });
+    const plannedSlots = plannedQuery.teams[0]!.members.kind === "fixed" ? plannedQuery.teams[0]!.members.slots : [];
+    expect(plannedSlots[0].elite).toBe(4);
+    expect(plannedSlots[0].level).toBe(90);
+    expect(plannedSlots[0].skillLevels).toEqual([9, 12, 10, 12]);
 
     // Maxed stage projects owned operators to Lv.90 M3 while keeping owned potential
     state.rosterStage = "maxed";
-    const maxedReq = buildCombatSolveRequest(state, roster, { weapons, plannedGoals });
-    expect(maxedReq.squad[0].level).toBe(90);
-    expect(maxedReq.squad[0].potential).toBe(1);
-    expect(maxedReq.squad[0].skillLevels).toEqual([12, 12, 12, 12]);
+    const maxedQuery = buildCombatSolveQuery(state, roster, { weapons, plannedGoals });
+    const maxedSlots = maxedQuery.teams[0]!.members.kind === "fixed" ? maxedQuery.teams[0]!.members.slots : [];
+    expect(maxedSlots[0].level).toBe(90);
+    expect(maxedSlots[0].potential).toBe(1);
+    expect(maxedSlots[0].skillLevels).toEqual([12, 12, 12, 12]);
 
     // pinnedComboPriority sanitizes to exact squad permutation and propagates to solve + replay
     const reversedOrder = [...state.squad.map((s) => s.operatorId)].reverse();
     expect(sanitizePinnedComboPriority(reversedOrder, state.squad)).toEqual(reversedOrder);
     expect(sanitizePinnedComboPriority([siId, siId, lrId, lrId], state.squad)).toBeNull();
     state.pinnedComboPriority = reversedOrder;
-    const pinnedReq = buildCombatSolveRequest(state, roster, { weapons });
-    expect(pinnedReq.pinnedComboPriority).toEqual(reversedOrder);
+    const pinnedQuery = buildCombatSolveQuery(state, roster, { weapons });
+    expect(pinnedQuery.teams[0]!.pinnedComboPriority).toEqual(reversedOrder);
     const replayReq = buildCombatReplayRequest(state, {
       squad: resolveSquadLoadout(state.squad, null, roster, state.gearScope),
       program: [],
@@ -464,11 +472,11 @@ describe("extra stat clamping and roster weapon adoption", () => {
     // solveContextSignature ignores target.level so Lv slider never triggers a worker re-solve
     const sigLv90 = solveContextSignature(
       { ...state, target: { ...state.target, level: 90 } },
-      buildCombatSolveRequest({ ...state, target: { ...state.target, level: 90 } }, roster, { weapons }),
+      buildCombatSolveQuery({ ...state, target: { ...state.target, level: 90 } }, roster, { weapons }),
     );
     const sigLv60 = solveContextSignature(
       { ...state, target: { ...state.target, level: 60 } },
-      buildCombatSolveRequest({ ...state, target: { ...state.target, level: 60 } }, roster, { weapons }),
+      buildCombatSolveQuery({ ...state, target: { ...state.target, level: 60 } }, roster, { weapons }),
     );
     expect(sigLv60).toBe(sigLv90);
 
@@ -484,22 +492,10 @@ describe("extra stat clamping and roster weapon adoption", () => {
     expect(needsFullSolveForTargetChange(baseTarget, diffResTarget, "weapons_and_equips")).toBe(true);
   });
 
-  it("generates box squad candidates (4/4 presets, 3/4 + substitute, anchor) and slot substitutes without operator hardcoding", () => {
+  it("builds unified SolveQuery for open discovery (0..3 locked, excluded, multi-team) and 1-slot substitution", () => {
     const state = stateForPreset("cryst_si_last_rite");
-    const squadIds = state.squad.map((s) => s.operatorId);
-    const [op0, op1, op2, op3] = squadIds;
-
-    // Fewer than 4 owned -> no box candidates
-    expect(
-      generateBoxSquadCandidates({
-        [op0]: { owned: true, elite: 4, level: 90 },
-        [op1]: { owned: true, elite: 4, level: 90 },
-        [op2]: { owned: true, elite: 4, level: 90 },
-      }),
-    ).toEqual([]);
-
-    // 3/4 owned preset + another owned cryst/support operator -> recommends substitute & completes 3/4 preset
-    const partialRoster = {
+    const [op0, op1, op2, op3] = state.squad.map((s) => s.operatorId);
+    const partialRoster: Partial<Record<typeof op0, CombatRosterEntry>> = {
       [op0]: { owned: true, elite: 4, level: 90 },
       [op1]: { owned: true, elite: 4, level: 90 },
       [op2]: { owned: true, elite: 4, level: 90 },
@@ -507,17 +503,48 @@ describe("extra stat clamping and roster weapon adoption", () => {
       [OPERATOR_ID.xaihi]: { owned: true, elite: 4, level: 80 },
       [OPERATOR_ID.snowshine]: { owned: true, elite: 3, level: 70 },
     };
-    const subs = generateSlotSubstituteCandidates(squadIds, 3, partialRoster, 4);
-    expect(subs.length).toBeGreaterThanOrEqual(1);
-    expect(subs.every((s) => !squadIds.includes(s.operatorId))).toBe(true);
 
-    const boxCands = generateBoxSquadCandidates(partialRoster, {
-      anchorOperatorId: op0,
-      maxCandidates: 6,
+    const subQuery = buildSlotSubstituteQuery({
+      state,
+      slotIndex: 3,
+      roster: partialRoster,
+      ownedOnly: true,
     });
-    expect(boxCands.length).toBeGreaterThanOrEqual(1);
-    expect(boxCands.every((c) => c.operatorIds.includes(op0))).toBe(true);
-    expect(boxCands.every((c) => c.operatorIds.every((id) => Boolean(partialRoster[id]?.owned)))).toBe(true);
+    expect(subQuery.teams).toHaveLength(1);
+    expect(subQuery.teams[0]!.members).toEqual({
+      kind: "complete",
+      required: [op0, op1, op2],
+      excluded: [op3],
+      size: 4,
+    });
+    expect(subQuery.roster.operators.map((o) => o.operatorId)).toEqual(
+      expect.arrayContaining([op0, op1, op2, OPERATOR_ID.xaihi, OPERATOR_ID.snowshine]),
+    );
+
+    const openQuery = buildOpenDiscoveryQuery({
+      state,
+      requiredOperators: [op0, op1],
+      excludedOperators: [OPERATOR_ID.snowshine],
+      teamCount: 2,
+      ownedOnly: true,
+      optimizeFormation: true,
+      roster: partialRoster,
+    });
+    expect(openQuery.teams).toHaveLength(2);
+    expect(openQuery.teams[0]!.members).toEqual({
+      kind: "complete",
+      required: [op0, op1],
+      excluded: [OPERATOR_ID.snowshine],
+      size: 4,
+    });
+    expect(openQuery.teams[0]!.formation).toBe("optimize_slot0");
+    expect(openQuery.teams[1]!.members).toEqual({
+      kind: "complete",
+      required: [],
+      excluded: [OPERATOR_ID.snowshine],
+      size: 4,
+    });
+    expect(openQuery.roster.operators.some((o) => o.operatorId === OPERATOR_ID.snowshine)).toBe(false);
   });
 
   it("projects protocol_lv85, unifies auto-weapon armory ranks inside resolveSquadLoadout, and caps savedSquads at 15", () => {

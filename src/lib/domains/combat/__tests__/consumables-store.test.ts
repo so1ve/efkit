@@ -12,7 +12,13 @@ vi.mock("#lib/domains/combat/combat-worker-client", () => ({
   computeCombatPanelsAsync: vi.fn(async (squad) => computeCombatPanelsSync(squad)),
   computeCombatTablesAsync: vi.fn(async (req) => computeCombatTablesSync(req)),
   replayCombatAsync: vi.fn(async (req) => replayCombatSync(req)),
-  solveCombatAsync: vi.fn(async () => null),
+  solveQueryAsync: vi.fn(async () => null),
+  startSolveSession: vi.fn(() => ({
+    sessionId: 0,
+    promise: Promise.resolve(null),
+    cancel: vi.fn(),
+  })),
+  getEnemyHpCurveAsync: vi.fn(async () => []),
   invalidateCombatWorkerForWasm: vi.fn(),
   warmCombatWorker: vi.fn(),
 }));
@@ -94,7 +100,6 @@ function constrainedState() {
   state.derivedPolicies = { sample: "forbid" };
   state.customProgram = [];
   const resolvedBase = resolveSquadLoadout(state.squad, null);
-  first.roleIntent = "pure_support";
   first.weaponOverride = resolvedBase[0].weaponId;
   first.suitOverride = "__scatter__";
   first.equipOverrides[0] = resolvedBase[0].equipIds[0];
@@ -120,7 +125,6 @@ type Action = {
 
 it.each<Action>([
   { name: "clearPinnedMainControl", apply: (s) => s.clearPinnedMainControl(), expected: (s) => { s.pinnedMainControl = null; } },
-  { name: "clearRoleIntents", apply: (s) => s.clearRoleIntents(), expected: (s) => { for (const slot of s.squad) slot.roleIntent = "auto"; } },
   { name: "clearWeaponOverrides", apply: (s) => s.clearWeaponOverrides(), expected: (s) => { for (const slot of s.squad) slot.weaponOverride = null; } },
   {
     name: "clearEquipOverrides", apply: (s) => s.clearEquipOverrides(), expected: (s) => {
@@ -164,7 +168,6 @@ it.each<Action>([
       s.derivedPolicies = {};
       s.customProgram = null;
       for (const slot of s.squad) {
-        slot.roleIntent = "auto";
         slot.weaponOverride = null;
         slot.suitOverride = null;
         slot.equipOverrides = [null, null, null, null];

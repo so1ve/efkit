@@ -1,4 +1,4 @@
-use endfield_combat_solver::api::{CombatSolveRequest, GearScope};
+use endfield_combat_solver::api::{GearScope, SolveQuery};
 
 #[path = "../common/presets.rs"]
 pub mod presets;
@@ -18,7 +18,7 @@ pub const ARCHETYPE_IDS: [&str; 12] = [
     "full_auto_gear_consumables",
 ];
 
-pub fn request(id: &str) -> CombatSolveRequest {
+pub fn query(id: &str) -> SolveQuery {
     let preset = match id {
         "mifu_skill_chain" => "phys_mifu_argent_flow_crush",
         "arcane_p2_ult" => "natural_arcane_main",
@@ -33,28 +33,30 @@ pub fn request(id: &str) -> CombatSolveRequest {
         "multi_target_spread" => "pulse_zhuang_fangyi_arclight_gilberta",
         _ => panic!("unknown archetype: {id}"),
     };
-    let mut req = presets::build_preset_req(presets::preset_by_id(preset), GearScope::KeepWeapons);
+    let mut q = presets::build_preset_query(presets::preset_by_id(preset), GearScope::KeepWeapons);
+    let team = &mut q.teams[0];
     match id {
-        "guard_counter_enemy_attacks" => req.target.conditions.enemy_attacks = true,
-        "multi_target_spread" => req.target.target_count = 3,
+        "guard_counter_enemy_attacks" => team.target.conditions.enemy_attacks = true,
+        "multi_target_spread" => team.target.target_count = 3,
         "full_auto_gear_consumables" => {
-            req.gear_scope = GearScope::WeaponsAndEquips;
-            req.auto_consumables = true;
+            team.gear_scope = GearScope::WeaponsAndEquips;
+            team.auto_consumables = true;
         }
         _ => {}
     }
-    req
+    q
 }
 
 #[test]
 fn auto_rotations_are_playable_across_all_tiers() {
     use endfield_combat_solver::{self as combat, api::*};
     for id in ARCHETYPE_IDS {
-        let resp = combat::solve(&request(id));
+        let resp = combat::solve_query(&query(id));
         assert!(resp.ok, "{id}: {:?}", resp.error);
+        let tiers = presets::tiers_of(&resp);
         let mut previous = 0.0;
         for tier in [TierKey::Easy, TierKey::Standard, TierKey::Limit] {
-            let report = resp.tiers.iter().find(|t| t.tier == tier).unwrap();
+            let report = tiers.iter().find(|t| t.tier == tier).unwrap();
             assert!(
                 report.feasible && report.elapsed_dps >= previous,
                 "{id} {tier:?}"

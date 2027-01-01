@@ -3,7 +3,7 @@ import { computeAtlasBaseStatsAsync, ensureAtlasCatalog } from "#lib/domains/atl
 import { computeCombatPanelsSync } from "#lib/domains/combat/client";
 import { createSlotUserInput, resolveSquadLoadout, toPlainSlotLoadoutInput, toSolverSlotInput } from "#lib/domains/combat/loadout";
 import { isStanceCapsuleOp } from "#lib/domains/combat/report-metrics";
-import { buildCombatReplayRequest, buildCombatSolveRequest, buildCombatTablesRequest } from "#lib/domains/combat/state";
+import { buildCombatReplayRequest, buildCombatSolveQuery, buildCombatTablesRequest } from "#lib/domains/combat/state";
 import { getShipCatalog } from "#lib/domains/dijiang/catalog";
 import { defaultDijiangConfig } from "#lib/domains/dijiang/config";
 import type { SolveOutput } from "#lib/domains/dijiang/types";
@@ -21,7 +21,7 @@ import { solve_json } from "#lib/wasm/dijiang/endfield_dijiang_solver.js";
 import {
   computeCombatTablesSync,
   replayCombatSync,
-  solveCombatSync,
+  solveQuerySync,
   stateForPreset,
 } from "./test-helpers";
 
@@ -123,8 +123,14 @@ describe("WASM FFI contract smoke", () => {
       cueValue: 0, section: "burst_payoff", loopRound: 0,
     }];
     const solve = () => {
-      const request = buildCombatSolveRequest(state, undefined, { pinCurrentProgram: true });
-      return solveCombatSync({ ...request, squad: request.squad.slice(0, 2) }).pinnedSolution!;
+      const query = buildCombatSolveQuery(state, undefined, { pinCurrentProgram: true });
+      const team0 = query.teams[0]!;
+      const slots = team0.members.kind === "fixed" ? team0.members.slots.slice(0, 2) : [];
+      const resp = solveQuerySync({
+        ...query,
+        teams: [{ ...team0, members: { kind: "fixed", slots } }],
+      });
+      return resp.rawTop[0]!.pinnedSolution!;
     };
     const baseline = solve();
     // Enable auto ONLY for slot 0's potion and slot 1's tactical item
@@ -144,15 +150,20 @@ describe("WASM FFI contract smoke", () => {
     state.target.poise = 10000;
     const operatorId = OPERATOR_ID.perlica;
     state.pinnedMainControl = operatorId;
-    state.squad[0] = { ...createSlotUserInput(operatorId), roleIntent: "primary_core", equipForge: 0, tacticalItemAuto: true };
+    state.squad[0] = { ...createSlotUserInput(operatorId), equipForge: 0, tacticalItemAuto: true };
     state.customProgram = (["hold", "battle", "battle", "battle", "ultimate"] as const).map((action) => ({
       slot: 0, operatorId, action, cue: "on_ready", cueValue: 0,
       section: "burst_payoff", loopRound: 0,
       ...(action === "hold" ? { holdMs: 7000 } : {}),
     }));
-    const request = buildCombatSolveRequest(state, undefined, { pinCurrentProgram: true });
-    const gear = { ...request.squad[0], weaponId: "", equipIds: ["", "", "", ""] as [string, string, string, string] };
-    const result = solveCombatSync({ ...request, squad: [gear] }).pinnedSolution!;
+    const query = buildCombatSolveQuery(state, undefined, { pinCurrentProgram: true });
+    const team0 = query.teams[0]!;
+    const firstSlot = team0.members.kind === "fixed" ? team0.members.slots[0]! : toSolverSlotInput(state.squad[0]);
+    const gear = { ...firstSlot, weaponId: "", equipIds: ["", "", "", ""] as [string, string, string, string] };
+    const result = solveQuerySync({
+      ...query,
+      teams: [{ ...team0, members: { kind: "fixed", slots: [gear] } }],
+    }).rawTop[0]!.pinnedSolution!;
     expect(result.feasible).toBe(true);
     expect(result.squadLoadout[0].tacticalItemId).toBe("item_inkbiter_1_wgshoal_1_1");
     expect(result.chargeBySlot[0].tacticalItemEnergy).toBeGreaterThan(0);
@@ -184,19 +195,24 @@ describe("WASM FFI contract smoke", () => {
     st.target.poise = 10;
     st.target.conditions.enemyAttacks = true;
     st.target.conditions.enableFinisher = true;
-    const request = buildCombatSolveRequest(st);
-    request.squad = request.squad.slice(0, 1);
-    expect(request.target.conditions).toEqual(st.target.conditions);
-    const result = solveCombatSync(request);
+    const query = buildCombatSolveQuery(st);
+    const team0 = query.teams[0]!;
+    const firstSlot = team0.members.kind === "fixed" ? team0.members.slots.slice(0, 1) : [];
+    const singleQuery = {
+      ...query,
+      teams: [{ ...team0, members: { kind: "fixed" as const, slots: firstSlot } }],
+    };
+    expect(team0.target.conditions).toEqual(st.target.conditions);
+    const result = solveQuerySync(singleQuery);
     expect(result.ok, formatCombatError(result.error)).toBe(true);
-    const standard = result.tiers[1]!;
+    const standard = result.rawTop[0]!.tiers.find((t) => t.tier === "standard") ?? result.rawTop[0]!.tiers[0]!;
     expect(standard.feasible).toBe(true);
     expect(standard.multiLane.hits.some((h) => h.hitKey === "attack_finisher")).toBe(true);
-    const opts = { squad: request.squad, program: standard.program, mainControlOperatorId: st.pinnedMainControl };
+    const opts = { squad: firstSlot, program: standard.program, mainControlOperatorId: st.pinnedMainControl };
     const replay = buildCombatReplayRequest(st, opts);
     const tables = buildCombatTablesRequest(st, { ...opts, focusSlot: 0 });
-    expect(replay.target.conditions).toEqual(request.target.conditions);
-    expect(tables.target.conditions).toEqual(request.target.conditions);
+    expect(replay.target.conditions).toEqual(team0.target.conditions);
+    expect(tables.target.conditions).toEqual(team0.target.conditions);
     expect(replayCombatSync(replay).report?.totalDamage).toBeCloseTo(standard.totalDamage);
     expect(computeCombatTablesSync(tables).ok).toBe(true);
     st.target.conditions.enableFinisher = false;
@@ -210,9 +226,9 @@ describe("WASM FFI contract smoke", () => {
     expect(panels.ok, formatCombatError(panels.error)).toBe(true);
     expect(panels.panels).toHaveLength(4);
     expect(panels.paletteBySlot).toHaveLength(4);
-    expect(panels.resolvedRoles).toHaveLength(4);
-    for (const r of panels.resolvedRoles) {
-      expect(COMBO_TRIGGER_LABELS[r.comboTrigger]).toBeTruthy();
+    expect(panels.slotCapabilities).toHaveLength(4);
+    for (const r of panels.slotCapabilities) {
+      expect(COMBO_TRIGGER_LABELS[r.comboTriggerKey]).toBeTruthy();
     }
 
     const resolved = resolveSquadLoadout(st.squad, null);

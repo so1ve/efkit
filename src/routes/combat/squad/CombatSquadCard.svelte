@@ -10,7 +10,6 @@
   import { efDropZone, isDragPayloadChannel } from "#lib/utils/dnd.svelte";
   import { useCombatUi, type CombatSquadSlotDragPayload } from "../context";
   import OperatorPickerPopover from "./OperatorPickerPopover.svelte";
-  import RoleIntentPopover from "./RoleIntentPopover.svelte";
   import SquadCardFooterStats from "./SquadCardFooterStats.svelte";
   import SquadCardGearRow from "./SquadCardGearRow.svelte";
   import SquadCardHeader from "./SquadCardHeader.svelte";
@@ -39,7 +38,7 @@
   const operatorLabel = $derived(OPERATOR_META[resolved.operatorId].name);
   const squadIds = $derived(combatStore.resolvedSquad.map((s) => s.operatorId));
   const panel = $derived(snap.panel);
-  const roleReport = $derived(snap.roleReport);
+  const capabilityReport = $derived(snap.capabilityReport);
   const chargeReport = $derived(snap.chargeReport);
   const isMainControl = $derived(snap.isMainControl);
   const isMainPinned = $derived(snap.isMainPinned);
@@ -80,7 +79,7 @@
   <SquadCardHeader
     {slotIndex}
     operatorId={resolved.operatorId}
-    {roleReport}
+    {capabilityReport}
     {slot0CdReduceSec}
     {isMainControl}
     {isMainPinned}
@@ -109,12 +108,6 @@
       align="end"
       class="csc-pot-sel"
       onchange={(potential) => combatStore.updateSlot(slotIndex, { potential }, true)}
-    />
-    <RoleIntentPopover
-      operatorId={resolved.operatorId}
-      roleIntent={resolved.roleIntent}
-      {roleReport}
-      onchange={(next) => combatStore.setSlotRoleIntent(slotIndex, next)}
     />
   </div>
 

@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import { ensureAtlasCatalog } from "#lib/domains/atlas";
-import type { BuffCoverageSpan, ComboTriggerKind, CueWaitReport } from "#lib/domains/combat/api.gen";
+import type { BuffCoverageSpan, CueWaitReport } from "#lib/domains/combat/api.gen";
 import { resolveSquadLoadout } from "#lib/domains/combat/loadout";
 import {
   computeCueBuffCoverage,
@@ -118,7 +118,7 @@ describe("combat report labels", () => {
       action: "combo",
       waitBefore: {
         ...baseWait,
-        reason: { kind: "combo_trigger", trigger: "fire_inflict_consumed", sourceSlot: 2, sourceProgramIndex: 2 },
+        reason: { kind: "combo_trigger", triggerKey: "fire_inflict_consumed", sourceSlot: 2, sourceProgramIndex: 2 },
       },
     });
     expect(shouldShowCueWaitPill(fireComboCue)).toBe(true);
@@ -248,7 +248,7 @@ describe("combat report labels", () => {
     const cold = OPERATOR_ID.last_rite;
     const fire = OPERATOR_ID.laevatain;
     const natural = OPERATOR_ID.kay;
-    const cases: [ComboTriggerKind, string[], string][] = [
+    const cases: [string, string[], string][] = [
       ["cryst_or_fire_inflict_consumed", [cold], "等吞寒冷"],
       ["cryst_or_fire_inflict_consumed", [fire], "等吞灼热"],
       ["cryst_or_fire_inflict_consumed", [cold, fire], "等吞寒/火"],
@@ -262,8 +262,8 @@ describe("combat report labels", () => {
       ["target_burning_or_corrupt", [natural, fire], "等燃烧或腐蚀"],
       ["target_cryst_three_stacks", [cold], "等3层寒冷"],
     ];
-    for (const [trigger, squadOperatorIds, label] of cases) {
-      const wait: CueWaitReport = { ...base, reason: { kind: "combo_trigger", trigger } };
+    for (const [triggerKey, squadOperatorIds, label] of cases) {
+      const wait: CueWaitReport = { ...base, reason: { kind: "combo_trigger", triggerKey } };
       expect(formatCueWaitPill(wait, { squadOperatorIds })).toEqual({
         top: label,
         bottom: "+2.6s",
@@ -498,7 +498,7 @@ describe("combat report labels", () => {
       operatorId: OPERATOR_ID.xaihi,
       action: "combo",
       cueHintKey: "on_prompt",
-      linkage: { kind: "combo_from_trigger", trigger: "final_strike_deplete_crystal", triggerEventSeq: 2 },
+      linkage: { kind: "combo_from_trigger", triggerKey: "final_strike_deplete_crystal", triggerEventSeq: 2 },
     });
     expect(formatOrbEffectiveNote(comboCue)).toBe("");
 
@@ -714,7 +714,7 @@ describe("combat report labels", () => {
       solution,
       tables: null,
     });
-    expect(md).toContain("| 干员 | 定位 | 大招能量 | 战技回能 | 连携回能 | 耗技转化 | 固定返能 | 战术道具回能 | 所需充能 | 当前充能 | 状态 |");
+    expect(md).toContain("| 干员 | 姿态 | 大招能量 | 战技回能 | 连携回能 | 耗技转化 | 固定返能 | 战术道具回能 | 所需充能 | 当前充能 | 状态 |");
     expect(md).toContain("| +18.0 | +30.0 |");
     expect(md).toContain(`| 0.0 | ${EMPTY_CELL} |`);
   });

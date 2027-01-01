@@ -20,6 +20,8 @@ export type BuffStatKind = "atk_pct" | "dmg_bonus" | "amp" | "dmg_reduction" | "
 
 export type BuffTarget = { "slot": number } | "self_only" | "all_allies" | "other_allies" | "enemy";
 
+export type CandidateResolutionStatus = "solved" | "unresolved" | "infeasible";
+
 export type ChainStageSpan = { slot: number, operatorId: string, stageIndex: number, totalStages: number, isFinalStrike: boolean, isEnhancedForm: boolean, isFinisher: boolean, isAerial: boolean, triggeredBySlot?: number, startElapsedMs: number, endElapsedMs: number, hitElapsedMs: number, hitCombatMs: number, damage: number, };
 
 export type ChargeGearTierRowReport = { suitId?: string, equipIds: [string, string, string, string], chargePieces: number, ultChargeEff: number, panelAtk: number, personalDamage: number, teamElapsedDps: number, relPersonalPct: number, relTeamPct: number, meetsRequirement: boolean, isCurrent: boolean, };
@@ -36,7 +38,7 @@ export type CombatError = { code: CombatErrorCode, operatorId?: string, detail?:
 
 export type CombatErrorCode = "invalid_input" | "empty_squad" | "unknown_operator" | "empty_focus_slot" | "no_feasible_solution";
 
-export type CombatReplayRequest = { tier?: TierKey, resolvedRoles?: Array<ResolvedRole>, squad: Array<SlotLoadoutInput>, target: TargetInput, scenario: ScenarioMode, timedSeconds: number, mainControlOperatorId: string, 
+export type CombatReplayRequest = { tier?: TierKey, squad: Array<SlotLoadoutInput>, target: TargetInput, scenario: ScenarioMode, timedSeconds: number, mainControlOperatorId: string, 
 /**
  * Optional pinned global in-game Combo Skill priority order (operator IDs, highest first).
  */
@@ -44,36 +46,22 @@ pinnedComboPriority?: Array<string>, program: Array<ProgramInstruction>, benchma
 
 export type CombatReplayResponse = { ok: boolean, error?: CombatError, report?: TierSolutionReport, comparison?: ProgramComparisonReport, };
 
-export type CombatSolveRequest = { squad: Array<SlotLoadoutInput>, target: TargetInput, scenario: ScenarioMode, timedSeconds: number, gearScope: GearScope, pinnedMainControl: string | null, 
-/**
- * Optional pinned global in-game Combo Skill priority order (operator IDs, highest first).
- */
-pinnedComboPriority?: Array<string>, 
-/**
- * Optional per-weapon copy limits across the squad. When `Some`, unlocked slots may not
- * collectively exceed the configured copy count for any weapon ID.
- */
-weaponCopyLimits?: { [key in string]: number }, derivedPolicies: Array<DerivedPolicyEntry>, 
-/**
- * If present, optimizes unlocked gear specifically for this pinned manual program.
- */
-pinnedProgram?: Array<ProgramInstruction>, autoConsumables: boolean, };
-
-export type CombatSolveResponse = { ok: boolean, error?: CombatError, tiers: Array<TierSolutionReport>, pinnedSolution?: TierSolutionReport, derivedPolicies: Array<DerivedPolicyMeta>, simsEvaluated: number, searchComplete: boolean, };
-
 export type CombatTablesRequest = { squad: Array<SlotLoadoutInput>, target: TargetInput, scenario: ScenarioMode, timedSeconds: number, mainControlOperatorId: string, focusSlot: number, program: Array<ProgramInstruction>, };
 
 export type CombatTablesResponse = { ok: boolean, error?: CombatError, focusOperatorId: string, requiredChargeEff: number, chargeRows: Array<ChargeGearTierRowReport>, weaponRows: Array<WeaponTableRowReport>, suitRows: Array<SuitTableRowReport>, potentialRows: Array<PotentialLadderRowReport>, };
 
-export type ComboPromptSpan = { slot: number, trigger: ComboTriggerKind, controllerSlot: number, openedElapsedMs: number, openedCombatMs: number, readyCombatMs: number, expiresCombatMs: number, };
-
-export type ComboTriggerKind = "final_strike" | "final_strike_clean_target" | "final_strike_frozen_target" | "final_strike_pulse_inflict" | "final_strike_pulse_inflict_or_conduct" | "final_strike_phys_vuln_or_fracture" | "final_strike_deplete_crystal" | "final_strike_thunder_body" | "ally_combo_hit" | "target_staggered" | "target_armor_break" | "target_max_armor_break" | "target_three_armor_break" | "armor_break_consumed" | "target_break_and_arts_inflict" | "target_frozen" | "target_burning_or_corrupt" | "target_controlled_in_zone" | "target_cryst_or_natural_two_stacks" | "target_cryst_three_stacks" | "arts_inflict_applied" | "natural_or_two_arts_inflict" | "arts_inflict_or_break_on_focus" | "arts_inflict_on_focus" | "phys_anomaly_on_focus" | "arts_anomaly_applied" | "arts_inflict_or_anomaly_or_crystal_consumed" | "conduct_applied_or_consumed" | "fire_inflict_consumed" | "cryst_or_fire_inflict_consumed" | "cryst_inflict_or_spell_burst" | "natural_inflict_or_spell_burst_with_weapon" | "arts_anomaly_or_consume_while_singing" | "revelation_eight_stacks" | "reactive_enemy_charge" | "reactive_ally_hit" | "reactive_enemy_attack" | "reactive_ally_low_hp";
+export type ComboPromptSpan = { slot: number, triggerKey: string, sourceSlot?: number, sourceProgramIndex?: number, causalFactKey?: string, controllerSlot: number, openedElapsedMs: number, openedCombatMs: number, readyCombatMs: number, expiresCombatMs: number, };
 
 export type ComparisonNote = { "kind": "dps_higher", delta_pct: number, manual_presses: number, benchmark_presses: number, } | { "kind": "dps_lower", delta_pct: number, manual_sec: number, benchmark_sec: number, } | { "kind": "dps_even" } | { "kind": "blocked_steps", count: number, } | { "kind": "coverage_risks", count: number, };
 
 export type ComputePanelsRequest = { squad: Array<SlotLoadoutInput>, };
 
-export type ComputePanelsResponse = { ok: boolean, error?: CombatError, panels: Array<OperatorPanelReport | null>, derivedPolicies: Array<DerivedPolicyMeta>, resolvedRoles: Array<SlotRoleReport>, paletteBySlot: Array<OperatorPaletteReport>, };
+export type ComputePanelsResponse = { ok: boolean, error?: CombatError, panels: Array<OperatorPanelReport | null>, derivedPolicies: Array<DerivedPolicyMeta>, slotCapabilities: Array<SlotCapabilityReport>, paletteBySlot: Array<OperatorPaletteReport>, };
+
+/**
+ * Main-controller constraint domain for a team query.
+ */
+export type ControllerDomain = { "kind": "auto" } | { "kind": "pinned", operatorId: string, };
 
 export type ControllerSpanKind = "base" | "forced_takeover" | "manual_switch";
 
@@ -93,7 +81,7 @@ programIndex: number,
  */
 pressNumber: number | null, slot: number, operatorId: string, action: InstructionActionKind, formId: string, actionKey: string, variantKey?: string, iconKind: string, cueHintKey: string, cueHintSec?: number, elemHint?: Elem, section: SectionKind, loopRound: number, isOffField: boolean, comboSourceSlot?: number, isTailAdjustment: boolean, pressElapsedMs: number, releaseElapsedMs: number, pressCombatMs: number, releaseCombatMs: number, cinematicMs: number, spBefore: number, spAfter: number, spCost: number, spDelta: number, ultPctAfter: [number, number, number, number], directDamage: number, reactionDamage: number, followUpDamage: number, followUpOperatorId?: string, totalDamage: number, cumulativeDamage: number, slackMs: number | null, enemyBadges: Array<EnemyBadgeEntry>, coveredBuffs: Array<string>, blockedReason?: MoveBlockReason, coverageWarning?: CoverageWarning, primaryBreakdown?: DamageBreakdownReport, reactionBreakdown?: DamageBreakdownReport, waitBefore?: CueWaitReport, linkage?: CueLinkageKind, playerOps?: Array<PlayerOperationKind>, hudBadges?: Array<HudBadgeSpec>, defenseEvents?: Array<StepDefenseSupportEvent>, secondarySummary?: SecondaryTargetSummary, squadHealthShields?: [SlotHealthShieldSnap, SlotHealthShieldSnap, SlotHealthShieldSnap, SlotHealthShieldSnap], chargeUlt?: ChargeUltReport, grantsLink: boolean, consumedLinkStacks: number, controllerSlotAtPress: number, controllerSlotAfter: number, activeStanceOwnerSlot?: number, };
 
-export type CueLinkageKind = { "kind": "combo_from_trigger", trigger: ComboTriggerKind, sourceSlot?: number, sourceProgramIndex?: number, triggerEventSeq: number, } | { "kind": "derived_follow_up", parentProgramIndex?: number, windowKey: string, isPreciseTiming: boolean, windowRemainMs?: number, } | { "kind": "field_interaction", fieldKey: string, fieldOwnerSlot: number, fieldProgramIndex?: number, remainCombatMs: number, };
+export type CueLinkageKind = { "kind": "combo_from_trigger", triggerKey: string, sourceSlot?: number, sourceProgramIndex?: number, causalFactKey?: string, triggerEventSeq: number, } | { "kind": "derived_follow_up", parentProgramIndex?: number, windowKey: string, isPreciseTiming: boolean, windowRemainMs?: number, } | { "kind": "field_interaction", fieldKey: string, fieldOwnerSlot: number, fieldProgramIndex?: number, remainCombatMs: number, };
 
 export type CueRoundReport = { roundIndex: number, startElapsedMs: number, endElapsedMs: number, totalDamage: number, programIndices: Array<number>, };
 
@@ -107,7 +95,7 @@ templateProgramIndices: Array<number>,
  */
 roundProgramIndices: Array<Array<number>>, rounds: Array<CueRoundReport>, };
 
-export type CueWaitKind = { "kind": "global_input_lock" } | { "kind": "actor_animation_lock" } | { "kind": "sp_regen" } | { "kind": "combo_trigger", trigger: ComboTriggerKind, sourceSlot?: number, sourceProgramIndex?: number, } | { "kind": "skill_cooldown", skill: SkillSlotKey, } | { "kind": "stance_lockout", stanceKey: string, } | { "kind": "final_strike_unlock", requiredStrikes: number, } | { "kind": "field_window", fieldKey: string, } | { "kind": "target_stacks", state: TargetStateReq, targetStacks: number, } | { "kind": "tactical_energy", itemSlot: number, } | { "kind": "inflight_energy" } | { "kind": "inflight_damage_drain" } | { "kind": "enemy_reaction_window" } | { "kind": "explicit_hold", holdKind: HoldKind, };
+export type CueWaitKind = { "kind": "global_input_lock" } | { "kind": "actor_animation_lock" } | { "kind": "sp_regen" } | { "kind": "combo_trigger", triggerKey: string, sourceSlot?: number, sourceProgramIndex?: number, } | { "kind": "skill_cooldown", skill: SkillSlotKey, } | { "kind": "stance_lockout", stanceKey: string, } | { "kind": "final_strike_unlock", requiredStrikes: number, } | { "kind": "field_window", fieldKey: string, } | { "kind": "target_stacks", state: TargetStateReq, targetStacks: number, } | { "kind": "tactical_energy", itemSlot: number, } | { "kind": "inflight_energy" } | { "kind": "inflight_damage_drain" } | { "kind": "enemy_reaction_window" } | { "kind": "explicit_hold", holdKind: HoldKind, };
 
 export type CueWaitReport = { reason: CueWaitKind, waitCombatMs: number, waitElapsedMs: number, controllerSlot: number, basicStages: number, finalStrikes: number, enhancedAttacks: number, aerialAttacks: number, hadFinisher: boolean, };
 
@@ -135,6 +123,11 @@ export type ElemResMap = { Physical: number, Fire: number, Pulse: number, Cryst:
 
 export type EnemyBadgeEntry = { "kind": "inflict", elem: Elem, stacks: number, } | { "kind": "armor_break", stacks: number, } | { "kind": "burning" } | { "kind": "conduct", level: number, } | { "kind": "frozen" } | { "kind": "corrupt", shred: number, } | { "kind": "fracture" } | { "kind": "stagger" } | { "kind": "attachment", key: string, } | { "kind": "field", key: string, } | { "kind": "damage_pool", key: string, amount: number, };
 
+/**
+ * Formation-order domain for a team query.
+ */
+export type FormationMode = "fixed" | "optimize_slot0" | "permute";
+
 export type GearScope = "keep_weapons" | "weapons_and_equips" | "locked_only";
 
 export type GearStatContributionReport = { key: string, order: number, isPercent: boolean, equipVal: number, suitVal: number, weaponVal: number, };
@@ -151,17 +144,39 @@ export type InfeasibleReason = { "kind": "action_blocked", operator_id: string, 
 
 export type InstructionActionKind = "battle" | "combo" | "ultimate" | "plunge" | "pickup" | "switch_controller" | "hold";
 
+export type InventoryInput = { mode: InventoryMode, 
+/**
+ * Per-weapon copy limits (`weapon_id -> available copies`).
+ */
+weaponCopies: { [key in string]: number }, 
+/**
+ * Armory progression entries (`weapon_id`, level, skill ranks) applied when assigning weapons.
+ */
+weaponPool: Array<WeaponCandidateInput>, };
+
+/**
+ * Weapon inventory constraint policy shared across all teams in a `SolveQuery`.
+ */
+export type InventoryMode = "unrestricted" | "owned" | "owned_with_copy_limits";
+
 export type LimitingCastKind = { "kind": "none" } | { "kind": "hot_start_first" } | { "kind": "first_cycle" } | { "kind": "nth_cast", cast_number: number, };
 
 export type MasteryHighlight = { "kind": "unused", slot: SkillSlotKey, } | { "kind": "cooldown_reduced", from_sec: number, to_sec: number, } | { "kind": "damage_pool_rate", from_pct: number, to_pct: number, } | { "kind": "vuln_or_shred", from_pct: number, to_pct: number, } | { "kind": "buff_rate", from_pct: number, to_pct: number, } | { "kind": "sp_gain", from_val: number, to_val: number, } | { "kind": "crit_scaling" } | { "kind": "reaction_multiplier" } | { "kind": "multiplier_scaling" };
 
 export type MasteryTier = "primary" | "secondary" | "optional" | "defer";
 
+/**
+ * Member domain for a single team query in the unified solver.
+ */
+export type MemberDomain = { "kind": "fixed", slots: Array<SlotLoadoutInput>, } | { "kind": "complete", required: Array<string>, excluded: Array<string>, size: number, };
+
 export type ModifierSourceEntry = { key: string, value: number, stacks?: number, elem?: Elem, };
 
-export type MoveBlockReason = { "kind": "insufficient_sp", required: number, } | { "kind": "insufficient_energy", required: number, deficit: number, } | { "kind": "actor_busy", remain_ms: number, } | { "kind": "requires_on_field_controller" } | { "kind": "skill_on_cooldown", skill: SkillSlotKey, remain_ms: number, } | { "kind": "stance_switch_cooldown", remain_ms: number, } | { "kind": "missing_combo_prompt", trigger: ComboTriggerKind, } | { "kind": "needs_final_strikes", remaining: number, skill: SkillSlotKey, } | { "kind": "needs_target_state", state: TargetStateReq, min_stacks?: number, } | { "kind": "needs_field", key: string, } | { "kind": "needs_damage_pool" } | { "kind": "already_in_stance", key: string, } | { "kind": "needs_prior_state", key: string, } | { "kind": "dummy_unsupported_trigger", trigger: DummyTriggerKind, } | { "kind": "cue_wait_inflight_damage" } | { "kind": "cue_wait_final_strike" } | { "kind": "horizon_exceeded" } | { "kind": "operator_not_in_squad", operator_id: string, } | { "kind": "derived_unavailable" } | { "kind": "prerequisite_not_met" } | { "kind": "wait_timeout" } | { "kind": "hold_timeout", hold_kind: HoldKind, };
+export type MoveBlockReason = { "kind": "insufficient_sp", required: number, } | { "kind": "insufficient_energy", required: number, deficit: number, } | { "kind": "actor_busy", remain_ms: number, } | { "kind": "requires_on_field_controller" } | { "kind": "skill_on_cooldown", skill: SkillSlotKey, remain_ms: number, } | { "kind": "stance_switch_cooldown", remain_ms: number, } | { "kind": "missing_combo_prompt", trigger_key: string, } | { "kind": "needs_final_strikes", remaining: number, skill: SkillSlotKey, } | { "kind": "needs_target_state", state: TargetStateReq, min_stacks?: number, } | { "kind": "needs_field", key: string, } | { "kind": "needs_damage_pool" } | { "kind": "already_in_stance", key: string, } | { "kind": "needs_prior_state", key: string, } | { "kind": "dummy_unsupported_trigger", trigger: DummyTriggerKind, } | { "kind": "cue_wait_inflight_damage" } | { "kind": "cue_wait_final_strike" } | { "kind": "horizon_exceeded" } | { "kind": "operator_not_in_squad", operator_id: string, } | { "kind": "derived_unavailable" } | { "kind": "prerequisite_not_met" } | { "kind": "wait_timeout" } | { "kind": "hold_timeout", hold_kind: HoldKind, };
 
 export type MultiLaneReport = { totalElapsedMs: number, totalCombatMs: number, controllerChains: Array<ChainStageSpan>, actorSpans: Array<ActorActionSpan>, cinematicSpans: Array<CinematicSpan>, hits: Array<HitTickReport>, buffSpans: Array<BuffCoverageSpan>, comboPromptSpans: Array<ComboPromptSpan>, controllerSpans: Array<ControllerSpanReport>, stanceSpans: Array<StanceWindowSpan>, };
+
+export type MultiTeamSplitReport = { rank: number, combinedMetric: number, teams: Array<SquadRecommendation>, };
 
 export type OperatorContributionReport = { slot: number, operatorId: string, element: Elem, directDamage: number, reactionDamage: number, trueDamage: number, totalDamage: number, sharePct: number, attackChains: number, battleCasts: number, comboCasts: number, ultCasts: number, };
 
@@ -175,7 +190,7 @@ tierGroups: Array<Array<SkillSlotKey>>, fullM3TeamGainPct: number, skills: [Skil
 
 export type OperatorPaletteReport = { slot: number, operatorId: string, moves: Array<PaletteMoveSpecReport>, hasDamagePool: boolean, hasPlungeField: boolean, };
 
-export type OperatorPanelReport = { operatorId: string, element: Elem, mainAttr: AttrKey, subAttr: AttrKey, baseOpAtk: number, baseWeaponAtk: number, baseAtkTotal: number, baseHp: number, hp: number, equipDef: number, def: number, baseAttrs: [number, number, number, number], strVal: number, agiVal: number, wisdVal: number, willVal: number, mainStatVal: number, subStatVal: number, abilityAtkScalar: number, permanentAtkPct: number, flatAtk: number, panelAtk: number, critRate: number, critDmg: number, ultChargeEff: number, effectiveUltCost: number, potentialComboCdDelta: number, artsIntensity: number, comboCdReduction: number, poiseBonus: number, brokenDmgBonus: number, healOutputBonus: number, healTakenBonus: number, dmgTakenReduction: number, physRes: number, spellRes: number, normalAttackDmgBonus: number, battleSkillDmgBonus: number, comboSkillDmgBonus: number, ultSkillDmgBonus: number, allSkillDmgBonus: number, allDmgBonus: number, spellDmgBonus: number, elemDmgBonus: ElemResMap, activeSuitId: string | null, stanceBadge?: RoleBadgeKey, stanceId: StanceId, weaponSkillId: string, slot0CdReduceSec: number, gearStatContributions: Array<GearStatContributionReport>, };
+export type OperatorPanelReport = { operatorId: string, element: Elem, mainAttr: AttrKey, subAttr: AttrKey, baseOpAtk: number, baseWeaponAtk: number, baseAtkTotal: number, baseHp: number, hp: number, equipDef: number, def: number, baseAttrs: [number, number, number, number], strVal: number, agiVal: number, wisdVal: number, willVal: number, mainStatVal: number, subStatVal: number, abilityAtkScalar: number, permanentAtkPct: number, flatAtk: number, panelAtk: number, critRate: number, critDmg: number, ultChargeEff: number, effectiveUltCost: number, potentialComboCdDelta: number, artsIntensity: number, comboCdReduction: number, poiseBonus: number, brokenDmgBonus: number, healOutputBonus: number, healTakenBonus: number, dmgTakenReduction: number, physRes: number, spellRes: number, normalAttackDmgBonus: number, battleSkillDmgBonus: number, comboSkillDmgBonus: number, ultSkillDmgBonus: number, allSkillDmgBonus: number, allDmgBonus: number, spellDmgBonus: number, elemDmgBonus: ElemResMap, activeSuitId: string | null, stanceBadge?: string, stanceId: StanceId, weaponSkillId: string, slot0CdReduceSec: number, gearStatContributions: Array<GearStatContributionReport>, };
 
 export type PaletteMoveSpecReport = { action: InstructionActionKind, formId?: string, variantKey?: string, cueHintKey: string, needsMainControl: boolean, };
 
@@ -185,19 +200,29 @@ export type PotentialLadderRowReport = { potential: number, refine: number, effe
 
 export type ProgramComparisonReport = { manualElapsedDps: number, benchmarkElapsedDps: number, elapsedDpsDeltaPct: number | null, manualCombatDps: number, benchmarkCombatDps: number, manualTotalDamage: number, benchmarkTotalDamage: number, manualElapsedSec: number, benchmarkElapsedSec: number, manualPresses: number, benchmarkPresses: number, byOperator: Array<OperatorDiffRow>, summaryNotes: Array<ComparisonNote>, };
 
+/**
+ * Program constraint domain for a team query.
+ */
+export type ProgramDomainInput = { "kind": "search" } | { "kind": "fixed", program: Array<ProgramInstruction>, };
+
 export type ProgramInstruction = { slot: number, operatorId: string, action: InstructionActionKind, formId?: string, cue: CueConditionKind, cueValue: number, holdKind?: HoldKind, holdMs?: number, section: SectionKind, loopRound: number, };
+
+export type RankingOptions = { topK: number, diversityLambda: number, includeReportDetails: boolean, };
 
 export type ResistanceGrade = "weakness" | "d" | "c" | "b" | "a" | "s";
 
 export type ResistanceTierEvalReport = { grade: ResistanceGrade, resValue: number, totalDamage: number, elapsedDps: number, combatDps: number, };
 
-export type ResolvedRole = "primary_core" | "sub_core" | "pure_support";
-
-export type RoleBadgeKey = "jet_sub_core" | "arcane_wisd" | "arcane_will";
-
-export type RoleIntent = "auto" | "primary_core" | "sub_core" | "pure_support";
+/**
+ * Candidate operator pool available to `MemberDomain::Complete` and multi-team splits.
+ */
+export type RosterInput = { operators: Array<SlotLoadoutInput>, };
 
 export type ScenarioMode = "sustained" | "hot_burst" | "timed";
+
+export type SearchProgress = { stage: SearchStageKind, done: boolean, cancelled: boolean, completedUnits: number, totalUnits: number, candidatesScreened: number, candidatesActive: number, simsEvaluated: number, bestMetric: number, partialTop: Array<SquadRecommendation>, };
+
+export type SearchStageKind = "initializing" | "f0_screening" | "f1_racing" | "f2_refining" | "multi_team_packing" | "completed" | "cancelled";
 
 export type SecondaryTargetSummary = { count: number, inflictions: Array<Elem>, burning: number, conduct: number, frozen: number, corrupt: number, };
 
@@ -206,6 +231,11 @@ export type SectionKind = "opener" | "charge_loop" | "charge_tail" | "burst_payo
 export type SkillMasteryEntryReport = { skillSlot: SkillSlotKey, tier: MasteryTier, rank: number, casts: number, teamDpsGainPct: number, personalGainPct: number, isThresholdCritical: boolean, tightCdSavings: boolean, highlights: Array<MasteryHighlight>, };
 
 export type SkillSlotKey = "attack" | "battle" | "combo" | "ultimate";
+
+/**
+ * Pure IR-derived slot capability metadata (replaces legacy `SlotRoleReport` / `ResolvedRole`).
+ */
+export type SlotCapabilityReport = { slot: number, operatorId: string, buildRegionBadge?: string, comboTriggerKey: string, isReactiveCombo: boolean, isFinalStrikeCombo: boolean, };
 
 export type SlotChargeReport = { slot: number, operatorId: string, status: ChargeStatusCode, actualEff: number, requiredEff: number, marginPctPoints: number, ultCost: number, ultCasts: number, limitingCast: LimitingCastKind, baseFromBattle: number, baseFromCombo: number, baseFromSpConvert: number, flatEnergy: number, tacticalItemEnergy: number, tacticalItemUses: number, acceptsSpConvert: boolean, };
 
@@ -219,9 +249,23 @@ export type SlotLoadoutInput = { operatorId: string, level: number, elite: numbe
  * real level and skill ranks. When `Some`, `WeaponsAndEquips` restricts unlocked weapon
  * search to valid same-type entries in this pool (falling back to the default weapon if empty).
  */
-weaponPool?: Array<WeaponCandidateInput>, equipIds: [string, string, string, string], equipForge: number, roleIntent: RoleIntent, weaponLocked: boolean, lockedSuitId?: string, tacticalItemId?: string, tacticalItemLocked: boolean, prebattlePotionId?: string, prebattlePotionLocked: boolean, equipLocked: [boolean, boolean, boolean, boolean], extraAtkPct: number, extraElemDmg: number, extraCritRate: number, extraCritDmg: number, extraUltCharge: number, extraArtsIntensity: number, };
+weaponPool?: Array<WeaponCandidateInput>, equipIds: [string, string, string, string], equipForge: number, weaponLocked: boolean, lockedSuitId?: string, tacticalItemId?: string, tacticalItemLocked: boolean, prebattlePotionId?: string, prebattlePotionLocked: boolean, equipLocked: [boolean, boolean, boolean, boolean], extraAtkPct: number, extraElemDmg: number, extraCritRate: number, extraCritDmg: number, extraUltCharge: number, extraArtsIntensity: number, };
 
-export type SlotRoleReport = { slot: number, operatorId: string, intent: RoleIntent, resolved: ResolvedRole, badge?: RoleBadgeKey, comboTrigger: ComboTriggerKind, };
+/**
+ * Computational fidelity knob orthogonal to physical legality and user hard constraints.
+ */
+export type SolveFidelity = "fast" | "balanced" | "full";
+
+/**
+ * Single unified entry query covering fixed-squad rotation solving, manual-program gear
+ * optimization, slot-0/formation optimization, 1-slot substitution, 0..=3 locked open team
+ * discovery, and M=2..=3 multi-team shared-inventory splitting.
+ */
+export type SolveQuery = { teams: Array<TeamQuery>, roster: RosterInput, inventory: InventoryInput, fidelity: SolveFidelity, ranking: RankingOptions, };
+
+export type SolveResponse = { ok: boolean, error?: CombatError, cancelled: boolean, searchComplete: boolean, simsEvaluated: number, candidatesScreened: number, rawTop: Array<SquadRecommendation>, diversifiedTop: Array<SquadRecommendation>, multiTeamSplits: Array<MultiTeamSplitReport>, derivedPolicies: Array<DerivedPolicyMeta>, };
+
+export type SquadRecommendation = { rank: number, status: CandidateResolutionStatus, operatorIds: Array<string>, squadInputs: Array<SlotLoadoutInput>, primaryMetric: number, f0ProxyScore: number, diversityDistance: number, tiers: Array<TierSolutionReport>, pinnedSolution?: TierSolutionReport, derivedPolicies: Array<DerivedPolicyMeta>, causalSignature: Array<string>, simsEvaluated: number, };
 
 export type StanceId = "default" | "wisd_dominant" | "will_dominant";
 
@@ -243,7 +287,17 @@ export type TargetInput = { enemyId: string, level: number, def: number, poise: 
 
 export type TargetStateReq = "arts_inflict" | "armor_break" | "cryst_inflict" | "cryst_or_natural_inflict" | "max_stacks" | "staggered" | "frozen" | "burning_or_corrupt" | "break_and_arts_inflict" | "controlled";
 
+/**
+ * Specification for one team inside a unified `SolveQuery`.
+ */
+export type TeamQuery = { members: MemberDomain, formation: FormationMode, controller: ControllerDomain, gearScope: GearScope, program: ProgramDomainInput, target: TargetInput, scenario: ScenarioMode, timedSeconds: number, tierSet: TierSet, pinnedComboPriority?: Array<string>, derivedPolicies: Array<DerivedPolicyEntry>, autoConsumables: boolean, };
+
 export type TierKey = "easy" | "standard" | "limit";
+
+/**
+ * Which difficulty tiers to project on final F2 reports.
+ */
+export type TierSet = { "kind": "all" } | { "kind": "single", tier: TierKey, };
 
 export type TierSolutionReport = { tier: TierKey, feasible: boolean, infeasibleReason?: InfeasibleReason, cycleKind: CycleSummaryKind, mainControlSlot: number, mainControlOperatorId: string, 
 /**
@@ -253,7 +307,7 @@ comboPrioritySlots: Array<number>,
 /**
  * Whether simultaneous/overlapping Combo triggers constrained `combo_priority_slots`.
  */
-comboPriorityConstrained: boolean, resolvedRoles: Array<SlotRoleReport>, squadLoadout: Array<SlotGearChoice>, panels: Array<OperatorPanelReport>, chargeBySlot: Array<SlotChargeReport>, tacticalItemEvents: Array<TacticalItemTriggerReport>, elapsedMs: number, combatMs: number, totalDamage: number, burstDamage: number, elapsedDps: number, combatDps: number, burstElapsedDps: number, enemyHp: number, hpCutPct: number, spConsumedTotal: number, spRecoveredTotal: number, expectedExtraSp: number, spOverflowTotal: number, buttonPressCount: number, chargeRepeatCount: number, hasTailVariation: boolean, tightestSlackMs: number | null, program: Array<ProgramInstruction>, sections: Array<CueSectionReport>, cues: Array<CueInstructionReport>, multiLane: MultiLaneReport, byOperator: Array<OperatorContributionReport>, resistanceCurve: Array<ResistanceTierEvalReport>, masteryBySlot: Array<OperatorMasteryPriorityReport>, issues: Array<AuditIssueReport>, tailSpan?: TailExecutionReport, };
+comboPriorityConstrained: boolean, slotCapabilities: Array<SlotCapabilityReport>, squadLoadout: Array<SlotGearChoice>, panels: Array<OperatorPanelReport>, chargeBySlot: Array<SlotChargeReport>, tacticalItemEvents: Array<TacticalItemTriggerReport>, elapsedMs: number, combatMs: number, totalDamage: number, burstDamage: number, elapsedDps: number, combatDps: number, burstElapsedDps: number, enemyHp: number, hpCutPct: number, spConsumedTotal: number, spRecoveredTotal: number, expectedExtraSp: number, spOverflowTotal: number, buttonPressCount: number, chargeRepeatCount: number, hasTailVariation: boolean, tightestSlackMs: number | null, program: Array<ProgramInstruction>, sections: Array<CueSectionReport>, cues: Array<CueInstructionReport>, multiLane: MultiLaneReport, byOperator: Array<OperatorContributionReport>, resistanceCurve: Array<ResistanceTierEvalReport>, masteryBySlot: Array<OperatorMasteryPriorityReport>, issues: Array<AuditIssueReport>, tailSpan?: TailExecutionReport, };
 
 export type WeaponCandidateInput = { weaponId: string, weaponLevel: number, weaponRanks: [number, number, number], };
 

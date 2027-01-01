@@ -1,11 +1,10 @@
 use crate::api::{
-    ChargeStatusCode, LimitingCastKind, ProgramInstruction, ResolvedRole, ScenarioMode,
-    SlotChargeReport,
+    ChargeStatusCode, LimitingCastKind, ProgramInstruction, ScenarioMode, SlotChargeReport,
 };
+use crate::engine::types::resolve_instruction_slot;
 use crate::engine::world::{
     CompletedSpendInterval, SlotWorldState, SpendIntervalAcc, SquadSlotStatic, WorldState,
 };
-use crate::operators::resolve_instruction_slot;
 
 /// Baseline charge needs no extra gear. A tier's reserve is a scoring
 /// target above baseline, separate from whether the cast can execute.
@@ -18,7 +17,7 @@ pub fn charge_target(required: f64, cushion: f64) -> f64 {
 }
 
 pub fn tight_charge_factor(count: u8, cushion: f64) -> f64 {
-    let penalty = if cushion > 0.04 { 0.88_f64 } else { 0.94_f64 };
+    let penalty = if cushion > 0.04 { 0.975_f64 } else { 0.988_f64 };
     penalty.powi(i32::from(count))
 }
 fn limiting_completed_interval(
@@ -133,14 +132,8 @@ pub fn program_charge_intervals<'a>(
     program: &[ProgramInstruction],
     scenario: ScenarioMode,
     cushion: f64,
-    require_primary_ult_closure: bool,
+    _require_ult_closure: bool,
 ) -> impl Iterator<Item = (&'a SquadSlotStatic, &'a SlotWorldState, ChargeInterval<'a>)> + use<'a> {
-    let needs_primary = require_primary_ult_closure
-        && scenario == ScenarioMode::Sustained
-        && !squad
-            .iter()
-            .zip(world.active_slots())
-            .any(|(s, sw)| s.role == ResolvedRole::PrimaryCore && sw.stats.ult_casts > 0);
     let mut scheduled = [0usize; 4];
     for inst in program.iter().filter(|i| i.is_base_ult()) {
         if let Some(idx) = resolve_instruction_slot(
@@ -175,7 +168,7 @@ pub fn program_charge_intervals<'a>(
                     },
                     req,
                 )
-            } else if scheduled_ults > 0 || (needs_primary && s.role == ResolvedRole::PrimaryCore) {
+            } else if scheduled_ults > 0 {
                 (
                     &sw.spend_acc,
                     LimitingCastKind::FirstCycle,

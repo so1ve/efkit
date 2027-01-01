@@ -5,31 +5,49 @@ import {
   initThreadPool,
   mark_thread_pool_ready,
   replay_combat_json,
-  solve_combat_json,
+  SolveSession,
 } from "#lib/wasm/combat/endfield_combat_solver.js";
 import { exposeWorkerRpc } from "#lib/utils/worker-rpc";
 import { combatWasm } from "./wasm";
 import type {
   CombatReplayRequest,
   CombatReplayResponse,
-  CombatSolveRequest,
-  CombatSolveResponse,
   CombatTablesRequest,
   CombatTablesResponse,
   ComputePanelsRequest,
   ComputePanelsResponse,
+  SearchProgress,
+  SolveQuery,
+  SolveResponse,
 } from "./types";
+
+export interface CombatWorkerClientEvents {
+  onSessionReady(
+    sessionId: number,
+    sharedBuffer: SharedArrayBuffer | null,
+    cancelFlagPtr: number,
+    cancelGeneration: number,
+  ): void;
+  onProgress(sessionId: number, progress: SearchProgress): void;
+}
 
 export interface CombatWorkerApi {
   warm(): Promise<void>;
-  solve(request: CombatSolveRequest): Promise<CombatSolveResponse>;
+  solveSession(sessionId: number, query: SolveQuery): Promise<SolveResponse>;
+  cancelSession(sessionId: number): Promise<void>;
   replay(request: CombatReplayRequest): Promise<CombatReplayResponse>;
   tables(request: CombatTablesRequest): Promise<CombatTablesResponse>;
   panels(request: ComputePanelsRequest): Promise<ComputePanelsResponse>;
   enemyHpCurve(enemyId: string): Promise<number[]>;
 }
 
+const PROGRESS_COALESCE_MS = 65;
+const CHUNK_WORK_UNITS_SINGLE = 1_200;
+const CHUNK_WORK_UNITS_DISCOVERY = 500;
+
 let workerReadyPromise: Promise<void> | null = null;
+const activeSessions = new Map<number, SolveSession>();
+const pendingCancels = new Set<number>();
 
 async function ensureWorkerReady(): Promise<void> {
   if (!workerReadyPromise) {
@@ -59,16 +77,81 @@ async function ensureWorkerReady(): Promise<void> {
   await workerReadyPromise;
 }
 
+function yieldEventLoop(): Promise<void> {
+  return new Promise((resolve) => setTimeout(resolve, 0));
+}
+
 const api: CombatWorkerApi = {
   async warm() {
     await ensureWorkerReady();
   },
 
-  async solve(request) {
+  async cancelSession(sessionId) {
+    pendingCancels.add(sessionId);
+    const live = activeSessions.get(sessionId);
+    if (live) {
+      live.cancel();
+    }
+  },
+
+  async solveSession(sessionId, query) {
     await ensureWorkerReady();
-    return JSON.parse(
-      solve_combat_json(JSON.stringify(request)),
-    ) as CombatSolveResponse;
+    const session = new SolveSession(JSON.stringify(query));
+    activeSessions.set(sessionId, session);
+    const isDiscovery =
+      query.teams.length > 1 ||
+      query.teams.some((t) => t.members.kind === "complete");
+    const chunkUnits = isDiscovery
+      ? CHUNK_WORK_UNITS_DISCOVERY
+      : CHUNK_WORK_UNITS_SINGLE;
+
+    try {
+      const mem = combatWasm.getMemory();
+      const sab =
+        typeof SharedArrayBuffer !== "undefined" &&
+        mem &&
+        mem.buffer instanceof SharedArrayBuffer
+          ? mem.buffer
+          : null;
+      rpc.onSessionReady(
+        sessionId,
+        sab,
+        session.cancel_flag_ptr(),
+        session.cancel_generation(),
+      );
+
+      if (pendingCancels.has(sessionId)) {
+        session.cancel();
+      }
+
+      let lastEmitAt = 0;
+      let lastStage: SearchProgress["stage"] | null = null;
+      while (!session.is_done()) {
+        if (pendingCancels.has(sessionId)) {
+          session.cancel();
+        }
+        const progress = JSON.parse(session.advance(chunkUnits)) as SearchProgress;
+        const now = performance.now();
+        if (
+          progress.done ||
+          progress.stage !== lastStage ||
+          now - lastEmitAt >= PROGRESS_COALESCE_MS
+        ) {
+          rpc.onProgress(sessionId, progress);
+          lastEmitAt = now;
+          lastStage = progress.stage;
+        }
+        if (!progress.done) {
+          await yieldEventLoop();
+        }
+      }
+
+      return JSON.parse(session.result()) as SolveResponse;
+    } finally {
+      activeSessions.delete(sessionId);
+      pendingCancels.delete(sessionId);
+      session.free();
+    }
   },
 
   async replay(request) {
@@ -98,4 +181,6 @@ const api: CombatWorkerApi = {
   },
 };
 
-exposeWorkerRpc<CombatWorkerApi>(api);
+const rpc = exposeWorkerRpc<CombatWorkerApi, CombatWorkerClientEvents>(api, {
+  eventNames: ["onSessionReady", "onProgress"],
+});

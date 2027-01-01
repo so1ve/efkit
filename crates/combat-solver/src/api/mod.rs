@@ -1,9 +1,11 @@
 mod hud;
+mod query;
 mod report;
 mod request;
 mod tables;
 
 pub use self::hud::*;
+pub use self::query::*;
 pub use self::report::*;
 pub use self::request::*;
 pub use self::tables::*;
@@ -97,36 +99,6 @@ pub enum SkillSlotKey {
     Battle,
     Combo,
     Ultimate,
-}
-
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, Serialize, Deserialize, Default)]
-#[cfg_attr(feature = "ts-export", derive(ts_rs::TS))]
-#[serde(rename_all = "snake_case")]
-pub enum RoleIntent {
-    #[default]
-    Auto,
-    PrimaryCore,
-    SubCore,
-    PureSupport,
-}
-
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, Serialize, Deserialize, Default)]
-#[cfg_attr(feature = "ts-export", derive(ts_rs::TS))]
-#[serde(rename_all = "snake_case")]
-pub enum ResolvedRole {
-    #[default]
-    PrimaryCore,
-    SubCore,
-    PureSupport,
-}
-
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, Serialize, Deserialize)]
-#[cfg_attr(feature = "ts-export", derive(ts_rs::TS))]
-#[serde(rename_all = "snake_case")]
-pub enum RoleBadgeKey {
-    JetSubCore,
-    ArcaneWisd,
-    ArcaneWill,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, Serialize, Deserialize, Default)]
@@ -424,50 +396,6 @@ impl CombatError {
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, Serialize, Deserialize)]
 #[cfg_attr(feature = "ts-export", derive(ts_rs::TS))]
 #[serde(rename_all = "snake_case")]
-pub enum ComboTriggerKind {
-    FinalStrike,
-    FinalStrikeCleanTarget,
-    FinalStrikeFrozenTarget,
-    FinalStrikePulseInflict,
-    FinalStrikePulseInflictOrConduct,
-    FinalStrikePhysVulnOrFracture,
-    FinalStrikeDepleteCrystal,
-    FinalStrikeThunderBody,
-    AllyComboHit,
-    TargetStaggered,
-    TargetArmorBreak,
-    TargetMaxArmorBreak,
-    TargetThreeArmorBreak,
-    ArmorBreakConsumed,
-    TargetBreakAndArtsInflict,
-    TargetFrozen,
-    TargetBurningOrCorrupt,
-    TargetControlledInZone,
-    TargetCrystOrNaturalTwoStacks,
-    TargetCrystThreeStacks,
-    ArtsInflictApplied,
-    NaturalOrTwoArtsInflict,
-    ArtsInflictOrBreakOnFocus,
-    ArtsInflictOnFocus,
-    PhysAnomalyOnFocus,
-    ArtsAnomalyApplied,
-    ArtsInflictOrAnomalyOrCrystalConsumed,
-    ConductAppliedOrConsumed,
-    FireInflictConsumed,
-    CrystOrFireInflictConsumed,
-    CrystInflictOrSpellBurst,
-    NaturalInflictOrSpellBurstWithWeapon,
-    ArtsAnomalyOrConsumeWhileSinging,
-    RevelationEightStacks,
-    ReactiveEnemyCharge,
-    ReactiveAllyHit,
-    ReactiveEnemyAttack,
-    ReactiveAllyLowHp,
-}
-
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, Serialize, Deserialize)]
-#[cfg_attr(feature = "ts-export", derive(ts_rs::TS))]
-#[serde(rename_all = "snake_case")]
 pub enum DummyTriggerKind {
     EnemyCharge,
     AllyHit,
@@ -514,7 +442,7 @@ pub enum MoveBlockReason {
         remain_ms: u32,
     },
     MissingComboPrompt {
-        trigger: ComboTriggerKind,
+        trigger_key: String,
     },
     NeedsFinalStrikes {
         remaining: u8,

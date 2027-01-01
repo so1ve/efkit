@@ -1,5 +1,5 @@
 import type { TierSolutionReport } from "../api.gen";
-import type { Slot0Recommendation } from "../slot0-advice";
+import type { Slot0Recommendation } from "../results";
 import type { ResolvedSlotLoadout } from "../types";
 import { buildSynergyDiagnostics, buildSynergySummary } from "./diagnostics";
 import { extractSquadSynergyFacts } from "./extract";

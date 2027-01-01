@@ -7,8 +7,8 @@
     Lock,
   } from "@lucide/svelte";
   import DragGrip from "#lib/components/ui/DragGrip.svelte";
-  import type { SlotRoleReport } from "#lib/domains/combat/api.gen";
-  import { ROLE_BADGE_LABELS } from "#lib/i18n/combat-core";
+  import type { SlotCapabilityReport } from "#lib/domains/combat/api.gen";
+  import { formatBuildRegionBadge } from "#lib/i18n/combat-core";
   import { OPERATOR_META, type OperatorId } from "#lib/domains/operators/operators.gen";
   import { operatorAtlasHref } from "#lib/routes";
   import { getOperatorPicture } from "#lib/utils/assets/operators";
@@ -18,7 +18,7 @@
   let {
     slotIndex,
     operatorId,
-    roleReport,
+    capabilityReport,
     slot0CdReduceSec = 0,
     isMainControl,
     isMainPinned,
@@ -31,7 +31,7 @@
   }: {
     slotIndex: number;
     operatorId: OperatorId;
-    roleReport?: SlotRoleReport;
+    capabilityReport?: SlotCapabilityReport;
     slot0CdReduceSec?: number;
     isMainControl: boolean;
     isMainPinned: boolean;
@@ -89,8 +89,8 @@
         CD -{Number(slot0CdReduceSec.toFixed(1))}s
       </span>
     {/if}
-    {#if roleReport?.badge}
-      <span class="ef-badge ef-trunc sch-badge">{ROLE_BADGE_LABELS[roleReport.badge]}</span>
+    {#if capabilityReport?.buildRegionBadge}
+      <span class="ef-badge ef-trunc sch-badge">{formatBuildRegionBadge(capabilityReport.buildRegionBadge)}</span>
     {/if}
     {#if showUnownedBadge}
       {#if onFindSubstitute}

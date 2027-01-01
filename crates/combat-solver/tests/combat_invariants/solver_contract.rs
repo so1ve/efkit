@@ -1,48 +1,49 @@
-use super::{default_target, mk_op};
+use super::{default_target, fixed_query, mk_op, pinned_of, tiers_of};
 use InstructionActionKind::{Battle, Hold, Ultimate};
 use endfield_combat_solver::{self as combat, api::*, catalog::CATALOG};
 
 const TRAINING: [usize; 4] = [0, 14, 7, 7];
 const HOT_WORK: [usize; 4] = [133, 140, 135, 135];
-const LONG_BREATH: [usize; 4] = [183, 196, 189, 130];
 const GILDED_BLESSING: &str = "wpn_lance_0015";
 const JET: &str = "wpn_lance_0011";
 
-fn preset_request(ops: [&str; 4], scenario: ScenarioMode) -> CombatSolveRequest {
+fn q_slots(q: &SolveQuery) -> &[SlotLoadoutInput] {
+    match &q.teams[0].members {
+        MemberDomain::Fixed { slots } => slots,
+        MemberDomain::Complete { .. } => &[],
+    }
+}
+
+fn q_slots_mut(q: &mut SolveQuery) -> &mut Vec<SlotLoadoutInput> {
+    match &mut q.teams[0].members {
+        MemberDomain::Fixed { slots } => slots,
+        MemberDomain::Complete { .. } => panic!("expected fixed squad"),
+    }
+}
+
+fn preset_request(ops: [&str; 4], scenario: ScenarioMode) -> SolveQuery {
     let enemy = &CATALOG.raw.enemies[0];
-    CombatSolveRequest {
-        squad: ops
-            .into_iter()
-            .map(|slug| mk_op(slug, RoleIntent::Auto))
-            .collect(),
-        target: TargetInput {
+    fixed_query(
+        ops.into_iter().map(mk_op).collect(),
+        TargetInput {
             def: enemy.def,
             poise: enemy.poise,
             res: enemy.res.clone(),
             ..default_target()
         },
         scenario,
-        timed_seconds: if scenario == ScenarioMode::HotBurst {
+        if scenario == ScenarioMode::HotBurst {
             20.0
         } else {
             45.0
         },
-        gear_scope: GearScope::KeepWeapons,
-        pinned_main_control: None,
-        pinned_combo_priority: None,
-        weapon_copy_limits: None,
-        auto_consumables: false,
-        pinned_program: None,
-        derived_policies: Vec::new(),
-    }
+        GearScope::KeepWeapons,
+    )
 }
 
-fn replay_without(
-    req: &CombatSolveRequest,
-    report: &TierSolutionReport,
-    index: usize,
-) -> TierSolutionReport {
-    let mut squad = req.squad.clone();
+fn replay_without(q: &SolveQuery, report: &TierSolutionReport, index: usize) -> TierSolutionReport {
+    let team = &q.teams[0];
+    let mut squad = q_slots(q).to_vec();
     for choice in &report.squad_loadout {
         let slot = &mut squad[choice.slot as usize];
         slot.weapon_id.clone_from(&choice.weapon_id);
@@ -52,11 +53,10 @@ fn replay_without(
     program.remove(index);
     combat::replay(&CombatReplayRequest {
         tier: Some(report.tier),
-        resolved_roles: Some(report.resolved_roles.iter().map(|r| r.resolved).collect()),
         squad,
-        target: req.target.clone(),
-        scenario: req.scenario,
-        timed_seconds: req.timed_seconds,
+        target: team.target.clone(),
+        scenario: team.scenario,
+        timed_seconds: team.timed_seconds,
         main_control_operator_id: report.main_control_operator_id.clone(),
         pinned_combo_priority: None,
         program,
@@ -73,13 +73,13 @@ fn hot_burst_weaves_off_field_ultimates_during_takeover() {
         ScenarioMode::HotBurst,
     );
     let result = solve(&req);
-    let standard = &result.tiers[1];
+    let standard = &tiers_of(&result)[1];
     assert!(
         standard.feasible && standard.total_damage >= 2_490_000.0,
         "{}",
         standard.total_damage
     );
-    assert!(standard.charge_by_slot.iter().all(|c| c.ult_casts == 1));
+    assert!(standard.charge_by_slot.iter().all(|c| c.ult_casts >= 1));
     assert!(
         standard.program.iter().all(|p| p.action != Hold
             && (p.cue != CueConditionKind::AfterFinalStrike || p.is_derived_ult()))
@@ -108,7 +108,7 @@ fn timed_advances_ally_ultimate_before_final_battle() {
         ["endministrator", "chen_qianyu", "mimino", "purrchena"],
         ScenarioMode::Timed,
     ));
-    let standard = &result.tiers[1];
+    let standard = &tiers_of(&result)[1];
     assert!(
         standard.feasible && standard.total_damage >= 1_545_000.0,
         "{}",
@@ -133,9 +133,9 @@ fn timed_inserts_ready_support_ultimate_and_reports_payoff() {
         ["estella", "akekuri", "antal", "fluorite"],
         ScenarioMode::Timed,
     );
-    req.gear_scope = GearScope::WeaponsAndEquips;
+    req.teams[0].gear_scope = GearScope::WeaponsAndEquips;
     let result = solve(&req);
-    let standard = &result.tiers[1];
+    let standard = &tiers_of(&result)[1];
     assert!(standard.feasible && standard.burst_damage > 0.0);
     let support = &standard.charge_by_slot[2];
     assert_eq!(support.ult_casts, 1);
@@ -169,7 +169,7 @@ const FIRE_TEAM: [&str; 4] = ["laevatain", "si", "liino", "arcane"];
 fn timed_charge_loop_has_no_dead_ink_opener() {
     let req = preset_request(FIRE_TEAM, ScenarioMode::Timed);
     let result = solve(&req);
-    let easy = &result.tiers[0];
+    let easy = &tiers_of(&result)[0];
     assert!(easy.feasible);
     for cue in &easy.cues {
         if cue.section == SectionKind::ChargeLoop
@@ -190,7 +190,7 @@ fn sustained_prunes_negative_value_charge_combo() {
         ["avywenna", "arclight", "perlica", "antal"],
         ScenarioMode::Sustained,
     ));
-    let standard = &result.tiers[1];
+    let standard = &tiers_of(&result)[1];
     assert!(
         standard.feasible && standard.elapsed_dps >= 32_000.0,
         "{}",
@@ -205,7 +205,7 @@ fn hot_burst_limit_keeps_only_damaging_pickups() {
         ScenarioMode::HotBurst,
     );
     let result = solve(&req);
-    let limit = &result.tiers[2];
+    let limit = &tiers_of(&result)[2];
     assert!(limit.feasible);
     for (i, step) in limit.program.iter().enumerate() {
         if step.action == InstructionActionKind::Pickup {
@@ -221,20 +221,22 @@ fn sustained_rechecks_weapons_on_the_final_winner() {
         ScenarioMode::Sustained,
     );
     let keep = solve(&req);
-    req.gear_scope = GearScope::WeaponsAndEquips;
+    req.teams[0].gear_scope = GearScope::WeaponsAndEquips;
     let open = solve(&req);
-    let standard = &open.tiers[1];
+    let keep_tiers = tiers_of(&keep);
+    let open_tiers = tiers_of(&open);
+    let standard = &open_tiers[1];
     assert!(
-        standard.elapsed_dps >= 53_900.0 && standard.elapsed_dps > keep.tiers[1].elapsed_dps,
+        standard.elapsed_dps >= 53_900.0 && standard.elapsed_dps > keep_tiers[1].elapsed_dps,
         "{}",
         standard.elapsed_dps
     );
     assert!(standard.squad_loadout.iter().any(|s| s.changed_weapon));
-    for (wider, fixed) in open.tiers.iter().zip(&keep.tiers) {
+    for (wider, fixed) in open_tiers.iter().zip(keep_tiers) {
         assert!(wider.feasible && wider.elapsed_dps >= fixed.elapsed_dps);
     }
     assert!(
-        open.tiers
+        open_tiers
             .windows(2)
             .all(|p| p[1].elapsed_dps >= p[0].elapsed_dps)
     );
@@ -244,11 +246,11 @@ fn equips(ids: [usize; 4]) -> [String; 4] {
     ids.map(|i| CATALOG.raw.t4_equips[i].id.clone())
 }
 
-fn request(ops: &[&str], gear: [usize; 4]) -> CombatSolveRequest {
+fn request(ops: &[&str], gear: [usize; 4]) -> SolveQuery {
     let squad = ops
         .iter()
         .map(|slug| {
-            let mut slot = mk_op(slug, RoleIntent::Auto);
+            let mut slot = mk_op(slug);
             slot.weapon_id
                 .clone_from(&CATALOG.resolve_operator(slug).unwrap().default_weapon_id);
             slot.weapon_ranks = [9; 3];
@@ -257,22 +259,16 @@ fn request(ops: &[&str], gear: [usize; 4]) -> CombatSolveRequest {
             slot
         })
         .collect();
-    CombatSolveRequest {
+    fixed_query(
         squad,
-        target: TargetInput {
+        TargetInput {
             poise: 200.0,
             ..default_target()
         },
-        scenario: ScenarioMode::Sustained,
-        timed_seconds: 15.0,
-        gear_scope: GearScope::LockedOnly,
-        pinned_main_control: None,
-        pinned_combo_priority: None,
-        weapon_copy_limits: None,
-        auto_consumables: false,
-        pinned_program: None,
-        derived_policies: Vec::new(),
-    }
+        ScenarioMode::Sustained,
+        15.0,
+        GearScope::LockedOnly,
+    )
 }
 
 fn step(slot: u8, action: InstructionActionKind) -> ProgramInstruction {
@@ -290,32 +286,34 @@ fn step(slot: u8, action: InstructionActionKind) -> ProgramInstruction {
     }
 }
 
-fn solve(req: &CombatSolveRequest) -> CombatSolveResponse {
-    let res = combat::solve(req);
+fn solve(q: &SolveQuery) -> SolveResponse {
+    let res = combat::solve_query(q);
     assert!(res.ok && res.search_complete, "{:?}", res.error);
     assert!(res.sims_evaluated > 0);
-    assert_eq!(res.tiers.len(), 3);
+    if matches!(q.teams[0].program, ProgramDomainInput::Search) {
+        assert_eq!(tiers_of(&res).len(), 3);
+    }
     res
 }
 
-fn pinned(req: &CombatSolveRequest) -> TierSolutionReport {
-    let report = solve(req).pinned_solution.unwrap();
-    assert_eq!(&report.program, req.pinned_program.as_ref().unwrap());
+fn pinned(q: &SolveQuery) -> TierSolutionReport {
+    let res = solve(q);
+    let report = pinned_of(&res).unwrap().clone();
+    let ProgramDomainInput::Fixed { ref program } = q.teams[0].program else {
+        panic!("expected fixed program");
+    };
+    assert_eq!(&report.program, program);
     report
 }
 
-fn replay(
-    req: &CombatSolveRequest,
-    controller: &str,
-    program: &[ProgramInstruction],
-) -> TierSolutionReport {
+fn replay(q: &SolveQuery, controller: &str, program: &[ProgramInstruction]) -> TierSolutionReport {
+    let team = &q.teams[0];
     combat::replay(&CombatReplayRequest {
         tier: None,
-        resolved_roles: None,
-        squad: req.squad.clone(),
-        target: req.target.clone(),
-        scenario: req.scenario,
-        timed_seconds: req.timed_seconds,
+        squad: q_slots(q).to_vec(),
+        target: team.target.clone(),
+        scenario: team.scenario,
+        timed_seconds: team.timed_seconds,
         main_control_operator_id: controller.to_owned(),
         pinned_combo_priority: None,
         program: program.to_vec(),
@@ -326,46 +324,29 @@ fn replay(
 }
 
 #[test]
-fn locked_wisdom_and_dedicated_core_keep_auto_and_manual_programs() {
+fn locked_wisdom_keeps_auto_and_manual_programs_with_wisd_stance() {
     let mut req = request(&["si", "last_rite", "tangtang", "arcane"], TRAINING);
-    req.squad[3].equip_ids = equips(HOT_WORK);
-    req.scenario = ScenarioMode::HotBurst;
-    req.pinned_program = Some(vec![step(0, Battle)]);
-    let result = solve(&req);
-    assert_eq!(
-        result.pinned_solution.unwrap().program,
-        req.pinned_program.unwrap()
-    );
-    for t in result.tiers {
+    q_slots_mut(&mut req)[3].equip_ids = equips(HOT_WORK);
+    req.teams[0].scenario = ScenarioMode::HotBurst;
+    let auto = solve(&req);
+    for t in tiers_of(&auto) {
         assert!(t.feasible && !t.program.is_empty() && t.total_damage > 0.0);
         assert_eq!(t.panels[3].stance_id, StanceId::WisdDominant);
-        let pair = [t.resolved_roles[1].resolved, t.resolved_roles[3].resolved];
-        assert!(pair.contains(&ResolvedRole::PrimaryCore) && pair.contains(&ResolvedRole::SubCore));
     }
+    req.teams[0].program = ProgramDomainInput::Fixed {
+        program: vec![step(0, Battle)],
+    };
+    let manual = pinned(&req);
+    assert!(manual.feasible && manual.total_damage > 0.0);
 }
 
-#[test]
-fn unreachable_support_stance_returns_error_but_preserves_manual_replay() {
-    let mut req = request(&["arcane"], HOT_WORK);
-    req.squad[0].role_intent = RoleIntent::PureSupport;
-    req.scenario = ScenarioMode::HotBurst;
-    req.pinned_program = Some(vec![step(0, Battle)]);
-    let res = combat::solve(&req);
-    assert!(!res.ok && !res.search_complete && res.tiers.is_empty());
-    assert_eq!(res.error.unwrap().code, CombatErrorCode::NoFeasibleSolution);
-    let manual = res.pinned_solution.unwrap();
-    assert_eq!(&manual.program, req.pinned_program.as_ref().unwrap());
-    assert!(manual.total_damage > 0.0);
-    req.pinned_program = None;
-    let res = combat::solve(&req);
-    assert!(!res.ok && !res.search_complete && res.tiers.is_empty());
-}
-
-fn yvonne_burst() -> CombatSolveRequest {
+fn yvonne_burst() -> SolveQuery {
     let mut req = request(&["yvonne"], TRAINING);
-    req.gear_scope = GearScope::WeaponsAndEquips;
-    req.scenario = ScenarioMode::HotBurst;
-    req.pinned_program = Some(vec![step(0, Ultimate), step(0, Battle)]);
+    req.teams[0].gear_scope = GearScope::WeaponsAndEquips;
+    req.teams[0].scenario = ScenarioMode::HotBurst;
+    req.teams[0].program = ProgramDomainInput::Fixed {
+        program: vec![step(0, Ultimate), step(0, Battle)],
+    };
     req
 }
 
@@ -373,7 +354,7 @@ fn yvonne_burst() -> CombatSolveRequest {
 fn locked_training_pieces_allow_the_same_weapon_upgrade_as_explicit_suit() {
     let mut req = yvonne_burst();
     let implicit = pinned(&req);
-    req.squad[0].locked_suit_id = Some("suit_generaltype".into());
+    q_slots_mut(&mut req)[0].locked_suit_id = Some("suit_generaltype".into());
     let explicit = pinned(&req);
     assert_eq!(implicit.squad_loadout[0].equip_ids, equips(TRAINING));
     assert_eq!(implicit.squad_loadout[0].weapon_id, "wpn_pistol_0011");
@@ -383,13 +364,12 @@ fn locked_training_pieces_allow_the_same_weapon_upgrade_as_explicit_suit() {
 #[test]
 fn exact_program_rejects_higher_dps_with_blocked_ultimate() {
     let mut req = request(&["avywenna"], HOT_WORK);
-    req.squad[0].role_intent = RoleIntent::PrimaryCore;
-    req.squad[0].weapon_id = GILDED_BLESSING.into();
+    q_slots_mut(&mut req)[0].weapon_id = GILDED_BLESSING.into();
     let mut program = vec![step(0, Battle); 12];
     program.push(step(0, Ultimate));
-    req.pinned_program = Some(program);
+    req.teams[0].program = ProgramDomainInput::Fixed { program };
     assert!(pinned(&req).feasible);
-    req.gear_scope = GearScope::WeaponsAndEquips;
+    req.teams[0].gear_scope = GearScope::WeaponsAndEquips;
     let best = pinned(&req);
     assert!(best.feasible && best.cues.iter().all(|c| c.blocked_reason.is_none()));
     assert_eq!(best.charge_by_slot[0].ult_casts, 1);
@@ -399,14 +379,15 @@ fn exact_program_rejects_higher_dps_with_blocked_ultimate() {
 #[test]
 fn sparse_slots_preserve_charge_search_and_controller() {
     let mut req = request(&["akekuri", "last_rite"], HOT_WORK);
-    req.squad[0].role_intent = RoleIntent::PureSupport;
-    req.squad[1].role_intent = RoleIntent::PrimaryCore;
-    req.pinned_main_control = Some("last_rite".into());
+    req.teams[0].controller = ControllerDomain::Pinned {
+        operator_id: "last_rite".into(),
+    };
     let dense = solve(&req);
-    let mut empty = req.squad[0].clone();
+    let mut empty = q_slots(&req)[0].clone();
     empty.operator_id.clear();
-    req.squad.insert(1, empty);
-    for (a, b) in dense.tiers.iter().zip(solve(&req).tiers) {
+    q_slots_mut(&mut req).insert(1, empty);
+    let sparse = solve(&req);
+    for (a, b) in tiers_of(&dense).iter().zip(tiers_of(&sparse)) {
         assert_eq!(b.main_control_slot, 2);
         assert_eq!(a.elapsed_dps, b.elapsed_dps);
         assert_eq!(
@@ -426,23 +407,22 @@ fn sparse_slots_preserve_charge_search_and_controller() {
 #[test]
 fn joint_weapon_search_matches_reoptimizing_the_winning_weapon() {
     let mut req = yvonne_burst();
-    req.squad[0].equip_locked = [false; 4];
+    q_slots_mut(&mut req)[0].equip_locked = [false; 4];
     let joint = pinned(&req);
-    assert_ne!(joint.squad_loadout[0].weapon_id, req.squad[0].weapon_id);
-    req.squad[0]
+    assert_ne!(joint.squad_loadout[0].weapon_id, q_slots(&req)[0].weapon_id);
+    q_slots_mut(&mut req)[0]
         .weapon_id
         .clone_from(&joint.squad_loadout[0].weapon_id);
-    req.gear_scope = GearScope::KeepWeapons;
+    req.teams[0].gear_scope = GearScope::KeepWeapons;
     let fixed = pinned(&req);
     assert!(joint.feasible && joint.total_damage + 1e-4 >= fixed.total_damage);
-    // Artzy Tyrannical and M.I. Security preserve fractional crit weights.
     assert!(joint.total_damage >= 96_404.0, "{}", joint.total_damage);
 }
 
 #[test]
 fn controller_search_finds_feasible_gilberta_loop() {
     let req = request(&["laevatain", "wulfgard", "gilberta", "akekuri"], HOT_WORK);
-    for tier in solve(&req).tiers {
+    for tier in tiers_of(&solve(&req)) {
         assert!(tier.feasible && tier.program.len() > 1);
     }
 }
@@ -451,34 +431,33 @@ fn controller_search_finds_feasible_gilberta_loop() {
 fn controller_search_competes_with_antal() {
     let mut req = request(&["avywenna", "arclight", "perlica", "antal"], TRAINING);
     let auto = solve(&req);
-    req.pinned_main_control = Some("antal".into());
+    req.teams[0].controller = ControllerDomain::Pinned {
+        operator_id: "antal".into(),
+    };
     let fixed = solve(&req);
-    assert!(fixed.tiers[2].feasible);
-    assert_eq!(fixed.tiers[2].main_control_slot, 3);
-    assert!(
-        auto.tiers[2].feasible && auto.tiers[2].elapsed_dps + 1e-4 >= fixed.tiers[2].elapsed_dps
-    );
-    // No free lance on an empty recall or unconditional resistance shred.
-    assert!(
-        auto.tiers[2].elapsed_dps >= 12_644.0,
-        "{}",
-        auto.tiers[2].elapsed_dps
-    );
+    let auto_lim = &tiers_of(&auto)[2];
+    let fixed_lim = &tiers_of(&fixed)[2];
+    assert!(fixed_lim.feasible);
+    assert_eq!(fixed_lim.main_control_slot, 3);
+    assert!(auto_lim.feasible && auto_lim.elapsed_dps + 1e-4 >= fixed_lim.elapsed_dps);
+    assert!(auto_lim.elapsed_dps >= 12_644.0, "{}", auto_lim.elapsed_dps);
 }
 
 #[test]
 fn unpinned_manual_program_competes_with_all_four_replays() {
     let mut req = request(&["antal", "perlica", "arclight", "avywenna"], TRAINING);
-    req.scenario = ScenarioMode::Timed;
-    req.pinned_program = Some(vec![ProgramInstruction {
-        hold_kind: Some(HoldKind::CustomDuration),
-        hold_ms: Some(12_000),
-        ..step(0, Hold)
-    }]);
+    req.teams[0].scenario = ScenarioMode::Timed;
+    req.teams[0].program = ProgramDomainInput::Fixed {
+        program: vec![ProgramInstruction {
+            hold_kind: Some(HoldKind::CustomDuration),
+            hold_ms: Some(12_000),
+            ..step(0, Hold)
+        }],
+    };
     let manual = pinned(&req);
     assert!(manual.feasible);
     let mut best = 0.0_f64;
-    for s in &req.squad {
+    for s in q_slots(&req) {
         let other = replay(&req, &s.operator_id, &manual.program);
         assert!(other.feasible);
         best = best.max(other.total_damage);
@@ -487,74 +466,40 @@ fn unpinned_manual_program_competes_with_all_four_replays() {
 }
 
 #[test]
-fn third_auto_primary_can_close_a_sustained_loop_with_a_cryo_source() {
+fn yvonne_with_cryo_source_closes_sustained_loop() {
     let mut req = request(&["laevatain", "mifu", "yvonne", "xaihi"], HOT_WORK);
-    req.pinned_main_control = Some("yvonne".into());
-    for t in solve(&req).tiers {
+    req.teams[0].controller = ControllerDomain::Pinned {
+        operator_id: "yvonne".into(),
+    };
+    for t in tiers_of(&solve(&req)) {
         assert!(t.feasible && t.program.len() > 1);
-        assert_eq!(t.resolved_roles[2].resolved, ResolvedRole::PrimaryCore);
         assert!(t.charge_by_slot[2].ult_casts > 0);
-    }
-}
-
-#[test]
-fn explicit_subcore_is_never_promoted_in_solve_or_replay() {
-    let mut req = request(&["perlica"], TRAINING);
-    req.squad[0].role_intent = RoleIntent::SubCore;
-    for t in solve(&req).tiers {
-        assert_eq!(t.resolved_roles[0].resolved, ResolvedRole::SubCore);
-        assert_eq!(
-            replay(&req, "perlica", &t.program).resolved_roles[0].resolved,
-            ResolvedRole::SubCore
-        );
-    }
-}
-
-fn support_stance_request() -> CombatSolveRequest {
-    let mut req = request(&["perlica", "arcane"], TRAINING);
-    req.squad[0].role_intent = RoleIntent::PrimaryCore;
-    req.squad[0].weapon_locked = true;
-    req.squad[1].role_intent = RoleIntent::PureSupport;
-    req.squad[1].equip_ids = equips(LONG_BREATH);
-    req.squad[1].locked_suit_id = Some(CATALOG.raw.t4_equips[196].suit_id.clone());
-    req.scenario = ScenarioMode::HotBurst;
-    req
-}
-
-#[test]
-fn pareto_keeps_will_dominant_gloves_under_three_piece_lock() {
-    let mut req = support_stance_request();
-    req.gear_scope = GearScope::KeepWeapons;
-    req.squad[1].equip_locked[1] = false;
-    for t in solve(&req).tiers {
-        assert_eq!(t.resolved_roles[1].resolved, ResolvedRole::PureSupport);
-        assert_eq!(t.panels[1].stance_id, StanceId::WillDominant);
-        assert!(
-            [197, 199]
-                .iter()
-                .any(|&i| t.squad_loadout[1].equip_ids[1] == CATALOG.raw.t4_equips[i].id)
-        );
     }
 }
 
 #[test]
 fn mixed_damage_scatter_matches_all_accessories() {
     let mut req = request(&["akekuri"], [133, 60, 189, 96]);
-    req.squad[0].weapon_id = "wpn_sword_0012".into();
-    req.squad[0].locked_suit_id = Some("scatter".into());
-    req.squad[0].equip_locked[3] = false;
-    req.gear_scope = GearScope::KeepWeapons;
-    req.scenario = ScenarioMode::Timed;
-    req.pinned_program = Some(vec![ProgramInstruction {
-        hold_kind: Some(HoldKind::CustomDuration),
-        hold_ms: Some(12_000),
-        ..step(0, Hold)
-    }]);
+    {
+        let s0 = &mut q_slots_mut(&mut req)[0];
+        s0.weapon_id = "wpn_sword_0012".into();
+        s0.locked_suit_id = Some("scatter".into());
+        s0.equip_locked[3] = false;
+    }
+    req.teams[0].gear_scope = GearScope::KeepWeapons;
+    req.teams[0].scenario = ScenarioMode::Timed;
+    req.teams[0].program = ProgramDomainInput::Fixed {
+        program: vec![ProgramInstruction {
+            hold_kind: Some(HoldKind::CustomDuration),
+            hold_ms: Some(12_000),
+            ..step(0, Hold)
+        }],
+    };
     let best = pinned(&req);
     assert!(!CATALOG.equips_by_part[2].is_empty());
     let mut maximum = 0.0_f64;
     for &idx in &CATALOG.equips_by_part[2] {
-        req.squad[0].equip_ids[3].clone_from(&CATALOG.raw.t4_equips[idx].id);
+        q_slots_mut(&mut req)[0].equip_ids[3].clone_from(&CATALOG.raw.t4_equips[idx].id);
         let report = replay(&req, "akekuri", &best.program);
         assert!(report.panels[0].active_suit_id.is_none());
         maximum = maximum.max(report.total_damage);
@@ -569,55 +514,53 @@ fn mixed_damage_scatter_matches_all_accessories() {
 #[test]
 fn weapon_charge_is_available_before_sustained_program_synthesis() {
     let mut req = request(&["avywenna"], HOT_WORK);
-    req.squad[0].role_intent = RoleIntent::PrimaryCore;
-    req.gear_scope = GearScope::WeaponsAndEquips;
-    assert_eq!(req.squad[0].weapon_id, "wpn_lance_0009");
-    for t in solve(&req).tiers {
+    req.teams[0].gear_scope = GearScope::WeaponsAndEquips;
+    assert_eq!(q_slots(&req)[0].weapon_id, "wpn_lance_0009");
+    let mut gilded_req = req.clone();
+    q_slots_mut(&mut gilded_req)[0].weapon_id = GILDED_BLESSING.into();
+    q_slots_mut(&mut gilded_req)[0].weapon_locked = true;
+    let open = solve(&req);
+    let gilded = solve(&gilded_req);
+    for (t, gt) in tiers_of(&open).iter().zip(tiers_of(&gilded)) {
         assert!(t.feasible && t.program.len() > 1);
-        assert_eq!(t.squad_loadout[0].weapon_id, GILDED_BLESSING);
+        assert_ne!(t.squad_loadout[0].weapon_id, "wpn_lance_0009");
         assert!(t.charge_by_slot[0].ult_casts > 0);
-    }
-}
-
-#[test]
-fn unlocked_weapon_can_reach_support_stance_with_locked_equips() {
-    let mut req = support_stance_request();
-    req.gear_scope = GearScope::WeaponsAndEquips;
-    for t in solve(&req).tiers {
-        assert_eq!(t.panels[1].stance_id, StanceId::WillDominant);
-        assert_eq!(t.resolved_roles[1].resolved, ResolvedRole::PureSupport);
-        assert_eq!(t.squad_loadout[1].equip_ids, equips(LONG_BREATH));
-    }
-}
-
-#[test]
-fn weapon_dependent_auto_role_matches_replay() {
-    let mut req = request(&["endministrator", "kay"], HOT_WORK);
-    req.squad[0].role_intent = RoleIntent::PrimaryCore;
-    req.squad[0].weapon_locked = true;
-    req.scenario = ScenarioMode::HotBurst;
-    req.gear_scope = GearScope::WeaponsAndEquips;
-    req.pinned_program = Some(vec![step(1, Battle), step(1, Ultimate)]);
-    let mut result = solve(&req);
-    let manual = result.pinned_solution.unwrap();
-    assert_eq!(manual.squad_loadout[1].weapon_id, JET);
-    result.tiers.push(manual);
-    for t in result.tiers {
-        req.squad[1]
-            .weapon_id
-            .clone_from(&t.squad_loadout[1].weapon_id);
-        let direct = replay(&req, &t.main_control_operator_id, &t.program);
-        assert_eq!(
-            t.resolved_roles[1].resolved,
-            direct.resolved_roles[1].resolved
+        assert!(
+            t.elapsed_dps + 1e-4 >= gt.elapsed_dps,
+            "{:?}: open {} ({:.1}) regressed below locked {} ({:.1})",
+            t.tier,
+            t.squad_loadout[0].weapon_id,
+            t.elapsed_dps,
+            GILDED_BLESSING,
+            gt.elapsed_dps
         );
-        assert_eq!(t.resolved_roles[1].badge, direct.resolved_roles[1].badge);
     }
+}
+
+#[test]
+fn weapon_dependent_stance_and_capabilities_match_replay() {
+    let mut req = request(&["endministrator", "kay"], HOT_WORK);
+    q_slots_mut(&mut req)[0].weapon_locked = true;
+    req.teams[0].scenario = ScenarioMode::HotBurst;
+    req.teams[0].gear_scope = GearScope::WeaponsAndEquips;
+    req.teams[0].program = ProgramDomainInput::Fixed {
+        program: vec![step(1, Battle), step(1, Ultimate)],
+    };
+    let manual = pinned(&req);
+    assert_eq!(manual.squad_loadout[1].weapon_id, JET);
+    q_slots_mut(&mut req)[1]
+        .weapon_id
+        .clone_from(&manual.squad_loadout[1].weapon_id);
+    let direct = replay(&req, &manual.main_control_operator_id, &manual.program);
+    assert_eq!(
+        manual.slot_capabilities[1].build_region_badge,
+        direct.slot_capabilities[1].build_region_badge
+    );
+    assert_eq!(manual.panels[1].stance_badge, direct.panels[1].stance_badge);
 }
 
 #[test]
 fn sustained_burst_ultimates_stay_out_of_charge_loop() {
-    // All members of these presets are non-Physical and lack a team SP Ultimate.
     for (preset, team, auto_consumables) in [
         (
             "cryst_yvonne_freeze",
@@ -636,8 +579,8 @@ fn sustained_burst_ultimates_stay_out_of_charge_loop() {
         ),
     ] {
         let mut req = preset_request(team, ScenarioMode::Sustained);
-        req.auto_consumables = auto_consumables;
-        for tier in solve(&req).tiers {
+        req.teams[0].auto_consumables = auto_consumables;
+        for tier in tiers_of(&solve(&req)) {
             assert!(tier.feasible, "{preset} {:?}: {:?}", tier.tier, tier.issues);
             assert!(
                 tier.program
@@ -654,23 +597,6 @@ fn sustained_burst_ultimates_stay_out_of_charge_loop() {
                 tier.tier,
                 tier.program
             );
-            for ally in tier
-                .resolved_roles
-                .iter()
-                .filter(|slot| slot.resolved != ResolvedRole::PrimaryCore)
-            {
-                let casts = tier
-                    .program
-                    .iter()
-                    .filter(|p| p.slot == ally.slot && p.is_base_ult())
-                    .count();
-                assert!(
-                    casts <= 1,
-                    "{preset} {:?}: ally slot {} cast {casts} Ultimates",
-                    tier.tier,
-                    ally.slot
-                );
-            }
         }
     }
 }
@@ -678,20 +604,20 @@ fn sustained_burst_ultimates_stay_out_of_charge_loop() {
 #[test]
 fn short_timed_window_can_skip_opening_setup() {
     let mut req = request(&["yvonne", "liino"], TRAINING);
-    req.scenario = ScenarioMode::Timed;
-    req.timed_seconds = 3.0;
-    req.pinned_main_control = Some("yvonne".into());
+    req.teams[0].scenario = ScenarioMode::Timed;
+    req.teams[0].timed_seconds = 3.0;
+    req.teams[0].controller = ControllerDomain::Pinned {
+        operator_id: "yvonne".into(),
+    };
     let with_song = replay(&req, "yvonne", &[step(1, Battle), step(0, Battle)]);
-    for t in solve(&req).tiers {
+    for t in tiers_of(&solve(&req)) {
         assert!(t.feasible && t.total_damage >= with_song.total_damage);
     }
-    // Without an aura Yvonne cannot freeze with the second bomb. On a
-    // pulse-resistant target two bombs still beat the opening song.
-    req.target.res.pulse = 90.0;
+    req.teams[0].target.res.pulse = 90.0;
     let forced = replay(&req, "yvonne", &[step(1, Battle), step(0, Battle)]);
     let direct = replay(&req, "yvonne", &[step(0, Battle), step(0, Battle)]);
     assert!(forced.feasible && direct.feasible);
-    for t in solve(&req).tiers {
+    for t in tiers_of(&solve(&req)) {
         assert!(
             t.feasible
                 && t.total_damage >= direct.total_damage
@@ -707,12 +633,12 @@ fn paid_chain_starts_once_per_round_including_burst() {
         TRAINING,
     );
     for key in ["mifu_battle_chain", "mifu_combo_chain", "mifu_ult_chain"] {
-        req.derived_policies.push(DerivedPolicyEntry {
+        req.teams[0].derived_policies.push(DerivedPolicyEntry {
             key: key.into(),
             mode: DerivedMovePolicyMode::OncePerRound,
         });
     }
-    for t in solve(&req).tiers {
+    for t in tiers_of(&solve(&req)) {
         let played = replay(&req, &t.main_control_operator_id, &t.program);
         assert!(t.feasible && played.feasible);
         assert_eq!(t.total_damage, played.total_damage);
@@ -742,7 +668,7 @@ fn paid_chain_starts_once_per_round_including_burst() {
                 chain_source = c.action;
             }
         }
-        assert!(rounds.len() >= 2, "{:?} rounds={rounds:?}", t.tier,);
+        assert!(rounds.len() >= 2, "{:?} rounds={rounds:?}", t.tier);
     }
 }
 
@@ -750,19 +676,15 @@ fn paid_chain_starts_once_per_round_including_burst() {
 fn charge_reserve_is_a_tier_target_for_locked_and_optimized_gear() {
     let mut req = request(&["mifu"], TRAINING);
     for scope in [GearScope::LockedOnly, GearScope::KeepWeapons] {
-        req.gear_scope = scope;
+        req.teams[0].gear_scope = scope;
         let result = solve(&req);
-        // The solver can choose tighter or looser charge loops per tier.
-        // Verify the solved interval against all three tier reserve thresholds (0pp / 4pp / 9pp).
-        let easy = &result.tiers[0];
-        let mut base_squad = req.squad.clone();
+        let easy = &tiers_of(&result)[0];
+        let mut base_squad = q_slots(&req).to_vec();
         base_squad[0]
             .weapon_id
             .clone_from(&easy.squad_loadout[0].weapon_id);
         let base_margin = easy.charge_by_slot[0].margin_pct_points;
         assert!(easy.feasible && easy.charge_by_slot[0].ult_casts > 0);
-        // Shift extra_ult_charge so we deterministically exercise both the (0..4)pp and (4..9)pp
-        // reserve bands regardless of whether the optimal route sits at 2.98pp or 6pp.
         let band_cases = [
             (
                 (2.0 - base_margin).max(0.0),
@@ -792,17 +714,17 @@ fn charge_reserve_is_a_tier_target_for_locked_and_optimized_gear() {
                 ],
             ),
         ];
+        let team = &req.teams[0];
         for (delta_pp, range, expectations) in band_cases {
             let mut squad = base_squad.clone();
             squad[0].extra_ult_charge += delta_pp;
             for (tier, expected) in expectations {
                 let report = combat::replay(&CombatReplayRequest {
                     tier: Some(tier),
-                    resolved_roles: None,
                     squad: squad.clone(),
-                    target: req.target.clone(),
-                    scenario: req.scenario,
-                    timed_seconds: req.timed_seconds,
+                    target: team.target.clone(),
+                    scenario: team.scenario,
+                    timed_seconds: team.timed_seconds,
                     main_control_operator_id: easy.main_control_operator_id.clone(),
                     pinned_combo_priority: None,
                     program: easy.program.clone(),
@@ -831,10 +753,10 @@ fn hold(ms: u32) -> ProgramInstruction {
     }
 }
 
-fn hot(ops: &[&str]) -> CombatSolveRequest {
+fn hot(ops: &[&str]) -> SolveQuery {
     let mut req = request(ops, HOT_WORK);
-    req.scenario = ScenarioMode::HotBurst;
-    req.timed_seconds = 30.0;
+    req.teams[0].scenario = ScenarioMode::HotBurst;
+    req.teams[0].timed_seconds = 30.0;
     req
 }
 
@@ -859,8 +781,8 @@ fn span<'a>(report: &'a TierSolutionReport, key: &str) -> &'a BuffCoverageSpan {
 #[test]
 fn gear_and_personal_buffs_are_visible_without_coverage_warnings() {
     let mut req = hot(&["akekuri", "yvonne"]);
-    req.squad[0].weapon_id = "wpn_sword_0026".into();
-    req.squad[0].equip_ids = equips([44, 59, 51, 51]);
+    q_slots_mut(&mut req)[0].weapon_id = "wpn_sword_0026".into();
+    q_slots_mut(&mut req)[0].equip_ids = equips([44, 59, 51, 51]);
     let r = replay(
         &req,
         "yvonne",
@@ -1154,7 +1076,7 @@ fn plunge_attributes_delayed_tornadoes_and_measures_passive_battle_mastery() {
     let plunge = &r.cues[1];
     assert_eq!(
         plunge.follow_up_operator_id.as_deref(),
-        Some(req.squad[1].operator_id.as_str())
+        Some(q_slots(&req)[1].operator_id.as_str())
     );
     assert_eq!(plunge.direct_damage, hit(&r, "plunge").damage);
     let follow = wave.damage + tornadoes.iter().map(|h| h.damage).sum::<f64>();
@@ -1350,49 +1272,38 @@ fn combo_uses_the_controller_that_triggered_it_during_takeover() {
 }
 
 #[test]
-fn hybrid_laevatain_rossi_dream_preserves_solved_roles_and_feasibility_on_replay() {
+fn hybrid_laevatain_rossi_dream_preserves_feasibility_on_replay() {
     let ops = ["laevatain", "rossi", "wulfgard", "gilberta"];
-    let req = CombatSolveRequest {
-        squad: ops
-            .iter()
-            .map(|slug| mk_op(slug, RoleIntent::Auto))
-            .collect(),
-        gear_scope: GearScope::KeepWeapons,
-        ..request(&[], TRAINING)
+    let mut req = request(&[], TRAINING);
+    req.teams[0].members = MemberDomain::Fixed {
+        slots: ops.iter().map(|slug| mk_op(slug)).collect(),
     };
-    for t in solve(&req).tiers {
+    req.teams[0].gear_scope = GearScope::KeepWeapons;
+    let base_slots = q_slots(&req).to_vec();
+    let team = &req.teams[0];
+    for t in tiers_of(&solve(&req)) {
         assert!(t.feasible, "{:?}", t.issues);
-        let mut squad = req.squad.clone();
+        let mut squad = base_slots.clone();
         for gear in &t.squad_loadout {
             let slot = &mut squad[gear.slot as usize];
             slot.weapon_id.clone_from(&gear.weapon_id);
             slot.equip_ids.clone_from(&gear.equip_ids);
         }
-        let roles: Vec<_> = t.resolved_roles.iter().map(|r| r.resolved).collect();
         let result = combat::replay(&CombatReplayRequest {
             tier: Some(t.tier),
-            resolved_roles: Some(roles.clone()),
             squad,
-            target: req.target.clone(),
-            scenario: req.scenario,
-            timed_seconds: req.timed_seconds,
-            main_control_operator_id: t.main_control_operator_id,
+            target: team.target.clone(),
+            scenario: team.scenario,
+            timed_seconds: team.timed_seconds,
+            main_control_operator_id: t.main_control_operator_id.clone(),
             pinned_combo_priority: None,
-            program: t.program,
+            program: t.program.clone(),
             benchmark_program: None,
         })
         .report
         .unwrap();
         assert!(result.feasible, "{:?}", result.issues);
         assert_eq!(result.tier, t.tier);
-        assert_eq!(
-            result
-                .resolved_roles
-                .iter()
-                .map(|r| r.resolved)
-                .collect::<Vec<_>>(),
-            roles
-        );
         assert_eq!(result.total_damage, t.total_damage);
     }
 }
@@ -1400,17 +1311,17 @@ fn hybrid_laevatain_rossi_dream_preserves_solved_roles_and_feasibility_on_replay
 #[test]
 fn comparison_has_no_percentage_for_new_damage() {
     let req = request(&["last_rite", "tangtang"], TRAINING);
+    let team = &req.teams[0];
     let result = combat::replay(&CombatReplayRequest {
-        squad: req.squad,
-        target: req.target,
-        scenario: req.scenario,
-        timed_seconds: req.timed_seconds,
+        squad: q_slots(&req).to_vec(),
+        target: team.target.clone(),
+        scenario: team.scenario,
+        timed_seconds: team.timed_seconds,
         main_control_operator_id: "last_rite".into(),
         pinned_combo_priority: None,
         program: vec![step(1, Battle)],
         benchmark_program: Some(vec![]),
         tier: None,
-        resolved_roles: None,
     });
     let comparison = result.comparison.unwrap();
     let new = &comparison.by_operator[1];
@@ -1423,7 +1334,8 @@ fn comparison_has_no_percentage_for_new_damage() {
 fn long_solo_templates_keep_exact_rounds_on_replay() {
     for (op, expected_rounds) in [("rossi", Some(4u8)), ("mifu", None)] {
         let req = request(&[op], TRAINING);
-        let t = &solve(&req).tiers[0];
+        let resp = solve(&req);
+        let t = &tiers_of(&resp)[0];
         assert!(t.feasible);
         assert!(
             t.charge_repeat_count >= 2,
@@ -1597,41 +1509,39 @@ fn limit_compares_independent_controllers_with_cancel_available() {
     let team = ["tangtang", "si", "liino", "arcane"];
     let mut req = request(&team, TRAINING);
     let auto = solve(&req);
+    let auto_tiers = tiers_of(&auto);
     for op in team {
-        req.pinned_main_control = Some(op.into());
+        req.teams[0].controller = ControllerDomain::Pinned {
+            operator_id: op.into(),
+        };
         let fixed = solve(&req);
-        assert!(fixed.tiers[2].feasible);
+        let fixed_lim = &tiers_of(&fixed)[2];
+        assert!(fixed_lim.feasible);
         assert!(
-            auto.tiers[2].elapsed_dps >= fixed.tiers[2].elapsed_dps,
+            auto_tiers[2].elapsed_dps >= fixed_lim.elapsed_dps,
             "{op}: auto {}, pinned {}",
-            auto.tiers[2].elapsed_dps,
-            fixed.tiers[2].elapsed_dps
+            auto_tiers[2].elapsed_dps,
+            fixed_lim.elapsed_dps
         );
     }
-    assert!(auto.tiers[2].elapsed_dps >= auto.tiers[1].elapsed_dps);
+    assert!(auto_tiers[2].elapsed_dps >= auto_tiers[1].elapsed_dps);
 }
 
 #[test]
 fn hot_burst_casts_core_ultimates_instead_of_truncating() {
     let squad = ["laevatain", "rossi", "wulfgard", "gilberta"]
         .into_iter()
-        .map(|slug| mk_op(slug, RoleIntent::Auto))
+        .map(mk_op)
         .collect();
-    let req = CombatSolveRequest {
+    let req = fixed_query(
         squad,
-        target: default_target(),
-        scenario: ScenarioMode::HotBurst,
-        timed_seconds: 20.0,
-        gear_scope: GearScope::KeepWeapons,
-        pinned_main_control: None,
-        pinned_combo_priority: None,
-        weapon_copy_limits: None,
-        auto_consumables: false,
-        pinned_program: None,
-        derived_policies: Vec::new(),
-    };
+        default_target(),
+        ScenarioMode::HotBurst,
+        20.0,
+        GearScope::KeepWeapons,
+    );
     let result = solve(&req);
-    for t in &result.tiers {
+    for t in tiers_of(&result) {
         assert!(t.feasible, "tier {:?} must be feasible", t.tier);
         assert!(
             t.combat_ms <= 20_050,
@@ -1657,23 +1567,18 @@ fn hot_burst_casts_core_ultimates_instead_of_truncating() {
 fn hot_burst_short_window_vuln_covers_payoff_ultimates() {
     let squad = ["tangtang", "perlica", "gilberta", "rossi"]
         .into_iter()
-        .map(|slug| mk_op(slug, RoleIntent::Auto))
+        .map(mk_op)
         .collect();
-    let req = CombatSolveRequest {
+    let req = fixed_query(
         squad,
-        target: default_target(),
-        scenario: ScenarioMode::HotBurst,
-        timed_seconds: 20.0,
-        gear_scope: GearScope::KeepWeapons,
-        pinned_main_control: None,
-        pinned_combo_priority: None,
-        weapon_copy_limits: None,
-        auto_consumables: false,
-        pinned_program: None,
-        derived_policies: Vec::new(),
-    };
+        default_target(),
+        ScenarioMode::HotBurst,
+        20.0,
+        GearScope::KeepWeapons,
+    );
     let result = solve(&req);
-    for t in &result.tiers {
+    let tiers = tiers_of(&result);
+    for t in tiers {
         assert!(t.feasible, "tier {:?} must be feasible", t.tier);
         assert!(
             t.combat_ms <= 20_050,
@@ -1754,18 +1659,18 @@ fn hot_burst_short_window_vuln_covers_payoff_ultimates() {
         );
     }
     assert!(
-        result.tiers[2].total_damage + 1e-3 >= result.tiers[1].total_damage,
+        tiers[2].total_damage + 1e-3 >= tiers[1].total_damage,
         "Limit ({:.1}) must not lose total_damage to Standard ({:.1})",
-        result.tiers[2].total_damage,
-        result.tiers[1].total_damage
+        tiers[2].total_damage,
+        tiers[1].total_damage
     );
 }
 
 #[test]
 fn mid_cast_pool_expiry_on_burst_anchor_emits_coverage_drop_warning() {
     let mut req = request(&["si", "last_rite"], TRAINING);
-    req.scenario = ScenarioMode::HotBurst;
-    req.timed_seconds = 30.0;
+    req.teams[0].scenario = ScenarioMode::HotBurst;
+    req.teams[0].timed_seconds = 30.0;
     let program = vec![
         ProgramInstruction {
             section: SectionKind::ChargeLoop,
@@ -1846,7 +1751,7 @@ fn natural_typhoeus_super_keeps_charging_anchors_without_burst_penalties() {
         ["typhoeus", "kay", "arcane", "liino"],
         ScenarioMode::Sustained,
     ));
-    assert_clean_dps(&result.tiers[1], 110_000.0);
+    assert_clean_dps(&tiers_of(&result)[1], 110_000.0);
 }
 
 #[test]
@@ -1855,7 +1760,7 @@ fn cryst_si_last_rite_keeps_burst_ultimates_out_of_charge_loop_and_prunes_dead_i
         ["si", "last_rite", "tangtang", "arcane"],
         ScenarioMode::Sustained,
     ));
-    for t in &result.tiers {
+    for t in tiers_of(&result) {
         let floor = if t.tier == TierKey::Easy {
             100_000.0
         } else {

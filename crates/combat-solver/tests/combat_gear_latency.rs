@@ -8,7 +8,7 @@ use endfield_combat_solver::catalog::CATALOG;
 #[path = "combat_invariants/fixtures.rs"]
 mod fixtures;
 
-use fixtures::{default_target, mk_op};
+use fixtures::{default_target, fixed_query, mk_op, tiers_of};
 
 // Each `combat::solve` already parallelizes across Rayon's global thread pool.
 // Serialize latency-budgeted solves inside this dedicated test binary so
@@ -54,7 +54,6 @@ fn count_single_piece_misses(
                 trial_sq[slot_idx].equip_ids[pos] = cand_id.clone();
                 let rep = combat::replay(&CombatReplayRequest {
                     tier: None,
-                    resolved_roles: None,
                     squad: trial_sq,
                     target: target.clone(),
                     scenario,
@@ -120,46 +119,36 @@ fn assert_archetype_gear_optimality_and_monotonicity(
     let _guard = LATENCY_GATE.lock().unwrap_or_else(|e| e.into_inner());
     let target = default_target();
     let sq = vec![
-        mk_op(names[0], RoleIntent::Auto),
-        mk_op(names[1], RoleIntent::Auto),
-        mk_op(names[2], RoleIntent::Auto),
-        mk_op(names[3], RoleIntent::Auto),
+        mk_op(names[0]),
+        mk_op(names[1]),
+        mk_op(names[2]),
+        mk_op(names[3]),
     ];
 
     let tk = Instant::now();
-    let rk = combat::solve(&CombatSolveRequest {
-        squad: sq.clone(),
-        target: target.clone(),
+    let rk = combat::solve_query(&fixed_query(
+        sq.clone(),
+        target.clone(),
         scenario,
-        timed_seconds: 0.0,
-        gear_scope: GearScope::KeepWeapons,
-        pinned_main_control: None,
-        pinned_combo_priority: None,
-        weapon_copy_limits: None,
-        derived_policies: Vec::new(),
-        auto_consumables: false,
-        pinned_program: None,
-    });
+        0.0,
+        GearScope::KeepWeapons,
+    ));
     let ms_k = tk.elapsed().as_secs_f64() * 1000.0;
 
     let tw = Instant::now();
-    let rw = combat::solve(&CombatSolveRequest {
-        squad: sq.clone(),
-        target: target.clone(),
+    let rw = combat::solve_query(&fixed_query(
+        sq.clone(),
+        target.clone(),
         scenario,
-        timed_seconds: 0.0,
-        gear_scope: GearScope::WeaponsAndEquips,
-        pinned_main_control: None,
-        pinned_combo_priority: None,
-        weapon_copy_limits: None,
-        derived_policies: Vec::new(),
-        auto_consumables: false,
-        pinned_program: None,
-    });
+        0.0,
+        GearScope::WeaponsAndEquips,
+    ));
     let ms_w = tw.elapsed().as_secs_f64() * 1000.0;
 
     assert!(rk.ok && rw.ok);
-    let k_std = rk.tiers[1].clone();
+    let rk_tiers = tiers_of(&rk);
+    let rw_tiers = tiers_of(&rw);
+    let k_std = rk_tiers[1].clone();
 
     let misses = count_single_piece_misses(label, &sq, &k_std, scenario, &target);
     assert_eq!(
@@ -170,7 +159,7 @@ fn assert_archetype_gear_optimality_and_monotonicity(
         ScenarioMode::Sustained => rep.elapsed_dps,
         ScenarioMode::Timed | ScenarioMode::HotBurst => rep.total_damage,
     };
-    for (keep, open) in rk.tiers.iter().zip(&rw.tiers) {
+    for (keep, open) in rk_tiers.iter().zip(rw_tiers) {
         assert!(
             open.feasible && metric(open) >= metric(keep),
             "{label} {:?} WeaponsAndEquips ({:.0}) regressed below KeepWeapons ({:.0})",
@@ -193,34 +182,32 @@ fn assert_archetype_gear_optimality_and_monotonicity(
 }
 
 #[test]
-fn test_pinned_si_locked_arcane_zero_one_piece_misses() {
+fn test_pinned_si_arcane_zero_one_piece_misses() {
     let _guard = LATENCY_GATE.lock().unwrap_or_else(|e| e.into_inner());
     let target = default_target();
     let squad = vec![
-        mk_op("si", RoleIntent::Auto),
-        mk_op("tangtang", RoleIntent::Auto),
-        mk_op("arcane", RoleIntent::PrimaryCore),
-        mk_op("liino", RoleIntent::Auto),
+        mk_op("si"),
+        mk_op("tangtang"),
+        mk_op("arcane"),
+        mk_op("liino"),
     ];
     let t0 = Instant::now();
-    let res = combat::solve(&CombatSolveRequest {
-        squad: squad.clone(),
-        target: target.clone(),
-        scenario: ScenarioMode::Sustained,
-        timed_seconds: 0.0,
-        gear_scope: GearScope::KeepWeapons,
-        pinned_main_control: Some("si".into()),
-        pinned_combo_priority: None,
-        weapon_copy_limits: None,
-        derived_policies: Vec::new(),
-        auto_consumables: false,
-        pinned_program: None,
-    });
+    let mut q = fixed_query(
+        squad.clone(),
+        target.clone(),
+        ScenarioMode::Sustained,
+        0.0,
+        GearScope::KeepWeapons,
+    );
+    q.teams[0].controller = ControllerDomain::Pinned {
+        operator_id: "si".into(),
+    };
+    let res = combat::solve_query(&q);
     let ms = t0.elapsed().as_secs_f64() * 1000.0;
     assert!(res.ok && ms < 10_000.0, "solve took {ms:.1}ms");
-    let std_tier = &res.tiers[1];
+    let std_tier = &tiers_of(&res)[1];
     let misses = count_single_piece_misses(
-        "祀汤诀梨(锁诀)",
+        "祀汤诀梨",
         &squad,
         std_tier,
         ScenarioMode::Sustained,
@@ -228,37 +215,35 @@ fn test_pinned_si_locked_arcane_zero_one_piece_misses() {
     );
     assert_eq!(
         misses, 0,
-        "Pinned Si + locked PrimaryCore Arcane must have 0 single-piece misses!"
+        "Pinned Si squad must have 0 single-piece misses!"
     );
 }
 
 #[test]
-fn test_pinned_si_auto_roles_tangtang_wears_bonecrusher_suit() {
+fn test_pinned_si_auto_tangtang_wears_real_suit() {
     let _guard = LATENCY_GATE.lock().unwrap_or_else(|e| e.into_inner());
     let target = default_target();
     let squad = vec![
-        mk_op("si", RoleIntent::Auto),
-        mk_op("tangtang", RoleIntent::Auto),
-        mk_op("arcane", RoleIntent::Auto),
-        mk_op("liino", RoleIntent::Auto),
+        mk_op("si"),
+        mk_op("tangtang"),
+        mk_op("arcane"),
+        mk_op("liino"),
     ];
     let t0 = Instant::now();
-    let res = combat::solve(&CombatSolveRequest {
+    let mut q = fixed_query(
         squad,
         target,
-        scenario: ScenarioMode::Sustained,
-        timed_seconds: 0.0,
-        gear_scope: GearScope::KeepWeapons,
-        pinned_main_control: Some("si".into()),
-        pinned_combo_priority: None,
-        weapon_copy_limits: None,
-        derived_policies: Vec::new(),
-        auto_consumables: false,
-        pinned_program: None,
-    });
+        ScenarioMode::Sustained,
+        0.0,
+        GearScope::KeepWeapons,
+    );
+    q.teams[0].controller = ControllerDomain::Pinned {
+        operator_id: "si".into(),
+    };
+    let res = combat::solve_query(&q);
     let ms = t0.elapsed().as_secs_f64() * 1000.0;
     assert!(res.ok && ms < 10_000.0, "auto solve took {ms:.1}ms");
-    let std = &res.tiers[1];
+    let std = &tiers_of(&res)[1];
     assert!(std.feasible, "Standard tier infeasible: {:?}", std.issues);
     let tangtang_suit = std.panels[1].active_suit_id.as_deref();
     assert!(

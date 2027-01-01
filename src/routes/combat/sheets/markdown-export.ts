@@ -2,7 +2,7 @@ import type { CombatTablesResponse, TierSolutionReport } from "#lib/domains/comb
 import { formatInstructionToken } from "#lib/domains/combat/rotation-io/formatter";
 import { buildCueDisplayRows } from "../track/track-rows";
 import { deriveCombatPlaybook } from "#lib/i18n/combat-playbook";
-import { COMBAT_TRACK_LABELS, RESOLVED_ROLE_LABELS, ROLE_BADGE_LABELS, SKILL_SLOT_LABELS, TIER_LABELS } from "#lib/i18n/combat-core";
+import { COMBAT_TRACK_LABELS, formatBuildRegionBadge, SKILL_SLOT_LABELS, TIER_LABELS } from "#lib/i18n/combat-core";
 import { formatChargeStatus, formatMasteryExpression, formatSkillMasteryNote, formatWeaponDisplayName } from "#lib/i18n/combat-reports";
 import type { ResolvedSlotLoadout } from "#lib/domains/combat/types";
 import { OPERATOR_META, resolveOperatorName } from "#lib/domains/operators/operators.gen";
@@ -46,14 +46,17 @@ export function buildTheorycraftMarkdown(opts: {
   }
   lines.push(
     "### 全队充能阈值",
-    "| 干员 | 定位 | 大招能量 | 战技回能 | 连携回能 | 耗技转化 | 固定返能 | 战术道具回能 | 所需充能 | 当前充能 | 状态 |",
+    "| 干员 | 姿态 | 大招能量 | 战技回能 | 连携回能 | 耗技转化 | 固定返能 | 战术道具回能 | 所需充能 | 当前充能 | 状态 |",
     "| --- | --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | --- |",
   );
 
   for (let i = 0; i < squad.length; i++) {
     const ch = solution.chargeBySlot.find((c) => c.slot === i);
-    const rl = solution.resolvedRoles.find((r) => r.slot === i);
+    const cap = solution.slotCapabilities.find((r) => r.slot === i);
     if (!ch) continue;
+    const stanceText =
+      formatBuildRegionBadge(cap?.buildRegionBadge) ??
+      (i === solution.mainControlSlot ? "主控" : `0${i + 1}号`);
     const spText = ch.acceptsSpConvert ? `+${ch.baseFromSpConvert.toFixed(1)}` : EMPTY_CELL;
     const fixedText = ch.flatEnergy > 0.05 ? `+${ch.flatEnergy.toFixed(1)}` : "0.0";
     const itemText =
@@ -65,7 +68,7 @@ export function buildTheorycraftMarkdown(opts: {
     const reqText = ch.status === "no_target" || ch.status === "unreachable" ? EMPTY_CELL : `${(ch.requiredEff * 100).toFixed(1)}%`;
     const costText = ch.ultCasts > 1 ? `${Math.round(ch.ultCost)} (×${ch.ultCasts}大)` : `${Math.round(ch.ultCost)}`;
     lines.push(
-      `| ${OPERATOR_META[squad[i].operatorId].name} | ${rl?.badge ? ROLE_BADGE_LABELS[rl.badge] : RESOLVED_ROLE_LABELS[rl?.resolved ?? "sub_core"]} | ${costText} | +${ch.baseFromBattle.toFixed(1)} | +${ch.baseFromCombo.toFixed(1)} | ${spText} | ${fixedText} | ${itemText} | ${reqText} | ${(ch.actualEff * 100).toFixed(1)}% | ${formatChargeStatus(ch)} |`,
+      `| ${OPERATOR_META[squad[i].operatorId].name} | ${stanceText} | ${costText} | +${ch.baseFromBattle.toFixed(1)} | +${ch.baseFromCombo.toFixed(1)} | ${spText} | ${fixedText} | ${itemText} | ${reqText} | ${(ch.actualEff * 100).toFixed(1)}% | ${formatChargeStatus(ch)} |`,
     );
   }
 

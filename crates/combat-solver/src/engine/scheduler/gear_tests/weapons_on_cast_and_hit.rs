@@ -138,7 +138,7 @@ fn elemental_attachment_can_leave_target_mobile_and_grand_vision_unarmed() {
         Combo,
         Fx::AttachToTarget {
             key: "mark",
-            kind: crate::operators::AttachmentKind::Generic,
+            kind: AttachmentKind::Mark,
             consume_on: AttachmentConsumeOn::PhysAnomaly,
             dur_combat_ms: 10000,
             status_taken: Some((Exact(Fire), 0.1)),
@@ -160,7 +160,7 @@ fn grand_vision_crystal_or_freeze_arms_one_physical_cast() {
         anomaly(Frozen),
         Fx::AttachToTarget {
             key: "originium_crystal",
-            kind: crate::operators::AttachmentKind::OriginiumCrystal,
+            kind: AttachmentKind::Crystal,
             consume_on: AttachmentConsumeOn::PhysAnomaly,
             dur_combat_ms: 10000,
             status_taken: Some((Exact(Physical), 0.1)),

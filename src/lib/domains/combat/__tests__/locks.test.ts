@@ -82,8 +82,6 @@ describe("Unified combat locking model", () => {
     state.squad[1].suitOverride = suitB.id;
     // Slot 2: locked 2 individual pieces (护甲 + 配件1)
     state.squad[2].equipOverrides = [piecesB[0], null, piecesB[2], null];
-    // Slot 3: locked role
-    state.squad[3].roleIntent = "pure_support";
 
     const items = buildCombatLockItems({
       state,
@@ -118,18 +116,10 @@ describe("Unified combat locking model", () => {
     expect(pieceItems.map((i) => i.tag)).toEqual(["护甲", "配件1"]);
     expect(pieceItems.every((i) => i.operatorId === state.squad[2].operatorId)).toBe(true);
 
-    const roleItem = items.find((i) => i.kind === "role");
-    expect(roleItem).toMatchObject({
-      operatorId: state.squad[3].operatorId,
-      tag: "定位",
-      value: "辅助",
-    });
-
     // Summary counts slots, never summing 4 pieces + suit into 16/20
     const summary = summarizeCombatOverrides(state);
     expect(summary.weaponCount).toBe(1);
     expect(summary.equipLockCount).toBe(3);
-    expect(summary.roleCount).toBe(1);
   });
 
   it("reports zero gear locks in locked_only while keeping main-control, potion, and policy locks visible", () => {

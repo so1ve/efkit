@@ -7,7 +7,7 @@ import {
 import { ensureWeaponsMeta } from "#lib/domains/weapons/catalog";
 import { createLazyCatalog, loadJsonModule } from "#lib/utils/json";
 import { clamp } from "#lib/utils/math";
-import { getOperatorFormSpec } from "./forms";
+import { getOperatorFormSpec } from "./forms.gen";
 import type {
   AttrKey,
   CombatElement,

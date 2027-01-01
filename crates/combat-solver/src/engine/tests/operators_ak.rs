@@ -1,5 +1,6 @@
 use super::super::damage::{DamageKind, deal_hit_damage};
 use super::*;
+use crate::rules::EnergySourceTag;
 
 #[test]
 fn standard_attack_uses_catalog_stages_and_only_one_projectile_variant() {
@@ -11,10 +12,7 @@ fn standard_attack_uses_catalog_stages_and_only_one_projectile_variant() {
     ] {
         let team = squad(&[op]);
         let step = SimStepper::new(&team, &target(), HotBurst, None, 0);
-        let spec = team[0].kit.attack_chain_spec(
-            &step.world.active_slots()[0].local_state,
-            step.world.clock.combat_ms,
-        );
+        let spec = attack_chain(&team, &step.world, 0);
         assert_eq!(spec.stage_count, count, "{op}");
         let stages = &spec.stages[..usize::from(count)];
         near(stages.iter().map(|s| s.mult).sum(), expected);
@@ -41,27 +39,23 @@ fn skill_final_strike_emits_one_impact_only_for_controller() {
     hit.hit_segments = 5;
     hit.is_final_strike = true;
     for slot in [1, 0] {
-        let mut facts = crate::operators::FactList::new();
+        let mut facts = EventList::new();
         deal_hit_damage(
             &mut step.world,
             slot,
             &team,
             &hit,
             DamageKind::Direct,
+            &mut NoopDispatcher,
             &mut facts,
             &mut NoopSink,
         );
         assert_eq!(
             facts
                 .iter()
-                .filter(|f| matches!(
-                    f,
-                    CombatFact::FinalStrikeImpact {
-                        controller_slot: 0,
-                        target_was_clean: true,
-                        ..
-                    }
-                ))
+                .filter(|f| f.kind == EventKind::FinalStrikeImpact
+                    && f.header.controller == 0
+                    && f.flag_a)
                 .count(),
             usize::from(slot == 0)
         );
@@ -106,69 +100,57 @@ fn akekuri_two_thrusts_and_three_pulses_stack_with_distinct_expiries() {
 #[test]
 fn alesh_freeze_energy_obeys_source_and_icd_and_only_consumption_unlocks_combo() {
     let team = squad(&["alesh", "estella"]);
-    let step = SimStepper::new(&team, &target(), HotBurst, None, 0);
-    let mut state = step.world.active_slots()[0].local_state.clone();
-    let freeze = |source_slot| CombatFact::ArtsAnomalyApplied {
-        primary: true,
-        source_slot,
-        kind: ArtsAnomalyKind::Frozen,
-        levels: 1,
+    let mut step = SimStepper::new(&team, &target(), Sustained, None, 0);
+    let make_hdr = |actor: u8| EventHeader {
+        actor: Some(actor),
+        instigator: Some(actor),
+        controller: 0,
+        phase: EventPhase::DeferredReaction,
+        program_index: None,
     };
-    let mut handle = |ms, fact| {
-        let mut view = step.world.make_world_view(0, &team);
-        view.combat_ms = ms;
-        let mut effects = EffectList::new();
-        team[0].kit.on_fact(
-            &mut state,
-            &fact,
-            view,
-            &mut EffectEmitter::new(&mut effects),
-        );
-        effects
-    };
-    assert!(
-        handle(
-            0,
-            CombatFact::ArtsInflictionConsumed {
-                elem: Elem::Cryst,
-                consumed_stacks: 1
-            }
-        )
-        .is_empty()
-    );
-    assert!(matches!(
-        handle(0, freeze(0)).as_slice(),
-        [WorldEffect::GrantSelfEnergy {
-            amount_milli: 12000,
-            ..
-        }]
-    ));
-    assert!(handle(2999, freeze(1)).is_empty());
-    assert!(matches!(
-        handle(3000, freeze(1)).as_slice(),
-        [WorldEffect::GrantSelfEnergy {
-            amount_milli: 4000,
-            ..
-        }]
-    ));
-    assert!(matches!(
-        handle(
-            3001,
-            CombatFact::ArtsAnomalyConsumed {
-                kind: ArtsAnomalyKind::Frozen
-            }
-        )
-        .as_slice(),
-        [WorldEffect::OpenComboOpportunity { .. }]
-    ));
+    // ArtsInflictionConsumed alone must NOT unlock Alesh's combo or grant energy.
+    let mut inf_cons = BattleEvent::simple(make_hdr(0), EventKind::ArtsInflictionConsumed);
+    inf_cons.elem = Some(Elem::Cryst);
+    inf_cons.secondary_count = 1;
+    step.broadcast_test_events(smallvec::smallvec![inf_cons], &mut NoopSink);
+    assert_eq!(step.world.active_slots()[0].energy_milli, 0);
+    assert!(step.world.active_prompt_for_slot(0).is_none());
+
+    // Self freeze at t=0 -> +12 energy (12000 milli).
+    let mut frz0 = BattleEvent::simple(make_hdr(0), EventKind::ArtsAnomalyApplied);
+    frz0.arts_kind = Some(ArtsAnomalyKind::Frozen);
+    frz0.count = 1;
+    frz0.flag_a = true;
+    step.broadcast_test_events(smallvec::smallvec![frz0], &mut NoopSink);
+    assert_eq!(step.world.active_slots()[0].energy_milli, 12_000);
+
+    // Ally freeze at t=2999 -> within 3s ICD, no extra energy.
+    step.world.advance_combat_time(2999);
+    let mut frz1 = BattleEvent::simple(make_hdr(1), EventKind::ArtsAnomalyApplied);
+    frz1.arts_kind = Some(ArtsAnomalyKind::Frozen);
+    frz1.count = 1;
+    frz1.flag_a = true;
+    step.broadcast_test_events(smallvec::smallvec![frz1], &mut NoopSink);
+    assert_eq!(step.world.active_slots()[0].energy_milli, 12_000);
+
+    // Ally freeze at t=3000 -> off ICD, +4 energy (4000 milli).
+    step.world.advance_combat_time(1);
+    step.broadcast_test_events(smallvec::smallvec![frz1], &mut NoopSink);
+    assert_eq!(step.world.active_slots()[0].energy_milli, 16_000);
+
+    // Consuming Frozen at t=3001 unlocks Alesh's combo.
+    step.world.advance_combat_time(1);
+    let mut anom_cons = BattleEvent::simple(make_hdr(0), EventKind::ArtsAnomalyConsumed);
+    anom_cons.arts_kind = Some(ArtsAnomalyKind::Frozen);
+    step.broadcast_test_events(smallvec::smallvec![anom_cons], &mut NoopSink);
+    assert!(step.world.active_prompt_for_slot(0).is_some());
 }
 
 #[test]
 fn alesh_rare_fish_is_an_expectation_and_execute_requires_low_hp() {
     let team = compile(&[potential("alesh", 5)]);
     let mut step = SimStepper::new(&team, &target(), HotBurst, None, 0);
-    step.world
-        .open_prompt_for_slot(0, None, team[0].kit.combo_trigger(), 4000, 1, None);
+    open_prompt(&mut step.world, 0, &team, 4000, 1);
     assert!(step.step_instruction(0, &press(0, Combo), &mut MoveList::default()));
     step.advance_by_combat_ms(300);
     assert!(step.world.expected_extra_sp_milli > 0);
@@ -223,17 +205,23 @@ fn antal_focus_gates_echo_and_boosts_only_after_twenty_seconds() {
 
 fn arcane(wisdom: bool, potential: u8) -> Vec<SquadSlotStatic> {
     let mut team = squad(&["arcane", "gilberta"]);
-    team[0].kit = compile_discovered_kit(
+    let cat_op = CATALOG.resolve_operator("arcane").unwrap();
+    let wisd = if wisdom { 500 } else { 0 };
+    let will = 300;
+    team[0].panel.stance_attrs = (wisd, will);
+    let op_ir = build_operator_ir(
         OperatorId::Arcane,
-        CompileView {
-            op: CATALOG.resolve_operator("arcane").unwrap(),
+        &DefinitionContext {
+            op: cat_op,
             elite: 4,
             potential,
             skill_levels: [12; 4],
-            wisd: if wisdom { 500 } else { 0 },
-            will: 300,
+            wisd,
+            will,
         },
     );
+    team[0].program =
+        CompiledSlotProgram::compile(&[&op_ir], None, cat_op.main_attr, cat_op.sub_attr).unwrap();
     team
 }
 
@@ -302,7 +290,7 @@ fn arcane_locks_energy_and_blocks_first_ultimate_through_pending_second_ultimate
     step.advance_by_combat_ms(array_end - step.world.clock.combat_ms);
     step.describe_slot_moves(0, false, &mut probe_moves);
     assert!(probe_moves.iter().any(|m| {
-        m.is_derived_ult() && team[0].kit.form_key(m.form) == "ult_p2" && m.block.is_none()
+        m.is_derived_ult() && form_key(&team[0], m.form) == "ult_p2" && m.block.is_none()
     }));
     assert_locked(&mut step, &mut probe_moves);
 
@@ -403,8 +391,7 @@ fn yinglung_covers_arcane_prison_on_expiry_and_early_detonation() {
         }
         let mut team = arcane(early, 1);
         let (_, base) = run(&team, &target(), Some(8500), &program);
-        team[0].panel.suit_passive =
-            CompiledSuitPassive::compile("suit_atk02", &CATALOG.raw.suits["suit_atk02"].bb);
+        attach_suit_with_potential(&mut team[0], 1, "suit_atk02");
         let (_, boosted) = run(&team, &target(), Some(8500), &program);
         assert_eq!(base.hits.len(), boosted.hits.len());
         let mut improved = 0;
@@ -467,8 +454,7 @@ fn argent_flow_enhanced_window_and_stacks_cover_secondary_targets() {
     let mut target = target();
     target.target_count = 2;
     let mut step = SimStepper::new(&team, &target, HotBurst, None, 0);
-    step.world
-        .open_prompt_for_slot(0, None, team[0].kit.combo_trigger(), 4000, 1, None);
+    open_prompt(&mut step.world, 0, &team, 4000, 1);
     assert!(step.step_instruction(0, &press(0, Combo), &mut MoveList::default()));
     step.advance_by_combat_ms(15_000);
     step.world.target.primary.apply_inflict(Elem::Pulse, 15000);
@@ -816,7 +802,8 @@ fn gilberta_gravity_tracks_break_gain_and_consumption_and_heals_only_on_multiple
             &team,
             &HitOrder::new(Elem::Natural, 1.0, HitSkillKind::Battle, "battle", 0.0),
             DamageKind::Direct,
-            &mut crate::operators::FactList::new(),
+            &mut NoopDispatcher,
+            &mut EventList::new(),
             &mut trace,
         );
         near(trace.breakdowns[0].vuln_mult, vuln);
@@ -971,7 +958,11 @@ fn expired_early_slow_does_not_remove_another_source() {
         program.push(press(0, Ultimate));
         let (sim, trace) = run(&team, &target(), Some(2200), &program);
         assert_eq!(
-            sim.world.make_world_view(0, &team).target_slowed,
+            sim.world
+                .target
+                .slowed_until_ms
+                .iter()
+                .any(|&t| u64::from(t) > sim.world.clock.combat_ms),
             with_field
         );
         assert_eq!(

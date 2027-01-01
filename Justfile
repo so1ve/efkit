@@ -28,9 +28,10 @@ ts-bindings:
 check-ts-bindings:
     cargo xtask ts-bindings --check
 
-# Verify operator registries, catalogs, and zero Rust prod CJK strings
+# Verify operator registries, catalogs, AST isolation, and zero Rust prod CJK strings
 check-operators:
     node scripts/check-operators.mjs
+    cargo xtask check-isolation
 
 # Build combat (MT) and dijiang (ST) WASM solvers into src/lib/wasm/{combat,dijiang}
 build-wasm:
